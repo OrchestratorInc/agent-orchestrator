@@ -81,7 +81,8 @@ describe("side composer slash menu", () => {
 	it("shows provider skills and inserts /btw without creating or sending", async () => {
 		const { onSend, onFocusSide, field } = renderSideComposer();
 		await typeInLexicalEditor(field, "/");
-		expect(screen.getByRole("option", { name: /^Review/ })).toBeInTheDocument();
+		// Orchestrator's commands sit on the top level; the provider's skills under Skills.
+		expect(screen.getByRole("option", { name: /^Skills/ })).toBeInTheDocument();
 		expect(screen.getByRole("option", { name: /^Compact/ })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("option", { name: /^BTW/ }));
 		await waitFor(() => expect(field).toHaveTextContent("/btw"));

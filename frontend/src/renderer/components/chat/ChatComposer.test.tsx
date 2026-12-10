@@ -2389,14 +2389,33 @@ describe("steering", () => {
 /* ---- slash commands ------------------------------------------------------ */
 
 describe("slash commands", () => {
-	it("opens the skill menu on a leading slash", async () => {
+	// A bare slash is a tree: Skills is a group, Orchestrator's features sit beside it.
+	it("opens the skill menu on a leading slash as a tree", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
 		expect(screen.getByRole("listbox")).toBeTruthy();
-		expect(screen.getAllByRole("option")).toHaveLength(3);
+		const [skills] = screen.getAllByRole("option");
+		expect(skills?.textContent).toMatch(/^Skills/);
+		expect(skills).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("option", { name: /^Browser/ })).toBeInTheDocument();
+		// → opens Skills: a back row, then each skill.
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getAllByRole("option")).toHaveLength(SKILLS.length + 1);
+		expect(screen.getByRole("option", { name: /^Ship/ })).toBeInTheDocument();
+		// ← goes back with Skills highlighted again.
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+		expect(field.textContent).toBe("/");
 	});
 
-	it("hides the generic agent source and keeps the AO source label", async () => {
+	it("leaves canvas and computer use out of the tree unless they are turned on", async () => {
+		const { field } = renderComposer({ skills: SKILLS });
+		await typeInComposer(field, "/");
+		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
+		expect(screen.queryByRole("option", { name: /^Computer use/ })).toBeNull();
+	});
+
+	it("labels no row with where it came from", async () => {
 		const { field } = renderComposer({
 			skills: [
 				{ name: "built-in", displayName: "built-in", source: "agent" },
@@ -2404,9 +2423,10 @@ describe("slash commands", () => {
 			],
 		});
 		await typeInComposer(field, "/");
+		await userEvent.keyboard("{ArrowRight}");
 
 		expect(screen.queryByText("agent", { exact: true })).toBeNull();
-		expect(screen.getByText("Orchestrator", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("Orchestrator", { exact: true })).toBeNull();
 	});
 
 	it("filters as the user types", async () => {
@@ -2444,7 +2464,7 @@ describe("slash commands", () => {
 	it("shows the loading note under the commands that already match", async () => {
 		const { field } = renderComposer({ skills: SKILLS, skillsLoading: true });
 		await typeInComposer(field, "/");
-		expect(screen.getAllByRole("option")).toHaveLength(3);
+		expect(screen.getByRole("option", { name: /^Skills/ })).toBeInTheDocument();
 		expect(screen.getByText("Loading skills…")).toBeInTheDocument();
 	});
 
@@ -2481,7 +2501,7 @@ describe("slash commands", () => {
 		await userEvent.keyboard("{ArrowDown}");
 		expect(selected()).toBe(1);
 		await userEvent.keyboard("{ArrowUp}{ArrowUp}");
-		expect(selected()).toBe(2);
+		expect(selected()).toBe(screen.getAllByRole("option").length - 1);
 	});
 
 	it("does not let mouse movement change keyboard selection", async () => {
@@ -2666,6 +2686,7 @@ describe("slash commands", () => {
 	it("selects with the mouse", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
+		await userEvent.click(screen.getByText("Skills"));
 		await userEvent.click(screen.getByText("Ship"));
 		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/ship");
 	});
@@ -2870,8 +2891,8 @@ describe("file mentions", () => {
 
 	it("says so when the worktree list was capped", async () => {
 		const { field } = renderComposer({ filePaths: FILES, filePathsTruncated: true });
-		await typeInComposer(field, "@chat");
-		expect(screen.getByText(/Showing part of a large worktree/)).toBeTruthy();
+		await typeInComposer(field, "@");
+		expect(screen.getByText("Part of a large worktree")).toBeTruthy();
 	});
 });
 
