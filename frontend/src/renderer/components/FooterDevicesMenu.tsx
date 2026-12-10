@@ -169,10 +169,14 @@ export function FooterDevicesMenu({
 		setBaselineFailed(false);
 		const read = async (): Promise<void> => {
 			let fetched: MobileDevice[] | undefined;
+			let readSignal: AbortSignal | undefined;
 			try {
 				await queryClient.fetchQuery({
 					queryKey: mobileDevicesQueryKey,
-					queryFn: async () => (fetched = await fetchDevices()),
+					queryFn: async ({ signal }) => {
+						readSignal = signal;
+						return (fetched = await fetchDevices());
+					},
 					staleTime: 0,
 				});
 			} catch (error) {
@@ -182,8 +186,10 @@ export function FooterDevicesMenu({
 				return;
 			}
 			if (baselineAttempt.current !== attempt) return;
-			// Cancelled, or joined a read started before this one: read again.
-			if (fetched === undefined) return read();
+			// Cancelled (even after its list came back: the query reverts and a
+			// revoke patches the cache behind it), or joined a read started before
+			// this one: read again.
+			if (fetched === undefined || readSignal?.aborted) return read();
 			known.current = new Map(fetched.map((device) => [device.id, device]));
 			setBaselineReady(true);
 		};
