@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -450,5 +451,47 @@ func TestUsageLimitCodexTextPassArmsOnlyCodexTextPrompts(t *testing.T) {
 				t.Fatalf("source = %+v, %v, want armed %v", after.UsageLimit, err, tc.want)
 			}
 		})
+	}
+}
+
+// failingTurnReadStore fails its next provider-turn read.
+type failingTurnReadStore struct {
+	*sqlite.Store
+	fail atomic.Bool
+}
+
+func (s *failingTurnReadStore) TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error) {
+	if s.fail.Swap(false) {
+		return domain.ConversationTurn{}, errors.New("database is locked")
+	}
+	return s.Store.TurnByProviderID(ctx, conversationID, providerTurnID)
+}
+
+// A refusal whose turn could not be read is not recorded without its schedule:
+// the event is projected again, failure and schedule together.
+func TestUsageLimitFailureAndScheduleAreRecordedTogether(t *testing.T) {
+	wrapped := &failingTurnReadStore{}
+	h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		wrapped.Store = st
+		return wrapped
+	})
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal := ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)}
+	wrapped.fail.Store(true)
+	h.conv.emit(refusal)
+	if controller, err := h.svc.Controller(testSession); err == nil {
+		controller.SettleEvents(ctx)
+	}
+	if stored, err := h.st.TurnByID(ctx, turn.ID); err != nil || stored.State == domain.TurnStateFailed {
+		t.Fatalf("turn after a failed read = %s, %v, want the failure not recorded yet", stored.State, err)
+	}
+	h.conv.emit(refusal)
+	if failed := settledFailedTurn(t, h, turn.ID); failed.UsageLimit == nil || !failed.UsageLimit.AutoResume {
+		t.Fatalf("replayed refusal = %+v, want it failed and scheduled", failed.UsageLimit)
 	}
 }

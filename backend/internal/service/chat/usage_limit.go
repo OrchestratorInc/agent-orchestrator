@@ -246,17 +246,18 @@ func armUsageLimitResume(ctx context.Context, turns Store, store usageLimitStore
 // firstUsageLimitFailure names the session turn a live event fails on a usage
 // limit with a known reset for the first time, and that reset. A replay
 // re-settles a turn a person may since have stopped from resuming, and an
-// imported history's limit is long past, so neither names one.
-func (c *Controller) firstUsageLimitFailure(ctx context.Context, event ports.ChatEvent) (string, time.Time) {
+// imported history's limit is long past, so neither names one. A failed read
+// is an error, so the failure is not recorded without its schedule.
+func (c *Controller) firstUsageLimitFailure(ctx context.Context, event ports.ChatEvent) (string, time.Time, error) {
 	if imported, _ := ctx.Value(nativeHistoryImportKey{}).(bool); imported ||
 		event.Kind != ports.ChatEventTurnCompleted || event.Err == nil || c.reviewID != "" || settledTurnState(event) != domain.TurnStateFailed {
-		return "", time.Time{}
+		return "", time.Time{}, nil
 	}
 	now := c.now()
 	turns, ok := c.store.(usageLimitTurnReader)
 	limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now)
 	if !ok || limit == nil {
-		return "", time.Time{}
+		return "", time.Time{}, nil
 	}
 	// The provider's own reset, unless it is missing or already past: then the
 	// refusal's text, which never names a past one.
@@ -268,13 +269,17 @@ func (c *Controller) firstUsageLimitFailure(ctx context.Context, event ports.Cha
 		}
 	}
 	if resetsAt.IsZero() {
-		return "", time.Time{}
+		return "", time.Time{}, nil
 	}
 	prior, err := turns.TurnByProviderID(ctx, c.conversation.ID, event.ProviderTurnID)
-	if err != nil || prior.State == domain.TurnStateFailed {
-		return "", time.Time{}
+	// A turn AO never recorded has nothing to settle, as the settle finds too.
+	if errors.Is(err, domain.ErrNoConversationTurn) || err == nil && prior.State == domain.TurnStateFailed {
+		return "", time.Time{}, nil
 	}
-	return prior.ID, resetsAt
+	if err != nil {
+		return "", time.Time{}, errors.Errorf("read the turn a usage limit refused: %w", err)
+	}
+	return prior.ID, resetsAt, nil
 }
 
 // confirmUsageLimitResume takes back the resume scheduled with a failure when
