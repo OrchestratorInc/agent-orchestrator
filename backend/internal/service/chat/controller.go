@@ -3815,7 +3815,10 @@ func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
 func (c *Controller) projectEvent(ctx context.Context, event ports.ChatEvent) (bool, bool, error) {
 	limited, resetsAt := "", time.Time{}
 	projected, err := c.archive(ctx, event, func(txCtx context.Context) error {
-		limited, resetsAt = c.firstUsageLimitFailure(txCtx, event)
+		var err error
+		if limited, resetsAt, err = c.firstUsageLimitFailure(txCtx, event); err != nil {
+			return err
+		}
 		if err := c.apply(txCtx, event); err != nil {
 			return err
 		}
