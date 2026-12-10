@@ -2644,14 +2644,14 @@ export function CloudSessionChatSurface({
 	};
 	const resumeHeldLimit = useMutation({
 		mutationFn: async (turnId: string) => {
-			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
 		},
 		onSettled: refreshHeldLimit,
 	});
 	const heldLimitAutoResume = useMutation({
 		mutationFn: async ({ turnId, enabled }: { turnId: string; enabled: boolean }) => {
-			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			return client.setSessionAgentUsageLimitAutoResume(cloud.orgId, session.id, turnId, enabled);
 		},
 		onSettled: refreshHeldLimit,
