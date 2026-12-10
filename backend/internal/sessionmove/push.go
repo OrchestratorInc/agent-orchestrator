@@ -86,7 +86,7 @@ func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
 	}
 	err = remoteError(err, out)
 	if errors.Is(err, ErrRemoteAhead) {
-		return fmt.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
+		return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
 	}
 	return err
 }
