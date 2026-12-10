@@ -150,13 +150,32 @@ func PrepareACPAgent(ctx context.Context, workspacePath, systemPrompt string) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := writeKiroHooks(agentPath, topLevel, rawHooks, systemPrompt, "", ports.AgentConfig{}); err != nil {
+	// The Terminal UI path writes this same file. Chat picks its model through
+	// session/set_model, so keep a model the file already names, and keep its
+	// prompt (including a `file://` reference) when Chat has none to set. The
+	// standing prompt stays inline: Kiro's V3 engine refuses a `file://` prompt
+	// outside the workspace, such as AO's session-private prompt directory.
+	if strings.TrimSpace(systemPrompt) == "" {
+		systemPrompt = kiroStringField(topLevel, "prompt")
+	}
+	keep := ports.AgentConfig{Model: kiroStringField(topLevel, "model")}
+	if err := writeKiroHooks(agentPath, topLevel, rawHooks, systemPrompt, "", keep); err != nil {
 		return errors.Errorf("kiro: prepare ACP agent: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(agentPath), kiroAgentFileName); err != nil {
 		return errors.Errorf("kiro: gitignore ACP agent: %w", err)
 	}
 	return ctx.Err()
+}
+
+// kiroStringField returns a string value from the agent file, or "" when the
+// key is absent or not a string.
+func kiroStringField(topLevel map[string]json.RawMessage, key string) string {
+	var value string
+	if raw, ok := topLevel[key]; ok && json.Unmarshal(raw, &value) == nil {
+		return value
+	}
+	return ""
 }
 
 // UninstallHooks removes AO's Kiro hooks from the workspace-local

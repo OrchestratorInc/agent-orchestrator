@@ -25,7 +25,7 @@ import (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessAuggie,
-		Configure:        configure,
+		Configure:        nativeacp.RefuseDisabledTools("Auggie ACP", configure),
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeBypassPermissions),
 		SessionOptions:   acpdriver.ModelOption,
 	}, log)

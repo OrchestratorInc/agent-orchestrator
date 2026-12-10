@@ -259,3 +259,27 @@ func TestFailureOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/nativeacp")
 }
+
+// Background calls (task naming) ask for a text-only turn. A binding that can't
+// remove its provider's native tools must refuse them before the provider runs,
+// and still launch ordinary turns unchanged.
+func TestRefuseDisabledToolsRefusesTextOnlyLaunches(t *testing.T) {
+	calls := 0
+	configure := RefuseDisabledTools("Lab ACP", func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		calls++
+		return []string{"acp"}, map[string]string{"K": "v"}, nil
+	})
+
+	_, _, err := configure(context.Background(), acpdriver.LaunchConfig{DisableTools: true})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("err = %v, want ErrChatCapabilityUnavailable", err)
+	}
+	if calls != 0 {
+		t.Fatalf("configure ran %d times for a refused launch", calls)
+	}
+
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{})
+	if err != nil || !reflect.DeepEqual(args, []string{"acp"}) || env["K"] != "v" || calls != 1 {
+		t.Fatalf("ordinary launch: args=%v env=%v err=%v calls=%d", args, env, err, calls)
+	}
+}

@@ -42,3 +42,40 @@ func TestSiblingBinaryReportsAbsenceRatherThanGuessing(t *testing.T) {
 		t.Fatalf("sibling = %q, want empty for a directory", got)
 	}
 }
+
+// A non-executable file of the right name (a stray download, a 0600 copy) must
+// not win over the PATH fallback, and a relative reference must not make AO
+// look in the daemon's working directory.
+func TestSiblingBinaryRejectsNonExecutableAndRelativeReferences(t *testing.T) {
+	spec := BinarySpec{Names: []string{"tool-acp"}, WinNames: []string{"tool-acp.cmd"}}
+	dir := t.TempDir()
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(filepath.Join(dir, "tool-acp"), []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatalf("write sibling: %v", err)
+		}
+		if got := SiblingBinary(filepath.Join(dir, "tool"), spec); got != "" {
+			t.Fatalf("sibling = %q, want empty for a non-executable file", got)
+		}
+	}
+
+	t.Chdir(dir)
+	name := "tool-acp"
+	if runtime.GOOS == "windows" {
+		name = "tool-acp.cmd"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("write sibling: %v", err)
+	}
+	// WriteFile keeps an existing file's mode, so make the sibling executable.
+	if err := os.Chmod(filepath.Join(dir, name), 0o755); err != nil {
+		t.Fatalf("chmod sibling: %v", err)
+	}
+	if got := SiblingBinary(filepath.Join(dir, "tool"), spec); got != filepath.Join(dir, name) {
+		t.Fatalf("absolute reference: sibling = %q, want %q", got, filepath.Join(dir, name))
+	}
+	for _, reference := range []string{"tool", filepath.Join(".", "tool"), ""} {
+		if got := SiblingBinary(reference, spec); got != "" {
+			t.Fatalf("SiblingBinary(%q) = %q, want empty for a relative reference", reference, got)
+		}
+	}
+}

@@ -31,7 +31,7 @@ import (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:   domain.HarnessKiro,
-		Configure: configure,
+		Configure: nativeacp.RefuseDisabledTools("Kiro ACP", configure),
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(
 			ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 		SessionOptions: acpdriver.ModelOption,

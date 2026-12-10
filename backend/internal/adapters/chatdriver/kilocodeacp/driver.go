@@ -11,6 +11,7 @@ package kilocodeacp
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kilocode"
@@ -27,7 +28,7 @@ import (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessKilocode,
-		Configure:            configure,
+		Configure:            nativeacp.RefuseDisabledTools("Kilo Code ACP", configure),
 		SessionOptions:       sessionOptions,
 		FixedAgentMode:       true,
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Kilo Code ACP permission mode", nil),
@@ -41,8 +42,15 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 // through session/set_model instead.
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"acp"}
+	// The launch overlays cfg.Env on the daemon's environment, and the value
+	// returned here replaces KILO_CONFIG_CONTENT wholesale. Merge into the
+	// inherited value unless the session sets its own (even an empty one).
+	existing, ok := cfg.Env["KILO_CONFIG_CONTENT"]
+	if !ok {
+		existing = os.Getenv("KILO_CONFIG_CONTENT")
+	}
 	content, err := kilocode.PrepareACPConfigContent(
-		cfg.Env["KILO_CONFIG_CONTENT"], cfg.SystemPrompt, string(cfg.SessionID), cfg.Permissions)
+		existing, cfg.SystemPrompt, string(cfg.SessionID), cfg.Permissions)
 	if err != nil {
 		return nil, nil, err
 	}

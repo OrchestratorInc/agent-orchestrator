@@ -111,3 +111,36 @@ func TestSessionOptionsUseEffortConfigOption(t *testing.T) {
 		t.Fatalf("effort only = %#v", got)
 	}
 }
+
+// A KILO_CONFIG_CONTENT inherited from the daemon's environment carries the
+// user's own Kilo settings. AO's additions merge into it rather than replacing
+// it, and a session-level value (even empty) still takes precedence.
+func TestConfigureMergesInheritedConfigContent(t *testing.T) {
+	t.Setenv("KILO_CONFIG_CONTENT", `{"provider":{"lab":{"name":"Lab"}}}`)
+
+	_, env, err := configure(context.Background(), acpdriver.LaunchConfig{SystemPrompt: "rules"})
+	if err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	var merged map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(env["KILO_CONFIG_CONTENT"]), &merged); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := merged["provider"]; !ok {
+		t.Fatalf("inherited provider settings dropped: %s", env["KILO_CONFIG_CONTENT"])
+	}
+
+	_, env, err = configure(context.Background(), acpdriver.LaunchConfig{
+		SystemPrompt: "rules", Env: map[string]string{"KILO_CONFIG_CONTENT": ""},
+	})
+	if err != nil {
+		t.Fatalf("configure with session override: %v", err)
+	}
+	merged = nil
+	if err := json.Unmarshal([]byte(env["KILO_CONFIG_CONTENT"]), &merged); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := merged["provider"]; ok {
+		t.Fatalf("session override ignored: %s", env["KILO_CONFIG_CONTENT"])
+	}
+}

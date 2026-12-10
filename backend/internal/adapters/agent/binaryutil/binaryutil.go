@@ -591,12 +591,18 @@ func normalizeNodeVersion(version string) string {
 // installed by the same package manager into the same directory, so the sibling
 // of an already-resolved binary is a better answer than a fresh PATH search: it
 // cannot pick up a different installation of the same tool. It returns "" when
-// no candidate is present, leaving the caller to fall back to ResolveBinary.
+// no executable candidate is present, leaving the caller to fall back to
+// ResolveBinary. A reference without an absolute directory (a bare name, or a
+// path resolved through a relative PATH entry) has no trustworthy neighbour,
+// since its directory would be the daemon's working directory.
 func SiblingBinary(reference string, spec BinarySpec) string {
+	if !filepath.IsAbs(reference) {
+		return ""
+	}
 	dir := filepath.Dir(reference)
 	for _, name := range namesForPlatform(spec) {
 		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		if hookutil.IsExecutableFile(path) {
 			return path
 		}
 	}

@@ -54,7 +54,7 @@ func (a acpAdapter) ResolveBinary(ctx context.Context) (string, error) {
 func New(plugin vibePlugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(acpAdapter{plugin}, nativeacp.Config{
 		Harness:          domain.HarnessVibe,
-		Configure:        configure,
+		Configure:        nativeacp.RefuseDisabledTools("Vibe ACP", configure),
 		SessionOptions:   acpdriver.ModelOption,
 		PermissionPolicy: permissionPolicy,
 	}, log)

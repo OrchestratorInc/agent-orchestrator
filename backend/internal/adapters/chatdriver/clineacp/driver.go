@@ -27,7 +27,7 @@ import (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessCline,
-		Configure:            configure,
+		Configure:            nativeacp.RefuseDisabledTools("Cline ACP", configure),
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		SessionOptions:       acpdriver.ModelOption,
 		EmptyTurnNotice:      "Cline returned no response. Check the selected provider's credits and sign-in, then retry.",
