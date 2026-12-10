@@ -272,7 +272,7 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 		}
 		return ""
 	})
-	h <- created("n1", domain.NotificationPRMerged)
+	h <- created("n1", domain.NotificationNeedsInput)
 	d.TurnEnded(domain.SessionRecord{ID: "s-2", DisplayName: "other"}, false)
 	d.TurnEnded(domain.SessionRecord{ID: "s-1", DisplayName: "fix"}, false)
 	botHits := bot.wait(t, 2)
@@ -284,7 +284,7 @@ func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
 	}
 }
 
-func TestABotHearsEachQuestionAndAPersonEachNotice(t *testing.T) {
+func TestARepeatedQuestionReachesOnlyTheBot(t *testing.T) {
 	user, userSrv := newReceiver(t)
 	bot, botSrv := newReceiver(t)
 	d, h := start(t, &Config{URL: userSrv.URL})
@@ -292,21 +292,15 @@ func TestABotHearsEachQuestionAndAPersonEachNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.SetOwners(func(context.Context, string) string { return "key-1" })
-	rec := domain.SessionRecord{ID: "s-1", ProjectID: "p", DisplayName: "fix", Activity: domain.Activity{LastActivityAt: time.Unix(200, 0)}}
-	h <- created("n1", domain.NotificationNeedsInput)
-	d.NeedsInput(rec)
-	rec.Activity.LastActivityAt = time.Unix(300, 0)
-	d.NeedsInput(rec)
-	asks := bot.wait(t, 2)
-	for _, x := range asks {
-		if x.body.Type != "needs_input" || x.body.Title != "fix needs your input" || x.body.Body == "" || x.body.SessionID != "s-1" || x.body.HostID != "host-1" {
-			t.Fatalf("bot hit = %+v", x)
-		}
+	d.QuestionRepeated(created("n2", domain.NotificationNeedsInput).Record)
+	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" || hits[0].body.Type != "needs_input" || hits[0].body.SessionID != "s-1" {
+		t.Fatalf("bot hits = %+v", hits)
 	}
-	if asks[0].body.ID == asks[1].body.ID {
-		t.Fatalf("two questions share the id %s", asks[0].body.ID)
+	h <- created("n3", domain.NotificationNeedsInput)
+	if hits := bot.wait(t, 1); hits[1].body.ID != "n3" {
+		t.Fatalf("bot hits = %+v", hits)
 	}
-	if hits := user.wait(t, 1); hits[0].body.ID != "n1" {
+	if hits := user.wait(t, 1); len(hits) != 1 || hits[0].body.ID != "n3" {
 		t.Fatalf("person hits = %+v", hits)
 	}
 }
@@ -320,8 +314,8 @@ func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
 	d.SetOwners(func(_ context.Context, id string) string {
 		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id]
 	})
-	h <- created("n1", domain.NotificationPRMerged)
-	other := created("n2", domain.NotificationPRMerged)
+	h <- created("n1", domain.NotificationNeedsInput)
+	other := created("n2", domain.NotificationNeedsInput)
 	other.Record.SessionID = "s-3"
 	h <- other
 	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" {

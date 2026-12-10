@@ -15,10 +15,7 @@ type fakeAgentEvents struct {
 	at    []time.Time
 	stops []domain.SessionID
 	died  []domain.SessionID
-	asks  []domain.SessionID
 }
-
-func (f *fakeAgentEvents) NeedsInput(rec domain.SessionRecord) { f.asks = append(f.asks, rec.ID) }
 
 func (f *fakeAgentEvents) SessionDied(rec domain.SessionRecord) { f.died = append(f.died, rec.ID) }
 
@@ -67,23 +64,6 @@ func TestTurnEndsReachTheWebhookOncePerIdleTransition(t *testing.T) {
 				t.Fatalf("turn ends = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestEveryNewQuestionIsReportedOnce(t *testing.T) {
-	st := newFakeStore()
-	events := &fakeAgentEvents{}
-	m := New(st, nil, WithAgentEvents(events))
-	st.sessions["s-1"] = domain.SessionRecord{ID: "s-1", ProjectID: "p", Activity: domain.Activity{State: domain.ActivityActive}, FirstSignalAt: time.Now()}
-	for i, state := range []domain.ActivityState{
-		domain.ActivityWaitingInput, domain.ActivityWaitingInput, domain.ActivityBlocked, domain.ActivityActive, domain.ActivityBlocked,
-	} {
-		if err := m.ApplyActivitySignal(ctx, "s-1", ports.ActivitySignal{Valid: true, State: state, Event: "user-prompt-submit", Timestamp: time.Now().Add(time.Duration(i) * time.Second)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if fmt.Sprint(events.asks) != "[s-1 s-1]" {
-		t.Fatalf("asks = %v, want one for each of the two questions", events.asks)
 	}
 }
 

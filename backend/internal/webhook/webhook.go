@@ -253,6 +253,7 @@ type Payload struct {
 	ApprovalID string    `json:"approvalId,omitempty"`
 	HostID     string    `json:"hostId,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
+	botOnly    bool
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
@@ -295,11 +296,11 @@ func (d *Dispatcher) SessionDied(rec domain.SessionRecord) {
 	d.queue(p)
 }
 
-// NeedsInput queues a needs_input event for the bot that owns the session. It
-// never blocks.
-func (d *Dispatcher) NeedsInput(rec domain.SessionRecord) {
-	p := agentPayload(rec, string(domain.NotificationNeedsInput), displayName(rec)+" needs your input", rec.Activity.LastActivityAt)
-	p.Body = "Your agent is waiting on you to continue."
+// QuestionRepeated queues a question the person already has a notification
+// for, for the bot that owns the session only. It never blocks.
+func (d *Dispatcher) QuestionRepeated(rec domain.NotificationRecord) {
+	p := payloadFor(rec)
+	p.botOnly = true
 	d.queue(p)
 }
 
@@ -336,27 +337,26 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 				return
 			}
 			if event.Kind == domain.NotificationCreated {
-				d.send(ctx, payloadFor(event.Record), true)
+				d.send(ctx, payloadFor(event.Record))
 			}
 		case p := <-d.agent:
-			d.send(ctx, p, false)
+			d.send(ctx, p)
 		}
 	}
 }
 
-func (d *Dispatcher) send(ctx context.Context, p Payload, notice bool) {
+func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	p.HostID = d.hostID
-	needsInput := p.Type == string(domain.NotificationNeedsInput)
 	d.mu.Lock()
 	gen, owners, botActive := d.gen, d.owners, d.botActive
 	cfg, set, err := load(d.dataDir)
 	d.mu.Unlock()
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
-	} else if set && (notice || !needsInput) {
+	} else if set && !p.botOnly {
 		go d.deliver(ctx, gen, d.client, cfg, p, nil)
 	}
-	if (notice && needsInput) || p.SessionID == "" || owners == nil {
+	if p.SessionID == "" || owners == nil {
 		return
 	}
 	owner := owners(ctx, p.SessionID)
