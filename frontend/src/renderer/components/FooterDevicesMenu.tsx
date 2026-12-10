@@ -48,6 +48,8 @@ type View = "list" | "pair";
  *
  * `onOpenConnectPage` opens that page ready to pair, which turns the
  * connection on; `onOpenDevicesPage` only shows it, for looking at a device.
+ * Turning the connection on makes a new password, which unpairs every device,
+ * so with phones paired (or a list not yet read) the menu only shows the page.
  */
 /** The same phone under another id: what a re-keyed registration keeps. */
 function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
@@ -232,16 +234,21 @@ export function FooterDevicesMenu({
 	const unreachable =
 		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
 	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
+	// Turning the connection on unpairs every device, so with any paired, or a
+	// list not read yet, the page opens without turning it on: that stays the
+	// user's choice there, beside what it costs.
+	const mayUnpair = devices.data === undefined || listed.length > 0;
+	const openConnectPage = !enabled && mayUnpair ? onOpenDevicesPage : onOpenConnectPage;
 	useEffect(() => {
 		if (!handOff) return;
 		setOpen(false);
 		setView("list");
-		onOpenConnectPage();
-	}, [handOff, onOpenConnectPage]);
+		openConnectPage();
+	}, [handOff, openConnectPage]);
 
 	const startPairing = (event: Event) => {
 		// The Connect mobile page turns the connection on and explains what it needs.
-		if (status.data && !enabled) return onOpenConnectPage();
+		if (status.data && !enabled) return openConnectPage();
 		event.preventDefault();
 		// Each attempt gets its own code: one shown before may have been redeemed
 		// since, and the daemon refuses a code twice. The list is read again too,

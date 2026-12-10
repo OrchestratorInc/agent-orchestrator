@@ -328,11 +328,26 @@ describe("FooterDevicesMenu", () => {
 		const user = userEvent.setup();
 		const { onOpenConnectPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByText("Your agents, on your phone");
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		// Let the status land: an unknown status still opens the in-menu code.
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await user.click(await screen.findByTestId("devices-connect"));
 		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
+	});
+
+	it("only shows the Connect mobile page when the connection is off and phones are paired", async () => {
+		// Turning the connection on makes a new password, which would unpair the iPhone.
+		mocks.devices.mockResolvedValue([iphone]);
+		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
+		const user = userEvent.setup();
+		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices, Connected" }));
+		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
+		expect(onOpenConnectPage).not.toHaveBeenCalled();
 	});
 
 	it("opens a device on the Connect mobile page without asking it to pair", async () => {
