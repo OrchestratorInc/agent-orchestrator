@@ -186,6 +186,27 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
 	});
 
+	it("offers Try again for a stalled read even with an earlier failure still kept", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await waitFor(() => expect(mocks.devices).toHaveBeenCalledTimes(1));
+		// A read fails with the empty list cached: the error row shows.
+		mocks.devices.mockRejectedValue(new Error("down"));
+		await user.click(screen.getByRole("button", { name: "Devices" }));
+		await screen.findByText("Couldn't load your devices");
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByText("Couldn't load your devices")).toBeNull());
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const timedUser = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+		mocks.devices.mockReturnValue(new Promise(() => {}));
+		await timedUser.click(screen.getByRole("button", { name: "Devices" }));
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		await act(() => vi.advanceTimersByTimeAsync(10_000));
+		expect(await screen.findByTestId("devices-list-reload")).toBeInTheDocument();
+		expect(document.querySelector("[data-devices-error]")).toBeNull();
+	});
+
 	it("opens to the list even when the first list read stalled", async () => {
 		// The read made at start never answers; the one the opened menu makes does.
 		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([]);

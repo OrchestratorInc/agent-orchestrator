@@ -685,14 +685,8 @@ export function FooterDevicesMenu({
 							{t("devices.back")}
 						</DropdownMenuItem>
 					</>
-				) : listReadFailed && listed.length === 0 ? (
-					// A failed read is not "nothing paired": say so, and offer the full page.
-					// Connect and Stay Awake stay under it, so neither depends on the list.
-					<>
-						{listErrorRow}
-						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
-					</>
 				) : listLoading && listStalled ? (
+					// Ahead of an error kept from an earlier read: this read never finished.
 					// The read never answered: say so and offer a read that replaces it.
 					<>
 						<span className="sr-only" role="status">
@@ -710,6 +704,13 @@ export function FooterDevicesMenu({
 								{t("devices.loadFailed")} · {t("devices.retry")}
 							</span>
 						</DropdownMenuItem>
+						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
+					</>
+				) : listReadFailed && listed.length === 0 ? (
+					// A failed read is not "nothing paired": say so, and offer the full page.
+					// Connect and Stay Awake stay under it, so neither depends on the list.
+					<>
+						{listErrorRow}
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
 				) : listLoading ? (
