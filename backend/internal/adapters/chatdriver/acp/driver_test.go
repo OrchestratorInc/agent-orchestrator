@@ -877,13 +877,16 @@ type fakeAgent struct {
 	cancelCalls         int
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
-	agentInfo           *acpsdk.Implementation
-	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
-	modeRequiresOption  SessionOption
-	configNotFound      bool // SetSessionConfigOption returns -32601
-	configErr           error
-	newSessionUpdates   []acpsdk.SessionUpdate
+	agentInfo          *acpsdk.Implementation
+	mode               string
+	modeNotFound       bool // SetSessionMode returns -32601
+	modeRequiresOption SessionOption
+	configNotFound     bool // SetSessionConfigOption returns -32601
+	configErr          error
+	newSessionUpdates  []acpsdk.SessionUpdate
+	// afterNewSession runs in the background once session/new has answered,
+	// for notifications an agent sends after its response.
+	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
@@ -1157,6 +1160,9 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err
 		}
+	}
+	if a.afterNewSession != nil {
+		go a.afterNewSession(a.conn)
 	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
 }
@@ -5479,7 +5485,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5513,7 +5519,7 @@ func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5546,7 +5552,7 @@ func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return errors.New("cleanup failed")
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
 	}
@@ -5584,7 +5590,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -7654,7 +7660,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 			if err != nil {
 				t.Fatal(err)
 			}

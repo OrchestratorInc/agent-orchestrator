@@ -616,6 +616,9 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
+	if c.observeProbeConfigUpdate(params) {
+		return nil
+	}
 	// A subagent's own session is filed under its launch, never as the parent's.
 	if c.routeChildUpdate(params) {
 		return nil

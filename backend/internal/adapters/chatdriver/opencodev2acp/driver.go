@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -68,9 +69,16 @@ func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscover
 		env[key] = value
 	}
 	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
-	return acpdriver.DiscoverConfigOptionsWithoutHistory(ctx, launch, request.WorkingDir,
-		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+	return acpdriver.DiscoverSettledConfigOptionsWithoutHistory(ctx, launch, request.WorkingDir,
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), discoverySettle, log)
 }
+
+// discoverySettle bounds the wait for OpenCode 2's late catalog. Its ACP server
+// can answer session/new before plugins finish loading, then send the final
+// model list in a config_option_update. The probe takes the latest list once
+// updates go quiet for a second, and never waits more than five seconds, so a
+// cold picker is not held up by an agent that keeps reloading.
+var discoverySettle = acpdriver.ProbeSettle{Quiet: time.Second, Deadline: 5 * time.Second}
 
 func deleteSessionArgs(sessionID string) []string {
 	return []string{"session", "delete", sessionID, "--standalone"}

@@ -103,6 +103,9 @@ type nestedMessageState struct {
 type conversation struct {
 	harness              domain.AgentHarness
 	suppressSessionModes bool
+	// probeConfig, when set, collects config-option updates for a discovery
+	// probe; guarded by mu. See probe_settle.go.
+	probeConfig          *probeConfigRecorder
 	backgroundObserved   backgroundtasks.Tracker
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
