@@ -322,7 +322,15 @@ export function FooterDevicesMenu({
 			}
 			return;
 		}
-		const added = scanned[scanned.length - 1];
+		if (scanned.length > 1) {
+			// Two phones in one read (an earlier code redeemed too): nothing says
+			// which used this one, so name neither and show the list as it is now.
+			known.current = current;
+			queryClient.removeQueries({ queryKey: mobilePairingCodeQueryKey });
+			setView("list");
+			return;
+		}
+		const added = scanned[0];
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: retire it without a refetch (the code view is
 		// leaving), and the next pairing fetches a fresh one.

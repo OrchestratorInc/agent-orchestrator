@@ -154,6 +154,19 @@ describe("FooterDevicesMenu", () => {
 		expect(mocks.code.mock.calls.length).toBe(codes);
 	}, 10_000);
 
+	it("names no phone when two new devices arrive in the same read", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await screen.findByTestId("pairing-qr");
+		mocks.devices.mockResolvedValue([iphone, ipad]);
+		expect(await screen.findByTestId("devices-connect", {}, { timeout: 4000 })).toHaveTextContent("Connect another device");
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+		expect(screen.queryByText(/scanned the code/)).toBeNull();
+	}, 10_000);
+
 	it("opens to the list even when the first list read stalled", async () => {
 		// The read made at start never answers; the one the opened menu makes does.
 		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([]);
