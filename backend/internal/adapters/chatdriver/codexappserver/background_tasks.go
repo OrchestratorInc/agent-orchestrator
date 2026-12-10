@@ -46,7 +46,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	if closed {
 		return nil, errConversationClosed
 	}
-	if c.backgroundTerminalsUnsupported.Load() {
+	if c.terminalsUnsupported.Load() {
 		return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 	}
 	var recoveryTurns []string
@@ -99,7 +99,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		if err := c.conn.request(ctx, "thread/backgroundTerminals/list", params, &response); err != nil {
 			var rpcErr *rpcError
 			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-				c.backgroundTerminalsUnsupported.Store(true)
+				c.terminalsUnsupported.Store(true)
 				return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 			}
 			return nil, err

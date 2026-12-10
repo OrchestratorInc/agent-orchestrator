@@ -91,8 +91,8 @@ type conversation struct {
 	// Command starts are observational; only the native inventory confirms background work.
 	backgroundCommands map[string]backgroundCommand
 	// A surviving host reconnect needs launch evidence without transcript replay.
-	backgroundHistoryPending       bool
-	backgroundTerminalsUnsupported atomic.Bool
+	backgroundHistoryPending bool
+	terminalsUnsupported     atomic.Bool
 	// backgroundRuns maps a terminal's process ID to the exec item its output
 	// streams on, oldest first in backgroundRunOrder.
 	backgroundRuns     map[string]string

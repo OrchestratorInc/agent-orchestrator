@@ -22,7 +22,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	if closed {
 		return nil, errConversationClosed
 	}
-	if c.backgroundTasks != nil && !c.nativeBackgroundTasksUnsupported.Load() {
+	if c.backgroundTasks != nil && !c.nativeTasksUnsupported.Load() {
 		tasks, err := c.backgroundTasks(ctx, c.conn, acpsdk.SessionId(id))
 		if err == nil && c.announcedSubagents != nil {
 			// Announced subagents are in no native inventory: their runs are
@@ -30,7 +30,7 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 			return append(tasks, c.announcedBackgroundTasks(time.Now())...), ports.ErrBackgroundTasksPartial
 		}
 		if errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
-			c.nativeBackgroundTasksUnsupported.Store(true)
+			c.nativeTasksUnsupported.Store(true)
 		} else if !errors.Is(err, ports.ErrBackgroundTasksPartial) {
 			if err == nil && c.backgroundObserved.Store != nil {
 				for i := range tasks {
