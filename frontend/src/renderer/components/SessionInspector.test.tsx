@@ -1831,7 +1831,6 @@ describe("SessionInspector PR section", () => {
     expect(side.getByText("linus")).toBeInTheDocument();
     expect(side.getByText("grace")).toBeInTheDocument();
     expect(side.queryByText("ada")).not.toBeInTheDocument();
-    // The failing check by name, under the checks bar.
     expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
     expect(side.getByText("Merge conflict")).toBeInTheDocument();
   });
@@ -1840,14 +1839,12 @@ describe("SessionInspector PR section", () => {
     const names = ["a", "b", "c", "d", "e", "f", "g"];
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }, { name: "y", status: "in_progress" as const }, { name: "docs", status: "skipped" as const }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    // Skipped checks have no say in the bar.
     const bar = side.getByRole("progressbar", { name: "Checks" });
     expect(bar).toHaveAttribute("aria-valuenow", "7");
     expect(bar).toHaveAttribute("aria-valuemax", "9");
     expect(bar).toHaveAttribute("aria-valuetext", "7 of 9 passed");
     expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("1 failing · 1 running · 7 passed");
     expect(side.getByRole("img", { name: "7 of 9 passed" })).toHaveTextContent("7/9");
-    // Passing and running checks are counted, not listed; there is nothing to expand.
     expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["zfailed"]);
     expect(side.queryByText("a")).not.toBeInTheDocument();
     expect(side.queryByRole("button", { name: /more/ })).not.toBeInTheDocument();
@@ -1898,7 +1895,6 @@ describe("SessionInspector PR section", () => {
     const side = within(await screen.findByTestId("pr-tab-side"));
     expect(within(side.getByRole("list", { name: "Failing" })).getByRole("link", { name: "lint" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
     expect(side.getByTestId("pr-tab-checks-failing-only")).toHaveTextContent("Only failing checks are listed for this PR.");
-    // A pass count or bar from the failures alone would be wrong.
     expect(side.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
     expect(side.queryByRole("progressbar")).not.toBeInTheDocument();
   });
@@ -1911,7 +1907,6 @@ describe("SessionInspector PR section", () => {
     const lint = side.getByRole("link", { name: "lint" });
     lint.focus();
     expect(lint).toHaveFocus();
-    // build finishes and fails, and a new failure joins it: both land ahead of lint.
     act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "failed"), run("unit", "passed")] } }]));
     await waitFor(() => expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
     // The same link element is still there and still focused, not remounted.

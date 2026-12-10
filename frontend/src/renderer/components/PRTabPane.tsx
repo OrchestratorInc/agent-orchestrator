@@ -112,18 +112,12 @@ const failedChecks = (checks: SessionPRSummary["ci"]["checks"] = []) => checks.f
 
 type CheckCounts = { failed: number; passed: number; running: number };
 
-// Passed first, so the bar fills from the left as checks go green.
 const checkSegments: { key: keyof CheckCounts; className: string }[] = [
 	{ key: "passed", className: "bg-success" },
 	{ key: "failed", className: "bg-error" },
 	{ key: "running", className: "bg-status-working" },
 ];
 
-/**
- * A PR's checks as one bar: how much of the run passed, failed or is still
- * going, with the same counts in words under it so colour is never the only
- * signal. Skipped checks have no say and are left out.
- */
 function ChecksProgress({ counts }: { counts: CheckCounts }) {
 	const { t } = useTranslation();
 	const total = counts.passed + counts.failed + counts.running;
@@ -195,11 +189,8 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const countOf = (key: keyof CheckCounts) => decidingChecks.filter((check) => checkTone[check.status].key === key).length;
 	const checkCounts: CheckCounts = { failed: countOf("failed"), passed: countOf("passed"), running: countOf("running") };
 	const passedChecks = checkCounts.passed;
-	// The bar says how the run went; only the checks to act on are named. When the
-	// provider listed only the failures, there is no bar and those are named.
 	const showBar = listed.complete && decidingChecks.length > 0;
 	const failingChecks = listed.complete ? checks.filter((check) => checkTone[check.status].key === "failed") : checks;
-	// A long run of failures stops after a few, so the column stays short enough to stay in view.
 	const namedChecks = failingChecks.slice(0, PR_CHECKS_SHOWN);
 	const unnamedChecks = failingChecks.length - namedChecks.length;
 	const namedKeys = checkKeys(namedChecks);
@@ -227,8 +218,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 		</SideGroup>
 	) : null;
 	return (
-		// Wide, the column spans the pane's full height so its contents can stick
-		// beside the description as it scrolls.
+		// Full-height so the inner column can stick while the description scrolls.
 		<aside aria-label={t("pr.tab.status")} className={cn("mb-3 min-w-0 rounded-(--radius-control) bg-card py-1 @3xl:absolute @3xl:inset-y-0 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:bg-transparent @3xl:pb-0", sidebar ? "@3xl:right-4 @3xl:pt-4" : "@3xl:right-6 @3xl:pt-6")} data-testid="pr-tab-side">
 			<div className={cn("flex min-w-0 flex-col @3xl:sticky", sidebar ? "@3xl:top-4" : "@3xl:top-6")}>
 				{stack?.stack ? stackGroup : null}
