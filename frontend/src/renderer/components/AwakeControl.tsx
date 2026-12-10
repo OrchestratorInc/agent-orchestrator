@@ -31,20 +31,31 @@ function awakePauseReason(t: TFunction, stay: StayAwake): string {
 				: "";
 }
 
+/**
+ * What a click on Stay Awake does now. After a failed toggle this follows the
+ * failure instead of "Try again": a failure can be partial (the phone's wake
+ * saved, the Mac's not), so the next click may turn it off rather than retry.
+ */
+function awakeNextAction(t: TFunction, stay: StayAwake): string {
+	const highlighted = stay.starting || (stay.active && !stay.stopping);
+	return highlighted
+		? t("awake.activeTooltip", "Stay Awake is on. Click to turn off.")
+		: stay.on
+			? awakePauseReason(t, stay) || t("awake.pausedTooltip", "Stay Awake is paused. Click to turn off.")
+			: t("awake.offTooltip", "Stay Awake is off. Click to turn on.");
+}
+
+function awakeFailedDescription(t: TFunction, stay: StayAwake): string {
+	return `${t("awake.updateFailed", "Couldn’t update Stay Awake.")}\n${awakeNextAction(t, stay)}`;
+}
+
 function MacAwakeControl({ className, tabIndex }: AwakeControlProps) {
 	const { t } = useTranslation();
 	const stay = useStayAwake(true);
 	const title = t("awake.title", "Stay Awake");
 	const descriptionId = useId();
 	const highlighted = stay.starting || (stay.active && !stay.stopping);
-	const reason = awakePauseReason(t, stay);
-	const description = stay.error
-		? t("awake.toggleFailed", "Couldn’t update Stay Awake. Try again.")
-		: highlighted
-			? t("awake.activeTooltip", "Stay Awake is on. Click to turn off.")
-			: stay.on
-				? reason || t("awake.pausedTooltip", "Stay Awake is paused. Click to turn off.")
-				: t("awake.offTooltip", "Stay Awake is off. Click to turn on.");
+	const description = stay.error ? awakeFailedDescription(t, stay) : awakeNextAction(t, stay);
 	return (
 		<>
 			<Tooltip>
@@ -122,14 +133,9 @@ function MacAwakeMenuIconItem({ stay }: { stay: StayAwake }) {
 	const { t } = useTranslation();
 	const descriptionId = useId();
 	const highlighted = stay.starting || (stay.active && !stay.stopping);
-	const next = highlighted
-		? t("awake.activeTooltip", "Stay Awake is on. Click to turn off.")
-		: stay.on
-			? awakePauseReason(t, stay) || t("awake.pausedTooltip", "Stay Awake is paused. Click to turn off.")
-			: t("awake.offTooltip", "Stay Awake is off. Click to turn on.");
 	// A failure can be partial (the phone's wake saved, the Mac's not), so the
 	// next click is not a retry: say what failed, then what a click does now.
-	const description = stay.error ? `${t("awake.updateFailed", "Couldn’t update Stay Awake.")}\n${next}` : next;
+	const description = stay.error ? awakeFailedDescription(t, stay) : awakeNextAction(t, stay);
 	return (
 		<>
 			<Tooltip>
@@ -174,7 +180,7 @@ function MacAwakeMenuItem({ stay }: { stay: StayAwake }) {
 	const { t } = useTranslation();
 	const highlighted = stay.starting || (stay.active && !stay.stopping);
 	const problem = stay.error
-		? t("awake.toggleFailed", "Couldn’t update Stay Awake. Try again.")
+		? awakeFailedDescription(t, stay)
 		: !highlighted && stay.on
 			? awakePauseReason(t, stay) || t("awake.pausedTooltip", "Stay Awake is paused. Click to turn off.")
 			: "";

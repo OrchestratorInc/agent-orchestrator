@@ -33,6 +33,9 @@ const PAIRED_HOLD_MS = 2_500;
 const CODE_EXPIRY_TICK_MS = 30_000;
 /** The menu's width less its border (w-64): the code, with its own quiet zone, is drawn edge to edge across it. */
 const QR_SIZE = 254;
+// A baseline read can be cancelled (a revoke elsewhere) and is read again; past
+// this many without a list of its own it counts as failed.
+const BASELINE_MAX_READS = 5;
 
 type View = "list" | "pair";
 
@@ -148,9 +151,21 @@ export function FooterDevicesMenu({
 	// The list's failed-read count when Connect was chosen: failures after it are
 	// told apart by count, not by clock time, which can move backwards.
 	const pairErrorCount = useRef(0);
+	// The status's read count when Connect was chosen; null outside pairing.
+	const pairStatusReads = useRef<number | null>(null);
+	// The read an opened menu starts, so a cached empty list waits for it.
+	const openRead = useRef(0);
+	const [openReading, setOpenReading] = useState(false);
 	// Each attempt's baseline read; a newer attempt or leaving the code drops it.
 	const baselineAttempt = useRef(0);
 	const [baselineReady, setBaselineReady] = useState(false);
+	// An unmounted menu (Settings opened, the sidebar swapped) drops its baseline read.
+	useEffect(
+		() => () => {
+			baselineAttempt.current++;
+		},
+		[],
+	);
 	// The attempt's baseline read failed. A later poll can succeed and clear the
 	// query's error without giving a baseline, so this holds the failure and its
 	// Try again until a read for an attempt succeeds, through any retry that is
@@ -172,7 +187,22 @@ export function FooterDevicesMenu({
 		// A retry keeps the failure (and Try again, which starts it over if this
 		// read stalls) until the read succeeds.
 		setBaselineReading(true);
+		let tries = 0;
 		const read = async (): Promise<void> => {
+			// Left (closed, Back, unmounted) or replaced by a newer attempt: stop.
+			if (baselineAttempt.current !== attempt) return;
+			// Reads that keep coming back without a list of their own (cancelled
+			// again and again) give up as a failure, which Try again restarts.
+			if (++tries > BASELINE_MAX_READS) {
+				setBaselineReading(false);
+				setBaselineFailed(true);
+				return;
+			}
+			// fetchQuery decides freshness by the wall clock: after the clock moves
+			// back, a cached list looks fresh and is answered without a read, which
+			// would loop here. Marking it stale first makes this a real read.
+			await queryClient.invalidateQueries({ queryKey: mobileDevicesQueryKey, refetchType: "none" });
+			if (baselineAttempt.current !== attempt) return;
 			let fetched: MobileDevice[] | undefined;
 			let readSignal: AbortSignal | undefined;
 			try {
@@ -277,7 +307,15 @@ export function FooterDevicesMenu({
 	const onOpenChange = (next: boolean) => {
 		setOpen(next);
 		// The idle refresh is a minute apart; an opened menu shows the list as it is now.
-		if (next) void devices.refetch();
+		// Until that read answers, a cached empty list is not taken as "nothing
+		// paired": a phone may have paired elsewhere since.
+		if (next) {
+			const id = ++openRead.current;
+			setOpenReading(true);
+			void devices.refetch().finally(() => {
+				if (openRead.current === id) setOpenReading(false);
+			});
+		}
 		if (!next) {
 			setView("list");
 			setPairedName(null);
@@ -290,7 +328,12 @@ export function FooterDevicesMenu({
 	const data = status.data;
 	const unreachable =
 		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
-	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
+	// Only a status read after Connect was chosen decides: a cached "off" may be
+	// stale (the connection turned on elsewhere), and the code would then be
+	// drawn here after all. Open in Settings stays offered while it is read.
+	const statusReads = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
+	const statusFresh = pairStatusReads.current !== null && statusReads > pairStatusReads.current;
+	const handOff = view === "pair" && pairedName === null && data !== undefined && statusFresh && (!enabled || unreachable);
 	useEffect(() => {
 		if (!handOff) return;
 		setOpen(false);
@@ -299,9 +342,12 @@ export function FooterDevicesMenu({
 	}, [handOff, onOpenDevicesPage]);
 
 	const startPairing = (event: Event) => {
-		// The Connect mobile page explains what it needs and offers to turn the connection on.
-		if (status.data && !enabled) return onOpenDevicesPage();
 		event.preventDefault();
+		// The status is read again before anything is decided from it. With the
+		// connection off, the handoff above opens the Connect mobile page, which
+		// explains what it needs and offers to turn the connection on.
+		pairStatusReads.current = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
+		void status.refetch();
 		// Each attempt gets its own code: one shown before may have been redeemed
 		// since, and the daemon refuses a code twice. The list is read again too,
 		// so the baseline is taken from now.
@@ -457,7 +503,10 @@ export function FooterDevicesMenu({
 						<div className="-mx-1 -mt-1">
 						<div className="relative grid aspect-square w-full place-items-center overflow-hidden border-b border-border bg-white" data-devices-pairing="">
 							{codeValue ? (
-								<PairingQr size={QR_SIZE} value={codeValue} />
+								// A classic scrollbar can narrow the menu: the canvas fills its
+								// square box rather than keeping its drawn size, so the whole code,
+								// quiet zone included, stays visible at any width.
+								<PairingQr className="[&_canvas]:size-full!" size={QR_SIZE} value={codeValue} />
 							) : loadFailed || codeFailed ? (
 								// The way to try again is a menu row below, so the keyboard reaches it.
 								<TriangleAlert aria-hidden="true" className="size-icon-md text-passive" />
@@ -528,7 +577,7 @@ export function FooterDevicesMenu({
 						{listErrorRow}
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
-				) : devices.data === undefined ? (
+				) : devices.data === undefined || (openReading && listed.length === 0) ? (
 					<>
 						<div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground" data-devices-loading="" role="status">
 							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />

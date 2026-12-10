@@ -396,8 +396,63 @@ describe("FooterDevicesMenu", () => {
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		// Let the status land: an unknown status still opens the in-menu code.
 		await new Promise((resolve) => setTimeout(resolve, 0));
+		const reads = mocks.status.mock.calls.length;
 		await user.click(await screen.findByTestId("devices-connect"));
-		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
+		// The handoff waits for a status read made after Connect, not the cached one.
+		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
+		expect(mocks.status.mock.calls.length).toBeGreaterThan(reads);
+	});
+
+	it("shows the code in the menu when the connection was turned on since the cached status said off", async () => {
+		mocks.devices.mockResolvedValue([]);
+		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
+		const user = userEvent.setup();
+		const { onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		// Turned on elsewhere: the read Connect makes says so.
+		mocks.status.mockResolvedValue(onStatus);
+		await user.click(await screen.findByTestId("devices-connect"));
+		// Open in Settings is offered while the status is read again.
+		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		expect(onOpenDevicesPage).not.toHaveBeenCalled();
+	});
+
+	it("does not show the empty state while a cached empty list is read again", async () => {
+		let resolveList: (value: unknown) => void = () => {};
+		mocks.devices.mockReturnValue(new Promise((resolve) => { resolveList = resolve; }));
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		client.setQueryData(mobileDevicesQueryKey, []);
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		// A phone may have paired elsewhere since the empty list was read.
+		expect(await screen.findByText("Loading devices…")).toBeInTheDocument();
+		expect(document.querySelector("[data-devices-empty]")).toBeNull();
+		expect(screen.getByTestId("devices-connect")).toBeInTheDocument();
+		await act(async () => resolveList([iphone]));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(document.querySelector("[data-devices-empty]")).toBeNull();
+	});
+
+	it("reads the list for Connect even after the clock moves back", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByTestId("devices-connect");
+		// The cached list now looks a minute into the future, so fresh by its clock.
+		const real = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(real - 60_000);
+		try {
+			const reads = mocks.devices.mock.calls.length;
+			await user.click(screen.getByTestId("devices-connect"));
+			expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+			expect(mocks.devices.mock.calls.length).toBeGreaterThan(reads);
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("only shows the Connect mobile page when the connection is off and phones are paired", async () => {

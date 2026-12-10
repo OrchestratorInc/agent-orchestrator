@@ -540,7 +540,7 @@ describe("shared Stay Awake controls", () => {
 		await waitFor(() => expect(coffee()).toBeEnabled());
 		expect(coffee()).toHaveAttribute("aria-pressed", "false");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
-		expect(coffee()).toHaveAccessibleDescription("Couldn’t update Stay Awake. Try again.");
+		expect(coffee()).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 	});
 
 	it.each(["active", "safety stop", "timeout", "status error", "hung status"])("shows optimistic feedback until native acknowledgement settles (%s)", async (outcome) => {
@@ -740,7 +740,7 @@ describe("footer Stay Awake menu row", () => {
 		const row = await screen.findByTestId("awake-menu-item");
 		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
 		await user.click(row);
-		await screen.findByText("Couldn’t update Stay Awake. Try again.");
+		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
 	});
 
@@ -784,7 +784,7 @@ describe("footer Stay Awake menu row", () => {
 		const row = await screen.findByTestId("awake-menu-item");
 		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
 		await user.click(row);
-		await screen.findByText("Couldn’t update Stay Awake. Try again.");
+		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 		expect(row).toHaveAttribute("aria-checked", "false");
 
 		await user.keyboard("{Escape}");
@@ -792,6 +792,6 @@ describe("footer Stay Awake menu row", () => {
 		expect(trigger).toHaveAttribute("data-attention", "true");
 
 		await user.click(trigger);
-		expect(await screen.findByText("Couldn’t update Stay Awake. Try again.")).toBeVisible();
+		expect(await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./)).toBeVisible();
 	});
 });
