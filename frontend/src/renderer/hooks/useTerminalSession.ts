@@ -19,6 +19,7 @@ import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux } from "../lib/terminal-mux";
+import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
@@ -473,6 +474,25 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let liveChunks: Uint8Array[] = [];
 		let liveBytes = 0;
 		let liveWriteInFlight = false;
+		// Consecutive write-stall trips without a single callback in between. The
+		// first trip is recovered in place (replay) or bounded (live writer); the
+		// second means the terminal's write queue itself is wedged — in xterm's
+		// WriteBuffer a synchronous parser throw stops the rescheduling loop, so
+		// callbacks never fire again and everything written after it piles up
+		// unparsed. In-place recovery cannot draw into that queue, so escalate to
+		// a full terminal rebuild, which re-replays history on a fresh xterm.
+		let writeStallEscalations = 0;
+		const noteWriteStall = (what: string) => {
+			writeStallEscalations += 1;
+			const sessionId = sessionRef.current?.id;
+			if (writeStallEscalations < 2 || !sessionId) return;
+			// The store's cooldown bounds a repeating stall → rebuild → stall loop
+			// across remounts; inside it this leaves the pane to the in-place
+			// recovery (degraded, but drawing and stable).
+			if (useTerminalResetStore.getState().rebuildForWriteStall(sessionId)) {
+				console.warn(`[terminal] write callbacks keep stalling (${what}); rebuilding the terminal pane`);
+			}
+		};
 		const takeLiveBatch = (): Uint8Array | null => {
 			if (liveChunks.length === 0) return null;
 			let batch = liveChunks[0]!;
@@ -488,12 +508,35 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			liveBytes = 0;
 			return batch;
 		};
+		// The live writer has the same latch the replay writer had: one write in
+		// flight, flag cleared only in the callback. A callback that never arrives
+		// would strand `liveWriteInFlight` and freeze the pane on the very first
+		// post-recovery chunk, so the flag is bounded by the same no-progress
+		// deadline: it measures time since the write was dispatched, and tripping
+		// it drops the flag and continues with the queued chunks (bounded again).
+		let liveWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearLiveWriteDeadline = () => {
+			if (liveWriteDeadlineTimer === null) return;
+			clearTimeout(liveWriteDeadlineTimer);
+			liveWriteDeadlineTimer = null;
+		};
 		const writeLiveBatch = () => {
 			const batch = takeLiveBatch();
 			if (!batch) return;
 			liveWriteInFlight = true;
+			clearLiveWriteDeadline();
+			liveWriteDeadlineTimer = setTimeout(() => {
+				liveWriteDeadlineTimer = null;
+				if (!isCurrentAttachment(generation, handle, mux)) return;
+				console.warn("[terminal] live write callback did not arrive; abandoning the live writer's latch");
+				liveWriteInFlight = false;
+				noteWriteStall("live");
+				writeLiveBatch();
+			}, REPLAY_WRITE_DEADLINE_MS);
 			writeToTerminal(batch, () => {
 				liveWriteInFlight = false;
+				clearLiveWriteDeadline();
+				writeStallEscalations = 0;
 				if (isCurrentAttachment(generation, handle, mux)) writeLiveBatch();
 			});
 		};
@@ -535,7 +578,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const writeToTerminal = (bytes: Uint8Array, done?: () => void, source?: TerminalWriteSource) => {
 			try {
 				terminal.write(bytes, done, source);
-			} catch {
+			} catch (error) {
+				// The chunk is already lost; the warn is the only trace of what threw.
+				console.warn("[terminal] write threw before xterm accepted the chunk", error);
 				done?.();
 			}
 		};
@@ -623,6 +668,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					// A parsed batch is progress: the deadline restarts from here, so
 					// it only fires when parsing is genuinely stalled.
 					armReplayWriteDeadline();
+					writeStallEscalations = 0;
 					if (replayBatchOffset >= current.length) {
 						const finished = replayBatchDone;
 						replayBatchBytes = null;
@@ -682,6 +728,10 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayRevealDeadlineReached = false;
 			terminal.showLatestOutput();
 			setReplaySettled(true);
+			// A second abandonment without progress in between means recovery keeps
+			// writing into a queue nothing is draining: escalate to the owner-level
+			// terminal rebuild (the store's cooldown bounds the loop).
+			noteWriteStall("replay");
 		};
 
 		const preservePendingReplayWrites = () => {
@@ -735,6 +785,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				postReplayWriteActive = false;
 				endReplayWrite();
+				writeStallEscalations = 0;
 				drainPostReplayWrites();
 			}, tailHoldsHistory ? initialWriteSource : "live");
 		};

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import type { MuxConnectionState, TerminalMux } from "../lib/terminal-mux";
+import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
 	REPLAY_MAX_BYTES,
@@ -620,17 +621,21 @@ describe("useTerminalSession", () => {
 			const { view, terminal, muxes } = setup();
 			terminal.autoCompleteWrites = false;
 			act(() => muxes[0].emitOpened("handle-1"));
-			act(() => muxes[0].emitData("handle-1", "history with \x1b[6n queries"));
-			act(() => void vi.advanceTimersByTime(60 + 750));
+			// More than one bounded batch, plus a frame queued behind the yielding
+			// replay: recovery really has history and a tail to flush, so the source
+			// assertions below are not vacuous.
+			act(() => muxes[0].emitData("handle-1", "x".repeat(REPLAY_WRITE_BATCH_BYTES + 1)));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => muxes[0].emitData("handle-1", "\x1b[6n queued tail"));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
 			expect(view.result.current.replaySettled).toBe(true);
 			// The stalled write's renderer-side slot is dropped, or colour replies
 			// would stay gated for the rest of the terminal's life.
 			expect(terminal.abandonReplayWritesCalls).toBe(1);
-			// Everything flushed by recovery is history, not user-visible live
-			// output: its query answers must not reach the PTY.
-			expect(terminal.writeSources.length).toBeGreaterThan(0);
-			expect(terminal.writeSources.every((source) => source === "replay")).toBe(true);
+			// Batch 1 and the recovered remainder are history: their query answers
+			// must not reach the PTY. The queued tail frame is flushed as live, per
+			// the accepted recovery contract.
+			expect(terminal.writeSources).toEqual(["replay", "replay", "live"]);
 			// Rendering resumes as live output right after recovery.
 			act(() => muxes[0].emitData("handle-1", "after recovery"));
 			expect(terminal.writeSources.at(-1)).toBe("live");
@@ -674,6 +679,47 @@ describe("useTerminalSession", () => {
 			expect(terminal.latestOutputRequests).toBe(reveals);
 			act(() => muxes[0].emitData("handle-1", "still live"));
 			expect(terminal.lines).toContain("still live");
+		});
+
+		it("bounds the live writer's latch so a stalled callback cannot freeze the pane", () => {
+			const { terminal, muxes } = setup({ coverInitialReplay: false });
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "first chunk"));
+			act(() => muxes[0].emitData("handle-1", "second chunk"));
+			// One write in flight: the second chunk waits on the in-flight flag.
+			expect(terminal.lines).toEqual(["first chunk"]);
+			// The deadline drops the latch and writes what queued behind it.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(terminal.lines).toContain("second chunk");
+			// With write callbacks healthy again (the second chunk's callback
+			// arrives), the latch stays bounded and writes proceed normally.
+			act(() => terminal.completeOneWrite());
+			act(() => muxes[0].emitData("handle-1", "third chunk"));
+			expect(terminal.lines).toContain("third chunk");
+		});
+
+		it("rebuilds the terminal when write callbacks keep stalling, cooldown-blocking repeats", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			const noncesBefore = useTerminalResetStore.getState().nonces["sess-1"] ?? 0;
+			// First stall: the replay's batch callback never arrives. Recovered in
+			// place — no rebuild yet.
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(view.result.current.replaySettled).toBe(true);
+			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore);
+			// Second stall with no progress in between: the write queue itself is
+			// wedged (xterm stops rescheduling after a parser throw), so escalate.
+			act(() => muxes[0].emitData("handle-1", "live chunk"));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
+			// A third stall inside the cooldown must not loop remounts.
+			act(() => muxes[0].emitData("handle-1", "more"));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
 		});
 
 		it("streams reviewer-style attachments without the replay gate", () => {

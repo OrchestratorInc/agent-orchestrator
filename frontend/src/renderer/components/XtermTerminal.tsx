@@ -2130,7 +2130,9 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				};
 				try {
 					term.write(data, settle);
-				} catch {
+				} catch (error) {
+					// The chunk is already lost; the warn is the only trace of what threw.
+					console.warn("[terminal] xterm write threw before accepting the chunk", error);
 					settle();
 				}
 			},

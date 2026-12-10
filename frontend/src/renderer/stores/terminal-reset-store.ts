@@ -27,15 +27,26 @@ type TerminalResetState = {
 	nonces: Record<string, number>;
 	reconnecting: Record<string, boolean>;
 	baselineEpoch: Record<string, number>;
+	lastStallRebuildAt: Record<string, number>;
 	bump: (sessionId: string, currentEpoch: number) => void;
 	advanceEpoch: (sessionId: string) => void;
 	markConnected: (sessionId: string) => void;
+	rebuildForWriteStall: (sessionId: string) => boolean;
 };
+
+// A write-stall rebuild is the escalation when the attachment's recovery gives
+// up twice in a row: the terminal's write queue itself is wedged, and only a
+// fresh terminal can draw again. The cooldown lives here, not in the attachment,
+// so it also bounds a repeating stall → rebuild → stall loop ACROSS remounts.
+// Remounting is expensive (mux re-dial, full replay), so a pane whose stalls
+// keep coming is left to the in-place recovery instead of looping.
+const STALL_REBUILD_COOLDOWN_MS = 60_000;
 
 export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 	nonces: {},
 	reconnecting: {},
 	baselineEpoch: {},
+	lastStallRebuildAt: {},
 	bump: (sessionId, currentEpoch) =>
 		set((state) => ({
 			nonces: { ...state.nonces, [sessionId]: (state.nonces[sessionId] ?? 0) + 1 },
@@ -60,6 +71,21 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 				? { reconnecting: { ...state.reconnecting, [sessionId]: false } }
 				: state,
 		),
+	// Escalate a stalled terminal to a full rebuild (same remount as a silent
+	// re-provision: fresh mux factory, fresh xterm, replay repaints the pane).
+	// Returns false — without touching anything — while the previous rebuild is
+	// still inside the cooldown, which is what turns a repeating stall into a
+	// stable degraded pane instead of a remount loop.
+	rebuildForWriteStall: (sessionId) => {
+		const now = Date.now();
+		const last = useTerminalResetStore.getState().lastStallRebuildAt[sessionId] ?? Number.NEGATIVE_INFINITY;
+		if (now - last < STALL_REBUILD_COOLDOWN_MS) return false;
+		set((state) => ({
+			nonces: { ...state.nonces, [sessionId]: (state.nonces[sessionId] ?? 0) + 1 },
+			lastStallRebuildAt: { ...state.lastStallRebuildAt, [sessionId]: now },
+		}));
+		return true;
+	},
 }));
 
 /**
