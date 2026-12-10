@@ -2758,8 +2758,9 @@ function OrchestratorStarterRow({
 						aria-label={label}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-							detailed && DETAILED_ROW_REACH_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
+							detailed ? "pl-2.5" : "pl-1.5",
 						)}
 						data-telemetry-id="sidebar.orchestrator_starter"
 						onClick={onCreate}
@@ -3179,7 +3180,7 @@ function OrchestratorListRow({
 					className={cn(
 						NAV_ROW_HIGHLIGHT_HOST_CLASS,
 						"group/orch-row flex items-center rounded-lg",
-						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+						detailed ? "h-12" : "h-8",
 						active ? "text-foreground" : "text-muted-foreground",
 					)}
 					data-orchestrator-density={detailed ? "detailed" : "compact"}
@@ -3192,7 +3193,11 @@ function OrchestratorListRow({
 					<Pressable
 						aria-current={active ? "page" : undefined}
 						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
-						className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
+						className={cn(
+							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							detailed ? "pl-2.5" : "pl-1.5",
+						)}
 						data-orchestrator-open=""
 						data-telemetry-id="sidebar.orchestrator_row"
 						onClick={() => {
