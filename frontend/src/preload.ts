@@ -564,7 +564,7 @@ const api = {
 			ipcRenderer.invoke("theme:persist-terminal", scheme) as Promise<void>,
 		// The shell goes transparent over a live native browser page, so whatever
 		// shows through its unpainted gutters is the native window background.
-		setWindowBackground: (color: string) => ipcRenderer.invoke("theme:set-window-background", color) as Promise<void>,
+		setWindowBackground: (color: string, captionSymbolColor?: string) => ipcRenderer.invoke("theme:set-window-background", color, captionSymbolColor) as Promise<void>,
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
@@ -640,8 +640,8 @@ const api = {
 		 */
 		openFolder: (input: { sessionId: string; files: Array<{ path: string; url: string }>; reveal?: string; open?: "browser" }) =>
 			ipcRenderer.invoke("cloudArtifact:openFolder", input) as Promise<void>,
-		onFrameNavigated: (listener: (navigation: { url: string; status: number }) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number }) => listener(navigation);
+		onFrameNavigated: (listener: (navigation: { url: string; status: number; frameName?: string }) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number; frameName?: string }) => listener(navigation);
 			ipcRenderer.on("cloudArtifact:frameNavigated", wrapped);
 			return () => {
 				ipcRenderer.off("cloudArtifact:frameNavigated", wrapped);

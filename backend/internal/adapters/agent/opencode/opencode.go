@@ -19,10 +19,11 @@
 package opencode
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -495,7 +496,7 @@ func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, pro
 	// answer for precedence: a worktree opencode.json always overrides AO.
 	if promptFile == "" {
 		if inlinePrompt != "" {
-			return nil, "", fmt.Errorf("opencode: system prompt file required to build agent config")
+			return nil, "", errors.Errorf("opencode: system prompt file required to build agent config")
 		}
 		return nil, "", nil
 	}
@@ -519,10 +520,10 @@ func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, pro
 	}
 	data = append(data, '\n')
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, "", fmt.Errorf("opencode: create prompt config dir: %w", err)
+		return nil, "", errors.Errorf("opencode: create prompt config dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(configPath, data, 0o600); err != nil {
-		return nil, "", fmt.Errorf("opencode: write prompt config: %w", err)
+		return nil, "", errors.Errorf("opencode: write prompt config: %w", err)
 	}
 	return []string{"env", opencodeConfigEnvVar + "=" + configPath}, agentName, nil
 }
@@ -559,7 +560,7 @@ func PrepareACPConfigContent(
 	config := map[string]any{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil {
-			return "", fmt.Errorf("opencode: decode OPENCODE_CONFIG_CONTENT: %w", err)
+			return "", errors.Errorf("opencode: decode OPENCODE_CONFIG_CONTENT: %w", err)
 		}
 	}
 	if _, ok := config["$schema"]; !ok {
@@ -567,7 +568,7 @@ func PrepareACPConfigContent(
 	}
 	agents, ok := config["agent"].(map[string]any)
 	if config["agent"] != nil && !ok {
-		return "", fmt.Errorf("opencode: OPENCODE_CONFIG_CONTENT agent must be an object")
+		return "", errors.Errorf("opencode: OPENCODE_CONFIG_CONTENT agent must be an object")
 	}
 	if agents == nil {
 		agents = map[string]any{}
@@ -588,7 +589,7 @@ func PrepareACPConfigContent(
 	config["default_agent"] = acpAgentForPermissions(permissions)
 	data, err := json.Marshal(config)
 	if err != nil {
-		return "", fmt.Errorf("opencode: encode ACP agent config: %w", err)
+		return "", errors.Errorf("opencode: encode ACP agent config: %w", err)
 	}
 	return string(data), nil
 }
@@ -628,7 +629,7 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(candidates) == 0 {
-		return "", fmt.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
 	}
 	return candidates[0], nil
 }

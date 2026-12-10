@@ -848,6 +848,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPostPRCommentResponse":      "PostPRCommentResponse",
 	"ControllersPRCommentAttachment":        "PRCommentAttachment",
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
+	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
@@ -4146,6 +4147,32 @@ func webhookOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/owner", id: "putSessionOwner", tag: "webhook",
+			summary:    "Set the outside bot that owns a session; events of the session also go to its webhook",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.PutSessionOwnerRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionOwnerResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/owner", id: "deleteSessionOwner", tag: "webhook",
+			summary:    "Clear the outside bot that owns a session",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SessionOwnerResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/webhook/test", id: "testWebhook", tag: "webhook",
 			summary: "Send one test event to the webhook and report its answer",
 			resps: []respUnit{
@@ -4613,6 +4640,17 @@ func sessionOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
 		},
 		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/preview/files/*", id: "headSessionPreviewFile", tag: "sessions",
+			summary:    "Read the headers of a static browser preview file from a session workspace or artifact directory",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.PreviewFileQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/preview/artifacts/*", id: "getSessionPreviewArtifact", tag: "sessions",
 			summary:    "Serve a selected static browser preview file from the session artifact directory",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -4625,6 +4663,17 @@ func sessionOperations() []operation {
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
 		},
 		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/preview/artifacts/*", id: "headSessionPreviewArtifact", tag: "sessions",
+			summary:    "Read the headers of a selected static browser preview file from the session artifact directory",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "getSessionArtifactFile", tag: "sessions",
 			summary:    "Serve a session artifact file sandboxed, an HTML page with the render theme bootstrap",
 			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
@@ -4635,6 +4684,17 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 			contentTypes: map[int]string{http.StatusOK: "text/html"},
+		},
+		{
+			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/artifact-files/*", id: "headSessionArtifactFile", tag: "sessions",
+			summary:    "Read the headers of a session artifact file",
+			pathParams: []any{controllers.SessionIDParam{}, renderSourceQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusNotFound, ""},
+				{http.StatusInternalServerError, ""},
+				{http.StatusNotImplemented, ""},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/kept-artifacts", id: "listKeptArtifacts", tag: "sessions",
@@ -5916,6 +5976,16 @@ func prOperations() []operation {
 			resps: []respUnit{
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusOK, controllers.PRAttachmentAccessResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/prs/{id}/merge-access", id: "getPRMergeAccess", tag: "prs",
+			summary:    "Whether the signed-in account may merge a pull request past its branch's rules",
+			pathParams: []any{controllers.PRIDParam{}, controllers.PRMergeAccessQuery{}},
+			resps: []respUnit{
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusOK, controllers.PRMergeAccessResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 			},
 		},
