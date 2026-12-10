@@ -235,29 +235,36 @@ export function ReadOnlyFileView({
 	);
 }
 
-/** An unsupported artifact still has a useful destination on its owning machine. */
-function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+/** Opens a local artifact in the system's app for it; a failure shows as a toast. */
+export function OpenInDefaultAppButton({ path, sessionId }: { path: string; sessionId: string }) {
 	const { t } = useTranslation();
-	const open = useOpenSessionArtifacts();
-	const [openingDefault, setOpeningDefault] = useState(false);
-	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
+	const [opening, setOpening] = useState(false);
 	const openDefault = async () => {
-		setOpeningDefault(true);
+		setOpening(true);
 		try {
 			await openLocalFileInDefaultApp({ sessionId, path, root: "artifact" });
 		} finally {
-			setOpeningDefault(false);
+			setOpening(false);
 		}
 	};
+	if (!window.ao?.localFile) return null;
+	return (
+		<Button size="sm" variant="secondary" disabled={opening} onClick={() => void openDefault()}>
+			{t("files.openInDefaultApp")}
+		</Button>
+	);
+}
+
+/** An unsupported artifact still has a useful destination on its owning machine. */
+export function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+	const { t } = useTranslation();
+	const open = useOpenSessionArtifacts();
+	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
 	return (
 		<PanelMessage action={local ? (
 			<div className="flex flex-col items-center gap-2">
 				<div className="flex flex-wrap items-center justify-center gap-2">
-					{window.ao?.localFile ? (
-						<Button size="sm" variant="secondary" disabled={openingDefault} onClick={() => void openDefault()}>
-							{t("files.openInDefaultApp")}
-						</Button>
-					) : null}
+					<OpenInDefaultAppButton path={path} sessionId={sessionId} />
 					<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
 						{t("artifacts.showIn", { name: fileManagerName() })}
 					</Button>

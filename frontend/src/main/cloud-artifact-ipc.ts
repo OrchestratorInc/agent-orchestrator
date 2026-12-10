@@ -36,8 +36,11 @@ const ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
 /** A copy is written here first, then moved over the session's folder. */
 const STAGING_PREFIX = ".staging-";
 
+/** Keeps the message the renderer matches on, since IPC passes messages only. */
+const tooLarge = () => new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
+
 /** Request a cloud artifact file through `session`, refusing any other URL and a file declared too large. */
-async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Response> {
+async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string, limit = MAX_CLOUD_ARTIFACT_BYTES): Promise<Response> {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -50,15 +53,44 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	const response = await session.fetch(parsed.toString());
 	if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 	const declared = Number(response.headers.get("content-length"));
-	if (Number.isFinite(declared) && declared > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+	if (Number.isFinite(declared) && declared > limit) {
+		void response.body?.cancel().catch(() => undefined);
+		throw tooLarge();
+	}
 	return response;
 }
 
-/** Fetch a cloud artifact file's bytes through `session`. */
-export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Uint8Array> {
-	const response = await requestCloudArtifact(session, url);
-	const bytes = new Uint8Array(await response.arrayBuffer());
-	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_BYTES) throw new Error("Artifact is too large");
+/**
+ * Fetch a cloud artifact file's bytes through `session`, refusing one over
+ * `maxBytes` as soon as it is known to be, without reading the rest of it.
+ */
+export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string, maxBytes = MAX_CLOUD_ARTIFACT_BYTES): Promise<Uint8Array> {
+	const limit = Math.min(maxBytes, MAX_CLOUD_ARTIFACT_BYTES);
+	const response = await requestCloudArtifact(session, url, limit);
+	if (!response.body) {
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (bytes.byteLength > limit) throw tooLarge();
+		return bytes;
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > limit) {
+			void reader.cancel().catch(() => undefined);
+			throw tooLarge();
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(total);
+	let at = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, at);
+		at += chunk.byteLength;
+	}
 	return bytes;
 }
 
@@ -287,7 +319,11 @@ export function registerCloudArtifactIpc(deps: {
 	/** The control plane's view of a link shared with the signed-in person; absent, shared links can't be read. */
 	viewSharedArtifact?: ViewSharedArtifact;
 }): void {
-	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string) => fetchCloudArtifact(event.sender.session, String(url)));
+	deps.ipcMain.handle("cloudArtifact:fetch", (event, url: string, maxBytes?: unknown) => fetchCloudArtifact(
+		event.sender.session,
+		String(url),
+		typeof maxBytes === "number" && Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : undefined,
+	));
 	deps.ipcMain.handle("cloudArtifact:fetchShared", (event, linkId: string) => {
 		if (!deps.viewSharedArtifact) throw new AoError("SHARED_ARTIFACT_UNAVAILABLE", "Shared artifacts can't be read here");
 		return fetchSharedArtifact(event.sender.session, String(linkId), deps.viewSharedArtifact);
