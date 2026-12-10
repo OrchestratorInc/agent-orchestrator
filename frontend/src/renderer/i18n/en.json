@@ -1745,6 +1745,7 @@
 	"devices.awakeAttention": "Stay Awake needs attention.",
 	"devices.connected": "Connected",
 	"devices.lastSeen": "Last seen {{time}}",
+	"devices.notConnected": "Not connected",
 	"devices.connect": "Connect a device",
 	"devices.connectAnother": "Connect another device",
 	"devices.emptyTitle": "Your agents, on your phone",

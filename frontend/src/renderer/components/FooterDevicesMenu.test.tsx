@@ -331,6 +331,15 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 15_000);
 
+	it("says a device with no last-seen time is not connected, not seen ages ago", async () => {
+		mocks.devices.mockResolvedValue([{ ...ipad, lastSeenAt: "0001-01-01T00:00:00Z" }]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		expect(await screen.findByText("Not connected")).toBeInTheDocument();
+		expect(screen.queryByText(/Last seen/)).toBeNull();
+	});
+
 	it("opens from the collapsed rail with the same list and badge", async () => {
 		mocks.devices.mockResolvedValue([iphone]);
 		const user = userEvent.setup();

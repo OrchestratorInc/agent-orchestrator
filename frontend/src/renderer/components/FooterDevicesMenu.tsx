@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
-import { markApiError } from "../lib/reported-errors";
+import { markExpectedTimeout } from "../lib/reported-errors";
 import { cn } from "../lib/utils";
 import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NavRowHighlight } from "./NavRowHighlight";
@@ -51,7 +51,7 @@ const REQUEST_DEADLINE_MS = 15_000;
 function withDeadline(signal: AbortSignal): AbortSignal {
 	if (typeof AbortSignal.any !== "function") return signal;
 	const deadline = AbortSignal.timeout(REQUEST_DEADLINE_MS);
-	deadline.addEventListener("abort", () => markApiError(deadline.reason), { once: true });
+	deadline.addEventListener("abort", () => markExpectedTimeout(deadline.reason), { once: true });
 	return AbortSignal.any([signal, deadline]);
 }
 
@@ -325,13 +325,18 @@ export function FooterDevicesMenu({
 		// again): its old id leaves as a new one arrives for the same phone. An
 		// arrival that matches a departed device is that, not the scan; any other
 		// arrival is the scan, even when an unrelated device left at the same time.
-		const unmatched = [...before.values()].filter((device) => !current.has(device.id));
+		// The account entry leaving (its link revoked) clears no pairing code, so it
+		// is not a departure that needs a new one.
+		const unmatched = [...before.values()].filter((device) => device.kind !== "account" && !current.has(device.id));
 		const departed = unmatched.length;
 		let rekeyed = 0;
 		const scanned = devices.data.filter((device) => {
 			if (device.kind === "account" || before.has(device.id)) return false;
 			const match = unmatched.findIndex((gone) => sameDevice(gone, device));
-			if (match === -1) return true;
+			// A phone that scans a code is listed as a device. A password entry is
+			// a phone signing in with the password (a legacy phone registering a new
+			// install before its old one leaves), so it is never the scan.
+			if (match === -1) return device.kind !== "password";
 			unmatched.splice(match, 1);
 			rekeyed++;
 			return false;
@@ -851,13 +856,14 @@ function ConnectRow({ className, label, onSelect, primary, stay }: {
 
 function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: () => void; t: TFunction }) {
 	const Icon = deviceIcon(device);
+	const lastSeen = lastSeenTime(device.lastSeenAt);
 	return (
 		<DropdownMenuItem data-device-row={device.id} onSelect={onSelect}>
 			<Icon aria-hidden="true" />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="truncate">{device.deviceName || t("mobile.devices.unnamed")}</span>
 				<span className="truncate text-caption text-muted-foreground">
-					{device.live ? t("devices.connected") : t("devices.lastSeen", { time: timeAgo(device.lastSeenAt, t) })}
+					{device.live ? t("devices.connected") : lastSeen === null ? t("devices.notConnected") : t("devices.lastSeen", { time: timeAgo(lastSeen, t) })}
 				</span>
 			</span>
 			{device.live ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-ready" /> : null}
@@ -873,8 +879,14 @@ function deviceIcon(device: MobileDevice) {
 	return Smartphone;
 }
 
-function timeAgo(iso: string, t: TFunction, now = Date.now()): string {
-	const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+/** When the device was last seen, or null when that is not known (no time, or Go's zero time). */
+function lastSeenTime(iso: string): number | null {
+	const time = Date.parse(iso);
+	return Number.isFinite(time) && new Date(time).getUTCFullYear() > 1 ? time : null;
+}
+
+function timeAgo(time: number, t: TFunction, now = Date.now()): string {
+	const minutes = Math.floor((now - time) / 60_000);
 	if (!Number.isFinite(minutes) || minutes < 1) return t("time.justNow");
 	if (minutes < 60) return t("time.minutesAgo", { n: minutes });
 	const hours = Math.floor(minutes / 60);
