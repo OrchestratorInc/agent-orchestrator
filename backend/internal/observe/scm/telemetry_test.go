@@ -2,6 +2,7 @@ package scm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"regexp"
 	"slices"
@@ -105,7 +106,7 @@ func TestSeriesMaxCoversSamplesPastTheCap(t *testing.T) {
 
 func TestBatchFetchErrorCountsPerObservationFailures(t *testing.T) {
 	failed := []ports.SCMObservation{{Fetched: true}, {Error: ports.ErrSCMNotFound}, {Error: context.DeadlineExceeded}}
-	if err := batchFetchError(nil, failed); err != context.DeadlineExceeded {
+	if err := batchFetchError(nil, failed); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the per-observation failure", err)
 	}
 	if err := batchFetchError(nil, failed[:2]); err != nil {
