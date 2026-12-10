@@ -968,13 +968,17 @@ export const SidebarV2 = memo(function SidebarV2({
 		reclampOnWindowResize: true,
 		onExpand: () => setOpen(true),
 	});
-	// A width saved before the footer row grew, or Threads turning up, can leave
-	// the row wider than the sidebar: re-clamp to the measured floor then. The
-	// hook re-clamps on a window resize, and its listener is registered above.
+	// A width saved before the footer row grew, Threads turning up, or the row
+	// coming back after Settings (which hides it, so it was not measured while
+	// narrowing) or a collapse can leave the row wider than the sidebar: re-clamp
+	// to the measured floor then. The hook re-clamps on a window resize, and its
+	// listener is registered above.
+	const footerStripShown = !settingsPage && state === "expanded";
 	useEffect(() => {
+		if (!footerStripShown) return;
 		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
 		if (strip && strip.scrollWidth > strip.clientWidth + 0.5) window.dispatchEvent(new Event("resize"));
-	}, [threads.supported]);
+	}, [threads.supported, footerStripShown]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);
