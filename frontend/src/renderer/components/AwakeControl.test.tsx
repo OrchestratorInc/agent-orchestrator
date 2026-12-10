@@ -689,6 +689,34 @@ describe("footer Stay Awake menu row", () => {
 		);
 	}
 
+	it("keeps a later success over an older failure after the success leaves the mutation cache", async () => {
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		let stay!: ReturnType<typeof useStayAwake>;
+		function Probe() {
+			stay = useStayAwake(true);
+			return <span data-testid="probe-error">{stay.error ?? ""}</span>;
+		}
+		const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+		act(() => stay.set(true));
+		await waitFor(() => expect(screen.getByTestId("probe-error")).not.toBeEmptyDOMElement());
+
+		test.post.mockImplementation(post);
+		act(() => stay.set(true));
+		await waitFor(() => expect(client.isMutating()).toBe(0), { timeout: 7_000 });
+		await waitFor(() => expect(screen.getByTestId("probe-error")).toBeEmptyDOMElement());
+
+		// The success is dropped from the mutation cache, as when its control
+		// unmounts and it is collected; the older failure must not come back.
+		const cache = client.getMutationCache();
+		const success = cache.getAll().find((m) => m.state.status === "success");
+		expect(success).toBeDefined();
+		act(() => cache.remove(success!));
+		view.rerender(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+		expect(screen.getByTestId("probe-error")).toBeEmptyDOMElement();
+	}, 15_000);
+
 	it("shows a failed toggle in every Stay Awake control, not only the one clicked", async () => {
 		const user = userEvent.setup();
 		const post = test.post.getMockImplementation()!;
