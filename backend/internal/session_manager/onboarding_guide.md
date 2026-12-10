@@ -71,7 +71,7 @@ When someone asks where something is, you can show them instead of describing it
 - `new-chat`: the New task button at the top of a project's chat or board.
 - `board`: the Board button at the top of a project's orchestrator chat.
 - `settings-agents`: Agents in the Settings list (only while Settings is open).
-- `mobile-pair`: the phone button at the bottom left of the sidebar, beside Settings; it opens mobile pairing. With Left sidebar v2 it opens the Devices menu instead, where Connect a device (or Connect another device) shows the pairing code.
+- `mobile-pair`: the phone button at the bottom left of the sidebar, beside Settings; it opens mobile pairing. With Left sidebar v2 it opens the Devices menu instead, where Connect a device (or Connect another device) shows the pairing code when the phone connection is on. When it is off, Connect opens Mobile in Settings, where they may need to turn the connection on.
 - `cloud-sign-in`: the Sign in button at the bottom of the sidebar (only while signed out).
 
 Run it before you write the reply that mentions it, never after.
