@@ -13,7 +13,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudSessionsQuery: () => queries.sessions,
 	useSharedCloudWorkspacesQuery: () => queries.shared,
 }));
-const cloudOrg = vi.hoisted(() => ({ ready: true, org: { id: "org-1" } as { id: string } | undefined }));
+const cloudOrg = vi.hoisted(() => ({ ready: true, org: { id: "org-1" } as { id: string } | undefined, error: undefined as unknown, isLoading: false, refetch: vi.fn() }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => cloudOrg }));
 const openSession = vi.hoisted(() => vi.fn());
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => openSession }));
@@ -38,6 +38,9 @@ describe("PullRequestsList", () => {
 		queries.shared = query();
 		cloudOrg.ready = true;
 		cloudOrg.org = { id: "org-1" };
+		cloudOrg.error = undefined;
+		cloudOrg.isLoading = false;
+		cloudOrg.refetch = vi.fn();
 	});
 
 	it("lists PRs and opens the owning session", async () => {
@@ -65,6 +68,17 @@ describe("PullRequestsList", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("tab", { name: /Draft/ }));
 		expect(screen.getByText("No draft pull requests.")).toBeInTheDocument();
+	});
+
+	it("shows a failed Cloud org lookup and shared-workspace failure while signed in, and retries both", async () => {
+		cloudOrg.org = undefined;
+		cloudOrg.error = new Error("org");
+		queries.shared = query({ isError: true });
+		render(<PullRequestsList />);
+		expect(screen.getByRole("alert")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(cloudOrg.refetch).toHaveBeenCalled();
+		expect(queries.shared.refetch).toHaveBeenCalled();
 	});
 
 	it("shows the error, not a tab's empty message, when a refresh fails", async () => {

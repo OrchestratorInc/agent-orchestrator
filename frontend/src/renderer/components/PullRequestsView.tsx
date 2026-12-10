@@ -33,9 +33,10 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	const cloudSessions = useCloudSessionsQuery();
 	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const cloudOrg = useCloudOrg();
-	const cloudActive = cloudOrg.ready && cloudOrg.org !== undefined;
-	const failed = [workspaceQuery, ...(cloudActive ? [cloudProjects, cloudSessions, sharedWorkspaces] : [])].filter((query) => query.isError);
-	const cloudLoading = cloudActive && [cloudProjects, cloudSessions, sharedWorkspaces].some((query) => query.isLoading);
+	const orgQuery = { isError: cloudOrg.org === undefined && Boolean(cloudOrg.error), isLoading: cloudOrg.org === undefined && cloudOrg.isLoading, refetch: cloudOrg.refetch };
+	const cloudQueries = cloudOrg.ready ? (cloudOrg.org !== undefined ? [cloudProjects, cloudSessions, sharedWorkspaces] : [orgQuery, sharedWorkspaces]) : [];
+	const failed = [workspaceQuery, ...cloudQueries].filter((query) => query.isError);
+	const cloudLoading = cloudQueries.some((query) => query.isLoading);
 	const retry = () => {
 		for (const query of failed) void query.refetch();
 	};
