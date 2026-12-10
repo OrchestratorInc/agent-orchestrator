@@ -5074,7 +5074,7 @@
 	"remote.notAnswering": "По своему адресу не отвечает. Проверьте, что компьютер включён и на нём запущен Orchestrator.",
 	"remote.retryFailed": "Не удалось подключиться к {{label}}. {{reason}}",
 	"remote.hostActions": "Действия для {{label}}",
-	"remote.removeAccountDescription": "{{label}} будет удалён из вашего аккаунта и пропадёт со всех ваших устройств. Сеансы на этом компьютере продолжат работу.",
+	"remote.removeAccountDescription": "{{label}} будет удалён из вашего аккаунта и пропадёт с устройств, получивших его через аккаунт. Сеансы на этом компьютере продолжат работу.",
 	"remote.name": "Название",
 	"remote.host": "Хост",
 	"remote.addressPlaceholder": "http://machine:port",

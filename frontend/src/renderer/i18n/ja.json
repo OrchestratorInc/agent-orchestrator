@@ -4890,7 +4890,7 @@
 	"remote.notAnswering": "アドレスで応答がありません。マシンの電源が入っていて、Orchestrator が実行中か確認してください。",
 	"remote.retryFailed": "{{label}} に接続できませんでした。{{reason}}",
 	"remote.hostActions": "{{label}} の操作",
-	"remote.removeAccountDescription": "{{label}} をアカウントから削除し、どのデバイスにも表示されなくなります。そのマシンのセッションは実行を続けます。",
+	"remote.removeAccountDescription": "{{label}} をアカウントから削除します。アカウント経由で追加したデバイスには表示されなくなります。そのマシンのセッションは実行を続けます。",
 	"remote.name": "名前",
 	"remote.host": "ホスト",
 	"remote.addressPlaceholder": "http://machine:port",

@@ -4873,7 +4873,7 @@
 	"remote.notAnswering": "Adresinde yanıt vermiyor. Makinenin açık olduğunu ve Orchestrator'ın orada çalıştığını kontrol edin.",
 	"remote.retryFailed": "{{label}} cihazına ulaşılamadı. {{reason}}",
 	"remote.hostActions": "{{label}} işlemleri",
-	"remote.removeAccountDescription": "Bu, {{label}} cihazını hesabınızdan kaldırır; hiçbir cihazınızda listelenmez. O makinedeki oturumlar çalışmaya devam eder.",
+	"remote.removeAccountDescription": "Bu, {{label}} cihazını hesabınızdan kaldırır; hesabınız üzerinden alan cihazlar artık listelemez. O makinedeki oturumlar çalışmaya devam eder.",
 	"remote.name": "Ad",
 	"remote.host": "Makine",
 	"remote.addressPlaceholder": "http://machine:port",

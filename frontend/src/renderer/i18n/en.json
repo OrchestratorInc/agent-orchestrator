@@ -4873,7 +4873,7 @@
 	"remote.notAnswering": "It isn't answering at its address. Check that the machine is on and Orchestrator is running there.",
 	"remote.retryFailed": "Couldn't reach {{label}}. {{reason}}",
 	"remote.hostActions": "Actions for {{label}}",
-	"remote.removeAccountDescription": "This removes {{label}} from your account, so none of your devices list it. Sessions keep running on that machine.",
+	"remote.removeAccountDescription": "This removes {{label}} from your account, so devices that got it from your account stop listing it. Sessions keep running on that machine.",
 	"remote.name": "Name",
 	"remote.host": "Host",
 	"remote.addressPlaceholder": "http://machine:port",

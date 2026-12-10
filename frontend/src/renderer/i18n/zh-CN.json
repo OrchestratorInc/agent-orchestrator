@@ -4872,7 +4872,7 @@
 	"remote.notAnswering": "其地址没有响应。请检查该机器是否开机，以及 Orchestrator 是否在运行。",
 	"remote.retryFailed": "无法连接到 {{label}}。{{reason}}",
 	"remote.hostActions": "{{label}} 的操作",
-	"remote.removeAccountDescription": "这会将 {{label}} 从你的账户中移除，你的所有设备都不会再列出它。该机器上的会话会继续运行。",
+	"remote.removeAccountDescription": "这会将 {{label}} 从你的账户中移除，通过账户获得它的设备将不再列出它。该机器上的会话会继续运行。",
 	"remote.name": "名称",
 	"remote.host": "主机",
 	"remote.addressPlaceholder": "http://machine:port",

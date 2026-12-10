@@ -5022,7 +5022,7 @@
 	"remote.notAnswering": "Não está respondendo no endereço. Verifique se a máquina está ligada e se o Orchestrator está em execução nela.",
 	"remote.retryFailed": "Não foi possível acessar {{label}}. {{reason}}",
 	"remote.hostActions": "Ações de {{label}}",
-	"remote.removeAccountDescription": "Isso remove {{label}} da sua conta, então nenhum dos seus dispositivos o listará. As sessões continuam rodando nessa máquina.",
+	"remote.removeAccountDescription": "Isso remove {{label}} da sua conta, então os dispositivos que o receberam pela sua conta deixam de listá-lo. As sessões continuam rodando nessa máquina.",
 	"remote.name": "Nome",
 	"remote.host": "Host",
 	"remote.addressPlaceholder": "http://machine:port",

@@ -4890,7 +4890,7 @@
 	"remote.notAnswering": "주소에서 응답하지 않습니다. 컴퓨터가 켜져 있고 Orchestrator가 실행 중인지 확인하세요.",
 	"remote.retryFailed": "{{label}}에 연결할 수 없습니다. {{reason}}",
 	"remote.hostActions": "{{label}} 작업",
-	"remote.removeAccountDescription": "{{label}}을(를) 계정에서 제거하므로 어떤 기기에도 표시되지 않습니다. 해당 컴퓨터의 세션은 계속 실행됩니다.",
+	"remote.removeAccountDescription": "{{label}}을(를) 계정에서 제거하므로 계정을 통해 받은 기기에는 더 이상 표시되지 않습니다. 해당 컴퓨터의 세션은 계속 실행됩니다.",
 	"remote.name": "이름",
 	"remote.host": "호스트",
 	"remote.addressPlaceholder": "http://machine:port",

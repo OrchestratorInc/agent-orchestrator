@@ -3,11 +3,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	deleteAccountRemoteHost: vi.fn(async (_baseUrl: string, _hostId: string) => undefined),
 	remove: vi.fn(async (_url: string) => undefined),
+	list: vi.fn(async (): Promise<Array<{ hostId: string; url: string }>> => []),
 	disconnectHost: vi.fn(async (_hostId: string) => undefined),
 	refresh: vi.fn(),
 }));
 vi.mock("./account-remote-hosts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./account-remote-hosts")>()), deleteAccountRemoteHost: mocks.deleteAccountRemoteHost }));
-vi.mock("./bridge", () => ({ aoBridge: { remotes: { remove: mocks.remove } } }));
+vi.mock("./bridge", () => ({ aoBridge: { remotes: { remove: mocks.remove, list: mocks.list } } }));
 vi.mock("./host-clients", () => ({ disconnectHost: mocks.disconnectHost }));
 vi.mock("../hooks/useRemoteHosts", () => ({ requestRemoteHostsRefresh: mocks.refresh }));
 
@@ -62,4 +63,19 @@ it("only forgets the host here without an account directory, or for a host saved
 	expect(mocks.deleteAccountRemoteHost).not.toHaveBeenCalled();
 	expect(mocks.remove).toHaveBeenCalledTimes(2);
 	expect(mocks.disconnectHost).toHaveBeenCalledOnce();
+});
+
+it("removes a host a sync moved to a new address while the dialog was open", async () => {
+	mocks.remove.mockRejectedValueOnce(new Error("Error invoking remote method 'remotes:remove': Error: Host does not belong to this account."));
+	mocks.list.mockResolvedValueOnce([{ hostId: "h_dead", url: "https://moved.example.test" }]);
+	await removeRemoteHost(host, "https://cloud.example.test");
+	expect(mocks.remove).toHaveBeenNthCalledWith(2, "https://moved.example.test");
+	expect(mocks.refresh).toHaveBeenCalledOnce();
+});
+
+it("surfaces the refusal when the host is still saved at that same address", async () => {
+	mocks.remove.mockRejectedValueOnce(new Error("Host does not belong to this account."));
+	mocks.list.mockResolvedValueOnce([{ hostId: "h_dead", url: "https://dead.example.test" }]);
+	await expect(removeRemoteHost(host, "https://cloud.example.test")).rejects.toThrow("does not belong");
+	expect(mocks.refresh).not.toHaveBeenCalled();
 });

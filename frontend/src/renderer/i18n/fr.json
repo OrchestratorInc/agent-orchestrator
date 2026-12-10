@@ -5022,7 +5022,7 @@
 	"remote.notAnswering": "Rien ne répond à son adresse. Vérifiez que la machine est allumée et qu'Orchestrator y fonctionne.",
 	"remote.retryFailed": "Impossible de joindre {{label}}. {{reason}}",
 	"remote.hostActions": "Actions pour {{label}}",
-	"remote.removeAccountDescription": "{{label}} sera retiré de votre compte et n'apparaîtra plus sur vos appareils. Les sessions continuent sur cette machine.",
+	"remote.removeAccountDescription": "{{label}} sera retiré de votre compte : les appareils qui l'ont reçu via votre compte ne l'afficheront plus. Les sessions continuent sur cette machine.",
 	"remote.name": "Nom",
 	"remote.host": "Hôte",
 	"remote.addressPlaceholder": "http://machine:port",

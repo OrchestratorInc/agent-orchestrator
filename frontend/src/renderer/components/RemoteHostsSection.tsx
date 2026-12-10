@@ -49,6 +49,10 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 	const [removeError, setRemoveError] = useState("");
 	const mounted = useRef(true);
 	useEffect(() => () => { mounted.current = false; }, []);
+	// The list as last rendered: a Retry that ends after the host connected or
+	// left must not leave a failure line behind for a later offline state.
+	const latestHosts = useRef(hosts);
+	latestHosts.current = hosts;
 
 	// A host that connected, or left the list, drops its stale failure line.
 	useEffect(() => {
@@ -84,7 +88,8 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 					next.delete(host.hostId);
 					return next;
 				});
-				setRetried((previous) => new Set(previous).add(host.hostId));
+				const now = latestHosts.current.find((entry) => entry.hostId === host.hostId);
+				if (now?.status === "offline") setRetried((previous) => new Set(previous).add(host.hostId));
 			}
 		}
 	};
@@ -168,7 +173,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 		<ConfirmDialog
 			busy={removeBusy}
 			confirmLabel={t("shell.remove")}
-			description={cloudBaseUrl ? t("remote.removeAccountDescription", { label: removing?.label }) : t("remote.removeDescription")}
+			description={removing?.hostId && cloudBaseUrl ? t("remote.removeAccountDescription", { label: removing.label }) : t("remote.removeDescription")}
 			destructive
 			error={removeError || null}
 			onConfirm={() => void remove()}

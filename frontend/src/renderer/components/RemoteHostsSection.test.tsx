@@ -130,6 +130,17 @@ it("drops the failure line once the host connects, and shows nothing before a Re
 	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
 });
 
+it("leaves no failure line behind when the Retry connected before its feedback ended", async () => {
+	vi.useFakeTimers();
+	const { rerenderHosts } = renderHosts([dead]);
+	await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry Orchestrator" })); });
+	rerenderHosts([{ ...dead, status: "connected", unreachable: undefined }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
+	// A later automatic check finds it offline again: the Retry that worked says nothing.
+	rerenderHosts([dead]);
+	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
+});
+
 it("removes an offline host from its row, from the account when this desktop syncs with it", async () => {
 	const user = userEvent.setup();
 	renderHosts([dead]);
@@ -175,4 +186,12 @@ it("opens Remote hosts settings from the row menu", async () => {
 it("offers no row menu while a host is connecting", () => {
 	renderHosts([{ ...dead, status: "connecting", unreachable: undefined }]);
 	expect(screen.queryByRole("button", { name: "Actions for Orchestrator" })).toBeNull();
+});
+
+it("says a removal only forgets a host saved before host IDs here, even with an account", async () => {
+	const user = userEvent.setup();
+	renderHosts([{ ...dead, hostId: "" }]);
+	await user.click(screen.getByRole("button", { name: "Actions for Orchestrator" }));
+	await user.click(await screen.findByRole("menuitem", { name: "Remove Orchestrator" }));
+	expect(await screen.findByRole("dialog")).toHaveTextContent("This forgets the connection on this computer.");
 });

@@ -5,6 +5,14 @@ import { requestRemoteHostsRefresh } from "../hooks/useRemoteHosts";
 
 type RemovableHost = { hostId: string; url: string };
 
+const NOT_SAVED = "Host does not belong to this account.";
+
+async function savedUrl(hostId: string): Promise<string | undefined> {
+	const saved = await aoBridge.remotes.list();
+	if (!Array.isArray(saved)) throw new Error(saved.message);
+	return saved.find((entry) => entry.hostId === hostId)?.url;
+}
+
 /**
  * Forgets a saved machine here and, when this desktop syncs with AO Cloud,
  * takes it off the account too: an account machine only removed here comes
@@ -23,7 +31,17 @@ export async function removeRemoteHost(host: RemovableHost, cloudBaseUrl: string
 	try {
 		await aoBridge.remotes.remove(host.url);
 	} catch (error) {
-		if (!(error instanceof Error && error.message.includes("Host does not belong to this account."))) throw error;
+		if (!(error instanceof Error && error.message.includes(NOT_SAVED))) throw error;
+		// A sync may have moved the machine to a new address while the dialog was
+		// open: remove it there. Only a machine saved under neither counts as gone.
+		const moved = host.hostId ? await savedUrl(host.hostId) : undefined;
+		if (moved === undefined) {
+			// Nothing saved under this ID: an account sync already forgot it.
+		} else if (moved !== host.url) {
+			await aoBridge.remotes.remove(moved);
+		} else {
+			throw error;
+		}
 	}
 	if (host.hostId) await disconnectHost(host.hostId);
 	requestRemoteHostsRefresh();
