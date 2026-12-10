@@ -9194,9 +9194,10 @@ html[data-new-desktop-ui] [role="menu"] [aria-haspopup] > .open-target-icon {
 }
 
 /* Stay Awake's switch row wraps its icon in a span, which the rule above
- * doesn't reach; drop it too so the Mobile menu is words only. Its paused
+ * doesn't reach; drop it too in a words-only menu. A menu that keeps its icons
+ * (the sidebar's Devices menu) keeps this one, so its rows line up. Its paused
  * warning still shows as the row's red second line and on the footer icon. */
-html[data-new-desktop-ui] [role="menu"] [data-awake-menu-icon] {
+html[data-new-desktop-ui] [role="menu"]:not(.menu-keeps-icons) [data-awake-menu-icon] {
 	display: none;
 }
 
