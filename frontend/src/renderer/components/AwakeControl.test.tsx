@@ -687,6 +687,26 @@ describe("footer Stay Awake menu row", () => {
 		);
 	}
 
+	it("shows a failed toggle in every Stay Awake control, not only the one clicked", async () => {
+		const user = userEvent.setup();
+		const post = test.post.getMockImplementation()!;
+		test.post.mockImplementation(async (path, options) => path === "/api/v1/awake/sessions"
+			? { error: "helper unavailable" } : post(path, options));
+		function Other() {
+			const stay = useFooterStayAwake();
+			return <span data-attention={awakeNeedsAttention(stay)} data-testid="other-control" />;
+		}
+		render(<QueryClientProvider client={client}><FooterMenu /><Other /></QueryClientProvider>);
+		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "false");
+
+		await user.click(screen.getByRole("button", { name: "Mobile" }));
+		const row = await screen.findByTestId("awake-menu-item");
+		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
+		await user.click(row);
+		await screen.findByText("Couldn’t update Stay Awake. Try again.");
+		expect(screen.getByTestId("other-control")).toHaveAttribute("data-attention", "true");
+	});
+
 	it("keeps a failed toggle badged and explained after the menu closes", async () => {
 		const user = userEvent.setup();
 		const post = test.post.getMockImplementation()!;

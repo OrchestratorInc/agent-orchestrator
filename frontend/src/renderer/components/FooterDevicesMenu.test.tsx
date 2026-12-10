@@ -155,13 +155,13 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 
-		// The same phone registers again under a new id.
+		// The same phone registers again under a new id: no pairing is claimed,
+		// but the code is replaced in case the change hid a scan.
+		const fetched = mocks.code.mock.calls.length;
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }]);
-		const reads = mocks.devices.mock.calls.length;
-		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(reads), { timeout: 4000 });
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
 		expect(screen.queryByText("iPad Air connected")).toBeNull();
-		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 
 		// A phone that really scans still shows up.
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }, iphone]);
@@ -270,7 +270,9 @@ describe("FooterDevicesMenu", () => {
 		const user = userEvent.setup();
 		const { onOpenDevicesPage } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
-		const error = await screen.findByText("Couldn't load your devices");
+		const error = await screen.findByRole("menuitem", { name: "Couldn't load your devices" });
+		// Said to screen readers too: focus can be on Connect when the read fails.
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
 		expect(document.querySelector("img[data-devices-empty]")).toBeNull();
 		// Connect and Stay Awake do not depend on the list.
 		expect(screen.getByTestId("devices-connect")).toBeInTheDocument();

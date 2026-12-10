@@ -40,6 +40,13 @@ export function useStayAwake(enabled = true) {
 		select: (m) => m.state.variables as Change,
 	});
 	const intent = pending.at(-1);
+	// One outcome for every control: the newest toggle's failure shows in each
+	// Stay Awake switch (the footer menu, the rail's, Settings), not only in the
+	// one that was clicked. A newer toggle in flight clears it, as before.
+	const lastError = useMutationState<string | null>({
+		filters: { mutationKey },
+		select: (m) => (m.state.status === "error" && m.state.error instanceof Error ? m.state.error.message : null),
+	}).at(-1) ?? null;
 	const busy = useIsMutating({ mutationKey }) > 0 || awake.busy;
 	// Requested ownership must stay clearable even when a rule is waiting or a
 	// safety stop has released the host assertion. Actual wake is separate.
@@ -180,7 +187,7 @@ export function useStayAwake(enabled = true) {
 		set: (on: boolean, rememberMobile = false) => change({ on, rememberMobile }),
 		setLid: (lidClosed: boolean) => change({ on: true, lidClosed }),
 		busy,
-		error: mutation.error instanceof Error ? mutation.error.message : null,
+		error: lastError,
 		supported: awakeCapability(awake.state, "idle")?.available ?? false,
 		starting: intent?.on === true,
 		stopping: intent?.on === false,

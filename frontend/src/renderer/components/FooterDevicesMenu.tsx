@@ -161,9 +161,11 @@ export function FooterDevicesMenu({
 		if (scanned.length === 0) {
 			if (departed > 0) {
 				known.current = current;
-				// A device gone for good is a revoke; revoking every device drops
-				// unused codes too, so a fresh code replaces the one on screen.
-				if (unmatched.length > 0) void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+				// A device gone is a revoke, and revoking every device drops unused
+				// codes. A re-key match is only a guess (a phone of the same name
+				// could have scanned as another was revoked, spending the code), so
+				// any change in the list replaces the code without claiming a pairing.
+				void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 			}
 			return;
 		}
@@ -258,6 +260,8 @@ export function FooterDevicesMenu({
 		});
 	})();
 	const label = t("devices.title");
+	const listError =
+		(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE" ? t("mobile.devices.registryUnavailable") : t("devices.loadFailed");
 
 	// Each swap of what the menu shows (Connect, Back, the paired note, a retry
 	// row coming or going) can unmount the focused row, and the open menu does
@@ -396,14 +400,15 @@ export function FooterDevicesMenu({
 				) : devices.data === undefined && devices.isError ? (
 					// A failed read is not "nothing paired": say so, and offer the full page.
 					// Connect and Stay Awake stay under it, so neither depends on the list.
+					// The row is not live, and focus may sit on Connect, so the failure is
+					// also said to screen readers.
 					<>
+						<span className="sr-only" role="status">
+							{listError}
+						</span>
 						<DropdownMenuItem data-devices-error="" onSelect={onOpenDevicesPage}>
 							<TriangleAlert aria-hidden="true" className="text-error" />
-							<span className="min-w-0 flex-1 whitespace-normal">
-								{(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE"
-									? t("mobile.devices.registryUnavailable")
-									: t("devices.loadFailed")}
-							</span>
+							<span className="min-w-0 flex-1 whitespace-normal">{listError}</span>
 						</DropdownMenuItem>
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
