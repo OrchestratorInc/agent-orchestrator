@@ -1,3 +1,4 @@
+import { WorkerSpawnDetails } from "./WorkerSpawnDetails";
 import { CircleAlert } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -129,6 +130,7 @@ export function ApprovalNoticeCard({
 				</div>
 			) : null}
 
+			<WorkerSpawnDetails worker={request.worker} />
 			{offersSiteRule(request) ? (
 				<label className="mt-2.5 flex items-center gap-2 text-caption leading-4 text-muted-foreground">
 					<Checkbox checked={always} disabled={busy} onCheckedChange={(value) => setAlways(value === true)} />

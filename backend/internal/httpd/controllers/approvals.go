@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,16 +11,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 )
 
 // ApprovalService is the approval gate as the app sees it: pending requests,
 // the user's decisions, policy, and the audit log.
 type ApprovalService interface {
+	Request(context.Context, approval.Request) (approval.Outcome, error)
 	Pending() []approval.Pending
 	Subscribe() (<-chan approval.Event, func())
 	Decide(id string, decision approval.Decision) error
@@ -92,7 +96,8 @@ func (c *ApprovalsController) decide(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/approvals/{id}/decision")
 		return
 	}
-	if fromAgent(r) {
+	who := access.CallerFrom(r.Context())
+	if fromAgent(r) || who.Kind == access.CallerToken || who.Grant != nil {
 		writeFromAgent(w, r)
 		return
 	}
@@ -102,6 +107,14 @@ func (c *ApprovalsController) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if requestscope.IsLAN(r.Context()) || who.Kind != access.CallerUser {
+		for _, pending := range c.Svc.Pending() {
+			if pending.ID == id && pending.Kind == approval.KindWorkerSpawn {
+				writeFromAgent(w, r)
+				return
+			}
+		}
+	}
 	err := c.Svc.Decide(id, approval.Decision(in.Decision))
 	switch {
 	case errors.Is(err, approval.ErrInvalidDecision):
@@ -291,7 +304,7 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 func approvalPendingResponse(p approval.Pending) ApprovalPendingResponse {
 	return ApprovalPendingResponse{
 		ID: p.ID, Kind: p.Kind, SessionID: p.SessionID, Site: p.Site, URL: p.URL, PageTitle: p.PageTitle,
-		Action: p.Action, Category: p.Category, Reason: p.Reason, Element: p.Element, Image: p.Image,
+		Action: p.Action, Category: p.Category, Reason: p.Reason, Element: p.Element, Image: p.Image, Worker: p.Worker,
 		CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
 	}
 }

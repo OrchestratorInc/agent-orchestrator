@@ -20815,6 +20815,49 @@ paths:
         into, and why one cannot
       tags:
       - sessions
+  /api/v1/sessions/propose-worker:
+    post:
+      operationId: proposeWorkerSpawn
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerSpawnProposal'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpawnSessionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Request one approved worker spawn from an Auto chat in the same project
+      tags:
+      - sessions
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -23732,11 +23775,11 @@ components:
           description: Base64 PNG of the element in its page.
           type: string
         kind:
-          description: 'What is asking: a browser action, or the first use of a saved
-            login.'
+          description: The operation awaiting approval.
           enum:
           - browser-action
           - credential-use
+          - worker-spawn
           type: string
         pageTitle:
           type: string
@@ -23751,6 +23794,8 @@ components:
           type: string
         url:
           type: string
+        worker:
+          $ref: '#/components/schemas/WorkerSpawn'
       required:
       - id
       - kind
@@ -37845,6 +37890,74 @@ components:
           type: string
       required:
       - kind
+      type: object
+    WorkerSpawn:
+      properties:
+        baseBranch:
+          type: string
+        branch:
+          type: string
+        displayName:
+          type: string
+        effort:
+          type: string
+        harness:
+          type: string
+        mode:
+          type: string
+        model:
+          type: string
+        parentSessionId:
+          type: string
+        permissions:
+          type: string
+        projectId:
+          type: string
+        prompt:
+          type: string
+      required:
+      - parentSessionId
+      - projectId
+      - harness
+      - mode
+      - permissions
+      - prompt
+      type: object
+    WorkerSpawnProposal:
+      properties:
+        async:
+          type: boolean
+        baseBranch:
+          type: string
+        branch:
+          type: string
+        clientRequestId:
+          type: string
+        displayName:
+          type: string
+        displayNameExplicit:
+          type: boolean
+        effort:
+          type: string
+        harness:
+          type: string
+        kind:
+          type: string
+        mode:
+          type: string
+        model:
+          type: string
+        parentSessionId:
+          type: string
+        projectId:
+          type: string
+        prompt:
+          type: string
+      required:
+      - projectId
+      - parentSessionId
+      - prompt
+      - async
       type: object
     WorkspaceBranchResponse:
       properties:

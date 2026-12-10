@@ -395,6 +395,17 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 }
 
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
+	return spawnWorker(ctx, s, args, "sessions")
+}
+
+func proposeWorkerSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
+	if stringArg(args, "kind") == "orchestrator" || os.Getenv(sessionenv.EnvBotID) != "" {
+		return nil, errors.New("Auto can request approval only for a worker in this session's project")
+	}
+	return spawnWorker(ctx, s, args, "sessions/propose-worker")
+}
+
+func spawnWorker(ctx context.Context, s *server, args map[string]any, path string) (any, error) {
 	caller := callerSession()
 	body := map[string]any{"parentSessionId": caller, "async": true}
 	for _, name := range []string{"prompt", "projectId", "kind", "harness", "model", "effort", "mode", "branch", "baseBranch"} {
@@ -420,7 +431,7 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	var response struct {
 		Session map[string]any `json:"session"`
 	}
-	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, path, body, &response); err != nil {
 		return nil, err
 	}
 	return sessionSummary(response.Session), nil

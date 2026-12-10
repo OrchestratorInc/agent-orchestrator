@@ -140,7 +140,11 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	}
 	if t.act && !t.ungated {
 		if err := s.requireFullAccess(ctx); err != nil {
-			return mcpToolError(err)
+			var refusal *permissionRefusal
+			if t.name != "session_spawn" || !errors.As(err, &refusal) || !refusal.autoWorker {
+				return mcpToolError(err)
+			}
+			t.call = proposeWorkerSpawn
 		}
 	}
 	result, err := t.call(ctx, s, args)
@@ -169,6 +173,11 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	return out
 }
 
+type permissionRefusal struct {
+	error
+	autoWorker bool
+}
+
 func (s *server) requireFullAccess(ctx context.Context) error {
 	caller := callerSession()
 	if caller == "" {
@@ -192,8 +201,11 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		if mode == "" {
 			mode = "not set"
 		}
-		return fmt.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
-			"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode)
+		return &permissionRefusal{
+			error: fmt.Errorf("this session's permission mode is %q. Tools that start or change sessions need full access (%s). "+
+				"Ask the user to set this session to full access in its mode picker, or to do this step in Orchestrator", mode, fullAccessMode),
+			autoWorker: mode == "auto" && !conversation.Settings.PlanMode,
+		}
 	}
 	if conversation.Settings.PlanMode {
 		return errors.New("this session is in plan mode. Tools that start or change sessions do not run while it plans")

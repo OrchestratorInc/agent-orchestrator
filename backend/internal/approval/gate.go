@@ -20,6 +20,7 @@ import (
 const (
 	KindBrowserAction = "browser-action"
 	KindSavedLogin    = "credential-use"
+	KindWorkerSpawn   = "worker-spawn"
 )
 
 // DefaultTimeout is how long a request waits for the user before denying.
@@ -75,8 +76,9 @@ var ErrInvalidDecision = errors.New("decision must be allow-once, allow-site, or
 
 // Request is what a caller asks the user to approve.
 type Request struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"sessionId"`
+	Worker    *WorkerSpawn `json:"worker,omitempty"`
+	Kind      string       `json:"kind"`
+	SessionID string       `json:"sessionId"`
 	// Site is the host the action happens on; "always allow" is keyed on it.
 	Site      string `json:"site"`
 	URL       string `json:"url,omitempty"`
@@ -214,7 +216,7 @@ func (g *Gate) Request(ctx context.Context, req Request) (Outcome, error) {
 	}
 	now := g.now()
 	g.mu.Lock()
-	if g.siteAllowedLocked(req.Site, req.Category) {
+	if req.Kind != KindWorkerSpawn && g.siteAllowedLocked(req.Site, req.Category) {
 		g.mu.Unlock()
 		if err := g.audit(req, id, now, now, DecisionSiteAllowed); err != nil {
 			// No record, no action: an allowed outcome needs its audit line.
@@ -277,8 +279,11 @@ func (g *Gate) Decide(id string, decision Decision) error {
 	if !ok {
 		return ErrNotPending
 	}
+	if w.pending.Kind == KindWorkerSpawn && !g.now().Before(w.pending.ExpiresAt) {
+		return ErrNotPending
+	}
 	if decision == DecisionAllowSite {
-		if w.pending.Category == CategoryScript {
+		if w.pending.Kind == KindWorkerSpawn || w.pending.Category == CategoryScript {
 			return ErrSiteRuleNotAllowed
 		}
 		if err := g.addSiteRuleLocked(w.pending.Site, w.pending.Category); err != nil {

@@ -410,6 +410,27 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 }
 
+func TestAutoSpawnCallsOnlyTheWorkerProposal(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, `{"harness":"codex","settings":{"approvalMode":"auto"}}`),
+		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj"}}`),
+		"POST /api/v1/sessions/propose-worker":   fixed(403, `{"message":"Approval denied"}`),
+	})
+	text, failed := callTool(t, "session_spawn", map[string]any{"prompt": "run the unit tests"})
+	if !failed || !strings.Contains(text, "Approval denied") {
+		t.Fatalf("refusal = %s", text)
+	}
+	proposal := daemon.last(t, "POST", "/api/v1/sessions/propose-worker")
+	if proposal.caller != "ao-1" || !strings.Contains(proposal.body, `"projectId":"proj"`) {
+		t.Fatalf("proposal = %+v", proposal)
+	}
+	for _, call := range daemon.seen() {
+		if call.method == "POST" && call.path == "/api/v1/sessions" {
+			t.Fatal("proposal fell back to ordinary spawn")
+		}
+	}
+}
+
 // A bot's session has no project: session_spawn starts the bot's worker the
 // way `ao spawn` does there, with no project lookup and no projectId.
 func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {

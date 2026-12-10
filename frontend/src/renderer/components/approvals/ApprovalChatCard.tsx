@@ -1,3 +1,4 @@
+import { WorkerSpawnDetails } from "./WorkerSpawnDetails";
 import { KeyRound } from "@/components/app-icons";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -104,6 +105,7 @@ export function ApprovalChatCard({
 				</div>
 			</div>
 
+			<WorkerSpawnDetails worker={request.worker} />
 			{error ? (
 				<p role="alert" className="mt-2 text-xs leading-snug text-destructive">
 					{t("approvals.decisionFailed", { message: error })}

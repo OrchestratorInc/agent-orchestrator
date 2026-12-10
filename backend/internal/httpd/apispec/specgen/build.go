@@ -420,6 +420,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
 	"ControllersSessionArchiveSummary":                    "SessionArchiveSummary",
 	"ControllersSpawnSessionRequest":                      "SpawnSessionRequest",
+	"ControllersWorkerSpawnProposal":                      "WorkerSpawnProposal",
+	"ApprovalWorkerSpawn":                                 "WorkerSpawn",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
 	"ControllersSessionResponse":                          "SessionResponse",
 	"ControllersSessionArtifactView":                      "SessionArtifact",
@@ -4502,6 +4504,18 @@ func sessionOperations() []operation {
 				{http.StatusOK, controllers.ListSessionsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/propose-worker", id: "proposeWorkerSpawn", tag: "sessions",
+			summary: "Request one approved worker spawn from an Auto chat in the same project",
+			reqBody: controllers.WorkerSpawnProposal{},
+			resps: []respUnit{
+				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 			},
 		},
 		{
