@@ -6038,7 +6038,7 @@ type ResolveCanvasCommentsRequest struct {
 type CanvasFrameInput struct {
 	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
 	Title  *string `json:"title,omitempty"`
-	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid."`
 	Y      *int    `json:"y,omitempty"`
 	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
 	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
@@ -6050,6 +6050,8 @@ type CanvasFrameInput struct {
 // PutCanvasFramesRequest creates or updates frames in one change.
 type PutCanvasFramesRequest struct {
 	Frames []CanvasFrameInput `json:"frames"`
+	// PlaceNew lets the canvas place every frame this change creates.
+	PlaceNew bool `json:"placeNew,omitempty" description:"Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created."`
 }
 
 // PutCanvasFramesResponse is the canvas after the change and the frames it wrote.

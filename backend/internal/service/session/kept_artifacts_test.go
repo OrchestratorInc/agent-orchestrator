@@ -155,6 +155,10 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 		t.Fatalf("ArtifactSession = %+v, %v, %v", stand, kept, err)
 	}
 
+	if rec, kept, err := f.svc.ArtifactRecord(ctx, id); err != nil || !kept || rec.Metadata.ArtifactDir != dir || !rec.IsTerminated {
+		t.Fatalf("ArtifactRecord = %+v, %v, %v", rec, kept, err)
+	}
+
 	for _, rel := range []string{"report.html", "img/chart.png"} {
 		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
 			t.Fatal(err)
@@ -168,6 +172,9 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	}
 	if sets, err := f.svc.ListKeptArtifacts(ctx); err != nil || len(sets) != 0 {
 		t.Fatalf("kept sets after the last delete = %+v, %v", sets, err)
+	}
+	if _, _, err := f.svc.ArtifactRecord(ctx, id); !isNotFound(err) {
+		t.Fatalf("ArtifactRecord after the last delete err = %v, want not found", err)
 	}
 	if _, _, err := f.svc.ArtifactSession(ctx, id); !isNotFound(err) {
 		t.Fatalf("ArtifactSession after the last delete err = %v, want not found", err)
