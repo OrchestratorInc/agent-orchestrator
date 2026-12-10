@@ -205,15 +205,17 @@ export function openAddProjectForFunnel() {
  * started and either Add Project open (control) or the chat-first test's chat
  * (docs/onboarding.md). A skipped setup has no harness to run a project's
  * agents with, so it lands on Home without either. Replays and installs that
- * already have a project are not in the test and get Add Project.
+ * already have a project are not in the test and get Add Project, unless
+ * the person imported projects during setup: then Home alone, the funnel
+ * waiting for one of them (or a new one) to be opened.
  */
 export async function landAfterSetup(
 	navigateHome: () => Promise<unknown>,
-	{ skipped, replay, hasProject = false }: { skipped: boolean; replay: boolean; hasProject?: boolean },
+	{ skipped, replay, hasProject = false, imported = false }: { skipped: boolean; replay: boolean; hasProject?: boolean; imported?: boolean },
 ) {
 	await navigateHome();
 	if (skipped) return;
-	if (!replay && !hasProject) {
+	if (!replay && !hasProject && !imported) {
 		const { assignment, first } = recordOnboardingExposure(assignOnboardingVariant(experimentCohort(), onboardingChatKillSwitchOff()));
 		// Once per install: a second landing (there should be none) is not re-exposed.
 		if (first) {
@@ -224,6 +226,10 @@ export async function landAfterSetup(
 				return;
 			}
 		}
+	}
+	if (imported) {
+		startFirstTaskFunnel({ replay });
+		return;
 	}
 	startFirstTaskFunnel({ replay, addProjectOpen: true });
 	useUiStore.getState().requestCreateProject();

@@ -95,14 +95,17 @@ describe("style invalidation", () => {
 		expect(isWithHas).toEqual([]);
 	});
 
-	it("uses no ancestor :has(:focus-visible) in styles.css", () => {
+	it("uses no ancestor :has(:focus-visible) or :has(...:hover) in styles.css", () => {
 		// `X:has(:focus-visible) target` re-checks every X on each DOM change in the
 		// app. Write `X[data-focus-visible-within] target` (lib/focus-visible-within.ts).
 		// `X:has(:focus-visible)` styling X itself, or its own ::before, stays cheap.
+		// `X:has(...:hover)` invalidates X's subtree on every pointer hover change.
 		const cssPath = path.resolve(process.cwd(), "src/renderer/styles.css");
 		const css = readFileSync(cssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-		const offenders = [...css.matchAll(/:has\(:focus-visible\)(?:\s*[>+~]?\s*[^\s,{:)])[^,{]*/g)].map((match) => match[0].trim());
-		expect(offenders).toEqual([]);
+		const focusOffenders = [...css.matchAll(/:has\(:focus-visible\)(?:\s*[>+~]?\s*[^\s,{:)])[^,{]*/g)].map((match) => match[0].trim());
+		const hoverOffenders = [...css.matchAll(/:has\([^)]*:hover[^)]*\)/g)].map((match) => match[0].trim());
+		expect(focusOffenders).toEqual([]);
+		expect(hoverOffenders).toEqual([]);
 	});
 
 	it("catches the forms it is meant to catch", () => {

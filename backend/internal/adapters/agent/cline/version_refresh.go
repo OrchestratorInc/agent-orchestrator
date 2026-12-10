@@ -3,14 +3,13 @@ package cline
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -91,7 +90,7 @@ func readClineHistoryJSON(path string, value any) error {
 		return errors.New("cline native history exceeds verification limit")
 	}
 	if err := json.Unmarshal(data, value); err != nil {
-		return fmt.Errorf("invalid Cline native history: %w", err)
+		return errors.Errorf("invalid Cline native history: %w", err)
 	}
 	return nil
 }

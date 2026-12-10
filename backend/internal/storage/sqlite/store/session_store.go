@@ -872,6 +872,18 @@ func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, p
 	return rows > 0, nil
 }
 
+// SetSessionOwner records the outside bot that owns a session; empty values
+// clear it. It returns ok=false when the session id does not exist.
+func (s *Store) SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetSessionOwner(ctx, gen.SetSessionOwnerParams{ID: id, OwnerID: ownerID, OwnerName: ownerName, UpdatedAt: updatedAt})
+	if err != nil {
+		return false, errors.Errorf("set owner for session %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
 // policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
@@ -1356,6 +1368,8 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		BotID:                     idValue(row.BotID),
 		BotRepoID:                 idValue(row.BotRepoID),
 		ParentSessionID:           idValue(row.ParentSessionID),
+		OwnerID:                   row.OwnerID,
+		OwnerName:                 row.OwnerName,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,

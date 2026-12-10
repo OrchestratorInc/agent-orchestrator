@@ -1,8 +1,9 @@
 package pi
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -28,7 +29,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir, err := nativeconfig.Resolve(env, piCodingAgentDirEnv, filepath.Join(".pi", "agent"))
 	if err != nil {
-		return "", fmt.Errorf("pi: resolve config dir: %w", err)
+		return "", errors.Errorf("pi: resolve config dir: %w", err)
 	}
 	return dir, nil
 }
@@ -60,7 +61,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return strings.HasSuffix(strings.ToLower(name), suffix)
 	})
 	if err != nil {
-		return "", false, fmt.Errorf("pi: scan transcripts: %w", err)
+		return "", false, errors.Errorf("pi: scan transcripts: %w", err)
 	}
 	return path, found, nil
 }
@@ -68,7 +69,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 func canonicalPiNativeSessionID(value string) (string, error) {
 	parsed, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil {
-		return "", fmt.Errorf("pi: invalid native session id: %w", err)
+		return "", errors.Errorf("pi: invalid native session id: %w", err)
 	}
 	return parsed.String(), nil
 }
