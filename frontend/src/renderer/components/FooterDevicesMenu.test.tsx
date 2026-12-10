@@ -532,26 +532,33 @@ describe("FooterDevicesMenu", () => {
 
 	it("takes the baseline from a read started for Connect, not a cache write while it runs", async () => {
 		// The iPhone paired before Connect but the cached list is empty. A revoke
-		// elsewhere cancels the baseline read and patches the cache; the read that
-		// replaces it returns the iPhone, which must not be taken for the scan.
+		// elsewhere cancels the baseline read and patches the cache while the read
+		// replacing it is still out; that read returns the iPhone, which must not
+		// be taken for the scan.
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();
 		const { client } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await screen.findByText("Your agents, on your phone");
-		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([iphone]);
+		let finishReplacement: (list: unknown[]) => void = () => {};
+		mocks.devices
+			.mockReturnValueOnce(new Promise(() => {}))
+			.mockReturnValueOnce(new Promise((resolve) => { finishReplacement = resolve; }))
+			.mockResolvedValue([iphone]);
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(client.isFetching({ queryKey: mobileDevicesQueryKey })).toBe(1));
 		await act(async () => {
 			await client.cancelQueries({ queryKey: mobileDevicesQueryKey });
 			client.setQueryData(mobileDevicesQueryKey, []);
 		});
+		await waitFor(() => expect(mocks.devices).toHaveBeenCalledTimes(3));
+		await act(async () => finishReplacement([iphone]));
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
-		// The revoke's own refresh lands with the iPhone, which was there before Connect.
+		expect(client.getQueryData(mobileDevicesQueryKey)).toEqual([iphone]);
+		// The revoke's own refresh brings the same list: still nothing paired.
 		await act(() => client.invalidateQueries({ queryKey: mobileDevicesQueryKey }));
-		await waitFor(() => expect(client.getQueryData(mobileDevicesQueryKey)).toEqual([iphone]));
 		expect(document.querySelector("[data-devices-paired]")).toBeNull();
-		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
 	});
 
 	it("offers the code again when it could not be made", async () => {
