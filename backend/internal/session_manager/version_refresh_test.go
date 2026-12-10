@@ -181,3 +181,52 @@ func TestRetryVersionMoveHoldsPermitThroughStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type recordingRelauncher struct {
+	*recordingLauncher
+	stops bool
+	calls []domain.SessionID
+}
+
+func (r *recordingRelauncher) RestartForLaunchChange(_ context.Context, id domain.SessionID) (bool, error) {
+	r.calls = append(r.calls, id)
+	return r.stops, nil
+}
+
+func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
+	relauncher := &recordingRelauncher{recordingLauncher: &recordingLauncher{live: true}}
+	mgr, store, _ := newChatManager(t, relauncher)
+	seedChatResumeSession(store, domain.ActivityIdle)
+	claude := store.sessions["mer-1"]
+	claude.Harness = domain.HarnessClaudeCode
+	store.sessions[claude.ID] = claude
+	codex := claude
+	codex.ID, codex.Harness = "codex", domain.HarnessCodex
+	store.sessions[codex.ID] = codex
+	ended := claude
+	ended.ID, ended.IsTerminated = "ended", true
+	store.sessions[ended.ID] = ended
+
+	mode := domain.ClaudeInChromeFollow
+	mgr.SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode { return mode },
+		func(m domain.ClaudeInChromeMode) bool { return m == domain.ClaudeInChromeOn })
+	ctx := context.Background()
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 0 {
+		t.Fatalf("restarted %v before any change", relauncher.calls)
+	}
+
+	mode = domain.ClaudeInChromeOn
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 2 || relauncher.calls[0] != "mer-1" || relauncher.calls[1] != "mer-1" {
+		t.Fatalf("restarts = %v, want mer-1 tried again while it could not stop", relauncher.calls)
+	}
+	relauncher.stops = true
+	mgr.RefreshClaudeInChrome(ctx)
+	mgr.RefreshClaudeInChrome(ctx)
+	if len(relauncher.calls) != 3 {
+		t.Fatalf("restarts = %v, want none after mer-1 restarted", relauncher.calls)
+	}
+}

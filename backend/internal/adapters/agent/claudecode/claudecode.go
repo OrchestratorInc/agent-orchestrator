@@ -354,6 +354,38 @@ func ClaudeInChromeArgs(env map[string]string) map[string]any {
 	return map[string]any{"chrome": nil}
 }
 
+// ClaudeInChromeEnabled reports whether a Claude launched with env gets
+// Claude in Chrome: its own switch decides when set, otherwise its setting.
+func ClaudeInChromeEnabled(env map[string]string) bool {
+	value := strings.TrimSpace(env[claudeInChromeEnv])
+	if value == "" {
+		value = strings.TrimSpace(os.Getenv(claudeInChromeEnv))
+	}
+	if value != "" {
+		switch strings.ToLower(value) {
+		case "1", "true", "yes", "on":
+			return true
+		default:
+			return false
+		}
+	}
+	return ClaudeInChromeArgs(env) != nil
+}
+
+// ApplyClaudeInChrome sets Claude's own Claude in Chrome switch on a launch
+// when the app overrides Claude's setting. A switch the project env sets wins.
+func (p *Plugin) ApplyClaudeInChrome(env map[string]string, mode domain.ClaudeInChromeMode) {
+	if strings.TrimSpace(env[claudeInChromeEnv]) != "" {
+		return
+	}
+	switch mode {
+	case domain.ClaudeInChromeOn:
+		env[claudeInChromeEnv] = "1"
+	case domain.ClaudeInChromeOff:
+		env[claudeInChromeEnv] = "0"
+	}
+}
+
 // Claude Code (verified in 2.1.287 through 2.1.302; the gate that enables it
 // defaults on from about 2.1.285) shows a one-time "Make auto mode your default
 // permission mode?" dialog once the session is idle, when the global config has

@@ -37,6 +37,8 @@ export interface Settings {
 	versionRefresh?: boolean;
 	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
 	computerUse?: boolean;
+	/** Claude in Chrome for every Claude Code launch: follow Claude's own setting, or turn it on or off. */
+	claudeInChrome?: "follow" | "on" | "off";
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
@@ -307,6 +309,29 @@ export function useUpdateCanvas() {
 
 	return {
 		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
+
+/** Saves Claude in Chrome for Claude Code; the daemon restarts open Claude chats in the background. */
+export function useUpdateClaudeInChrome() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (mode: ClaudeInChromeMode) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/claude-in-chrome", {
+				body: { mode },
+			});
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (mode: ClaudeInChromeMode) => mutation.mutate(mode),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

@@ -1764,3 +1764,33 @@ func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
+	t.Setenv(claudeInChromeEnv, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, project string
+		mode          domain.ClaudeInChromeMode
+		want          bool
+	}{
+		{name: "follow", mode: domain.ClaudeInChromeFollow, want: true},
+		{name: "off", mode: domain.ClaudeInChromeOff},
+		{name: "on", mode: domain.ClaudeInChromeOn, want: true},
+		{name: "project choice wins", mode: domain.ClaudeInChromeOff, project: "1", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.project != "" {
+				env[claudeInChromeEnv] = tt.project
+			}
+			New().ApplyClaudeInChrome(env, tt.mode)
+			if got := ClaudeInChromeEnabled(env); got != tt.want {
+				t.Fatalf("enabled = %v, want %v (env %v)", got, tt.want, env)
+			}
+		})
+	}
+}

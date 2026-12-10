@@ -20887,6 +20887,44 @@ paths:
       summary: Turn idle Chat hibernation on or off for this machine
       tags:
       - settings
+  /api/v1/settings/claude-in-chrome:
+    patch:
+      operationId: updateClaudeInChrome
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUpdateClaudeInChromeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Choose Claude in Chrome for Claude Code: follow Claude''s setting,
+        on, or off'
+      tags:
+      - settings
   /api/v1/settings/commit-attribution:
     patch:
       operationId: updateCommitAttribution
@@ -28496,6 +28534,17 @@ components:
         secret:
           type: string
       type: object
+    ControllersUpdateClaudeInChromeRequest:
+      properties:
+        mode:
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
+      required:
+      - mode
+      type: object
     ControllersUsageCloudHour:
       properties:
         cacheCreationInputTokens:
@@ -35591,6 +35640,15 @@ components:
           type: array
         chatHibernationEnabled:
           type: boolean
+        claudeInChrome:
+          description: 'Claude in Chrome for every Claude Code launch (Settings, Agents,
+            Claude Code): follow uses Claude''s own setting; on and off override it.
+            Open Claude chats restart in the background to apply a change.'
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
         client:
           type: string
         cloudControlPlaneUrl:
@@ -35641,6 +35699,7 @@ components:
       - versionRefresh
       - computerUse
       - accountHandoff
+      - claudeInChrome
       - commitAttribution
       - skillSharing
       - canvas

@@ -55,6 +55,7 @@ import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { describeHarness, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
+import { ClaudeInChromeSetting } from "./ClaudeInChromeSetting";
 import { cloudNeedsAttention, type HarnessCloudState } from "./HarnessCloudLine";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 import { HarnessSavedKeys } from "./HarnessSavedKeys";
@@ -937,6 +938,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				providerKeys={providerKeys.data}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 			/> : undefined}
+			agentOptions={agentId === "claude-code" && details.isInstalled && !hostId ? <ClaudeInChromeSetting /> : undefined}
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
 			signedIn={signedInAgent === agentId}
 			copied={copiedAgent === agentId}

@@ -47,6 +47,9 @@ type Snapshot struct {
 	// ComputerUse gives new chat sessions the computer-use tools and their
 	// standing instruction (Settings, Computer use agents). Off by default.
 	ComputerUse bool
+	// ClaudeInChrome overrides Claude's own Claude in Chrome setting for every
+	// Claude Code launch (Settings, Agents, Claude Code). Empty follows Claude's.
+	ClaudeInChrome domain.ClaudeInChromeMode
 	// CommitAttribution is the Orchestrator attribution beta (Settings,
 	// Advanced, in Developer mode): new sessions credit Orchestrator on their
 	// commits and PRs, unless the project turns a part off. Off by default.
@@ -126,6 +129,8 @@ type Service struct {
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
+	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
+	claudeInChromeChanged atomic.Pointer[func()]
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -279,6 +284,51 @@ func (s *Service) CanvasEnabled(ctx context.Context) bool {
 func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetCanvas(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ClaudeInChromeStore persists the Claude in Chrome choice. It is separate
+// from Store so stores that predate it need not implement it.
+type ClaudeInChromeStore interface {
+	SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode, now time.Time) error
+}
+
+// ErrInvalidClaudeInChrome marks a mode other than follow, on or off.
+var ErrInvalidClaudeInChrome = errors.New("claude in chrome mode must be follow, on or off")
+
+// ErrClaudeInChromeUnsupported reports a store that cannot save the choice.
+var ErrClaudeInChromeUnsupported = errors.New("claude in chrome setting is not supported by this store")
+
+// ClaudeInChromeMode reports the saved choice; a read failure follows Claude's.
+func (s *Service) ClaudeInChromeMode(ctx context.Context) domain.ClaudeInChromeMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.ClaudeInChromeFollow
+	}
+	return snapshot.ClaudeInChrome
+}
+
+// SetClaudeInChromeObserver supplies what runs after the choice is saved.
+func (s *Service) SetClaudeInChromeObserver(changed func()) {
+	s.claudeInChromeChanged.Store(&changed)
+}
+
+// SetClaudeInChrome saves whether Claude Code launches follow Claude's own
+// Claude in Chrome setting or turn it on or off.
+func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChromeMode) (Snapshot, error) {
+	if !mode.Valid() {
+		return Snapshot{}, ErrInvalidClaudeInChrome
+	}
+	store, ok := s.store.(ClaudeInChromeStore)
+	if !ok {
+		return Snapshot{}, ErrClaudeInChromeUnsupported
+	}
+	if err := store.SetClaudeInChrome(ctx, mode, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if changed := s.claudeInChromeChanged.Load(); changed != nil && *changed != nil {
+		(*changed)()
 	}
 	return s.Get(ctx)
 }
