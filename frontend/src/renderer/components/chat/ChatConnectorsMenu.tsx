@@ -185,7 +185,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
 											{source === "claude.ai" && server.status === "needs-auth" ? (
 												<DropdownMenuItem
-													className={cn(buttonVariants({ variant: "secondary", size: "xs" }), "shrink-0")}
+													className={cn(buttonVariants({ variant: "secondary", size: "xs" }), "shrink-0 [&_svg]:size-icon-sm")}
 													onSelect={() => void aoBridge.app.openExternal(CLAUDE_CONNECTORS_URL)}
 												>
 													{t("settings.harness.mcp.connectOnClaude")}
