@@ -14,7 +14,7 @@ import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
-import type { ChatConfigOption, ChatModel, ConversationActivity, TurnSettings } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal } from "./CloudSessionChatSurface";
@@ -790,6 +790,50 @@ describe("CloudSessionChatSurface", () => {
 				{ sessionId: session.id, sequence: 6, type: "chat.turn_completed", payload: { turnId: "t-2", attempt: 1 }, createdAt: session.updatedAt },
 			] as CloudCpClientEvent[]);
 			expect(withCloudLoginRefusal(completed, true)).toBe(completed);
+		});
+	});
+
+	describe("retry, edit and branches, and compaction", () => {
+		const at = session.updatedAt;
+		const turn = (sequence: number, turnId: string, end: "chat.turn_completed" | "chat.turn_aborted", payload: Record<string, unknown> = {}): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence, type: "chat.user_message", payload: { text: `ask ${turnId}`, turnId, authorUserId: "me", ...payload }, createdAt: at },
+			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: at },
+			{ sessionId: session.id, sequence: sequence + 2, type: end, payload: { turnId, attempt: 1, ...(end === "chat.turn_aborted" ? { error: "boom" } : {}) }, createdAt: at },
+		] as CloudCpClientEvent[];
+
+		it("marks a turn the worker took as the agent's, and a retry as the failed turn's", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })]);
+			expect(snapshot.turns.find((entry) => entry.id === "t-1")).toMatchObject({ state: "failed", providerTurnId: "t-1", hasHumanPrompt: true });
+			expect(snapshot.turns.find((entry) => entry.id === "t-2")?.retryOfTurnId).toBe("t-1");
+		});
+
+		it("leaves a branch not shown out, and offers Edit only on the viewer's own messages when re-running is offered", () => {
+			const events = [...turn(1, "t-1", "chat.turn_completed"), ...turn(4, "t-2", "chat.turn_completed", { authorUserId: "someone" }),
+				{ sessionId: session.id, sequence: 7, type: "chat.branch_activated", payload: { branchId: "b-1", reason: "edit", sourceTurnId: "t-2" }, createdAt: at },
+				...turn(8, "t-3", "chat.turn_completed", { editOfTurnId: "t-2" })] as CloudCpClientEvent[];
+			const branchPoints = [{ turnId: "t-3", position: 2, total: 2, previousBranchId: "main" }];
+			const snapshot = toSnapshot(session, events, "me", { editable: true, branches: { hiddenTurnIds: new Set(["t-2"]), branchPoints, activeBranchId: "b-1" } });
+			expect(snapshot.turns.map((entry) => entry.id)).toEqual(["t-1", "t-3"]);
+			expect(snapshot.items.some((item) => item.turnId === "t-2")).toBe(false);
+			expect(snapshot.activeBranchId).toBe("b-1");
+			expect(snapshot.branchPoints).toEqual(branchPoints);
+			expect(snapshot.capabilities).toEqual(expect.arrayContaining(["prompt_replay", "embedded_context"]));
+			const prompts = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
+			expect(prompts.map((item) => item.editAvailable)).toEqual([true, true]);
+
+			// A control plane without re-running (or a viewer) offers no Edit, as before.
+			const before = toSnapshot(session, events, "me");
+			expect(before.capabilities).toEqual([]);
+			expect(before.activeBranchId).toBeUndefined();
+			expect(before.items.some((item) => item.kind === "message" && item.editAvailable)).toBe(false);
+		});
+
+		it("draws a compaction where the agent's context was reclaimed", () => {
+			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_completed"),
+				{ sessionId: session.id, sequence: 4, type: "chat.compacted", payload: { byUserId: "me" }, createdAt: "2026-12-10T10:00:00.000Z" }] as CloudCpClientEvent[]);
+			const compaction = snapshot.items.find((item) => item.kind === "activity" && item.detail?.event === "compaction");
+			expect(compaction).toMatchObject({ status: "completed", sequence: 4 });
+			expect(snapshot.compactedAt).toBe("2026-12-10T10:00:00.000Z");
 		});
 	});
 
