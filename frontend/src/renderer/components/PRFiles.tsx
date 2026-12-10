@@ -65,6 +65,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 				hostId={hostId}
 				onRetry={review.retryTarget}
 				onShowAllCommits={review.showAllCommits}
+				prUrl={pr.url}
 				session={session}
 				sessionId={sessionId}
 				split={split}
