@@ -781,6 +781,23 @@ describe("Cloud project sandbox settings", () => {
 	// A control plane with sandbox settings says whether the user may edit them.
 	beforeEach(() => { project = { ...project, canEditSandbox: true }; });
 
+	it("retries a failed project details read after a Sandbox save is denied", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("Sandbox settings are read-only", { status: 403, code: "sandbox_settings_forbidden" }));
+		mocks.get.mockResolvedValueOnce({ project })
+			.mockRejectedValueOnce(new Error("Cloud unavailable"))
+			.mockResolvedValue({ project: { ...project, canEditSandbox: false } });
+		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org", section: "sandbox" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
+
+		await userEvent.click(await screen.findByRole("switch", { name: "Agents can use sudo" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		expect(await screen.findByRole("switch", { name: "Agents can use sudo" })).toBeDisabled();
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument());
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(mocks.patch).toHaveBeenCalledOnce();
+	});
+
 	it("does not claim a value when the control plane has no sandbox settings", async () => {
 		// A server from before them sends no canEditSandbox and no keys, and its
 		// agents can in fact use sudo: an off switch would say otherwise.
