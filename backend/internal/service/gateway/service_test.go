@@ -336,6 +336,20 @@ func TestEffectiveFollowsPerFileDelivery(t *testing.T) {
 	}
 }
 
+// Clearing a key from a scope whose settings file does not exist yet is a
+// no-op: the write must not create an empty settings file in the checkout.
+func TestClearingMissingFileCreatesNothing(t *testing.T) {
+	workDir := t.TempDir()
+	svc := newTestService(t, workDir)
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("")}); err != nil {
+		t.Fatalf("clear from a missing file: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(workDir, ".claude"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".claude must not be created, entries=%v err=%v", entries, err)
+	}
+}
+
 func TestProbeValidatesInputs(t *testing.T) {
 	svc := newTestService(t, t.TempDir())
 	ctx := context.Background()

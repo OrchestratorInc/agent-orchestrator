@@ -101,6 +101,11 @@ func applyToSettingsFile(path string, updates map[string]*string) error {
 	} else {
 		doc["env"] = env
 	}
+	if len(raw) == 0 && len(doc) == 0 {
+		// The file does not exist and nothing would be stored: a deletion-only
+		// update must not create an empty settings file.
+		return nil
+	}
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
