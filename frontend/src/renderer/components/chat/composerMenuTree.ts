@@ -34,8 +34,8 @@ export const PULL_REQUESTS_GROUP = "pullRequests";
 export const ARTIFACTS_GROUP = "artifacts";
 export const PEOPLE_GROUP = "people";
 
-function backRow(label: string, to: MenuLevel): Suggestion {
-	return { value: BACK_VALUE, label, back: to };
+function backRow(label: string, to: MenuLevel, detail?: string): Suggestion {
+	return { value: BACK_VALUE, label, detail, back: to };
 }
 
 /** Whether a row only moves around the tree, so Enter must not insert its value. */
@@ -174,7 +174,7 @@ export type ComposerArtifactCandidate = {
 
 export type MentionTreeLabels = {
 	files: string;
-	/** Said beside Files when the worktree's file list was capped. */
+	/** Said beside Files, and on each folder's back row, when the worktree's file list was capped. */
 	filesDetail?: string;
 	sessions: string;
 	pullRequests: string;
@@ -199,7 +199,7 @@ export type MentionTreeSource = {
  */
 export function mentionTree(source: MentionTreeSource, level: MenuLevel, labels: MentionTreeLabels): Suggestion[] {
 	const [group, folder] = level;
-	if (group === FILES_GROUP) return fileLevel(source.filePaths, folder ?? "", labels.files);
+	if (group === FILES_GROUP) return fileLevel(source.filePaths, folder ?? "", labels.files, labels.filesDetail);
 	if (group === SESSIONS_GROUP) {
 		return [backRow(labels.sessions, []), ...source.sessions.map((session): Suggestion => ({
 			value: session.href,
@@ -253,7 +253,7 @@ export function matchArtifacts(artifacts: readonly ComposerArtifactCandidate[], 
  * One folder of the worktree: its folders first, then its files, each by name.
  * A folder row opens it, and Enter still attaches the folder itself.
  */
-function fileLevel(paths: readonly string[], folder: string, filesLabel: string): Suggestion[] {
+function fileLevel(paths: readonly string[], folder: string, filesLabel: string, cappedDetail?: string): Suggestion[] {
 	const folders = new Set<string>();
 	const files: string[] = [];
 	for (const path of paths) {
@@ -268,7 +268,7 @@ function fileLevel(paths: readonly string[], folder: string, filesLabel: string)
 	const parent = folder.slice(0, folder.slice(0, -1).lastIndexOf("/") + 1);
 	const here = folder ? folder.slice(parent.length, -1) : filesLabel;
 	return [
-		backRow(here, folder ? [FILES_GROUP, ...(parent ? [parent] : [])] : []),
+		backRow(here, folder ? [FILES_GROUP, ...(parent ? [parent] : [])] : [], cappedDetail),
 		...[...folders].sort((a, b) => name(a).localeCompare(name(b))).map((child): Suggestion => ({
 			value: `${folder}${child}/`,
 			label: child,

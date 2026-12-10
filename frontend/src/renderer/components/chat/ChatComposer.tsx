@@ -98,6 +98,7 @@ import { composerModelPicker, openComposerModelPicker } from "../../lib/composer
 import { MAX_SUGGESTIONS, moveHighlight, rankFiles, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
 import { composerFeatures } from "./composerFeatures";
 import {
+	FILES_GROUP,
 	isTreeMove,
 	matchArtifacts,
 	mentionTree,
@@ -513,8 +514,9 @@ export const ChatComposer = memo(function ChatComposer({
 	/**
 	 * Told what follows "@" as it is typed, for a workspace whose files are searched
 	 * rather than listed up front (a Cloud session's): it answers through filePaths.
+	 * With nothing typed, `folder` is the folder the `@` menu has open, if any.
 	 */
-	onFileQuery?: (query: string) => void;
+	onFileQuery?: (query: string, folder?: string) => void;
 	/** The path list was capped, so the menu says so rather than implying it is all. */
 	filePathsTruncated?: boolean;
 	/**
@@ -771,8 +773,11 @@ export const ChatComposer = memo(function ChatComposer({
 	const artifactSessionId = assetSessionId ?? draftSessionId;
 	// The `@` menu attaches an artifact with the same handler as the + menu.
 	const attachArtifactsRef = useRef<AddArtifacts>(() => undefined);
+	// Whether an attachment can start now; the + menu's artifact entry is disabled when not.
+	const acceptsFilesRef = useRef(() => false);
 	useLayoutEffect(() => {
 		attachArtifactsRef.current = attachArtifacts;
+		acceptsFilesRef.current = acceptsFiles;
 	});
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
 	// Each resolves true once its files are attached, false when one could not be read.
@@ -1125,6 +1130,12 @@ export const ChatComposer = memo(function ChatComposer({
 		(currentTrigger: ComposerTrigger) => (menuLevelRef.current?.key === currentTrigger.key ? menuLevelRef.current.level : ROOT_LEVEL),
 		[],
 	);
+	// A searched workspace lists a folder's subfolders as `name/` entries for the
+	// tree; a typed search ranks the files and finds folders from their paths.
+	const rankedFilePaths = useMemo(
+		() => (filePaths.some((path) => path.endsWith("/")) ? filePaths.filter((path) => !path.endsWith("/")) : filePaths),
+		[filePaths],
+	);
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
 		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
@@ -1183,10 +1194,11 @@ export const ChatComposer = memo(function ChatComposer({
 			? changedAtOpen.current
 			: (changedAtOpen.current = { key: currentTrigger.key, paths: changedPaths });
 		const changed = opened.paths;
-		const files = rankFiles(filePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
-		// A path query (a slash or a dot) is about files and folders: everything else hides.
-		if (isPathQuery(currentTrigger.query)) return files;
+		const files = rankFiles(rankedFilePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
 		const artifacts = matchArtifacts(artifactCandidates, currentTrigger.query, TYPED_ARTIFACT_ROWS);
+		// A path query (a slash or a dot) is about files and folders, and an
+		// artifact named with its extension: everything else hides.
+		if (isPathQuery(currentTrigger.query)) return [...files, ...artifacts];
 		if (!mentionsOffered) {
 			return [
 				...(references
@@ -1209,7 +1221,7 @@ export const ChatComposer = memo(function ChatComposer({
 			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
 			...artifacts,
 		].slice(0, MAX_SUGGESTIONS);
-	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
+	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
@@ -1231,9 +1243,15 @@ export const ChatComposer = memo(function ChatComposer({
 		setHighlighted(index);
 	}, [suggestionsFor]);
 	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
+	// The folder a bare `@` has open under Files, so a searched workspace can list it.
+	const openFolder = trigger?.kind === "file" && menuLevel?.key === trigger.key && menuLevel.level[0] === FILES_GROUP
+		? menuLevel.level[1]
+		: undefined;
 	useEffect(() => {
-		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
-	}, [fileQuery, onFileQuery]);
+		if (fileQuery === undefined) return;
+		if (fileQuery === "" && openFolder) onFileQuery?.(fileQuery, openFolder);
+		else onFileQuery?.(fileQuery);
+	}, [fileQuery, openFolder, onFileQuery]);
 	const atOpen = fileQuery !== undefined;
 	const onReferenceQuery = references?.onQuery;
 	useEffect(() => {
@@ -2105,6 +2123,8 @@ export const ChatComposer = memo(function ChatComposer({
 			goToLevel(currentTrigger, chosen.opens);
 			return;
 		}
+		// While another file stages, an artifact cannot attach yet: the `@` stays.
+		if (chosen?.artifact && !acceptsFilesRef.current()) return;
 		if (currentTrigger.kind === "skill") markSlashPick();
 		else markMentionPick();
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
@@ -2173,6 +2193,7 @@ export const ChatComposer = memo(function ChatComposer({
 				goToLevel(currentTrigger, chosen.opens);
 				return KEEP_TRIGGER;
 			}
+			if (chosen.artifact && !acceptsFilesRef.current()) return KEEP_TRIGGER;
 			if (currentTrigger.kind === "skill") markSlashPick();
 			else markMentionPick();
 			triggerRef.current = currentTrigger;

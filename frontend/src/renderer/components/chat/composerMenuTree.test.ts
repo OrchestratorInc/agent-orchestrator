@@ -89,6 +89,12 @@ describe("the @ tree", () => {
 		expect(mention(["files", "src/"])[0]?.back).toEqual(["files"]);
 	});
 
+	it("says on each Files level when the worktree's list was capped", () => {
+		const capped = mentionTree({ filePaths: FILES, sessions: [], pullRequests: [], artifacts: [], people: [] }, ["files", "src/"], { ...MENTION_LABELS, filesDetail: "Part of a large worktree" });
+		expect(capped[0]).toMatchObject({ back: ["files"], detail: "Part of a large worktree" });
+		expect(mention(["files", "src/"])[0]?.detail).toBeUndefined();
+	});
+
 	it("attaches an artifact rather than inserting text", () => {
 		const rows = mention(["artifacts"], { artifacts: ARTIFACTS });
 		expect(rows.slice(1).map((row) => row.artifact)).toEqual(["a1", "a2"]);
