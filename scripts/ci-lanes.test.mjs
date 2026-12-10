@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
-import { LANES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
+import { LANES, OUTSIDE_FRONTEND_TEST_FILES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -40,6 +40,22 @@ test('CI retarget re-runs a PR that moves to any tested base', () => {
 
 test('a docs-only PR runs no lanes', () => {
   assert.deepEqual(pickLanes(pr(['README.md', 'docs/ci.md', 'AGENTS.md'])).lanes, []);
+});
+
+test('a doc a frontend test reads runs that test, not the whole suite', () => {
+  const pick = pickLanes(pr(['docs/telemetry.md']));
+  assert.deepEqual(pick.lanes, ['frontend']);
+  assert.equal(pick.vitest, 'src/renderer/lib/ui-usage-registry.test.ts');
+});
+
+test('a mapped doc does not narrow other frontend-lane changes', () => {
+  const target = 'src/renderer/lib/ui-usage-registry.test.ts';
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'packages/cloud-client/a.ts'])).vitest, 'all');
+  assert.equal(pickLanes(pr(['docs/telemetry.md', { status: 'removed', filename: 'frontend/src/a.ts' }])).vitest, 'all');
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'backend/a.go'])).vitest, target);
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'frontend/src/a.ts'])).vitest, `${target} src/a.ts`);
+  assert.equal(pickLanes(pr([{ status: 'removed', filename: 'docs/telemetry.md' }])).vitest, target);
+  assert.equal(pickLanes(pr([{ status: 'renamed', filename: 'docs/x.md', previous_filename: 'docs/telemetry.md' }, 'frontend/src/a.ts'])).vitest, `${target} src/a.ts`);
 });
 
 test('drafts and stacked PRs from forks', () => {
@@ -131,6 +147,14 @@ test('every lane is used by a workflow', () => {
   const workflows = ['ci.yml', 'frontend.yml'].map(name => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')).join('\n');
   for (const lane of Object.keys(LANES)) {
     assert.ok(workflows.includes(`'${lane}')`), `no workflow job runs lane ${lane}`);
+  }
+});
+
+test('every file a frontend test reads exists and runs the frontend lane', () => {
+  for (const [source, testFile] of Object.entries(OUTSIDE_FRONTEND_TEST_FILES)) {
+    assert.doesNotThrow(() => readFileSync(new URL(`../${source}`, import.meta.url)), `missing ${source}`);
+    assert.doesNotThrow(() => readFileSync(new URL(`../frontend/${testFile}`, import.meta.url)), `missing frontend/${testFile}`);
+    assert.ok(pickLanes(pr([source])).lanes.includes('frontend'), `${source} does not run the frontend lane`);
   }
 });
 
