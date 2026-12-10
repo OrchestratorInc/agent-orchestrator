@@ -295,7 +295,7 @@ type sessionLifecycle interface {
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
-	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode) bool)
+	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
 	RefreshClaudeInChrome(ctx context.Context)
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)

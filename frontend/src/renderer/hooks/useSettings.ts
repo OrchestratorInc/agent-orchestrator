@@ -90,6 +90,8 @@ export function settingsQueryOptions(hostId?: string) {
 				versionRefresh: data?.versionRefresh ?? false,
 				// A daemon that predates the setting never adds the instruction.
 				computerUse: data?.computerUse ?? false,
+				// A daemon that predates the setting follows Claude's own.
+				claudeInChrome: data?.claudeInChrome ?? "follow",
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.

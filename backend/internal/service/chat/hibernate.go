@@ -275,14 +275,27 @@ func (s *Service) HibernateChatForUpdate(ctx context.Context, id domain.SessionI
 // RestartForLaunchChange stops an idle provider, even while the user views
 // it, and starts it again in the background so a changed launch setting
 // applies. Work in flight, queued messages, pending approvals and background
-// work keep it running; it reports whether the provider was stopped.
+// work keep it running; it reports whether the provider was stopped. A stop
+// that marked the session asleep but did not finish shutting it down still
+// starts it again: the wake finishes the shutdown first.
 func (s *Service) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
 	stopped, err := s.hibernateChat(ctx, id, hibernateOptions{launchChange: true, ignoreViews: true})
-	if err != nil || !stopped {
-		return false, err
+	if !stopped {
+		if err == nil {
+			return false, nil
+		}
+		if rec, readErr := s.requireChatSession(ctx, id); readErr != nil || rec.HibernatedAt == nil {
+			return false, err
+		}
 	}
+	s.wakeMu.Lock()
+	if s.launchStops == nil {
+		s.launchStops = make(map[domain.SessionID]bool)
+	}
+	s.launchStops[id] = true
+	s.wakeMu.Unlock()
 	s.startBackgroundWake(id)
-	return true, nil
+	return true, err
 }
 
 func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (bool, error) {
@@ -495,6 +508,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 func (s *Service) clearHibernation(ctx context.Context, id domain.SessionID) error {
 	s.wakeMu.Lock()
 	delete(s.updateStops, id)
+	delete(s.launchStops, id)
 	s.wakeMu.Unlock()
 	if s.sessions == nil {
 		return nil
@@ -756,10 +770,17 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 			if s.versionSwitchFailed(ctx, id, err) {
 				return
 			}
+			if s.stoppedForLaunchChange(id) {
+				s.log.Warn("chat session could not start again after a launch setting change; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
 			s.log.Warn("chat session could not wake; failing its queued messages", "session", id, "err", err)
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not wake the agent: %v", err))
 			return
 		}
+		s.wakeMu.Lock()
+		delete(s.launchStops, id)
+		s.wakeMu.Unlock()
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
@@ -845,8 +866,17 @@ func (s *Service) isWaking(id domain.SessionID) bool {
 	defer s.wakeMu.Unlock()
 	if live {
 		delete(s.updateStops, id)
+		delete(s.launchStops, id)
 	}
 	return s.waking[id] > 0 || s.updateStops[id]
+}
+
+// stoppedForLaunchChange reports whether a launch setting change stopped id
+// and nothing has started it again since.
+func (s *Service) stoppedForLaunchChange(id domain.SessionID) bool {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	return s.launchStops[id]
 }
 
 // stoppedForUpdate reports whether an update stopped id and nothing has

@@ -3876,7 +3876,7 @@
 	"settings.harness.tabConnectors": "コネクタ",
 	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Claude in Chrome を使用",
-	"settings.harness.claudeInChrome.description": "Claude in Chrome 拡張機能を通じて、Claude Code があなたの Chrome で操作できるようにします。/login でサインインした Claude プランが必要です（API キー、Bedrock、Vertex は不可）。変更を反映するため、開いているチャットはバックグラウンドで再起動されます。",
+	"settings.harness.claudeInChrome.description": "Claude in Chrome 拡張機能を通じて、Claude Code があなたの Chrome で操作できるようにします。/login でサインインした Claude プランが必要です（API キー、Bedrock、Vertex は不可）。変更を反映するため、開いているチャットはバックグラウンドで再起動されます。プロジェクトの環境で CLAUDE_CODE_ENABLE_CFC が設定されている場合は、そのプロジェクトではその値が優先されます。",
 	"settings.harness.claudeInChrome.follow": "Claude の設定に従う",
 	"settings.harness.claudeInChrome.on": "オン",
 	"settings.harness.claudeInChrome.off": "オフ",

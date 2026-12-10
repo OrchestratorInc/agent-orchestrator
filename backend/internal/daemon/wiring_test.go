@@ -1050,7 +1050,7 @@ func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                     
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
-func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode) bool) {
+func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context)                     {}
 func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }

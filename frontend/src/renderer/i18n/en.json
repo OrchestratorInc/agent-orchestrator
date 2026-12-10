@@ -2705,7 +2705,7 @@
 	"settings.harness.tabConnectors": "Connectors",
 	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Use Claude in Chrome",
-	"settings.harness.claudeInChrome.description": "Lets Claude Code act in your Chrome through the Claude in Chrome extension. Needs a Claude plan signed in with /login, not an API key, Bedrock or Vertex. Open chats restart in the background to apply a change.",
+	"settings.harness.claudeInChrome.description": "Lets Claude Code act in your Chrome through the Claude in Chrome extension. Needs a Claude plan signed in with /login, not an API key, Bedrock or Vertex. Open chats restart in the background to apply a change. A CLAUDE_CODE_ENABLE_CFC value in a project's environment overrides this for that project.",
 	"settings.harness.claudeInChrome.follow": "Follow Claude's setting",
 	"settings.harness.claudeInChrome.on": "On",
 	"settings.harness.claudeInChrome.off": "Off",

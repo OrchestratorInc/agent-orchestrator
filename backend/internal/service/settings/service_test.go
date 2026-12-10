@@ -281,3 +281,45 @@ func TestCommitAttributionToggle(t *testing.T) {
 		t.Fatalf("after disabling: snapshot=%+v err=%v", snapshot, err)
 	}
 }
+
+type claudeInChromeStore struct {
+	hibernationSettingsStore
+	mode    domain.ClaudeInChromeMode
+	readErr error
+}
+
+func (s *claudeInChromeStore) GetAppSettings(context.Context) (Snapshot, error) {
+	if s.readErr != nil {
+		return Snapshot{}, s.readErr
+	}
+	return Snapshot{ClaudeInChrome: s.mode}, nil
+}
+
+func (s *claudeInChromeStore) SetClaudeInChrome(_ context.Context, mode domain.ClaudeInChromeMode, _ time.Time) error {
+	s.mode = mode
+	return nil
+}
+
+// A failed read keeps the last choice: falling back to Follow could turn
+// Claude in Chrome on for a user who chose Off.
+func TestClaudeInChromeModeKeepsTheLastChoiceWhenAReadFails(t *testing.T) {
+	ctx := context.Background()
+	store := &claudeInChromeStore{readErr: errors.New("database is locked")}
+	svc := New(store, nil, Offering{}, nil)
+	if got := svc.ClaudeInChromeMode(ctx); got != domain.ClaudeInChromeFollow {
+		t.Fatalf("unread mode = %q, want follow", got)
+	}
+	store.readErr = nil
+	saved := 0
+	svc.SetClaudeInChromeObserver(func() { saved++ })
+	if _, err := svc.SetClaudeInChrome(ctx, domain.ClaudeInChromeOff); err != nil {
+		t.Fatal(err)
+	}
+	store.readErr = errors.New("database is locked")
+	if got := svc.ClaudeInChromeMode(ctx); got != domain.ClaudeInChromeOff || saved != 1 {
+		t.Fatalf("mode after failed read = %q, observer calls = %d; want off, 1", got, saved)
+	}
+	if _, err := svc.SetClaudeInChrome(ctx, "sideways"); !errors.Is(err, ErrInvalidClaudeInChrome) {
+		t.Fatalf("invalid mode err = %v", err)
+	}
+}

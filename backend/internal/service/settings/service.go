@@ -131,6 +131,9 @@ type Service struct {
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
 	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
 	claudeInChromeChanged atomic.Pointer[func()]
+	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
+	// for a read that fails.
+	claudeInChrome atomic.Pointer[domain.ClaudeInChromeMode]
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -161,6 +164,7 @@ func (s *Service) Get(ctx context.Context) (Snapshot, error) {
 	snapshot.ChatHibernationEnabled = s.chatHibernation.Load()
 	if err == nil {
 		s.cacheVersionRefresh(snapshot.VersionRefresh)
+		s.claudeInChrome.Store(&snapshot.ClaudeInChrome)
 	}
 	return snapshot, err
 }
@@ -300,12 +304,18 @@ var ErrInvalidClaudeInChrome = errors.New("claude in chrome mode must be follow,
 // ErrClaudeInChromeUnsupported reports a store that cannot save the choice.
 var ErrClaudeInChromeUnsupported = errors.New("claude in chrome setting is not supported by this store")
 
-// ClaudeInChromeMode reports the saved choice; a read failure follows Claude's.
+// ClaudeInChromeMode reports the saved choice. A read that fails keeps the
+// last choice read or saved; with none yet, it follows Claude's own setting,
+// the stored default.
 func (s *Service) ClaudeInChromeMode(ctx context.Context) domain.ClaudeInChromeMode {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	if err != nil {
+		if last := s.claudeInChrome.Load(); last != nil {
+			return *last
+		}
 		return domain.ClaudeInChromeFollow
 	}
+	s.claudeInChrome.Store(&snapshot.ClaudeInChrome)
 	return snapshot.ClaudeInChrome
 }
 
@@ -327,6 +337,7 @@ func (s *Service) SetClaudeInChrome(ctx context.Context, mode domain.ClaudeInChr
 	if err := store.SetClaudeInChrome(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
 	}
+	s.claudeInChrome.Store(&mode)
 	if changed := s.claudeInChromeChanged.Load(); changed != nil && *changed != nil {
 		(*changed)()
 	}

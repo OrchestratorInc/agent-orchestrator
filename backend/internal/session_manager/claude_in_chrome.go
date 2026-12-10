@@ -2,10 +2,13 @@ package sessionmanager
 
 import (
 	"context"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ChatLaunchRestarter stops an idle Chat provider and starts it again in the
@@ -14,20 +17,36 @@ type ChatLaunchRestarter interface {
 	RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
-// claudeInChromeState tracks whether Claude Code chats start with Claude in
-// Chrome, and the open chats still to restart since that last changed.
+// claudeInChromeLaunchKeys are the launch environment names that decide
+// whether Claude gets Claude in Chrome: where its config lives, and its own
+// switch.
+var claudeInChromeLaunchKeys = []string{"CLAUDE_CONFIG_DIR", "HOME", "CLAUDE_CODE_ENABLE_CFC"}
+
+// claudeChatLaunch is what decides Claude in Chrome for one open chat: the
+// deciding part of its launch environment, the folder it runs in, and
+// whether it got Claude in Chrome when last checked.
+type claudeChatLaunch struct {
+	env     map[string]string
+	workDir string
+	on      bool
+}
+
+// claudeInChromeState tracks whether each open Claude Code chat gets Claude in
+// Chrome, and the chats still to restart since that changed.
 type claudeInChromeState struct {
 	mu      sync.Mutex
 	mode    func(context.Context) domain.ClaudeInChromeMode
-	enabled func(domain.ClaudeInChromeMode) bool
-	known   bool
-	on      bool
+	enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool
+	primed  bool
+	last    domain.ClaudeInChromeMode
+	chats   map[domain.SessionID]claudeChatLaunch
 	pending map[domain.SessionID]struct{}
 }
 
 // SetClaudeInChrome supplies the app's Claude in Chrome choice and whether a
-// Claude launch under a choice gets it, which also reads Claude's own setting.
-func (m *Manager) SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode) bool) {
+// Claude launched under a choice, with a launch environment and working
+// folder, gets it, which also reads Claude's own setting.
+func (m *Manager) SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 	m.claudeInChrome.mu.Lock()
 	defer m.claudeInChrome.mu.Unlock()
 	m.claudeInChrome.mode, m.claudeInChrome.enabled = mode, enabled
@@ -44,40 +63,104 @@ func (m *Manager) claudeInChromeMode(ctx context.Context) domain.ClaudeInChromeM
 }
 
 // RefreshClaudeInChrome restarts open Claude Code chats in the background
-// when whether they get Claude in Chrome changed since it was last checked,
-// so a change applies without the user restarting them. The first check only
-// records the state. Busy chats restart once their turn ends.
+// whose Claude in Chrome changed since they were last checked, so a change
+// applies without the user restarting them. Each chat is judged with its own
+// launch environment. The first call only records the app's choice, so the
+// daemon can call it before it serves a change. Busy chats restart once their
+// turn ends.
 func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 	m.claudeInChrome.mu.Lock()
-	enabled := m.claudeInChrome.enabled
+	enabled, primed, last := m.claudeInChrome.enabled, m.claudeInChrome.primed, m.claudeInChrome.last
 	m.claudeInChrome.mu.Unlock()
 	if enabled == nil {
 		return
 	}
-	on := enabled(m.claudeInChromeMode(ctx))
-	m.claudeInChrome.mu.Lock()
-	changed := m.claudeInChrome.known && m.claudeInChrome.on != on
-	m.claudeInChrome.known, m.claudeInChrome.on = true, on
-	m.claudeInChrome.mu.Unlock()
-	if changed {
-		m.logger.Info("Claude in Chrome changed; restarting open Claude Code chats", "enabled", on)
-		sessions, err := m.store.ListAllSessions(ctx)
-		if err != nil {
-			m.logger.Warn("could not list chats to apply Claude in Chrome", "error", err)
-			return
-		}
+	mode := m.claudeInChromeMode(ctx)
+	if !primed {
 		m.claudeInChrome.mu.Lock()
-		if m.claudeInChrome.pending == nil {
-			m.claudeInChrome.pending = map[domain.SessionID]struct{}{}
+		m.claudeInChrome.primed, m.claudeInChrome.last = true, mode
+		m.claudeInChrome.mu.Unlock()
+		return
+	}
+	sessions, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		// Nothing is recorded, so the next check compares from the same point.
+		m.logger.Warn("could not list chats to apply Claude in Chrome", "error", err)
+		return
+	}
+	modeChanged := mode != last
+	open := map[domain.SessionID]struct{}{}
+	for _, rec := range sessions {
+		if !claudeChatToRestart(rec) {
+			continue
 		}
-		for _, rec := range sessions {
-			if claudeChatToRestart(rec) {
-				m.claudeInChrome.pending[rec.ID] = struct{}{}
+		open[rec.ID] = struct{}{}
+		m.claudeInChrome.mu.Lock()
+		launch, known := m.claudeInChrome.chats[rec.ID]
+		m.claudeInChrome.mu.Unlock()
+		if !known {
+			var ok bool
+			if launch, ok = m.claudeChatLaunch(ctx, rec); !ok {
+				continue
 			}
 		}
+		on := enabled(mode, maps.Clone(launch.env), launch.workDir)
+		m.claudeInChrome.mu.Lock()
+		// A chat first seen just after the choice changed may have started
+		// under the old one, so it restarts too.
+		if (known && launch.on != on) || (!known && modeChanged) {
+			if m.claudeInChrome.pending == nil {
+				m.claudeInChrome.pending = map[domain.SessionID]struct{}{}
+			}
+			m.claudeInChrome.pending[rec.ID] = struct{}{}
+		}
+		launch.on = on
+		if m.claudeInChrome.chats == nil {
+			m.claudeInChrome.chats = map[domain.SessionID]claudeChatLaunch{}
+		}
+		m.claudeInChrome.chats[rec.ID] = launch
 		m.claudeInChrome.mu.Unlock()
 	}
+	m.claudeInChrome.mu.Lock()
+	// A stopped chat starts with the current setting, so it is judged afresh.
+	for id := range m.claudeInChrome.chats {
+		if _, ok := open[id]; !ok {
+			delete(m.claudeInChrome.chats, id)
+		}
+	}
+	m.claudeInChrome.last = mode
+	if modeChanged {
+		m.logger.Info("Claude in Chrome setting changed", "mode", mode)
+	}
+	m.claudeInChrome.mu.Unlock()
 	m.restartPendingClaudeChats(ctx)
+}
+
+// claudeChatLaunch builds the part of rec's launch environment that decides
+// Claude in Chrome, the way resuming the chat builds it.
+func (m *Manager) claudeChatLaunch(ctx context.Context, rec domain.SessionRecord) (claudeChatLaunch, bool) {
+	var projectEnv map[string]string
+	project, found, err := m.store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
+		return claudeChatLaunch{}, false
+	}
+	if found {
+		projectEnv = project.Config.Env
+	}
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, rec.Harness)
+	if err != nil || env == nil {
+		return claudeChatLaunch{}, false
+	}
+	m.applyImportedConfigEnv(ctx, rec, env)
+	kept := map[string]string{}
+	for key, value := range env {
+		for _, name := range claudeInChromeLaunchKeys {
+			if strings.EqualFold(key, name) {
+				kept[key] = value
+			}
+		}
+	}
+	return claudeChatLaunch{env: kept, workDir: rec.Metadata.WorkspacePath}, true
 }
 
 // claudeChatToRestart is a live Claude Code chat whose provider is running.
@@ -108,8 +191,12 @@ func (m *Manager) restartClaudeChat(ctx context.Context, id domain.SessionID) {
 		return
 	}
 	rec, err := m.getRecord(ctx, id)
-	if err != nil || !claudeChatToRestart(rec) {
+	if errors.Is(err, ErrNotFound) || (err == nil && !claudeChatToRestart(rec)) {
 		m.doneClaudeChatRestart(id)
+		return
+	}
+	if err != nil {
+		m.logger.Debug("chat restart for Claude in Chrome waits: session unreadable", "session", id, "error", err)
 		return
 	}
 	operationCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -125,11 +212,12 @@ func (m *Manager) restartClaudeChat(ctx context.Context, id domain.SessionID) {
 	}
 	stopped, err := restarter.RestartForLaunchChange(operationCtx, id)
 	if err != nil {
-		m.logger.Warn("could not restart chat to apply Claude in Chrome", "session", id, "error", err)
-		return
+		m.logger.Warn("could not restart chat cleanly to apply Claude in Chrome", "session", id, "error", err)
 	}
 	if !stopped {
-		m.logger.Debug("chat restart for Claude in Chrome waits: chat is not idle yet", "session", id)
+		if err == nil {
+			m.logger.Debug("chat restart for Claude in Chrome waits: chat is not idle yet", "session", id)
+		}
 		return
 	}
 	m.logger.Info("restarting chat in the background to apply Claude in Chrome", "session", id)

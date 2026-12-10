@@ -1752,6 +1752,7 @@ func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
 	chrome := map[string]any{"chrome": nil}
 	tests := []struct {
 		name, config, sessionCFC, daemonCFC string
+		blankSession                        bool
 		want                                map[string]any
 	}{
 		{name: "enabled", config: `{"claudeInChromeDefaultEnabled":true}`, want: chrome},
@@ -1759,6 +1760,8 @@ func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
 		{name: "missing config"},
 		{name: "session env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, sessionCFC: "0"},
 		{name: "daemon env chooses", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0"},
+		// A blank project value replaces the daemon's in the launched process.
+		{name: "blank session value is no choice", config: `{"claudeInChromeDefaultEnabled":true}`, daemonCFC: "0", blankSession: true, want: chrome},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1769,7 +1772,10 @@ func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			env := map[string]string{claudeConfigDirEnv: dir, claudeInChromeEnv: tt.sessionCFC}
+			env := map[string]string{claudeConfigDirEnv: dir}
+			if tt.sessionCFC != "" || tt.blankSession {
+				env[claudeInChromeEnv] = tt.sessionCFC
+			}
 			if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, tt.want)
 			}
@@ -1813,7 +1819,7 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 				env[claudeInChromeEnv] = tt.project
 			}
 			New().ApplyClaudeInChrome(env, tt.mode)
-			if got := ClaudeInChromeEnabled(env); got != tt.want {
+			if got := ClaudeInChromeEnabled(env, ""); got != tt.want {
 				t.Fatalf("enabled = %v, want %v (env %v)", got, tt.want, env)
 			}
 		})
@@ -1826,7 +1832,7 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 		}
 		env = map[string]string{"claude_code_enable_cfc": "1"}
 		applyClaudeInChrome(env, domain.ClaudeInChromeOff, "windows")
-		if got := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
+		if got, _ := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
 			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
 		}
 	})

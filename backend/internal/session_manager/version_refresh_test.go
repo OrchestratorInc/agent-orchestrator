@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -197,9 +198,17 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 	relauncher := &recordingRelauncher{recordingLauncher: &recordingLauncher{live: true}}
 	mgr, store, _ := newChatManager(t, relauncher)
 	seedChatResumeSession(store, domain.ActivityIdle)
+	// mer-1's project points Claude at a config with Claude in Chrome on; the
+	// daemon's own config has it off.
+	project := store.projects[string(chatTestProject)]
+	project.Config.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/chrome-on"}
+	store.projects[string(chatTestProject)] = project
 	claude := store.sessions["mer-1"]
 	claude.Harness = domain.HarnessClaudeCode
 	store.sessions[claude.ID] = claude
+	plain := claude
+	plain.ID, plain.ProjectID = "plain", "other"
+	store.sessions[plain.ID] = plain
 	codex := claude
 	codex.ID, codex.Harness = "codex", domain.HarnessCodex
 	store.sessions[codex.ID] = codex
@@ -209,7 +218,12 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 
 	mode := domain.ClaudeInChromeFollow
 	mgr.SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode { return mode },
-		func(m domain.ClaudeInChromeMode) bool { return m == domain.ClaudeInChromeOn })
+		func(mode domain.ClaudeInChromeMode, env map[string]string, _ string) bool {
+			if mode != domain.ClaudeInChromeFollow {
+				return mode == domain.ClaudeInChromeOn
+			}
+			return env["CLAUDE_CONFIG_DIR"] == "/chrome-on"
+		})
 	ctx := context.Background()
 	mgr.RefreshClaudeInChrome(ctx)
 	mgr.RefreshClaudeInChrome(ctx)
@@ -217,10 +231,11 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 		t.Fatalf("restarted %v before any change", relauncher.calls)
 	}
 
-	mode = domain.ClaudeInChromeOn
+	// Off changes only mer-1, which its project had on.
+	mode = domain.ClaudeInChromeOff
 	mgr.RefreshClaudeInChrome(ctx)
 	mgr.RefreshClaudeInChrome(ctx)
-	if len(relauncher.calls) != 2 || relauncher.calls[0] != "mer-1" || relauncher.calls[1] != "mer-1" {
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"mer-1", "mer-1"}) {
 		t.Fatalf("restarts = %v, want mer-1 tried again while it could not stop", relauncher.calls)
 	}
 	relauncher.stops = true
@@ -228,5 +243,18 @@ func TestRefreshClaudeInChromeRestartsOpenClaudeChatsOnChange(t *testing.T) {
 	mgr.RefreshClaudeInChrome(ctx)
 	if len(relauncher.calls) != 3 {
 		t.Fatalf("restarts = %v, want none after mer-1 restarted", relauncher.calls)
+	}
+
+	// A chat first seen just after a change may have started under the old
+	// choice, so it restarts with the chats whose value changed.
+	late := plain
+	late.ID = "late"
+	store.sessions[late.ID] = late
+	relauncher.calls = nil
+	mode = domain.ClaudeInChromeOn
+	mgr.RefreshClaudeInChrome(ctx)
+	slices.Sort(relauncher.calls)
+	if !slices.Equal(relauncher.calls, []domain.SessionID{"late", "mer-1", "plain"}) {
+		t.Fatalf("restarts after On = %v, want late, mer-1 and plain", relauncher.calls)
 	}
 }

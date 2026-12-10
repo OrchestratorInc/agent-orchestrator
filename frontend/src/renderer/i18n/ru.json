@@ -5873,7 +5873,7 @@
 	"settings.harness.tabConnectors": "Коннекторы",
 	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Использовать Claude in Chrome",
-	"settings.harness.claudeInChrome.description": "Позволяет Claude Code действовать в вашем Chrome через расширение Claude in Chrome. Нужен тариф Claude со входом через /login, а не API-ключ, Bedrock или Vertex. Открытые чаты перезапускаются в фоне, чтобы применить изменение.",
+	"settings.harness.claudeInChrome.description": "Позволяет Claude Code действовать в вашем Chrome через расширение Claude in Chrome. Нужен тариф Claude со входом через /login, а не API-ключ, Bedrock или Vertex. Открытые чаты перезапускаются в фоне, чтобы применить изменение. Значение CLAUDE_CODE_ENABLE_CFC в окружении проекта имеет приоритет для этого проекта.",
 	"settings.harness.claudeInChrome.follow": "Как в настройке Claude",
 	"settings.harness.claudeInChrome.on": "Вкл.",
 	"settings.harness.claudeInChrome.off": "Выкл.",

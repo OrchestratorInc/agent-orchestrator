@@ -934,12 +934,23 @@ func Run(buildVersion string) (retErr error) {
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
-	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, func(mode domain.ClaudeInChromeMode) bool {
-		env := map[string]string{}
+	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
 		claudecodeagent.New().ApplyClaudeInChrome(env, mode)
-		return claudecodeagent.ClaudeInChromeEnabled(env)
+		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
 	})
-	settingsSvc.SetClaudeInChromeObserver(func() { go sessMgr.RefreshClaudeInChrome(ctx) })
+	// Record the choice before any change can be saved, so the first change
+	// is compared with it. Restarts wait for boot reconciliation.
+	sessMgr.RefreshClaudeInChrome(ctx)
+	claudeInChromeReady := make(chan struct{})
+	settingsSvc.SetClaudeInChromeObserver(func() {
+		go func() {
+			select {
+			case <-claudeInChromeReady:
+				sessMgr.RefreshClaudeInChrome(ctx)
+			case <-ctx.Done():
+			}
+		}()
+	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
@@ -1797,6 +1808,7 @@ func Run(buildVersion string) (retErr error) {
 			case <-ctx.Done():
 				return
 			}
+			close(claudeInChromeReady)
 			ticker := time.NewTicker(claudeInChromeCheckTick)
 			defer ticker.Stop()
 			for {

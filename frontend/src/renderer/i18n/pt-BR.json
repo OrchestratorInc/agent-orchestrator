@@ -3961,7 +3961,7 @@
 	"settings.harness.tabConnectors": "Conectores",
 	"settings.harness.claudeInChrome.title": "Claude in Chrome",
 	"settings.harness.claudeInChrome.label": "Usar o Claude in Chrome",
-	"settings.harness.claudeInChrome.description": "Permite que o Claude Code aja no seu Chrome pela extensão Claude in Chrome. Requer um plano do Claude conectado com /login, não uma chave de API, Bedrock ou Vertex. Os chats abertos reiniciam em segundo plano para aplicar uma mudança.",
+	"settings.harness.claudeInChrome.description": "Permite que o Claude Code aja no seu Chrome pela extensão Claude in Chrome. Requer um plano do Claude conectado com /login, não uma chave de API, Bedrock ou Vertex. Os chats abertos reiniciam em segundo plano para aplicar uma mudança. Um valor de CLAUDE_CODE_ENABLE_CFC no ambiente de um projeto tem prioridade para esse projeto.",
 	"settings.harness.claudeInChrome.follow": "Seguir a configuração do Claude",
 	"settings.harness.claudeInChrome.on": "Ativado",
 	"settings.harness.claudeInChrome.off": "Desativado",

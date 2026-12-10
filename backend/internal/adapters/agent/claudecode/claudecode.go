@@ -340,7 +340,7 @@ const claudeInChromeEnv = "CLAUDE_CODE_ENABLE_CFC"
 // launched with env in workDir. A non-blank CLAUDE_CODE_ENABLE_CFC is the
 // user's explicit choice and Claude applies it.
 func ClaudeInChromeArgs(env map[string]string, workDir string) map[string]any {
-	if strings.TrimSpace(claudeInChromeEnvValue(env, runtime.GOOS)) != "" || strings.TrimSpace(os.Getenv(claudeInChromeEnv)) != "" {
+	if strings.TrimSpace(claudeInChromeSwitch(env)) != "" {
 		return nil
 	}
 	_, path, err := claudeLaunchConfigPaths(env, workDir)
@@ -360,14 +360,11 @@ func ClaudeInChromeArgs(env map[string]string, workDir string) map[string]any {
 	return map[string]any{"chrome": nil}
 }
 
-// ClaudeInChromeEnabled reports whether a Claude launched with env gets
-// Claude in Chrome: its own switch decides when set, otherwise its setting.
-func ClaudeInChromeEnabled(env map[string]string) bool {
-	value := strings.TrimSpace(claudeInChromeEnvValue(env, runtime.GOOS))
-	if value == "" {
-		value = strings.TrimSpace(os.Getenv(claudeInChromeEnv))
-	}
-	if value != "" {
+// ClaudeInChromeEnabled reports whether a Claude launched with env in workDir
+// gets Claude in Chrome: its own switch decides when set, otherwise its
+// setting.
+func ClaudeInChromeEnabled(env map[string]string, workDir string) bool {
+	if value := strings.TrimSpace(claudeInChromeSwitch(env)); value != "" {
 		switch strings.ToLower(value) {
 		case "1", "true", "yes", "on":
 			return true
@@ -375,7 +372,7 @@ func ClaudeInChromeEnabled(env map[string]string) bool {
 			return false
 		}
 	}
-	return ClaudeInChromeArgs(env, "") != nil
+	return ClaudeInChromeArgs(env, workDir) != nil
 }
 
 // ApplyClaudeInChrome sets Claude's own Claude in Chrome switch on a launch
@@ -386,7 +383,7 @@ func (p *Plugin) ApplyClaudeInChrome(env map[string]string, mode domain.ClaudeIn
 
 func applyClaudeInChrome(env map[string]string, mode domain.ClaudeInChromeMode, goos string) {
 	value := map[domain.ClaudeInChromeMode]string{domain.ClaudeInChromeOn: "1", domain.ClaudeInChromeOff: "0"}[mode]
-	if value == "" || strings.TrimSpace(claudeInChromeEnvValue(env, goos)) != "" {
+	if current, _ := claudeInChromeEnvValue(env, goos); value == "" || strings.TrimSpace(current) != "" {
 		return
 	}
 	if goos == "windows" {
@@ -401,20 +398,31 @@ func applyClaudeInChrome(env map[string]string, mode domain.ClaudeInChromeMode, 
 	env[claudeInChromeEnv] = value
 }
 
-// claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value a Claude
-// launched with env receives. Windows names are case-insensitive and the
-// process environment keeps the entry whose name sorts last.
-func claudeInChromeEnvValue(env map[string]string, goos string) string {
-	if goos != "windows" {
-		return env[claudeInChromeEnv]
+// claudeInChromeSwitch is the CLAUDE_CODE_ENABLE_CFC value a Claude launched
+// with env receives: the launch environment's whenever it sets the name, even
+// blank, since it replaces the daemon's, otherwise the daemon's own.
+func claudeInChromeSwitch(env map[string]string) string {
+	if value, set := claudeInChromeEnvValue(env, runtime.GOOS); set {
+		return value
 	}
-	name, value := "", ""
+	return os.Getenv(claudeInChromeEnv)
+}
+
+// claudeInChromeEnvValue is the CLAUDE_CODE_ENABLE_CFC value env sets and
+// whether it sets one. Windows names are case-insensitive and the process
+// environment keeps the entry whose name sorts last.
+func claudeInChromeEnvValue(env map[string]string, goos string) (string, bool) {
+	if goos != "windows" {
+		value, set := env[claudeInChromeEnv]
+		return value, set
+	}
+	name, value, set := "", "", false
 	for key, v := range env {
 		if strings.EqualFold(key, claudeInChromeEnv) && key >= name {
-			name, value = key, v
+			name, value, set = key, v, true
 		}
 	}
-	return value
+	return value, set
 }
 
 // Claude Code (verified in 2.1.287 through 2.1.302; the gate that enables it
