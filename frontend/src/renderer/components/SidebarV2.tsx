@@ -3287,12 +3287,18 @@ function OrchestratorPreviewCard({
 				{shown.length === 0 ? (
 					<span className="text-caption text-muted-foreground">{t("inspector.workersEmpty")}</span>
 				) : (
-					shown.map((worker) => (
-						<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
-							<SessionStatusDot indicator={getSessionRowIndicator(worker)} session={worker} />
-							<span className="truncate">{worker.title}</span>
-						</span>
-					))
+					shown.map((worker) => {
+						const indicator = getSessionRowIndicator(worker);
+						// The dot is decorative (aria-hidden), so screen readers get its status as words.
+						const statusKey = indicator ? (indicator === "attention" ? attentionLabelKey(worker.displayStatus) : ACTIVITY_LABEL_KEYS[indicator]) : null;
+						return (
+							<span className="flex h-7 min-w-0 items-center text-sm text-foreground" data-orchestrator-preview-worker={worker.id} key={worker.id}>
+								<SessionStatusDot indicator={indicator} session={worker} />
+								<span className="truncate">{worker.title}</span>
+								{statusKey ? <span className="sr-only" data-orchestrator-preview-worker-status="">{`, ${t(statusKey)}`}</span> : null}
+							</span>
+						);
+					})
 				)}
 				{workers.length > shown.length ? (
 					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>

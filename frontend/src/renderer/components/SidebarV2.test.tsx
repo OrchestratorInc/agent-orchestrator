@@ -758,6 +758,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release" };
 		const workers = ["one", "two", "three", "four"].map((name, index): WorkspaceSession => ({ ...session, id: `proj-1-w${index}`, title: `worker ${name}` }));
+		workers[0] = { ...workers[0], status: "needs_input" };
 		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		resetSessionPreviewWarmth();
@@ -784,6 +785,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(card.querySelectorAll("[data-orchestrator-preview-worker]")).toHaveLength(3);
 		expect(card).not.toHaveTextContent("finished worker");
 		expect(card).toHaveTextContent("1 more");
+		// The status dot is decorative, so its status is spoken as words after the title.
+		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
+		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
 		expect(row).toHaveAttribute("data-preview-open");
 	});
 
