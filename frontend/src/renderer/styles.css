@@ -3520,6 +3520,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	   enough; the top nav buttons clip, so their list item reaches for them. */
 	[data-slot="sidebar"] :is([data-session-row], [data-project-drag-row])::before,
 	[data-slot="sidebar"] button.group\/nav-row:not(.peer\/menu-button)::after,
+	[data-slot="sidebar"] [data-orchestrator-open]::after,
 	[data-slot="sidebar"] li.group\/menu-item:has(> button.group\/nav-row)::before {
 		content: "";
 		position: absolute;
@@ -7986,11 +7987,12 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
    Once the pointer is on another row, that row is the lit one, so the row
    whose card is still closing goes dark at once and two rows never read as
    hovered together. */
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] [data-nav-row-highlight-idle] {
+[data-preview-lit] [data-nav-row-highlight-idle] {
 	opacity: 1;
 }
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open],
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] .group-hover\/session-row\:text-foreground {
+.group\/nav-row[data-preview-lit],
+[data-preview-lit] > .group\/nav-row,
+[data-preview-lit] .group-hover\/session-row\:text-foreground {
 	color: var(--color-foreground);
 }
 
@@ -8898,19 +8900,98 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
 	background-clip: padding-box;
 }
 
-/* Dark: the strip on the composer's top edge (background work, restore)
- * takes the composer's own fill, so the two read as one surface split by the
- * composer's hairline rather than a darker slab stacked on a lighter one. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
-	background: var(--color-bg-secondary);
+/* Dark: every box on top of the composer (background work and restore,
+ * bands, notices, queued messages, questions, the unsent message) is the
+ * tray's mirror. It is set in from the composer's corners by the tray's own
+ * inset, takes the composer's fill and the tray's 8% edge, and has no edge
+ * where it meets the composer, so its hairline divides the two. Several stack
+ * as one column: each one's top edge divides it from the one above, and only
+ * the top one rounds its corners. They float over the transcript, so the
+ * fill has to be opaque: in a see-through
+ * window --color-bg-secondary is a 5% tint, and the solid canvas is the
+ * frame's colour, darker than the panel, so the strip read as a black slab.
+ * The panel there is the sidebar tint over the window material, so the
+ * composer's tint over --sidebar lands on the composer's own tone. */
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(
+	.chat-composer-tasks,
+	.chat-composer-band-tray,
+	.chat-composer-floating-stack [data-composer-notice],
+	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
+) {
+	--composer-float-fill: var(--color-bg-secondary);
+	--composer-float-edge: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+	--composer-float-inset: calc(var(--radius-chat-composer) + 5px);
+	--composer-float-radius: calc(var(--radius-lg) + 0.375rem);
 }
 
-/* A see-through window makes --color-bg-secondary a 5% tint, and the dock's
-   will-change wrapper stops a backdrop blur from reaching the transcript, so
-   transcript text showed through. The solid canvas is opaque and lands on the
-   same tone as the composer's tint over the window. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
-	background: var(--solid-bg-primary);
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is(
+	.chat-composer-tasks,
+	.chat-composer-band-tray,
+	.chat-composer-floating-stack [data-composer-notice],
+	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
+) {
+	--composer-float-fill: color-mix(in oklch, var(--foreground) 5%, var(--sidebar));
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
+	margin-inline: var(--composer-float-inset);
+	border: 1px solid var(--composer-float-edge);
+	border-bottom: 0;
+	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
+	background: var(--composer-float-fill);
+	background-clip: padding-box;
+}
+
+/* Notices carry border-border, which the chat-block edge rule further down
+ * would turn to 6% at the same specificity; the strip's edge wins here, in
+ * the notice's tone when it has one. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .cursor-chat-surface .chat-composer-floating-stack [data-composer-notice] {
+	border-color: var(--composer-float-edge);
+}
+
+/* A notice now sits inside the composer's corners, so the composer keeps them. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
+	border-top-left-radius: var(--radius-chat-composer);
+	border-top-right-radius: var(--radius-chat-composer);
+}
+
+/* Toned notices keep their tint, laid over the same opaque fill, with an edge
+ * in their tone. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack :is([data-composer-notice][role="alert"]:not([data-nudge]), [data-nudge="full"]) {
+	--composer-float-edge: color-mix(in srgb, var(--destructive) 30%, transparent);
+	background: color-mix(in srgb, var(--destructive) 10%, var(--composer-float-fill));
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack [data-nudge="warn"] {
+	--composer-float-edge: color-mix(in srgb, var(--color-status-in-review) 30%, transparent);
+	background: color-mix(in srgb, var(--color-status-in-review) 10%, var(--composer-float-fill));
+}
+
+/* Queued messages, questions and the unsent message were cards floating a
+ * gap above it; they are strips like the rest, resting on the box below. */
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-float-card] {
+	width: calc(100% - 2 * var(--composer-float-inset, calc(var(--radius-chat-composer) + 5px)));
+	margin-bottom: 0;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+	border-color: var(--composer-float-edge);
+	border-bottom-width: 0;
+	border-radius: var(--composer-float-radius) var(--composer-float-radius) 0 0;
+	background-color: var(--composer-float-fill);
+	box-shadow: none;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > [data-composer-float-card] :is(.queue-dock-toggle, .queue-dock-body) {
+	background-color: var(--composer-float-fill);
+}
+
+/* Below another box, a strip's corners square off so the column runs straight. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + :is(.chat-composer-tasks, [data-composer-notice]),
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + div > .chat-composer-band-tray,
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > * + [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+	border-top-left-radius: 0;
+	border-top-right-radius: 0;
 }
 
 /* Controls share the centre panel's corner radius: buttons, inputs, select
@@ -9860,6 +9941,38 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	border-radius: var(--canvas-pane-radius);
 }
 
+@keyframes canvas-skeleton-shimmer {
+	0% {
+		background-position: 200% 0;
+	}
+	100% {
+		background-position: -200% 0;
+	}
+}
+
+.canvas-frame-skeleton {
+	background-color: var(--color-surface);
+	background-image: linear-gradient(
+		105deg,
+		transparent 25%,
+		color-mix(in srgb, var(--color-text-primary) 7%, transparent) 50%,
+		transparent 75%
+	);
+	background-size: 200% 100%;
+	animation: canvas-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+
+.canvas-frame-skeleton--overlay {
+	background-color: color-mix(in srgb, var(--color-surface) 45%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.canvas-frame-skeleton {
+		animation: none;
+		background-image: none;
+	}
+}
+
 /* Pause all animations while the window is hidden/minimized/covered, and pause
  * continuous decorative infinite animations while the window is unfocused so
  * Chromium's GPU compositor and macOS WindowServer stop waking at 60-120 Hz. */
@@ -9882,6 +9995,7 @@ html[data-window-inactive="true"] :is(
 	.ao-startup-logo,
 	.ao-install-progress__bar,
 	.chat-composer-startup-shimmer,
+	.canvas-frame-skeleton,
 	.ultra-text,
 	.animate-pulse,
 	.animate-spin,

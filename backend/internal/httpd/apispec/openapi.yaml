@@ -25591,8 +25591,8 @@ components:
           - "null"
           - integer
         x:
-          description: Left edge on the board. A new frame without x and y goes to
-            the right of the others.
+          description: Left edge on the board. A new frame without x and y fills a
+            gap or grows the board into a compact grid.
           type:
           - "null"
           - integer
@@ -33126,6 +33126,12 @@ components:
           items:
             $ref: '#/components/schemas/CanvasFrameInput'
           type: array
+        placeNew:
+          description: 'Ignore x and y on an entry that creates its frame, so the
+            canvas places it. Each entry is checked against the frames present when
+            it is applied: x and y move a frame that exists by then, including one
+            an earlier entry of this change created.'
+          type: boolean
       required:
       - frames
       type: object

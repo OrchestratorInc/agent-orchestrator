@@ -8624,7 +8624,7 @@ export interface components {
             title?: null | string;
             /** @description Width in CSS pixels, 32-4096. */
             width?: null | number;
-            /** @description Left edge on the board. A new frame without x and y goes to the right of the others. */
+            /** @description Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid. */
             x?: null | number;
             y?: null | number;
         };
@@ -11575,6 +11575,8 @@ export interface components {
         };
         PutCanvasFramesRequest: {
             frames: components["schemas"]["CanvasFrameInput"][];
+            /** @description Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created. */
+            placeNew?: boolean;
         };
         PutCanvasFramesResponse: {
             canvas: components["schemas"]["CanvasResponse"];

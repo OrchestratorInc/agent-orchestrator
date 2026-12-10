@@ -23,7 +23,6 @@ package vibe
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,6 +34,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -211,7 +211,7 @@ func vibeAgentFlag(mode ports.PermissionMode, inlinePrompt, promptFile, model, d
 		return "", "", nil
 	}
 	if inlinePrompt != "" && strings.TrimSpace(promptFile) == "" {
-		return "", "", fmt.Errorf("vibe: system prompt file required to build agent config")
+		return "", "", errors.Errorf("vibe: system prompt file required to build agent config")
 	}
 	vibeRoot, err := vibeAgentRoot(promptFile, dataDir, sessionID)
 	if err != nil {
@@ -228,14 +228,14 @@ func vibeAgentFlag(mode ports.PermissionMode, inlinePrompt, promptFile, model, d
 		promptText = string(data)
 	}
 	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
-		return "", "", fmt.Errorf("vibe: create agents dir: %w", err)
+		return "", "", errors.Errorf("vibe: create agents dir: %w", err)
 	}
 	if hasPrompt {
 		if err := os.MkdirAll(promptsDir, 0o700); err != nil {
-			return "", "", fmt.Errorf("vibe: create prompts dir: %w", err)
+			return "", "", errors.Errorf("vibe: create prompts dir: %w", err)
 		}
 		if err := hookutil.AtomicWriteFile(filepath.Join(promptsDir, vibePromptAgentName+".md"), []byte(strings.TrimRight(promptText, "\n")+"\n"), 0o600); err != nil {
-			return "", "", fmt.Errorf("vibe: write prompt: %w", err)
+			return "", "", errors.Errorf("vibe: write prompt: %w", err)
 		}
 	}
 	agentConfig, err := vibeAgentTOML(mode, trimmedModel, promptText, hasPrompt)
@@ -243,7 +243,7 @@ func vibeAgentFlag(mode ports.PermissionMode, inlinePrompt, promptFile, model, d
 		return "", "", err
 	}
 	if err := hookutil.AtomicWriteFile(filepath.Join(agentsDir, vibePromptAgentName+".toml"), []byte(agentConfig), 0o600); err != nil {
-		return "", "", fmt.Errorf("vibe: write agent config: %w", err)
+		return "", "", errors.Errorf("vibe: write agent config: %w", err)
 	}
 	return vibePromptAgentName, vibeRoot, nil
 }
@@ -253,7 +253,7 @@ func vibeAgentRoot(promptFile, dataDir, sessionID string) (string, error) {
 		return filepath.Join(filepath.Dir(promptFile), "vibe"), nil
 	}
 	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(sessionID) == "" {
-		return "", fmt.Errorf("vibe: data dir and session id required to build agent config")
+		return "", errors.Errorf("vibe: data dir and session id required to build agent config")
 	}
 	return vibeManagerOwnedAgentRoot(dataDir, sessionID), nil
 }
@@ -274,7 +274,7 @@ func vibeAgentTOML(mode ports.PermissionMode, model, promptText string, hasPromp
 	if hasPrompt {
 		instructions, err := vibeTOMLBasicString(promptText)
 		if err != nil {
-			return "", fmt.Errorf("vibe: encode standing instructions: %w", err)
+			return "", errors.Errorf("vibe: encode standing instructions: %w", err)
 		}
 		// Vibe validates profiles before add-dir prompt discovery is available.
 		// Native profile instructions carry the same rules without a missing ID.
@@ -285,7 +285,7 @@ func vibeAgentTOML(mode ports.PermissionMode, model, promptText string, hasPromp
 	if model != "" {
 		activeModel, err := vibeTOMLBasicString(model)
 		if err != nil {
-			return "", fmt.Errorf("vibe: encode active model: %w", err)
+			return "", errors.Errorf("vibe: encode active model: %w", err)
 		}
 		b.WriteString("active_model = ")
 		b.WriteString(activeModel)

@@ -33,6 +33,7 @@ import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { resetPRTabs } from "../lib/pr-tabs";
+import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 
 type DragOverTestEvent = {
 	active: {
@@ -541,6 +542,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Sessions options" }));
+		expect(await screen.findByRole("menu")).toHaveAttribute("data-side", "right");
 		await user.click(await screen.findByRole("menuitemradio", { name: "None" }));
 
 		// The menu stays open, so the next choice needs no reopening.
@@ -611,17 +613,34 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
-	it("adds the project, not the agent, on a second line in the Detailed density", () => {
+	it("puts a detailed row's PRs where its branch or project would be", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const facts = (number: number, overrides: Partial<WorkspaceSession["prs"][number]> = {}) => ({
+			url: `https://github.com/acme/app/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "passing",
+			review: "review_required",
+			mergeability: "blocked",
+			reviewComments: false,
+			updatedAt: "2026-06-30T00:00:00Z",
+			...overrides,
+		});
+		const withPRs = { ...session, prs: [facts(6, { state: "merged" }), facts(7, { ci: "failing" })] };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [withPRs] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("#7 CI failing · 2 PRs");
+		expect(detail?.querySelector('[data-session-agent="claude-code"]')).not.toBeNull();
+	});
+
+	it("adds the project and agent on a second line in the Detailed density", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		// The agent is not named on the row: its time or activity ends the line.
-		expect(row.querySelector("[data-session-agent]")).toBeNull();
-		// The title has the first line to itself; the time or activity ends the second.
-		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
-		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
+		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
 	it("keeps a pinned detailed row's pin after its activity", () => {
@@ -629,9 +648,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
 
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
 		// The activity says what it needs, and the pin still shows the row is pinned.
-		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+		const row = screen.getByRole("button", { name: "Open fix login" });
+		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
@@ -726,6 +745,8 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
 		expect((await screen.findByRole("menuitemradio", { name: "Detailed" })).closest("[data-orchestrators-density]")).not.toBeNull();
+		// It opens beside the sidebar, so the rows it changes stay in view.
+		expect(document.querySelector("[data-orchestrators-menu]")).toHaveAttribute("data-side", "right");
 		await user.click(await screen.findByRole("menuitemradio", { name: "Detailed" }));
 		// The menu stays open for the next choice.
 		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));
@@ -734,6 +755,44 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveAttribute("data-orchestrator-density", "detailed");
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("Not started");
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
+	});
+
+	it("previews an orchestrator's agent and running workers on hover, with its menu button top right inside the lit row", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release" };
+		const workers = ["one", "two", "three", "four"].map((name, index): WorkspaceSession => ({ ...session, id: `proj-1-w${index}`, title: `worker ${name}` }));
+		// The newest interaction sorts it first, so the card shows it among its three.
+		workers[0] = { ...workers[0], status: "needs_input", lastInteractionAt: "2026-07-01T00:00:00Z" };
+		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, ...workers, gone] }, adhoc] });
+		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+
+		// The menu button shares the row's highlight host and sits on the name's line.
+		const menuButton = within(row).getByRole("button", { name: "Project actions for Project One" });
+		expect(menuButton.closest(".group\\/nav-row")).toBe(row);
+		expect(menuButton).toHaveClass("top-1");
+		expect(row.querySelector("[data-orchestrator-meta]")).toHaveClass("top-1");
+
+		await user.hover(row.querySelector("[data-orchestrator-open]")!);
+		const card = await waitFor(() => {
+			const found = document.querySelector<HTMLElement>("[data-orchestrator-preview]");
+			expect(found).not.toBeNull();
+			return found!;
+		});
+		expect(card).toHaveTextContent("Project One");
+		expect(card).toHaveTextContent("Plan the release");
+		expect(card.querySelector("[data-orchestrator-preview-where]")).toHaveAttribute("data-orchestrator-preview-where", "local");
+		expect(card.querySelector("[data-orchestrator-preview-agent]")).toHaveAttribute("data-orchestrator-preview-agent", "claude-code");
+		// Running workers only, three of them, then how many more.
+		expect(card.querySelectorAll("[data-orchestrator-preview-worker]")).toHaveLength(3);
+		expect(card).not.toHaveTextContent("finished worker");
+		expect(card).toHaveTextContent("1 more");
+		// The status dot is decorative, so its status is spoken as words after the title.
+		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
+		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
+		expect(row).toHaveAttribute("data-preview-open");
 	});
 
 	it("points the New orchestrator row at the project whose page is open, ahead of the stored last project", () => {
