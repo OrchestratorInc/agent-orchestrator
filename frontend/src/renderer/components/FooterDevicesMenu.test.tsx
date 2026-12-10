@@ -303,6 +303,22 @@ describe("FooterDevicesMenu", () => {
 		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
 	});
 
+	it("only shows the Connect mobile page while a cached empty list is being read again", async () => {
+		// A phone may have paired since the empty list was read, and turning the
+		// connection on would unpair it.
+		mocks.devices.mockReturnValue(new Promise(() => {}));
+		mocks.status.mockResolvedValue({ ...onStatus, enabled: false });
+		const user = userEvent.setup();
+		const { onOpenConnectPage, onOpenDevicesPage, client } = renderMenu();
+		client.setQueryData(mobileDevicesQueryKey, []);
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(onOpenDevicesPage).toHaveBeenCalledTimes(1));
+		expect(onOpenConnectPage).not.toHaveBeenCalled();
+	});
+
 	it("only shows the Connect mobile page from Open in Settings while phones are paired, even with the connection read as on", async () => {
 		// The connection may have been turned off since that read, and pairing from
 		// Settings would then turn it on, which unpairs the iPhone.

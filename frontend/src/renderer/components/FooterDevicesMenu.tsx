@@ -235,10 +235,11 @@ export function FooterDevicesMenu({
 		enabled && !data?.endpoints?.[0] && (data?.noPublicTunnel === true || data?.tunnel?.supported === false || Boolean(data?.tunnel?.lastError));
 	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
 	// Turning the connection on unpairs every device, so with any paired, or a
-	// list not read yet, the page opens without turning it on: that stays the
-	// user's choice there, beside what it costs. A cached "on" is no guard, since
-	// the connection may have been turned off since it was read.
-	const mayUnpair = devices.data === undefined || listed.length > 0;
+	// list not known to be current (unread, being read again, or its last read
+	// failed), the page opens without turning it on: that stays the user's
+	// choice there, beside what it costs. A cached "on" or empty list is no
+	// guard, since either may have changed since it was read.
+	const mayUnpair = devices.data === undefined || devices.isFetching || devices.isError || listed.length > 0;
 	const openConnectPage = mayUnpair ? onOpenDevicesPage : onOpenConnectPage;
 	useEffect(() => {
 		if (!handOff) return;
