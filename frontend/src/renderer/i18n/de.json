@@ -1755,7 +1755,7 @@
 	"devices.emptyTitle": "Deine Agenten auf dem Handy",
 	"devices.emptyBody": "Verfolge ihre Arbeit, beantworte Fragen und gib Änderungen frei, wo immer du bist.",
 	"devices.scanTitle": "Mit dem Handy scannen",
-	"devices.scanBody": "Öffne Orchestrator auf deinem Handy, tippe auf „Connect“ (oder „Scan pairing code“) und richte die Kamera auf diesen Code.",
+	"devices.scanBody": "Öffne Orchestrator auf deinem Handy, tippe auf „Connect“ (oder „Scan pairing code“) und richte die Kamera auf diesen Code. Schon mit einem anderen Computer gekoppelt? Öffne Einstellungen und dann „Add a machine“.",
 	"devices.back": "Zurück zu den Geräten",
 	"devices.waiting": "Warte auf dein Handy…",
 	"devices.preparing": "Wird vorbereitet…",

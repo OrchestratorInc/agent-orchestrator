@@ -134,6 +134,13 @@ export function FooterDevicesMenu({
 	// started before Connect was cancelled when Connect began.
 	const [readStatus, setReadStatus] = useState<MobileStatus | undefined>(undefined);
 	const statusListening = useRef(false);
+	// List requests in the order the shared query started them (whoever ran
+	// them), the one running now, and the one whose answer is in the list: a read
+	// already under way when the first code went up may or may not have seen a
+	// scan of it.
+	const rosterStarts = useRef(0);
+	const rosterFetchStart = useRef(0);
+	const rosterAnsweredStart = useRef(0);
 	useEffect(
 		() =>
 			queryClient.getQueryCache().subscribe((event) => {
@@ -146,6 +153,9 @@ export function FooterDevicesMenu({
 					return;
 				}
 				if (!sameKey(key, mobileDevicesQueryKey)) return;
+				// The list query starting a request, whichever menu (or Settings) runs it.
+				if (action.type === "fetch") rosterFetchStart.current = ++rosterStarts.current;
+				if (fetched) rosterAnsweredStart.current = rosterFetchStart.current;
 				const failed = action.type === "error" && !isCancelledError(action.error) && !isExpectedTimeout(action.error);
 				if (!fetched && !failed) return;
 				rosterAnswers.current++;
@@ -153,17 +163,7 @@ export function FooterDevicesMenu({
 			}),
 		[queryClient],
 	);
-	// When each list request the menu makes started, and when the one that last
-	// answered did: a read already under way when the first code went up cannot
-	// have seen a scan of it.
-	const rosterStarts = useRef(0);
-	const rosterAnsweredStart = useRef(0);
-	const fetchRoster = async (signal: AbortSignal) => {
-		const started = ++rosterStarts.current;
-		const list = await deadlined(signal, (bounded) => fetchDevices({ signal: bounded }));
-		rosterAnsweredStart.current = started;
-		return list;
-	};
+	const fetchRoster = (signal: AbortSignal) => deadlined(signal, (bounded) => fetchDevices({ signal: bounded }));
 	const devices = useQuery({
 		queryKey: mobileDevicesQueryKey,
 		queryFn: ({ signal }) => fetchRoster(signal),
@@ -373,9 +373,23 @@ export function FooterDevicesMenu({
 		const current = new Map(devices.data.map((device) => [device.id, device]));
 		// Until the first code is on screen nothing can have scanned it: a device
 		// that pairs meanwhile (with the shared password, say) joins the baseline.
-		if (!qrSeen.current || rosterAnsweredStart.current <= qrBoundary.current) {
+		if (!qrSeen.current) {
 			known.current = current;
 			return;
+		}
+		// A read that started before the code went up can be answered after a
+		// phone scans it, or show a phone that paired by password before it:
+		// nothing says which. A new device in it is claimed by neither; the code
+		// may be spent, so go back to the list as it is now, and Connect starts
+		// over with a fresh one.
+		if (rosterAnsweredStart.current <= qrBoundary.current) {
+			const arrived = devices.data.some((device) => device.kind !== "account" && !before.has(device.id));
+			if (arrived) {
+				known.current = current;
+				queryClient.removeQueries({ queryKey: mobilePairingCodeQueryKey });
+				setView("list");
+				return;
+			}
 		}
 		// A phone already paired can be re-keyed (a legacy phone registering
 		// again): its old id leaves as a new one arrives for the same phone. An
@@ -437,7 +451,8 @@ export function FooterDevicesMenu({
 	}, [baselineReady, devices.data, devices.dataUpdatedAt, devices.isFetching, pairing, queryClient, t]);
 
 	// A new connection password drops unused codes too, as on the Connect mobile page.
-	const password = status.data?.password;
+	// From reads since Connect: a cache write restoring an older status is not a rotation.
+	const password = readStatus?.password;
 	const codePassword = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!pairing) {

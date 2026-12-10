@@ -1755,7 +1755,7 @@
 	"devices.emptyTitle": "在手机上掌握你的智能体",
 	"devices.emptyBody": "随时随地查看进展、回答问题并批准更改。",
 	"devices.scanTitle": "用手机扫描",
-	"devices.scanBody": "在手机上打开 Orchestrator，轻点“Connect”（或“Scan pairing code”），然后将相机对准此二维码。",
+	"devices.scanBody": "在手机上打开 Orchestrator，轻点“Connect”（或“Scan pairing code”），然后将相机对准此二维码。 已与另一台电脑配对？打开设置，然后轻点“Add a machine”。",
 	"devices.back": "返回设备",
 	"devices.waiting": "正在等待你的手机…",
 	"devices.preparing": "正在准备…",

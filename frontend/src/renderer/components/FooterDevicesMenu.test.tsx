@@ -272,15 +272,16 @@ describe("FooterDevicesMenu", () => {
 		const calls = mocks.devices.mock.calls.length;
 		mocks.devices.mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve; }));
 		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(calls), { timeout: 4000 });
-		// The code goes up, then the held poll answers with a phone that paired
-		// before it: that phone joins the list, and the code stays.
+		// The code goes up, then the held poll answers with a new phone. It may
+		// have paired before the code or scanned it: neither is claimed, and the
+		// menu goes back to the list, since the code may be spent.
 		await act(async () => releaseCode({ code: "one-time", expiresAt: Date.now() + 600_000 }));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 		mocks.devices.mockResolvedValue([iphone]);
 		await act(async () => releaseList([iphone]));
-		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect another device");
 		expect(screen.queryByText("iPhone 17 Pro was added.")).toBeNull();
-		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 	}, 15_000);
 
 	it("decides Connect from its own status read, not a cache write while it runs", async () => {

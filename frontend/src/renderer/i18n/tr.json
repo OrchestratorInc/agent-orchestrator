@@ -1751,7 +1751,7 @@
 	"devices.emptyTitle": "Ajanların, telefonunda",
 	"devices.emptyBody": "İşlerini takip et, sorularını yanıtla ve değişiklikleri her yerden onayla.",
 	"devices.scanTitle": "Telefonunla tara",
-	"devices.scanBody": "Telefonunda Orchestrator’ı aç, “Connect” (veya “Scan pairing code”) düğmesine dokun ve kamerayı bu koda tut.",
+	"devices.scanBody": "Telefonunda Orchestrator’ı aç, “Connect” (veya “Scan pairing code”) düğmesine dokun ve kamerayı bu koda tut. Başka bir bilgisayarla zaten eşli mi? Ayarlar’ı aç, ardından “Add a machine”e dokun.",
 	"devices.back": "Cihazlara dön",
 	"devices.waiting": "Telefonun bekleniyor…",
 	"devices.preparing": "Hazırlanıyor…",

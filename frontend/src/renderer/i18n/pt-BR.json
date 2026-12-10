@@ -1789,7 +1789,7 @@
 	"devices.emptyTitle": "Seus agentes, no seu celular",
 	"devices.emptyBody": "Acompanhe o trabalho, responda perguntas e aprove mudanças de qualquer lugar.",
 	"devices.scanTitle": "Escaneie com o celular",
-	"devices.scanBody": "Abra o Orchestrator no celular, toque em “Connect” (ou “Scan pairing code”) e aponte a câmera para este código.",
+	"devices.scanBody": "Abra o Orchestrator no celular, toque em “Connect” (ou “Scan pairing code”) e aponte a câmera para este código. Já pareado com outro computador? Abra Ajustes e depois “Add a machine”.",
 	"devices.back": "Voltar aos dispositivos",
 	"devices.waiting": "Aguardando seu celular…",
 	"devices.preparing": "Preparando…",
