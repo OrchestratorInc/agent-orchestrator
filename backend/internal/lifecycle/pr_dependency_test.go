@@ -57,8 +57,17 @@ func (f *sweepFixture) mergeDependency() {
 	f.st.prs["immybot-459"] = []domain.PullRequest{dep}
 }
 
+// failingCI turns the draft's conflict into failing CI: work that may well
+// be #11855's to fix, so it waits for #11855 to merge.
+func (f *sweepFixture) failingCI() {
+	draft := f.st.prs["immybot-467"][0]
+	draft.Mergeability, draft.CI = domain.MergeMergeable, domain.CIFailing
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+}
+
 func TestSweepPRFollowUpsLeavesAPRWaitingOnAnotherAlone(t *testing.T) {
 	f, store := depFixture(t)
+	f.failingCI()
 	store.bodies[draftURL] = "## Depends on #11855\n\nRetrieval reuses #11855's endpoint."
 	f.sweep(t)
 	if len(f.msg.msgs) != 0 {
@@ -74,11 +83,36 @@ func TestSweepPRFollowUpsLeavesAPRWaitingOnAnotherAlone(t *testing.T) {
 		t.Fatalf("#11855's plan = %+v, want it to block #11960", blocking)
 	}
 
-	// The same PR with no dependency is told about its conflict.
+	// The same PR with no dependency is reminded of its CI.
 	f, _ = depFixture(t)
+	f.failingCI()
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 {
-		t.Fatalf("msgs = %v, want the conflict raised without a dependency", f.msg.msgs)
+		t.Fatalf("msgs = %v, want the CI failure raised without a dependency", f.msg.msgs)
+	}
+}
+
+// A merge conflict with its own base is the waiting PR's to fix now: other
+// PRs may be stacked on it, and the dependency merging will not clear it.
+// #10011 sat conflicting for a day with its agent stopped because its body
+// said "Depends on #9550". Its failing CI still waits for the dependency.
+func TestSweepPRFollowUpsRaisesAWaitingPRsConflictButNotItsCI(t *testing.T) {
+	f, store := depFixture(t)
+	store.bodies[draftURL] = "Depends on #11855."
+	draft := f.st.prs["immybot-467"][0]
+	draft.CI = domain.CIFailing
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	f.st.sessions["immybot-467"] = withActivity(f.st.sessions["immybot-467"], domain.ActivityExited)
+	f.sweep(t)
+	if !reflect.DeepEqual(f.calls, []domain.SessionID{"immybot-467"}) {
+		t.Fatalf("resumes = %v, want the stopped agent started for its conflict", f.calls)
+	}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "merge conflicts") || strings.Contains(f.msg.msgs[0], "CI is failing") {
+		t.Fatalf("msgs = %q, want the conflict alone", f.msg.msgs)
+	}
+	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
+		t.Fatalf("plan = %+v, want it still waiting on #11855", plan)
 	}
 }
 
@@ -193,10 +227,11 @@ func TestSweepPRFollowUpsKeepsADependencyOnAForkPRWithTheSameBranchName(t *testi
 	draft := f.st.prs["immybot-467"][0]
 	draft.TargetBranch = "topic"
 	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	f.failingCI()
 	store.bodies[draftURL] = "Depends on #11855"
 	f.sweep(t)
 	if len(f.msg.msgs) != 0 {
-		t.Fatalf("msgs = %v, want no follow-ups while #11855 is open", f.msg.msgs)
+		t.Fatalf("msgs = %v, want no CI follow-ups while #11855 is open", f.msg.msgs)
 	}
 	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
 		t.Fatalf("plan = %+v, want it waiting on the fork PR", plan)

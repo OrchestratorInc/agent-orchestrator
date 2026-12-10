@@ -675,7 +675,9 @@ func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts,
 	switch {
 	case session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked:
 		return "Waiting on your answer to the agent"
-	case len(pr.WaitingOn) > 0:
+	// A PR waiting on another still has its conflict followed up: while one
+	// is scheduled, the card says that.
+	case len(pr.WaitingOn) > 0 && pr.FollowUpDueAt.IsZero():
 		return dependencyStep(pr.WaitingOn)
 	case pr.ParentSettling.Number > 0:
 		return fmt.Sprintf("Waiting on #%d to settle (%s), then rebase", pr.ParentSettling.Number, pr.ParentSettling.Reason)

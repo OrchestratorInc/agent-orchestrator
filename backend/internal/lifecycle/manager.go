@@ -290,6 +290,12 @@ type Manager struct {
 		sync.Mutex
 		byPR map[string]domain.FollowUpPlan
 	}
+	// conflictSkips is why SweepPRFollowUps' last pass left each conflicting
+	// PR whose agent is stopped alone, so it logs each reason once.
+	conflictSkips struct {
+		sync.Mutex
+		byPR map[string]conflictSkip
+	}
 	// stacks is what the follow-up sweep knows of stacked PRs: each child's
 	// parent, and when each parent's head was first seen.
 	stacks struct {

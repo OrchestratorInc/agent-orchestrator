@@ -1798,6 +1798,13 @@ func TestDeriveKanbanPresentationNextStep(t *testing.T) {
 			p.StackParent, p.FollowUpsExhausted = 11484, true
 			p.ParentSettling = contract.KanbanParentSettling{Number: 11484, Reason: "CI running"}
 		}), "Waiting on #11484 to settle (CI running), then rebase"},
+		// #10011 waits on #9550, but its conflict with main is its own: the
+		// card says the follow-up the sweep has scheduled for it.
+		{"a waiting pr followed up for its conflict", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityExited }), withPR(func(p *contract.KanbanPRFacts) {
+			p.Mergeability = contract.MergeConflicting
+			p.FollowUpDueAt, p.FollowUpStartsAgent = now, true
+			p.WaitingOn = []contract.KanbanDependency{{Number: 9550, URL: "pr/9550"}}
+		}), "Agent restarts within a minute"},
 		{"a pr waiting on two, one untracked", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
 			p.WaitingOn = []contract.KanbanDependency{{Number: 11855, Session: "immybot-459", Blocker: "fails CI"}, {Number: 11800}}
 		}), "Waiting on #11855 (immybot-459), which fails CI; #11800 to merge"},
