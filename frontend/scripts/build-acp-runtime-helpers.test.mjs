@@ -97,8 +97,11 @@ export function logout() {
 		expect(patchClaudePersistedContextWindows(adapterPath)).toBe(false);
 		let processes = 0;
 		// Each import is a new module instance, as each AO conversation is a new adapter process.
-		return (file) => {
-			vi.stubEnv("AO_CLAUDE_CONTEXT_WINDOWS", file);
+		return (directory, oauthAccount = { accountUuid: "account", organizationUuid: "org" }) => {
+			const configDir = temporaryDirectory();
+			writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount }));
+			vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+			vi.stubEnv("AO_CLAUDE_CONTEXT_WINDOWS", directory);
 			return import(`${pathToFileURL(adapterPath)}?process=${processes++}`);
 		};
 	}
@@ -107,34 +110,62 @@ export function logout() {
 
 	it("seeds a new adapter process with a window an earlier one learned", async () => {
 		const start = patchedAdapter();
-		const file = join(temporaryDirectory(), "claude-context-windows.json");
-		const first = await start(file);
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		const first = await start(directory);
 		expect(first.immediateContextWindow(key)).toEqual({ size: 200000, authoritative: false });
 		first.cacheContextWindow(key, 1000000);
 
-		const second = await start(file);
+		const second = await start(directory);
 		expect(second.immediateContextWindow(key)).toEqual({ size: 1000000, authoritative: true });
 		expect(second.immediateContextWindow("other").authoritative).toBe(false);
-		expect(readFileSync(file, "utf8")).not.toContain("sk-ant-secret");
+		// The name is a hash, so it carries no credential.
+		expect(readdirSync(directory)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
 
-		second.logout();
-		expect((await start(file)).immediateContextWindow(key).authoritative).toBe(false);
+		second.cacheContextWindow(key, 500000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(500000);
 	});
 
-	it("keeps the cache in memory without a file, and ignores an unusable one", async () => {
+	it("never seeds a window another login learned", async () => {
 		const start = patchedAdapter();
-		const none = await start("");
-		none.cacheContextWindow(key, 1000000);
-		expect(none.immediateContextWindow(key).size).toBe(1000000);
-		expect((await start("")).immediateContextWindow(key).authoritative).toBe(false);
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		const sizeFor = async (login) => (await start(directory, login)).immediateContextWindow(key).size;
+		const personal = { accountUuid: "account", organizationUuid: "personal" };
+		(await start(directory, personal)).cacheContextWindow(key, 1000000);
 
-		const file = join(temporaryDirectory(), "claude-context-windows.json");
-		for (const contents of ["not json", '"text"', "null", JSON.stringify({ [key]: 1000000 })]) {
-			writeFileSync(file, contents);
-			const adapter = await start(file);
-			expect(adapter.immediateContextWindow(key).authoritative).toBe(false);
+		expect(await sizeFor(personal)).toBe(1000000);
+		expect(await sizeFor({ accountUuid: "other", organizationUuid: "personal" })).toBe(200000);
+		expect(await sizeFor({ accountUuid: "account", organizationUuid: "team" })).toBe(200000);
+		expect(await sizeFor(null)).toBe(200000);
+	});
+
+	it("stops using a window after logout, even in the process that learned it", async () => {
+		const adapter = await patchedAdapter()(join(temporaryDirectory(), "claude-context-windows"));
+		adapter.cacheContextWindow(key, 1000000);
+		writeFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "{}");
+		adapter.logout();
+		expect(adapter.immediateContextWindow(key)).toEqual({ size: 200000, authoritative: false });
+	});
+
+	it("keeps windows in memory when there is no directory or it cannot be used", async () => {
+		const start = patchedAdapter();
+		const notADirectory = join(temporaryDirectory(), "file");
+		writeFileSync(notADirectory, "");
+		for (const directory of ["", notADirectory]) {
+			const adapter = await start(directory);
 			adapter.cacheContextWindow(key, 1000000);
-			expect((await start(file)).immediateContextWindow(key).size).toBe(1000000);
+			expect(adapter.immediateContextWindow(key).size).toBe(1000000);
+			expect((await start(directory)).immediateContextWindow(key).authoritative).toBe(false);
+		}
+		expect(readdirSync(dirname(notADirectory))).toEqual(["file"]);
+	});
+
+	it("ignores a saved value that is not a window", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		(await start(directory)).cacheContextWindow(key, 1000000);
+		for (const contents of ["", "not a number", "-1"]) {
+			writeFileSync(join(directory, readdirSync(directory)[0]), contents);
+			expect((await start(directory)).immediateContextWindow(key).authoritative).toBe(false);
 		}
 	});
 

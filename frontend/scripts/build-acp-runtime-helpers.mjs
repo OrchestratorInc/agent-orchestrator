@@ -86,9 +86,10 @@ export function patchClaudeRetryDetails(adapterPath) {
  * claude-agent-acp 0.70 learns a model's context window from each result's
  * modelUsage and caches it for the adapter process only. AO starts one process
  * per conversation, so every fresh session showed the 200k default for its
- * whole first turn (issue #8005). Keep the cache in the file named by
- * AO_CLAUDE_CONTEXT_WINDOWS so later processes start with the learned window.
- * The cache keys contain provider credentials, so only their hashes are saved.
+ * whole first turn (issue #8005). Keep each window in a file of its own in the
+ * directory named by AO_CLAUDE_CONTEXT_WINDOWS, so later processes start with it.
+ * The file is named by a hash, since the cache key contains provider credentials.
+ * The hash covers the signed-in account: another login can have other windows.
  */
 export function patchClaudePersistedContextWindows(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
@@ -104,39 +105,38 @@ export function patchClaudePersistedContextWindows(adapterPath) {
 
 const CLAUDE_PERSISTED_WINDOWS = `
 import { createHash as aoCreateHash } from "node:crypto";
-import { readFileSync as aoReadFileSync, renameSync as aoRenameSync, writeFileSync as aoWriteFileSync } from "node:fs";
+import { mkdirSync as aoMkdirSync, readFileSync as aoReadFileSync, writeFileSync as aoWriteFileSync } from "node:fs";
+import { homedir as aoHomedir } from "node:os";
+import { join as aoJoin } from "node:path";
 const contextWindowCache = aoPersistedContextWindows(process.env.AO_CLAUDE_CONTEXT_WINDOWS);
-// shortcut: read-modify-write without a lock. Two processes writing at once can drop
-// one entry until that model's next result writes it again.
-function aoPersistedContextWindows(file) {
+function aoPersistedContextWindows(dir) {
     const cache = new Map();
-    if (!file) return cache;
-    const { get, set, clear } = Map.prototype;
-    const hash = (key) => aoCreateHash("sha256").update(key).digest("hex");
-    const read = () => {
+    if (!dir) return cache;
+    const { get, set } = Map.prototype;
+    const fileFor = (key) => {
+        let login;
         try {
-            const saved = JSON.parse(aoReadFileSync(file, "utf8"));
-            return saved && typeof saved === "object" ? saved : {};
-        } catch { return {}; }
-    };
-    const write = (saved) => {
-        const temporary = \`\${file}.\${process.pid}.tmp\`;
-        try { aoWriteFileSync(temporary, JSON.stringify(saved)); aoRenameSync(temporary, file); } catch {}
+            login = JSON.parse(aoReadFileSync(aoJoin(process.env.CLAUDE_CONFIG_DIR || aoHomedir(), ".claude.json"), "utf8")).oauthAccount;
+        } catch {}
+        const id = JSON.stringify([login?.accountUuid, login?.organizationUuid, key]);
+        return aoJoin(dir, aoCreateHash("sha256").update(id).digest("hex"));
     };
     cache.get = (key) => {
-        const window = get.call(cache, key) ?? read()[hash(key)];
-        return Number.isFinite(window) && window > 0 ? window : undefined;
+        const known = get.call(cache, key);
+        if (known !== undefined) return known;
+        try {
+            const saved = Number(aoReadFileSync(fileFor(key), "utf8"));
+            return saved > 0 ? saved : undefined;
+        } catch { return undefined; }
     };
     cache.set = (key, window) => {
+        if (get.call(cache, key) === window) return cache;
         set.call(cache, key, window);
-        const saved = read();
-        if (saved[hash(key)] !== window) write({ ...saved, [hash(key)]: window });
+        try {
+            aoMkdirSync(dir, { recursive: true });
+            aoWriteFileSync(fileFor(key), String(window));
+        } catch {}
         return cache;
-    };
-    // The adapter clears on logout: another account may have other windows.
-    cache.clear = () => {
-        clear.call(cache);
-        write({});
     };
     return cache;
 }
