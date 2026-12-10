@@ -393,6 +393,22 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
 	}, 10_000);
 
+	it("says a failed status refresh while the code is up, and recovers on the next read", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+
+		mocks.status.mockRejectedValue(new Error("daemon down"));
+		const retry = await screen.findByTestId("devices-list-retry", {}, { timeout: 8000 });
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
+		mocks.status.mockResolvedValue(onStatus);
+		await user.click(retry);
+		await waitFor(() => expect(screen.queryByTestId("devices-list-retry")).toBeNull());
+	}, 15_000);
+
 	it("offers the connection's status again when its first read fails", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.status.mockRejectedValue(new Error("daemon down"));

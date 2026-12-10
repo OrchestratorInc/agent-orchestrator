@@ -269,7 +269,9 @@ export function FooterDevicesMenu({
 		(!baselineReady || devices.errorUpdatedAt > devices.dataUpdatedAt);
 	// Without the connection's status the code is never asked for, so a failed
 	// status read is offered again the same way.
-	const statusFailed = pairing && status.data === undefined && status.isError;
+	// The latest read failed, with or without an older status still cached.
+	const statusFailed =
+		pairing && status.isError && (status.data === undefined || status.errorUpdatedAt > status.dataUpdatedAt);
 	const loadFailed = listFailed || statusFailed;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
