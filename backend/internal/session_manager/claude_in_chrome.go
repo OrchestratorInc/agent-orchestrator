@@ -130,7 +130,11 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 	}
 	m.claudeInChrome.last = mode
 	if modeChanged {
-		m.logger.Info("Claude in Chrome setting changed", "mode", mode)
+		logged := string(mode)
+		if mode == domain.ClaudeInChromeFollow {
+			logged = "follow"
+		}
+		m.logger.Info("Claude in Chrome setting changed", "mode", logged)
 	}
 	m.claudeInChrome.mu.Unlock()
 	m.restartPendingClaudeChats(ctx)
