@@ -31,6 +31,11 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 	queuedSeek.set(video, to);
 }
 
+/** Forgets a queued seek: a reload aborts the seek it waited behind, and a direct jump supersedes it. */
+export function dropQueuedSeek(video: HTMLVideoElement): void {
+	queuedSeek.delete(video);
+}
+
 /** Where a seek in flight will land, or the playhead. */
 export function seekTarget(video: HTMLVideoElement): number {
 	return queuedSeek.get(video) ?? video.currentTime;

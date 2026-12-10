@@ -55,6 +55,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	// The track's place on screen, read once per hover rather than per move.
 	const geometry = useRef<{ left: number; width: number } | null>(null);
 	const dragging = useRef(false);
+	// Where the pointer last was over the bar, to place the bubble again once the preview knows its size.
+	const lastX = useRef<number | null>(null);
 	// Lets a drag's window listeners go if the bar unmounts before the pointer is released.
 	const stopDrag = useRef<(() => void) | null>(null);
 	useEffect(() => () => stopDrag.current?.(), []);
@@ -98,7 +100,9 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				canvas.style.height = `${height}px`;
 				previewHalfWidth.current = Math.max(width / 2, LABEL_HALF_WIDTH);
 			}
-			seekToWanted();
+			// Still hovering: the bubble was sized for the label alone, so it is placed again (which also seeks to the hovered moment).
+			if (lastX.current !== null && rootRef.current?.hasAttribute("data-hovering")) showAt(lastX.current);
+			else seekToWanted();
 		});
 		video.addEventListener("seeked", () => {
 			const canvas = canvasRef.current;
@@ -133,6 +137,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		const total = durationRef.current;
 		const track = geometry.current ?? measure();
 		if (!root || !bubble || !track || !(total > 0) || track.width <= 0) return;
+		lastX.current = clientX;
 		const fraction = Math.min(Math.max((clientX - track.left) / track.width, 0), 1);
 		const time = fraction * total;
 		root.setAttribute("data-hovering", "");
@@ -152,6 +157,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 
 	const hide = () => {
 		geometry.current = null;
+		lastX.current = null;
 		rootRef.current?.removeAttribute("data-hovering");
 		if (preview.current) preview.current.want = null;
 	};

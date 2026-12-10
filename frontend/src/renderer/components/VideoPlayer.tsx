@@ -200,7 +200,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const tick = () => {
 			const video = videoRef.current;
 			const track = seekTrackRef.current;
-			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(video.currentTime, video.duration));
+			// A seek queued behind one still decoding keeps the fill where it's going.
+			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(seekTarget(video), video.duration));
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);

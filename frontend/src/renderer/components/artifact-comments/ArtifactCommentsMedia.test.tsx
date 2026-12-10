@@ -5,7 +5,7 @@ import { Activity, useEffect, useState, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { CloudCpClient } from "../../lib/cloud-cp";
 import { TooltipProvider } from "../ui/tooltip";
-import { forgetMediaPlayback, mediaPlaybackKey, mediaTime, rememberMediaSource, rememberMediaTime } from "../../lib/media-playback";
+import { forgetMediaPlayback, mediaPlaybackKey, mediaPlayerState, mediaTime, rememberMediaSource, rememberMediaTime } from "../../lib/media-playback";
 import { ArtifactCommentsWorkspace, artifactCommentsKind, type ArtifactCommentsKind } from "./ArtifactComments";
 import { ArtifactCommentsMedia, ArtifactVideoPlayer } from "./ArtifactCommentsMedia";
 import {
@@ -506,6 +506,31 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		first.unmount();
 		render(<ArtifactVideoPlayer positionKey={key} src={src} title="b.mp4" />);
 		expect(screen.getByLabelText("b.mp4")).toHaveAttribute("autoplay");
+	});
+
+	it("keeps playing a video the person paused and then played again", () => {
+		const key = mediaPlaybackKey("sess-1", "d.mp4");
+		const src = "https://share.test/d.mp4";
+		rememberMediaSource(key, src);
+		const first = render(<ArtifactVideoPlayer positionKey={key} src={src} title="d.mp4" />);
+		const video = screen.getByLabelText<HTMLVideoElement>("d.mp4");
+		act(() => { video.dispatchEvent(new Event("play")); });
+		act(() => { video.dispatchEvent(new Event("pause")); });
+		act(() => { video.dispatchEvent(new Event("play")); });
+		first.unmount();
+		render(<ArtifactVideoPlayer positionKey={key} src={src} title="d.mp4" />);
+		expect(screen.getByLabelText("d.mp4")).toHaveAttribute("autoplay");
+	});
+
+	it("doesn't save one file's settings under another file the same player is reused for", async () => {
+		const first = mediaPlaybackKey("sess-1", "e.mp4");
+		const second = mediaPlaybackKey("sess-1", "f.mp4");
+		const view = render(<ArtifactVideoPlayer positionKey={first} src="https://share.test/e.mp4" title="e.mp4" />);
+		await userEvent.click(screen.getByRole("button", { name: "Playback speed" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "1.5×" }));
+		expect(mediaPlayerState(first)?.speed).toBe(1.5);
+		view.rerender(<ArtifactVideoPlayer positionKey={second} src="https://share.test/e.mp4" title="e.mp4" />);
+		expect(mediaPlayerState(second)).toBeUndefined();
 	});
 
 	it("pauses when a hidden <Activity> keeps it, without taking that as the person's pause", () => {

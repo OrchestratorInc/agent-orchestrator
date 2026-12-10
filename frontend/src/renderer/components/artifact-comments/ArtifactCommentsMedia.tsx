@@ -27,7 +27,7 @@ import {
 } from "../../../shared/artifact-comments";
 import type { SharedMediaSource } from "../SharedArtifactFrame";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
-import { bufferedRanges, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
+import { bufferedRanges, dropQueuedSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
 
 const percent = (value: number) => `${value * 100}%`;
@@ -228,8 +228,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	}, [kind, speed, src]);
 	// Kept for the next time this file's player is built. Only a player that
 	// autoplays keeps whether it may: the comment workspace never starts on its own.
+	// Saved only under the file it was built for: a workspace reused for another
+	// file still holds the first one's settings, which aren't the new file's.
+	const builtFor = useRef(positionKey);
 	useEffect(() => {
-		if (kind !== "video" || !positionKey) return;
+		if (kind !== "video" || !positionKey || positionKey !== builtFor.current) return;
 		rememberMediaPlayerState(positionKey, { speed, loop, volume, muted, ...(autoPlay ? { autoplay: mayAutoplay } : {}) });
 	}, [kind, positionKey, speed, loop, volume, muted, autoPlay, mayAutoplay]);
 	// timeupdate fires a few times a second: enough for the time label, but the
@@ -241,7 +244,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		const tick = () => {
 			const video = videoRef.current;
 			const track = seekTrackRef.current;
-			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(video.currentTime, video.duration));
+			// A seek queued behind one still decoding keeps the fill where it's going.
+			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(seekTarget(video), video.duration));
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
@@ -308,6 +312,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 				const still = videoRef.current;
 				if (still && pendingSeek.current === at && still.readyState >= 1) {
 					pendingSeek.current = null;
+					// This jump is the latest: a scrub queued before it must not replay after it.
+					dropQueuedSeek(still);
 					still.currentTime = at;
 				}
 			}, 3000);
@@ -609,7 +615,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						pendingSeek.current ??= selectedTimeRef.current ?? lastTime.current;
 						current.refresh();
 					}}
-					onLoadStart={() => {
+					onLoadStart={(event) => {
+						// A reload aborts the seek a queued one waited behind; it would replay over the restored moment.
+						dropQueuedSeek(event.currentTarget);
 						setLoading(true);
 						setBuffered([]);
 					}}
@@ -637,6 +645,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						hidePause.current = false;
 						setPlaying(true);
 						setStarted(true);
+						// Played again after a pause: it may start on its own again. The comment workspace never does.
+						if (autoPlay) setMayAutoplay(true);
 					}}
 					onPlaying={() => setLoading(false)}
 					onProgress={(event) => syncBuffered(event.currentTarget)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bufferedRanges, sameRanges, seekTarget, seekVideo } from "./video-playback";
+import { bufferedRanges, dropQueuedSeek, sameRanges, seekTarget, seekVideo } from "./video-playback";
 
 /** A video element whose seeks land only when the test says so. */
 function seekableVideo() {
@@ -51,6 +51,16 @@ describe("seekVideo", () => {
 		expect(sets).toEqual([1, 7]);
 		land();
 		expect(sets).toEqual([1, 7]);
+	});
+
+	it("drops a queued seek, so a reload or a direct jump isn't followed by an older target", () => {
+		const { video, sets, land } = seekableVideo();
+		seekVideo(video, 1);
+		seekVideo(video, 2);
+		dropQueuedSeek(video);
+		expect(seekTarget(video)).toBe(1);
+		land();
+		expect(sets).toEqual([1]);
 	});
 });
 
