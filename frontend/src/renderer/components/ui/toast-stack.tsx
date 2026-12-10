@@ -93,7 +93,7 @@ export function ToastStack({ items, label, onPausedChange, onDismissAll }: {
 	return (
 		<div className="pointer-events-none fixed isolate z-[calc(var(--z-overlay)+1)] overflow-hidden"
 			style={{ left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top, borderRadius: area.radius }}>
-			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-expanded={open || undefined}
+			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
 				className="toast-stack pointer-events-auto absolute top-3 right-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
 				style={{ WebkitAppRegion: "no-drag", translate: `0 ${top}px`, height: deckHeight } as CSSProperties}
@@ -190,6 +190,7 @@ function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; mut
 	return (
 		<article ref={ref} role={error ? "alert" : "status"} aria-label={item.title} data-toast-card="" data-front={front || undefined}
 			data-compact={item.compact || undefined}
+			data-telemetry-surface="toast"
 			data-openable={item.onOpen ? "" : undefined}
 			onClick={item.onOpen ? (event) => {
 				if ((event.target as Element).closest("[data-toast-close], [data-toast-action]")) return;
@@ -213,7 +214,7 @@ function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; mut
 						<p className="truncate text-control leading-4 font-medium">{item.title}</p>
 					)}
 					{item.help && item.compact ? (
-						<div data-toast-body="" className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-150 group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none">
+						<div data-toast-body="" className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-normal group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none">
 							<div className="min-h-0 overflow-hidden">
 								<p aria-live={error ? "assertive" : "polite"} className="mt-0.5 text-caption leading-4 text-pretty text-muted-foreground">{item.help}</p>
 							</div>
@@ -225,15 +226,15 @@ function ToastCard({ item, muted, front, height, swipe }: { item: ToastItem; mut
 				</div>
 				{action && !actionAsClose ? (
 					<Button size="xs" variant="secondary" className="relative z-10" aria-busy={action.busy || undefined} disabled={action.busy}
-						onClick={action.busy ? undefined : action.run} data-toast-action="">
-						{action.busy ? <LoaderCircle className="size-3 animate-spin" aria-hidden="true" /> : null}
+						onClick={action.busy ? undefined : action.run} data-toast-action="" data-telemetry-id="toast.action">
+						{action.busy ? <LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" /> : null}
 						{action.label}
 					</Button>
 				) : null}
 				{actionAsClose ? (
-					<CloseButton aria-label={actionAsClose.label} className="relative z-10" data-toast-close="" data-toast-action="" onClick={actionAsClose.run} size="icon-xs" />
+					<CloseButton aria-label={actionAsClose.label} className="relative z-10" data-toast-close="" data-toast-action="" data-telemetry-id="toast.action" onClick={actionAsClose.run} size="icon-xs" />
 				) : (
-					<CloseButton aria-label={item.dismissLabel ?? t("shortcut.dismissNotification")} className="relative z-10" data-toast-close="" onClick={leave} size="icon-xs" />
+					<CloseButton aria-label={item.dismissLabel ?? t("shortcut.dismissNotification")} className="relative z-10" data-toast-close="" data-telemetry-id="toast.dismiss" onClick={leave} size="icon-xs" />
 				)}
 			</div>
 		</article>

@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalToast } from "./GlobalToast";
 import { useUiStore } from "../stores/ui-store";
 
+const deck = () => document.querySelector<HTMLElement>("[data-toast-stack]")!;
+
 describe("GlobalToast", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		useUiStore.getState().clearGlobalToast();
+	});
+
 	it("keeps a persistent actionable notice until the user acts", () => {
 		vi.useFakeTimers();
 		const acknowledge = vi.fn();
@@ -15,6 +22,7 @@ describe("GlobalToast", () => {
 		expect(acknowledge).toHaveBeenCalledOnce();
 		expect(screen.queryByText("Paused")).not.toBeInTheDocument();
 	});
+
 	it("shows a compact notice on one line with its action as the close button", () => {
 		const acknowledge = vi.fn();
 		useUiStore.getState().showGlobalToast("Paused", "Signed out", { tone: "error", durationMs: 0, compact: true, action: { label: "Acknowledge", run: acknowledge } });
@@ -23,56 +31,66 @@ describe("GlobalToast", () => {
 		expect(toast).toHaveAttribute("data-compact");
 		expect(screen.getByText("Paused")).toHaveClass("truncate");
 		expect(screen.getByText("Signed out").closest("[data-toast-body]")).toHaveClass("grid-rows-[0fr]", "group-hover:grid-rows-[1fr]", "group-focus-within:grid-rows-[1fr]");
-		expect(toast.querySelector("svg")).toHaveClass("text-error");
+		expect(toast.querySelector("[data-marker] svg")).toHaveClass("text-error");
 		fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
 		expect(acknowledge).toHaveBeenCalledOnce();
 		expect(screen.queryByText("Paused")).not.toBeInTheDocument();
 	});
-	afterEach(() => {
-		vi.useRealTimers();
-		useUiStore.getState().clearGlobalToast();
-	});
 
-	it("shows compact centered success feedback with a green check for the existing duration", () => {
+	it("shows success with a check and times it out after the usual duration", () => {
 		vi.useFakeTimers();
-		useUiStore.getState().showGlobalToast("Copied to clipboard", undefined, { tone: "success", placement: "bottom-center" });
+		useUiStore.getState().showGlobalToast("Copied to clipboard", undefined, "success");
 		render(<GlobalToast />);
 		const toast = screen.getByRole("status");
-		expect(toast.parentElement).toHaveClass("left-1/2", "-translate-x-1/2", "bottom-3", "w-max");
-		expect(toast).toHaveClass("gap-2", "py-2");
-		expect(toast.querySelector("svg")).toHaveClass("icon-check", "text-green-500");
+		expect(toast.querySelector('[data-marker="success"] svg')).toHaveClass("text-success");
 		act(() => vi.advanceTimersByTime(3_499));
 		expect(screen.getByText("Copied to clipboard")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(1));
 		expect(screen.queryByText("Copied to clipboard")).not.toBeInTheDocument();
 	});
 
-	it("stacks concurrent notifications and marks errors as alerts", () => {
+	it("keeps every toast in one deck, marked so dialogs ignore presses on it", () => {
+		useUiStore.getState().showGlobalToast("Copied", undefined, { placement: "bottom-center" });
+		render(<GlobalToast />);
+		expect(document.querySelectorAll("[data-toast-stack]")).toHaveLength(1);
+		expect(deck()).toHaveAttribute("data-global-toast");
+		expect(deck()).toContainElement(screen.getByText("Copied"));
+	});
+
+	it("shows the newest toast in front with older ones as edges, and fans them out on a click", () => {
 		const { showGlobalToast } = useUiStore.getState();
 		showGlobalToast("First", "Keep this visible");
 		showGlobalToast("Second", "Something failed", "error");
-
 		render(<GlobalToast />);
 
-		expect(screen.getAllByRole("status")).toHaveLength(1);
+		// Closed: the newest card reads; the one behind is only an edge.
 		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		expect(screen.getByText("First")).toBeInTheDocument();
-		expect(screen.getByText("Second")).toBeInTheDocument();
+		expect(screen.queryAllByRole("status")).toHaveLength(0);
+		expect(screen.getByText("First").closest("[data-behind]")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByText("Second").closest("[data-behind]")).toBeNull();
+
+		fireEvent.click(screen.getByText("Second"));
+		expect(deck()).toHaveAttribute("data-expanded");
+		expect(screen.getByText("First").closest("[data-behind]")).toBeNull();
+		expect(screen.getAllByRole("status")).toHaveLength(1);
+
+		fireEvent.pointerLeave(deck());
+		expect(deck()).not.toHaveAttribute("data-expanded");
 	});
 
-	it("pauses auto-dismiss while hovered and keeps errors up longer", () => {
+	it("pauses auto-dismiss while the deck is pointed at and keeps errors up longer", () => {
 		vi.useFakeTimers();
 		const store = useUiStore.getState();
 		store.showGlobalToast("Plain");
 		store.showGlobalToast("Broken", undefined, "error");
 		render(<GlobalToast />);
 
-		fireEvent.mouseEnter(screen.getByRole("status"));
+		fireEvent.pointerEnter(deck());
 		act(() => { vi.advanceTimersByTime(4_000); });
 		expect(screen.getByText("Plain")).toBeInTheDocument();
 		expect(screen.getByText("Broken")).toBeInTheDocument();
 
-		fireEvent.mouseLeave(screen.getByRole("status"));
+		fireEvent.pointerLeave(deck());
 		act(() => { vi.advanceTimersByTime(3_600); });
 		expect(screen.queryByText("Plain")).not.toBeInTheDocument();
 		expect(screen.getByText("Broken")).toBeInTheDocument();
@@ -110,12 +128,39 @@ describe("GlobalToast", () => {
 		expect(useUiStore.getState().globalToasts.map((toast) => toast.nonce)).toEqual([1, 3]);
 	});
 
-	it("offers manual dismissal when requested", () => {
-		useUiStore.getState().showGlobalToast("Dismiss me", undefined, { dismissible: true });
+	it("clears a toast with its ×", async () => {
+		vi.useFakeTimers();
+		useUiStore.getState().showGlobalToast("Dismiss me", undefined, { durationMs: 0 });
 		render(<GlobalToast />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		// The × fades the card, then closes the gap it leaves.
+		await act(async () => { vi.advanceTimersByTime(1_000); });
 		expect(screen.queryByText("Dismiss me")).not.toBeInTheDocument();
+	});
+
+	it("opens what a card is about when it is pressed, but not from its ×", async () => {
+		vi.useFakeTimers();
+		const open = vi.fn();
+		useUiStore.getState().showGlobalToast("Needs your input", "Pick a branch", {
+			durationMs: 0,
+			art: { kind: "tile", marker: "input", provider: "codex" },
+			onOpen: open,
+		});
+		render(<GlobalToast />);
+		const card = screen.getByRole("status");
+		expect(card).toHaveAttribute("data-openable");
+		expect(card.querySelector('[data-marker="input"]')).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		expect(open).not.toHaveBeenCalled();
+		await act(async () => { vi.advanceTimersByTime(1_000); });
+		expect(screen.queryByText("Needs your input")).not.toBeInTheDocument();
+
+		act(() => useUiStore.getState().showGlobalToast("Needs your input", "Pick a branch", { durationMs: 0, onOpen: open }));
+		fireEvent.click(screen.getByText("Pick a branch"));
+		expect(open).toHaveBeenCalledOnce();
+		expect(screen.queryByText("Needs your input")).not.toBeInTheDocument();
 	});
 
 	it("replaces a keyed toast and restarts its custom dismissal timer", () => {

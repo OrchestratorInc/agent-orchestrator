@@ -242,7 +242,7 @@ export type GlobalToast = {
 	action?: { label: string; run: () => void; keepOpen?: boolean; busy?: boolean };
 	/** Pressing the card itself runs this, then dismisses the toast. */
 	onOpen?: () => void;
-	/** The picture of the data at the toast's start; defaults to a rail in the tone. */
+	/** The tile at the toast's start; defaults to the tone's mark. */
 	art?: ToastArt;
 	/** One line until hovered or focused: the body opens on hover or keyboard focus, and the action is the ✕. */
 	compact?: boolean;

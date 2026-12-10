@@ -9899,60 +9899,65 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	animation-play-state: running, paused !important;
 }
 
-/* The toast deck (ui/toast-stack.tsx). Opening and closing share one quick
+/* The toast deck (ui/toast-stack.tsx). Opening and closing share one
  * ease-out, so every card fans out at once and settles back together. A card
  * behind the front one keeps only its edge: its contents fade only once the
  * deck has closed over it, and come back the moment it opens. */
 .toast-stack {
-	--toast-ease: cubic-bezier(0.22, 1, 0.36, 1);
-	transition: height 320ms var(--toast-ease), translate 200ms var(--ease-out);
+	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
 }
 
 .toast-slot {
-	transition: transform 320ms var(--toast-ease), opacity 120ms ease-out;
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
 .toast-slot[data-hidden] {
 	opacity: 0;
-	transition: transform 320ms var(--toast-ease), opacity 120ms ease-out 200ms;
+	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out) var(--duration-moderate);
 }
 
 .toast-body {
-	transition: opacity 120ms ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .toast-slot[data-behind] .toast-body {
 	opacity: 0;
-	transition: opacity 120ms ease-out 240ms;
+	transition: opacity var(--duration-fast) var(--ease-out) var(--duration-slow);
 }
 
-/* A step brighter than the page with a visible edge, so the card reads over
- * the board, a chat or a list in either theme.
- *
- * Corners are concentric: the card's radius is its controls' radius plus the
- * padding between them and its edge (R = r + d), so the action's and ×'s
- * curves follow the card's. Setting --radius-control here carries r into every
- * Button inside, hover pill included. */
+/* A toast is a transient overlay, so it takes the menus' surface: the popover
+ * fill (lifted in translucent dark, like every floating menu), their faint
+ * edge and their shadow. Corners nest: the card is the overlay radius, and
+ * the tile one padding inside its corner is that radius less the padding.
+ * The action and × are controls and keep the control radius. */
 .toast-card {
-	--toast-card-fill: var(--color-bg-settings-menu);
 	--toast-pad: 8px;
-	--radius-control: 6px;
+	--toast-radius: var(--radius-overlay, var(--radius-lg));
 	padding: var(--toast-pad);
-	border-radius: calc(var(--radius-control) + var(--toast-pad));
-	transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
-	background-color: var(--toast-card-fill);
-	border-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+	border-radius: var(--toast-radius);
+	transition: height var(--duration-slow) var(--ease-out);
+	background-color: var(--popover);
+	color: var(--popover-foreground);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
-/* A card that opens something lifts a little under the pointer, and shows the
- * focus ring of its stretched title button around the whole card. */
-.toast-card[data-openable] { cursor: pointer; }
-.toast-card[data-openable]:hover { background-color: color-mix(in oklab, var(--toast-card-fill), var(--foreground) 4%); }
-.toast-card[data-openable]:has([data-toast-open]:focus-visible) { outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent); outline-offset: -2px; }
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .toast-card {
+	--popover: var(--ao-float-fill);
+}
 
-/* The tile at the start of a card: one padding inside the card's corner, so
- * its radius is the card's less that padding, and the two curves stay
- * concentric. The agent's badge sits on its lower right in the card's colour. */
+/* A card that opens something brightens under the pointer, and shows the
+ * focus ring of its title button around the whole card. */
+.toast-card[data-openable]:hover {
+	background-color: color-mix(in oklab, var(--popover), var(--foreground) 4%);
+}
+
+.toast-card[data-openable]:has([data-toast-open]:focus-visible) {
+	outline: 2px solid color-mix(in oklab, var(--ring) 60%, transparent);
+	outline-offset: -2px;
+}
+
+/* The tile at the start of a card. The agent's badge sits on its lower right
+ * in the card's colour. */
 .toast-tile {
 	position: relative;
 	display: flex;
@@ -9961,7 +9966,7 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	justify-content: center;
 	width: 36px;
 	height: 36px;
-	border-radius: var(--radius-control);
+	border-radius: max(var(--radius-xs), calc(var(--toast-radius) - var(--toast-pad)));
 	background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
 
@@ -9974,15 +9979,17 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	justify-content: center;
 	width: 16px;
 	height: 16px;
-	border-radius: 999px;
-	background-color: var(--toast-card-fill);
-}
-
-html:not([data-theme="light"]) .toast-card {
-	--toast-card-fill: color-mix(in oklab, var(--color-bg-settings-menu), #fff 7%);
-	border-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+	border-radius: var(--radius-full);
+	background-color: var(--popover);
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.toast-stack, .toast-slot, .toast-slot[data-hidden], .toast-body, .toast-slot[data-behind] .toast-body, .toast-card { transition: none; }
+	.toast-stack,
+	.toast-slot,
+	.toast-slot[data-hidden],
+	.toast-body,
+	.toast-slot[data-behind] .toast-body,
+	.toast-card {
+		transition: none;
+	}
 }

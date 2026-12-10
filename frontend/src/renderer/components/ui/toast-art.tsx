@@ -58,13 +58,13 @@ export function ToastArtView({ art }: { art: ToastArt }) {
 		<span aria-hidden="true" className="toast-tile self-start" data-marker={art.marker}>
 			{art.provider ? (
 				<>
-					<AgentAvatar className="size-5" decorative provider={art.provider} />
+					<AgentAvatar className="size-icon-lg" decorative provider={art.provider} />
 					<span className="toast-tile-badge">
-						<Icon className={cn("size-3", tone)} />
+						<Icon className={cn("size-icon-xs", tone)} />
 					</span>
 				</>
 			) : (
-				<Icon className={cn("size-icon-base", tone)} />
+				<Icon className={cn("size-icon-md", tone)} />
 			)}
 		</span>
 	);
