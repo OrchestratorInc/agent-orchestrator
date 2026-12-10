@@ -1577,7 +1577,7 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     expect(pane.getByRole("heading", { level: 2 })).toHaveTextContent(summary.title);
     expect(pane.getByText(/#7$/)).toBeInTheDocument();
-    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4"]);
+    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4", "Files2"]);
     expect(pane.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     const panel = (text: HTMLElement) => text.closest("[role='tabpanel']");
     expect(panel(pane.getByText("Adds the search box."))).toHaveAttribute("data-state", "active");
