@@ -526,6 +526,11 @@ Orchestrator.inc sends structured events in a few broad categories:
 - The version of the daemon the desktop app is connected to
   (`daemon_version`) on every desktop event, which can differ from the app's
   own version when the app reuses a daemon that was already running
+- Whether clicking a project in the sidebar opens its orchestrator or the
+  kanban board: a boolean `project_click_opens_orchestrator` on `ao.app.loaded`
+  and the daily `ao.app.active` heartbeat, and `ao.projects.click_target_changed`
+  (`opens_orchestrator` boolean and `source`: `notice_modal`, `settings`, or
+  `cmdk`) when you change it. Never a project name, path, or ID
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -1154,7 +1159,7 @@ above.
 | `ao.surfaces.viewed` | A surface stays on screen for a second. At most once per surface per UTC day | `surface`, `opened_by` |
 | `ao.features.first_used` | The first deliberate use of a feature on this install. At most once per feature | `feature` |
 | `ao.ui.usage_summary` | Every 45 to 60 minutes of app time, or at the next launch when a window ended while the app was closed. Not sent when nothing was counted | Window fields, counters, `surfaces`, `controls` (below) |
-| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code` |
+| `ao.ui.error_shown` | A user-visible error renders: an error toast, the daemon banner, a failed chat turn, or a composer send failure. The same error shown again within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface`, `error_code`, `toast_key` |
 | `ao.ui.rage_clicked` | The first rage click on a surface each UTC day | `surface` |
 
 ### Closed values
@@ -1222,6 +1227,13 @@ above.
   `CHAT_SIDE_NOT_READY`, `CHAT_SIDE_RECREATE_REQUIRED`, `CHAT_SIDE_CLOSED`,
   `CHAT_SIDE_IDEMPOTENCY_CONFLICT`). Any other code is dropped, and it is
   omitted when there is none or no pattern matches.
+- `toast_key` names an error toast by the message-catalog key of its title,
+  such as `shell.copyFailed`: a fixed name from the app's source, the same in
+  every language. The title, the body and anything filled into the title (a
+  project or file name) are never sent. It is omitted when the title is not a
+  catalog message, such as error text shown as it arrived, when more than one
+  catalog message could have made the title, and on every error that is not a
+  toast.
 - `surface` on `ao.ui.error_shown` is the surface that showed the error, or,
   for a toast, the surface you used in the 10 seconds before it. It is omitted
   when neither is known.
@@ -1235,7 +1247,7 @@ Window fields:
 
 | Property | Meaning |
 | --- | --- |
-| `measurement_schema_version` | `2`. In `1`, `shortcut_count` counted every key chord the page saw rather than app shortcuts, and there was no `shortcuts` list |
+| `measurement_schema_version` | `3`. Before `3` there was no `dead_click_zones` list and no `queued_steer_count`. In `1`, `shortcut_count` counted every key chord the page saw rather than app shortcuts, and there was no `shortcuts` list |
 | `window_id` | A random UUID for this window, not tied to anything else |
 | `window_duration_seconds` | Wall time from the window's start to the send |
 | `active_seconds` | Time the window was focused and visible, with input in the last 5 minutes |
@@ -1249,6 +1261,7 @@ Counters (a counter that stayed at 0 is left out):
 | `switch_from_<source>_count` | Those switches by where they started. `<source>` is `sidebar`, `tab`, `cmdk`, `shortcut`, `notification`, `board`, `swipe`, `archive`, or `other` (no input in the 1.5 seconds before) |
 | `send_count`, `send_keyboard_count`, `send_button_count` | Messages sent from a composer, all and by Enter or the send button |
 | `steer_count`, `queue_count` | Sends that steered a running turn or were queued behind it |
+| `queued_steer_count` | Queued messages steered into the running turn afterwards, from the queue's Steer button or its shortcut. Not a send: the message was counted in `queue_count` when it was written |
 | `send_with_attachment_count` | Sends with at least one attachment |
 | `attachment_add_paste_count`, `attachment_add_drop_count`, `attachment_add_picker_count` | Attachments added by paste, drag and drop, or the file picker |
 | `composer_draft_discarded_count` | A draft of 10 or more characters erased without sending while the composer had focus |
@@ -1345,6 +1358,24 @@ shortcuts list: `find-in-chat`, `add-selection-to-chat`, `new-session`,
 `toggle-sidebar`, `toggle-inspector`, `toggle-terminal`, `toggle-diff`, or
 `toggle-browser-devtools`. A session switch made by a shortcut counts as
 `switch_from_shortcut_count`.
+
+`dead_click_zones` is a list with one entry per named part of a surface a
+dead click landed in during the window. Each entry has `surface`, `zone` and
+`dead_click_count`. A zone is a product name for a region of the surface, from
+a fixed list, not a DOM path, a position or the text clicked. Only the
+surfaces being looked into are zoned; a dead click outside every zone is
+counted in the surface's `dead_click_count` and has no entry here:
+
+- Board: `board.topbar`, `board.notice` (a status or warning row),
+  `board.empty` (the welcome, empty and no-results views),
+  `board.column_header`, `board.column_body` (the space around the cards),
+  `board.footer`
+- Settings pages, where `surface` says which page:
+  `settings.section_heading`, `settings.row_label` (a setting's name and
+  description), `settings.row` (the rest of its row)
+- Files tab: `files.header`, `files.tree`, `files.review` (the changes view),
+  `files.preview` (an open file), `files.message` (a loading, empty or error
+  message)
 
 ### Definitions
 
@@ -1539,7 +1570,9 @@ screenshot. There is no session replay.
   `conversation_actions`, `review`, `review_actions`, `reviewer`, `files`,
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
-  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_new_project`, `cloud_plan`,
+  `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
+  Cloud session of one's own), `cloud_new_team` (a team made from its people
+  field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
@@ -2654,6 +2687,7 @@ renamed event. Events not listed keep their names.
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.renderer.project_placement_shown`, `ao.renderer.project_placement_chosen`, `ao.renderer.project_placement_backed_out`, `ao.renderer.cloud_free_card_shown`, `ao.renderer.cloud_trial_started_from_free` (see "Orchestrator Cloud placement, free hour and plans") |
+| (new) | `ao.projects.click_target_changed` |
 
 
 ## Questions or corrections

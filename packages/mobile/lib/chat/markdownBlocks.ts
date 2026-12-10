@@ -34,13 +34,35 @@ const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const SETEXT = /^\s{0,3}(=+|-+)\s*$/;
 const QUOTE = /^\s{0,3}>\s?/;
 
+const MAX_PARSE_CACHE = 64;
+const parseCacheWeb = new Map<string, MarkdownBlock[]>();
+const parseCacheRelative = new Map<string, MarkdownBlock[]>();
+
 /**
  * Pure GFM-shaped block parser; unknown syntax remains readable paragraph text.
  *
  * `relativeImages` also reads `![alt](path/to.png)`, a link to a file beside a
  * document (an artifact), as an image; a chat reply keeps to web images.
  */
-export function parseBlocks(input: string, { relativeImages = false }: { relativeImages?: boolean } = {}): MarkdownBlock[] {
+export function parseBlocks(input: string, { relativeImages = false, cache = true }: { relativeImages?: boolean; cache?: boolean } = {}): MarkdownBlock[] {
+	if (!cache) return parseBlocksUncached(input, relativeImages);
+	const store = relativeImages ? parseCacheRelative : parseCacheWeb;
+	const cached = store.get(input);
+	if (cached) {
+		store.delete(input);
+		store.set(input, cached);
+		return cached;
+	}
+	const blocks = parseBlocksUncached(input, relativeImages);
+	if (store.size >= MAX_PARSE_CACHE) {
+		const oldest = store.keys().next().value;
+		if (oldest !== undefined) store.delete(oldest);
+	}
+	store.set(input, blocks);
+	return blocks;
+}
+
+function parseBlocksUncached(input: string, relativeImages: boolean): MarkdownBlock[] {
 	// Structure reads indentation with tabs as four spaces; code keeps its own tabs.
 	const raw = input.replace(/\r/g, "").split("\n");
 	const lines = raw.map((line) => line.replace(/^[ \t]+/, (indent) => indent.replace(/\t/g, "    ")));
@@ -327,7 +349,7 @@ function nestingDepth(list: { indents: number[]; numbers: Array<number | undefin
  * as paragraphs do, and its lists keep one line per item.
  */
 function quoteText(value: string, relativeImages: boolean): string {
-	return parseBlocks(value, { relativeImages }).map((block) => {
+	return parseBlocksUncached(value, relativeImages).map((block) => {
 		switch (block.kind) {
 			case "list": return block.items.map((item) => `${"  ".repeat(item.depth)}${item.checked !== undefined ? (item.checked ? "☑ " : "☐ ") : item.number !== undefined ? `${item.number}. ` : "• "}${item.text}`).join("\n");
 			case "table": return [block.headers, ...block.rows].map((row) => row.join(" · ")).join("\n");

@@ -24,7 +24,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 			if (host.status !== "connected") return <Fragment key={host.url}><SidebarMenuItem data-host-id={host.hostId}>
 				<SidebarMenuButton
 					aria-label={host.status === "offline" ? t("remote.retryHost", { label: host.label }) : undefined}
-					className="h-9 gap-2 rounded-lg px-2.5 text-sm text-muted-foreground hover:bg-interactive-hover [&_svg]:size-icon-md"
+					className="h-9 gap-2 rounded-lg px-2.5 text-sm text-muted-foreground hover:bg-interactive-hover [&_svg]:size-icon-sm"
 					disabled={host.status === "connecting"}
 					onClick={onRetry}
 					title={host.status === "offline" ? t(host.failureReason === "incompatible" ? "remote.hostIncompatible" : "remote.hostOffline") : undefined}

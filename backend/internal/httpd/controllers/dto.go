@@ -1354,6 +1354,21 @@ type BrowserCommandResponse struct {
 	Result    interface{}      `json:"result"`
 }
 
+// PutSessionOwnerRequest is the body of PUT /api/v1/sessions/{sessionId}/owner.
+type PutSessionOwnerRequest struct {
+	ID         string `json:"id" maxLength:"128" description:"Stable id of the bot that owns the session, such as an Orchestrator Cloud API key id."`
+	Name       string `json:"name" maxLength:"200" description:"Name shown for the bot; cut to 60 characters."`
+	WebhookURL string `json:"webhookUrl,omitempty" description:"Where events of the sessions this bot owns are also sent. https over remote access or with a token."`
+	WebhookKey string `json:"webhookKey,omitempty" description:"Sent as a Bearer token with each event. Never returned."`
+}
+
+// SessionOwnerResponse is the body of PUT and DELETE /api/v1/sessions/{sessionId}/owner.
+type SessionOwnerResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	OwnerName string           `json:"ownerName,omitempty"`
+}
+
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.
 type SetSessionMergePolicyRequest struct {
 	TerminateOnPRMerge bool `json:"terminateOnPrMerge"`
@@ -2101,6 +2116,7 @@ type SetActivityRequest struct {
 	ProcessID                    int                                 `json:"processId,omitempty" minimum:"0" description:"Process id of the provider process that fired the hook (Claude's CLAUDE_PID)."`
 	Usage                        *UsageHookMetadata                  `json:"usage,omitempty" description:"Provider transcript metadata used by the local usage pipeline."`
 	PRMayHaveChanged             bool                                `json:"prMayHaveChanged,omitempty" description:"The finished tool call probably changed the session's pull request (gh pr merge, git push), so AO re-reads it early."`
+	CreatedPRs                   []string                            `json:"createdPRs,omitempty" maxItems:"16" description:"Pull or merge request URLs the finished tool call opened (gh pr create, glab mr create). AO attaches each to the session in the background and never takes one from another active session."`
 }
 
 // UsageHookMetadata is the transcript metadata carried by supported Claude
@@ -3991,6 +4007,11 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
+	// QueueWhenBusy queues Message when the agent is still working instead of
+	// refusing the switch. The switch runs when the message's turn comes, after
+	// the messages queued ahead of it. The response then sets SwitchPending and
+	// names the agent still running in State.
+	QueueWhenBusy bool `json:"queueWhenBusy,omitempty"`
 	// ResumeTurnID is the usage-limited turn being resumed on the new agent. The
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
@@ -4011,6 +4032,9 @@ type ProviderSwitchResponse struct {
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
 	Warnings                []string                         `json:"warnings,omitempty"`
+	// SwitchPending says Message is queued behind the agent still working and the
+	// switch has not run yet. A retry of that message says so too.
+	SwitchPending bool `json:"switchPending,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
@@ -4308,6 +4332,9 @@ type ConversationTurnResponse struct {
 	ID             string `json:"id"`
 	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
+	// to that agent while another was working. The turns queued behind it run there.
+	SwitchTo string `json:"switchTo,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
 	// AnchorSequence is where the turn sorts when that is not its first item's
@@ -4541,6 +4568,9 @@ type ConversationSnapshotResponse struct {
 	// page then holds only rows after it, and hasMoreBefore means rows between the
 	// floor and oldestSequence were left out. Absent means a whole page.
 	AfterSequence int64 `json:"afterSequence,omitempty"`
+	// SettledThrough echoes settledThrough when the rows after the floor up to it were left out
+	// because settledDigest matched. Absent means none were; hasMoreBefore still marks a cut tail.
+	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
 	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
@@ -6086,6 +6116,13 @@ type UpdateBotRequest struct {
 	Settings *domain.BotSettings `json:"settings,omitempty"`
 }
 
+// SetBotObjectiveRequest is the body of PUT /api/v1/bots/{botId}/objective.
+type SetBotObjectiveRequest struct {
+	// Objective is a pointer so an omitted or null objective is refused
+	// rather than read as a reset; "" resets on purpose.
+	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
+}
+
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
 type ReplaceBotReposRequest struct {
 	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
@@ -6104,15 +6141,18 @@ type BotRepoResponse struct {
 
 // BotResponse is a bot with its repos.
 type BotResponse struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Color         string             `json:"color"`
-	Settings      domain.BotSettings `json:"settings"`
-	Runtime       string             `json:"runtime"`
-	HomeSessionID string             `json:"homeSessionId,omitempty"`
-	Repos         []BotRepoResponse  `json:"repos"`
-	CreatedAt     time.Time          `json:"createdAt"`
-	UpdatedAt     time.Time          `json:"updatedAt"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	Color    string             `json:"color"`
+	Settings domain.BotSettings `json:"settings"`
+	// Objective is the objective the bot works toward: settings.objective,
+	// or the default objective when that is empty.
+	Objective     string            `json:"objective" description:"The objective the bot works toward: settings.objective, or the default objective when that is empty."`
+	Runtime       string            `json:"runtime"`
+	HomeSessionID string            `json:"homeSessionId,omitempty"`
+	Repos         []BotRepoResponse `json:"repos"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
 }
 
 // BotEnvelope wraps one bot.

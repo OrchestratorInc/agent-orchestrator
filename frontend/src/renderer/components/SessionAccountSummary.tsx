@@ -1,5 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
@@ -7,7 +7,7 @@ import { agentAccountChoiceOption, agentAccountProviderFor, oneRowPerLogin, useA
 import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { interfaceTransitionIsActive, type SessionInterfaceTransition, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
+import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
@@ -126,7 +126,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
  * another account. A Cloud session reads its creator's Cloud accounts; a local
  * or remote-host one the daemon's. */
 export function SessionAccountSummary({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	return session.cloud ? <CloudSessionAccountSummary session={session} orgId={session.cloud.orgId} /> : <LocalSessionAccountSummary session={session} hostId={hostId} />;
+	return session.cloud ? <CloudSessionAccountSummary session={session} /> : <LocalSessionAccountSummary session={session} hostId={hostId} />;
 }
 
 function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
@@ -138,7 +138,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 		<div className="flex items-center justify-between gap-3">
 			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
-				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				{choice.options.length < 2
 					? <p className="max-w-56 truncate text-sm text-secondary-foreground">{choice.options.find((option) => option.id === choice.value)?.label}</p>
 					: <Select value={choice.value ?? ""} disabled={choice.disabled} onValueChange={choice.onPick}>
@@ -161,82 +161,108 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 	</section>;
 }
 
-function CloudSessionAccountSummary({ session, orgId }: { session: WorkspaceSession; orgId: string }) {
+/** useSessionAccountSwitch for a Cloud session: its creator's Cloud accounts for
+ * its agent, and the move to another through the control plane. It answers in
+ * the same shape, so the composer's account chip and the inspector's row show
+ * and move a Cloud session's account as they do a local one's. Only the
+ * session's creator sees it: the accounts are theirs, and only they may move it. */
+export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 	const { t } = useTranslation();
 	const { agentAccounts } = useCloudOffering();
-	const meUserId = useCloudMeUserId();
-	// The accounts are the creator's own: only they can see the session's or move it.
-	const shown = agentAccounts && !session.isTerminated && !session.cloud?.shared &&
+	const meUserId = useCloudMeUserId(Boolean(session.cloud));
+	const orgId = session.cloud?.orgId;
+	const shown = Boolean(agentAccounts && orgId && !session.isTerminated && !session.cloud?.shared &&
 		CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider ?? "") &&
-		Boolean(meUserId) && session.cloud?.createdByUserId === meUserId;
+		meUserId && session.cloud?.createdByUserId === meUserId);
 	const accounts = useCloudAgentAccounts(shown);
 	const current = useCloudSessionAgentAccount(shown ? orgId : undefined, shown ? session.id : undefined);
 	const actions = useCloudAgentAccountActions();
-	const { transition } = useSessionInterfaceTransitionStatus(shown ? session.id : undefined, { orgId });
+	const { transition } = useSessionInterfaceTransitionStatus(shown ? session.id : undefined, orgId ? { orgId } : undefined);
+	const owner = JSON.stringify([orgId, session.id]);
+	const currentOwner = useRef(owner);
+	const [failure, setFailure] = useState<{ owner: string; message: string }>();
+	const [confirmation, setConfirmation] = useState<{ owner: string; accountId: string }>();
+	const message = failure?.owner === owner ? failure.message : "";
+	const confirming = confirmation?.owner === owner ? confirmation.accountId : undefined;
+	useEffect(() => {
+		setFailure(undefined);
+		setConfirmation(undefined);
+	}, [owner]);
+	const accountMove = shown && transition?.targetAccountId ? transition : undefined;
+	const moving = interfaceTransitionIsActive(accountMove);
+	const settledPhase = accountMove && !moving ? accountMove.phase : undefined;
 
-	if (!shown) return null;
-	const options = (accounts.data ?? []).filter((account) => account.agent === session.provider);
+	// Per session, the move whose settled binding has been read again (as useSessionAccountSwitch).
+	const [readMoves, setReadMoves] = useState<Readonly<Record<string, string>>>({});
+	// The binding commits at the end of the move; reread it once the move settles.
+	useEffect(() => {
+		if (!settledPhase || !accountMove) return;
+		const moveId = accountMove.id;
+		const sessionId = session.id;
+		// A failed reread still ends the wait, so the chip never stays on the target for good.
+		void Promise.resolve(actions.refreshSession(sessionId)).finally(() =>
+			setReadMoves((read) => (read[sessionId] === moveId ? read : { ...read, [sessionId]: moveId })));
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [settledPhase, accountMove?.id, session.id]);
+
+	// The account the session is on, as far as the chat can tell: a move's target from the moment it
+	// starts, and once it completes until the saved binding is read again. A failed move falls back
+	// to the binding.
+	const savedId = current.data?.accountId;
+	const completedMoveUnread = settledPhase === "completed" && readMoves[session.id] !== accountMove?.id;
+	const currentId = (moving || completedMoveUnread) && accountMove?.targetAccountId ? accountMove.targetAccountId : savedId;
+	const providerAccounts = useMemo(
+		() => (accounts.data ?? []).filter((account) => account.agent === session.provider),
+		[accounts.data, session.provider],
+	);
+	const letters = useMemo(
+		() => accountLetters(providerAccounts.map((account) => ({ id: account.id, name: account.name || undefined, email: account.email || undefined, provider: account.agent }))),
+		[providerAccounts],
+	);
 	const label = (id: string | undefined) => {
 		const account = accounts.data?.find((candidate) => candidate.id === id);
 		return account ? cloudAgentAccountName(account, t) : t("settings.agentAccounts.removedAccount");
 	};
-	return <SessionAccountPicker
-		session={session}
-		transition={transition}
-		currentId={current.data?.accountId}
-		// An account that stopped working cannot take the session; the control plane refuses it.
-		options={options.map((option) => ({ id: option.id, name: cloudAgentAccountName(option, t), selectable: option.validationState === "valid" }))}
-		label={label}
-		limits={null}
-		onMove={(accountId, stopTurn) => actions.switchSession(orgId, session.id, accountId, stopTurn, session.mode !== "chat")}
-		onSettled={() => void actions.refreshSession(session.id)}
-	/>;
-}
-
-function SessionAccountPicker({ session, transition, currentId, options, label, limits, onMove, onSettled }: {
-	session: WorkspaceSession;
-	transition: SessionInterfaceTransition | undefined;
-	currentId: string | undefined;
-	options: { id: string; name: string; selectable: boolean }[];
-	label: (id: string | undefined) => string;
-	limits: ReactNode;
-	onMove: (accountId: string, stopTurn: boolean) => Promise<unknown>;
-	onSettled: () => void;
-}) {
-	const { t } = useTranslation();
-	const [message, setMessage] = useState("");
-	const [confirming, setConfirming] = useState<string | null>(null);
-	const accountMove = transition?.targetAccountId ? transition : undefined;
-	const moving = interfaceTransitionIsActive(accountMove);
-	const settledPhase = accountMove && !moving ? accountMove.phase : undefined;
-
-	// The binding commits at the end of the move; reread it once the move settles.
-	useEffect(() => {
-		if (settledPhase) onSettled();
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [settledPhase, accountMove?.id, session.id]);
-
+	// An account that stopped working cannot take the session; the control plane refuses it.
+	// Kept by reference while its inputs hold, as the local choice is: the chat's
+	// agent picker memoizes on it, and a new one each render re-renders the composer.
+	const options = useMemo(() => providerAccounts.map((account) => ({
+		id: account.id,
+		label: cloudAgentAccountName(account, t),
+		disabled: account.validationState !== "valid",
+		name: account.name || undefined,
+		email: account.email || undefined,
+		letters: letters.get(account.id),
+	})), [letters, providerAccounts, t]);
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	// "Moved from … to …" answers the move; the next message makes it history.
 	const messagedSinceMove = Boolean(accountMove && session.lastUserMessageAt &&
 		Date.parse(session.lastUserMessageAt) > Date.parse(accountMove.updatedAt));
 
 	const move = async (accountId: string, stopTurn = false) => {
-		if (accountId === currentId) return;
+		if (accountId === currentId || !orgId || !shown || currentOwner.current !== owner) return;
 		// A working agent may only be waiting on the old account's limit; moving
 		// stops that turn, so ask first.
 		if (working && !stopTurn) {
-			setConfirming(accountId);
+			setConfirmation({ owner, accountId });
 			return;
 		}
-		setConfirming(null);
-		setMessage("");
+		setConfirmation(undefined);
+		setFailure(undefined);
 		try {
-			await onMove(accountId, stopTurn);
+			await actions.switchSession(orgId, session.id, accountId, stopTurn, session.mode !== "chat");
 		} catch (err) {
-			setMessage(err instanceof Error ? err.message : String(err));
+			if (currentOwner.current === owner) {
+				setFailure({ owner, message: err instanceof Error ? err.message : String(err) });
+			}
 		}
 	};
+	const moveRef = useRef(move);
+	// Abandoned navigation renders must not replace the committed session's handler.
+	useLayoutEffect(() => {
+		currentOwner.current = owner;
+		moveRef.current = move;
+	});
 
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
@@ -244,33 +270,50 @@ function SessionAccountPicker({ session, transition, currentId, options, label, 
 			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
-				: message;
+				: "";
 
+	const choice = useMemo<AccountChoice | undefined>(() => shown ? {
+		options,
+		value: currentId,
+		onPick: (id) => void moveRef.current(id),
+		disabled: moving || options.length < 2,
+	} : undefined, [currentId, moving, options, shown]);
+
+	const dialog = confirming ? <ConfirmDialog open
+		title={t("settings.agentAccounts.stopAndMoveTitle")}
+		description={session.activity?.state === "blocked"
+			? t("settings.agentAccounts.stopAndMoveDeciding", { email: label(confirming) })
+			: t("settings.agentAccounts.stopAndMoveWorking", { email: label(confirming) })}
+		confirmLabel={t("settings.agentAccounts.stopAndMove")}
+		onConfirm={() => void move(confirming, true)}
+		onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}
+	/> : null;
+
+	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setFailure((current) => current?.owner === owner ? undefined : current) };
+}
+
+function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
+	if (!shown || !choice) return null;
+	const current = choice.options.find((option) => option.id === choice.value);
+	const line = status || error;
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
 			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
-				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
-				{options.length < 2
-					? <p className="max-w-56 truncate text-sm text-secondary-foreground">{options.find((option) => option.id === currentId)?.name}</p>
-					: <Select value={currentId ?? ""} disabled={moving} onValueChange={(value) => void move(value)}>
+				{moving ? <LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+				{choice.options.length < 2
+					? <p className="max-w-56 truncate text-sm text-secondary-foreground">{current?.label}</p>
+					: <Select value={choice.value ?? ""} disabled={moving} onValueChange={choice.onPick}>
 						<SelectTrigger size="sm" className="max-w-56" aria-label={t("settings.agentAccounts.sessionAccount")}><SelectValue /></SelectTrigger>
 						<SelectContent align="end">
-							{options.map((option) => <SelectItem key={option.id} value={option.id} disabled={!option.selectable}>{option.name}</SelectItem>)}
+							{choice.options.map((option) => <SelectItem key={option.id} value={option.id} disabled={option.disabled}>{option.label}</SelectItem>)}
 						</SelectContent>
 					</Select>}
 			</div>
 		</div>
-		{status ? <p className="mt-2 text-xs text-muted-foreground" role="status">{status}</p> : null}
-		{limits}
-		{confirming ? <ConfirmDialog open
-			title={t("settings.agentAccounts.stopAndMoveTitle")}
-			description={session.activity?.state === "blocked"
-				? t("settings.agentAccounts.stopAndMoveDeciding", { email: label(confirming) })
-				: t("settings.agentAccounts.stopAndMoveWorking", { email: label(confirming) })}
-			confirmLabel={t("settings.agentAccounts.stopAndMove")}
-			onConfirm={() => void move(confirming, true)}
-			onOpenChange={(open) => { if (!open) setConfirming(null); }}
-		/> : null}
+		{line ? <p className="mt-2 text-xs text-muted-foreground" role="status">{line}</p> : null}
+		{dialog}
 	</section>;
 }

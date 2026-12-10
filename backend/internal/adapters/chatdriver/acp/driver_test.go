@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -853,6 +854,7 @@ type fakeAgent struct {
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
+	blockResume       bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -1158,11 +1160,16 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
 }
-func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
 	a.mu.Lock()
 	a.resumeParams = params
 	a.resumeCalls++
+	block := a.blockResume
 	a.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return acpsdk.ResumeSessionResponse{}, ctx.Err()
+	}
 	return acpsdk.ResumeSessionResponse{}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
@@ -2583,6 +2590,112 @@ func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) 
 	}
 }
 
+// When the resume's own deadline cuts session/load short, the SDK answers with
+// a synthetic -32603. That is AO running out of time, not the provider
+// rejecting the history, so Resume reports the context deadline.
+func TestACPDriverResumeReportsALoadCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
+		blockLoadCall: 1,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("Resume error = %v, AO's own deadline must not read as a provider load failure", err)
+	}
+}
+
+// A sign-in demand that arrives as the resume's deadline passes is still the
+// provider's verdict, so it must not turn into a retryable deadline.
+func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+	err := resumeLoadError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) {
+		t.Fatalf("resumeLoadError = %v, want ErrChatAuthRequired", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, a sign-in demand must not read as a deadline", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(nil))
+	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, an agent's own -32603 must stay a history load failure", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeLoadError = %v, want it marked as the agent's answer", err)
+	}
+}
+
+// session/resume takes the same rule as session/load: a resume cut short by
+// its own deadline reports that deadline.
+func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+		blockResume: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
+	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInvalidParams(nil))
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32602 || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want the agent's -32602 and no deadline", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeSessionError = %v, want it marked as the agent's answer", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -3910,6 +4023,7 @@ func TestRawCommandFromInput(t *testing.T) {
 		},
 		{name: "empty command", raw: map[string]any{"command": "  "}, want: ""},
 		{name: "cmd key", raw: map[string]any{"cmd": "ls"}, want: "ls"},
+		{name: "antigravity run_command", raw: map[string]any{"CommandLine": "gh pr create --fill", "Cwd": "/ws"}, want: "gh pr create --fill"},
 		{
 			name: "edit tool input has no command",
 			raw:  map[string]any{"file_path": "/tmp/x", "old": "a", "new": "b"},
@@ -3974,6 +4088,37 @@ func TestToolEventPreservesCommandExitCode(t *testing.T) {
 			}
 			if detail["output"] != "command output\n" {
 				t.Fatalf("output changed: %#v", detail["output"])
+			}
+		})
+	}
+
+	// Antigravity names the exit code only in the header of its result text and
+	// marks the tool call completed whatever the command exited with.
+	for _, tt := range []struct {
+		name       string
+		harness    domain.AgentHarness
+		output     string
+		wantExit   *int
+		wantStatus domain.ActivityStatus
+	}{
+		{"antigravity failure", domain.HarnessAgy, "Duration: 16s\nCommand exited with code 1.\nCommand output:\nboom\n", intPtr(1), domain.ActivityStatusFailed},
+		{"antigravity success", domain.HarnessAgy, "Command exited with code 0.\nCommand output:\nok\n", intPtr(0), domain.ActivityStatusCompleted},
+		{"antigravity command printing the header", domain.HarnessAgy, "Command output:\nCommand exited with code 1.\n", nil, domain.ActivityStatusCompleted},
+		{"another harness printing the header", domain.HarnessOpenCode, "Command exited with code 1.\nCommand output:\nboom\n", nil, domain.ActivityStatusCompleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &toolState{id: "command-1", kind: acpsdk.ToolKindExecute, status: acpsdk.ToolCallStatusCompleted, rawOutput: tt.output, rawInput: map[string]any{"CommandLine": "gh pr create --fill"}}
+			event := (&conversation{harness: tt.harness}).toolEvent("turn-1", tool, true)
+			var detail map[string]any
+			if err := json.Unmarshal(event.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			exit, hasExit := detail["exitCode"]
+			if event.ActivityStatus != tt.wantStatus || hasExit != (tt.wantExit != nil) || (hasExit && exit != float64(*tt.wantExit)) {
+				t.Fatalf("status/exitCode = %s/%#v, want %s/%v", event.ActivityStatus, exit, tt.wantStatus, tt.wantExit)
+			}
+			if detail["command"] != "gh pr create --fill" {
+				t.Fatalf("command = %#v, want the run_command line", detail["command"])
 			}
 		})
 	}
@@ -7778,4 +7923,20 @@ func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
 	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err == nil {
 		t.Fatal("applyTurnSettings: want error when OMP rejects thinking level, got nil")
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireStackless(t, errSteerUnconfirmed)
+	errorstest.RequireStackless(t, errSteerDeclined)
+	errorstest.RequireStackless(t, errSteerNotAcknowledged)
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errClientCapability)
+	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
+	errorstest.RequireStackless(t, errACPFrameTooLarge)
+	errorstest.RequireStackless(t, errHostNeverStarted)
 }

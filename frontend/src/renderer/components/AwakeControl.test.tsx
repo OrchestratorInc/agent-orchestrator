@@ -383,7 +383,7 @@ describe("shared Stay Awake controls", () => {
 		state.reason = reason;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
-		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-2.5"));
+		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-icon-glyph"));
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
 		expect(coffee()).toHaveAccessibleDescription(explanation);
 		await userEvent.hover(coffee());
@@ -399,15 +399,15 @@ describe("shared Stay Awake controls", () => {
 		state.paused = true;
 		state.reason = "low_battery";
 		await show();
-		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("icon-triangle-alert", "size-2.5", "text-error", "-right-1", "-top-1");
-		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-md");
+		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("icon-triangle-alert", "size-icon-glyph", "text-error", "-right-1", "-top-1");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee()).toHaveAccessibleDescription("Paused: battery below 10%.\nResumes after charging.");
 		state.paused = false;
 		state.reason = "";
 		state.active = true;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		await waitFor(() => expect(screen.queryByTestId("awake-inactive-indicator")).toBeNull());
-		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-md");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 		expect(test.post).not.toHaveBeenCalled();
 	});
@@ -469,7 +469,6 @@ describe("shared Stay Awake controls", () => {
 		for (let i = 1; i < clicks; i++) {
 			fireEvent.click(coffee());
 			expect(coffee()).toBeEnabled();
-			expect(coffee()).toHaveClass("cursor-pointer");
 			await waitFor(() => expect(coffee()).toHaveAttribute("aria-pressed", String((i + 1) % 2 === 1)));
 		}
 		const wanted = clicks % 2 === 1;
@@ -556,7 +555,6 @@ describe("shared Stay Awake controls", () => {
 			for (let i = 0; i < 4; i++) {
 				expect(coffee()).not.toHaveAttribute("aria-busy");
 				expect(coffee()).toHaveAttribute("aria-pressed", "true");
-				expect(coffee()).toHaveClass("cursor-pointer");
 				expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 				expect(coffee()).toHaveAccessibleDescription(/Stay Awake is on/);
 				expect(coffee()).toBeEnabled();
