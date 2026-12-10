@@ -410,7 +410,8 @@ function sidebarMinWidth(): number {
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) return SIDEBAR_MIN_WIDTH;
+	const footer = footerStripFit();
+	if (!brand) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, footer));
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
 	// shrink the floor to whatever the sidebar already is. Without a separate
@@ -421,7 +422,26 @@ function sidebarMinWidth(): number {
 	const fit = label
 		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
 		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
-	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit, footer));
+}
+
+/** The sidebar width the footer's bottom row needs to show every control: its
+ *  buttons grow with Threads, Pull requests and Devices, and the footer clips
+ *  what does not fit. 0 when the row is not on screen. */
+function footerStripFit(): number {
+	const strip = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-nav-strip]")).find(
+		(el) => el.getBoundingClientRect().width > 0,
+	);
+	const container = strip?.closest<HTMLElement>('[data-slot="sidebar-container"]');
+	if (!strip || !container) return 0;
+	const children = Array.from(strip.children).filter((el): el is HTMLElement => el instanceof HTMLElement);
+	const gap = Number.parseFloat(getComputedStyle(strip).columnGap) || 0;
+	// The flex-1 spacer collapses to nothing at the floor; its gaps stay.
+	const content = children.reduce((sum, el) => sum + (el.classList.contains("flex-1") ? 0 : el.getBoundingClientRect().width), 0)
+		+ gap * Math.max(0, children.length - 1);
+	const box = container.getBoundingClientRect();
+	const row = strip.getBoundingClientRect();
+	return Math.ceil(row.left - box.left + content + (box.right - row.right) + 1);
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
  *  Collapsed icon rail always shows the full list so projects stay reachable. */
@@ -948,6 +968,13 @@ export const SidebarV2 = memo(function SidebarV2({
 		reclampOnWindowResize: true,
 		onExpand: () => setOpen(true),
 	});
+	// A width saved before the footer row grew, or Threads turning up, can leave
+	// the row wider than the sidebar: re-clamp to the measured floor then. The
+	// hook re-clamps on a window resize, and its listener is registered above.
+	useEffect(() => {
+		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
+		if (strip && strip.scrollWidth > strip.clientWidth + 0.5) window.dispatchEvent(new Event("resize"));
+	}, [threads.supported]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);
