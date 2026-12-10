@@ -96,6 +96,7 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List bots",
+		Long:    "List bots. Use the ID column to identify a bot in other commands: the text table can normalize whitespace in names. Use --json to see exact names.",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var res botListDTO
