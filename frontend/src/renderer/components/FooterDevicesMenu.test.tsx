@@ -194,9 +194,10 @@ describe("FooterDevicesMenu", () => {
 		// A read fails with the empty list cached: the error row shows.
 		mocks.devices.mockRejectedValue(new Error("down"));
 		await user.click(screen.getByRole("button", { name: "Devices" }));
-		await screen.findByText("Couldn't load your devices");
+		// The message is in a status line and the menu row, so the row is found by role.
+		await screen.findByRole("menuitem", { name: "Couldn't load your devices" });
 		await user.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByText("Couldn't load your devices")).toBeNull());
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Couldn't load your devices" })).toBeNull());
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const timedUser = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 		mocks.devices.mockReturnValue(new Promise(() => {}));

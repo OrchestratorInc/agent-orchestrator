@@ -50,7 +50,7 @@
 	"awake.pausedHeat": "Приостановлено, пока Mac остывает. Выключите и включите для повтора.",
 	"awake.pausedUnknownBattery": "Состояние батареи недоступно. Выключите и включите для повтора.",
 	"awake.toggleFailed": "Не удалось изменить Stay Awake. Повторите попытку.",
-	"awake.updateFailed": "Не удалось изменить Stay Awake.",
+	"awake.updateFailed": "Не удалось изменить настройку «Не засыпать».",
 	"awake.pausedTooltip": "Stay Awake приостановлен. Нажмите, чтобы выключить.",
 	"sideChat.deleting": "Удаление бокового чата",
 	"sideChat.closeFailedOpen": "Не удалось удалить этот боковой чат. Вы можете продолжить им пользоваться.",

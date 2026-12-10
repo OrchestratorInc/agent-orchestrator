@@ -48,7 +48,7 @@
 	"awake.pausedHeat": "Mac 冷却期间已暂停。关闭后重新开启以重试。",
 	"awake.pausedUnknownBattery": "无法获取电池状态。关闭后重新开启以重试。",
 	"awake.toggleFailed": "无法更改 Stay Awake。请重试。",
-	"awake.updateFailed": "无法更改 Stay Awake。",
+	"awake.updateFailed": "无法更改“保持唤醒”设置。",
 	"awake.pausedTooltip": "Stay Awake 已暂停。点击关闭。",
 	"sideChat.deleting": "正在删除侧边聊天",
 	"sideChat.closeFailedOpen": "无法删除此侧边聊天。你可以继续使用它。",

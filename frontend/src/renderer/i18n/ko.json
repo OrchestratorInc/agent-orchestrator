@@ -48,7 +48,7 @@
 	"awake.pausedHeat": "Mac 냉각 중 일시 중지됨. 껐다 켜서 다시 시도하세요.",
 	"awake.pausedUnknownBattery": "배터리 상태를 확인할 수 없습니다. 껐다 켜서 다시 시도하세요.",
 	"awake.toggleFailed": "Stay Awake를 변경하지 못했습니다. 다시 시도하세요.",
-	"awake.updateFailed": "Stay Awake를 변경하지 못했습니다.",
+	"awake.updateFailed": "깨어 있기 설정을 변경하지 못했습니다.",
 	"awake.pausedTooltip": "Stay Awake가 일시 중지되었습니다. 클릭하여 끄세요.",
 	"sideChat.deleting": "사이드 채팅 삭제 중",
 	"sideChat.closeFailedOpen": "이 사이드 채팅을 삭제하지 못했습니다. 계속 사용할 수 있습니다.",

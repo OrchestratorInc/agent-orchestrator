@@ -41,6 +41,14 @@ const BASELINE_DEADLINE_MS = 10_000;
 // An opened menu's list read that has not answered by then is started over once.
 const OPEN_READ_DEADLINE_MS = 10_000;
 
+// The menu's own reads give up after this long, so a stalled request ends in an
+// error (and Try again) instead of holding the menu, or Settings joining the same
+// query, on a request that never answers.
+const REQUEST_DEADLINE_MS = 15_000;
+function withDeadline(signal: AbortSignal): AbortSignal {
+	return typeof AbortSignal.any === "function" ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_DEADLINE_MS)]) : signal;
+}
+
 type View = "list" | "pair";
 
 /**
@@ -84,16 +92,30 @@ export function FooterDevicesMenu({
 	const [pairedName, setPairedName] = useState<string | null>(null);
 	const pairing = open && view === "pair" && pairedName === null;
 
+	// List requests that came back, with a list or an error; a cancelled one does
+	// not count. A cache write (a revoke patching the list) is not an answer either.
+	const rosterAnswers = useRef(0);
+	const countAnswer = <T,>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
+		request.then(
+			(value) => {
+				rosterAnswers.current++;
+				return value;
+			},
+			(error: unknown) => {
+				if (!signal.aborted) rosterAnswers.current++;
+				throw error;
+			},
+		);
 	const devices = useQuery({
 		queryKey: mobileDevicesQueryKey,
-		queryFn: fetchDevices,
+		queryFn: ({ signal }) => countAnswer(fetchDevices({ signal: withDeadline(signal) }), signal),
 		refetchInterval: pairing ? PAIR_POLL_MS : IDLE_POLL_MS,
 		// The poll and the Try again row already retry, so a failure shows at once.
 		retry: false,
 	});
 	const status = useQuery({
 		queryKey: mobileStatusQueryKey,
-		queryFn: fetchMobileStatus,
+		queryFn: ({ signal }) => fetchMobileStatus({ signal: withDeadline(signal) }),
 		enabled: open,
 		// A failure shows at once with Try again, as the list and code do.
 		retry: false,
@@ -105,7 +127,7 @@ export function FooterDevicesMenu({
 	const enabled = status.data?.enabled === true;
 	const code = useQuery({
 		queryKey: mobilePairingCodeQueryKey,
-		queryFn: fetchPairingCode,
+		queryFn: ({ signal }) => fetchPairingCode({ signal: withDeadline(signal) }),
 		enabled: pairing && enabled,
 		refetchInterval: PAIRING_CODE_REFRESH_MS,
 		// A hidden window still swaps the code before it expires.
@@ -237,7 +259,7 @@ export function FooterDevicesMenu({
 						readSignal = signal;
 						if (baselineAttempt.current === attempt) baselineRequest.current = signal;
 						try {
-							return (fetched = await fetchDevices({ signal }));
+							return (fetched = await countAnswer(fetchDevices({ signal: withDeadline(signal) }), signal));
 						} finally {
 							if (baselineRequest.current === signal) baselineRequest.current = null;
 						}
@@ -380,12 +402,15 @@ export function FooterDevicesMenu({
 		},
 		[],
 	);
-	// Any list read that answers ends the wait, whoever started it.
+	// The answer count when the open read started.
+	const openAnswerMark = useRef(0);
+	// Any list request that answers ends the wait, whoever started it; a cancelled
+	// read or a cache write does not.
 	useEffect(() => {
-		if (devices.dataUpdatedAt === 0) return;
+		if (rosterAnswers.current <= openAnswerMark.current) return;
 		setListStalled(false);
 		setOpenReading(false);
-	}, [devices.dataUpdatedAt]);
+	}, [devices.dataUpdatedAt, devices.errorUpdatedAt]);
 	const hasRows = () =>
 		(queryClient.getQueryData<MobileDevice[]>(mobileDevicesQueryKey) ?? []).some((device) => device.kind !== "account");
 	// The list as it is now, for an opened menu or its Try again. With nothing
@@ -400,21 +425,24 @@ export function FooterDevicesMenu({
 		clearOpenDeadline();
 		setListStalled(false);
 		setOpenReading(true);
-		let answered = false;
+		const mark = rosterAnswers.current;
+		openAnswerMark.current = mark;
+		const answered = () => rosterAnswers.current > mark;
 		void (async () => {
 			if (queryClient.getQueryData(mobileDevicesQueryKey) === undefined) {
 				await queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
 			}
 			await devices.refetch();
 		})().finally(() => {
-			answered = true;
-			if (openRead.current !== id) return;
+			// Cancelled (a revoke elsewhere cancels and replaces the read): keep
+			// waiting, with the deadline, for a request that answers.
+			if (openRead.current !== id || !answered()) return;
 			clearOpenDeadline();
 			setOpenReading(false);
 		});
 		openDeadline.current = setTimeout(() => {
 			openDeadline.current = null;
-			if (answered || openRead.current !== id || hasRows()) return;
+			if (answered() || openRead.current !== id || hasRows()) return;
 			if (replacements > 0) readRoster(replacements - 1);
 			else setListStalled(true);
 		}, OPEN_READ_DEADLINE_MS);
