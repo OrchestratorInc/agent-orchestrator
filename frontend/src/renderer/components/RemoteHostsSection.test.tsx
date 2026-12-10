@@ -142,6 +142,28 @@ it("leaves no failure line behind when the Retry connected before its feedback e
 	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
 });
 
+it("says nothing for a Retry that connected, even if the host dropped again before its feedback ended", async () => {
+	vi.useFakeTimers();
+	const { rerenderHosts } = renderHosts([dead]);
+	await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry Orchestrator" })); });
+	rerenderHosts([{ ...dead, status: "connected", unreachable: undefined }]);
+	rerenderHosts([dead]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
+	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
+});
+
+it("says why when a Retry outlasts its feedback and the host settles offline after it", async () => {
+	vi.useFakeTimers();
+	let finish!: () => void;
+	const { rerenderHosts } = renderHosts([dead], () => new Promise<void>((resolve) => { finish = resolve; }));
+	await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry Orchestrator" })); });
+	rerenderHosts([{ ...dead, status: "connecting", unreachable: undefined }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS + 50); });
+	await act(async () => { finish(); });
+	rerenderHosts([dead]);
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent("It isn't answering at its address.");
+});
+
 it("still says why when a newer refresh took over the Retry and failed after its feedback ended", async () => {
 	vi.useFakeTimers();
 	const { rerenderHosts } = renderHosts([dead]);
