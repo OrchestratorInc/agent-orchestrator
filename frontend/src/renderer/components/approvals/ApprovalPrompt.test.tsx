@@ -26,7 +26,7 @@ describe("ApprovalPrompt", () => {
 		const onDecide = vi.fn();
 		const worker = { parentSessionId: "ao-7", projectId: "notes", harness: "codex", permissions: "auto", mode: "chat", prompt: "Run the unit tests" };
 		render(<ApprovalPrompt request={{ id: request.id, sessionId: worker.parentSessionId, createdAt: request.createdAt, expiresAt: request.expiresAt,
-			kind: "worker-spawn", site: "", category: "worker-spawn", action: "Start one worker in notes", worker }} onDecide={onDecide} />);
+			kind: "worker-spawn", site: "", reason: "", category: "worker-spawn", action: "Start one worker in notes", worker }} onDecide={onDecide} />);
 		expect(screen.getByText(worker.prompt)).toBeVisible();
 		expect(screen.getByText(worker.projectId)).toBeVisible();
 		expect(screen.queryByRole("button", { name: /always allow|more approval options/i })).toBeNull();
