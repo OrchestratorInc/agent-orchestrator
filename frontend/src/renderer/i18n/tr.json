@@ -1914,6 +1914,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "Özet",
 	"pr.tab.comments": "Yorumlar",
+	"pr.tab.files": "Dosyalar",
+	"pr.tab.filesUnavailable": "Bu çekme isteğinin dosyaları burada okunamıyor.",
 	"pr.tab.state.draft": "Taslak",
 	"pr.tab.state.open": "Açık",
 	"pr.tab.state.closed": "Kapalı",

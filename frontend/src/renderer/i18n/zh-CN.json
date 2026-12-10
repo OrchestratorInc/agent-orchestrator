@@ -1930,6 +1930,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "摘要",
 	"pr.tab.comments": "评论",
+	"pr.tab.files": "文件",
+	"pr.tab.filesUnavailable": "无法在此读取此拉取请求的文件。",
 	"pr.tab.state.draft": "草稿",
 	"pr.tab.state.open": "打开",
 	"pr.tab.state.closed": "已关闭",

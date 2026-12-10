@@ -1914,6 +1914,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "Summary",
 	"pr.tab.comments": "Comments",
+	"pr.tab.files": "Files",
+	"pr.tab.filesUnavailable": "This pull request's files can't be read here.",
 	"pr.tab.state.draft": "Draft",
 	"pr.tab.state.open": "Open",
 	"pr.tab.state.closed": "Closed",

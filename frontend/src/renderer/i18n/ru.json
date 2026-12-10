@@ -1927,6 +1927,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "Сводка",
 	"pr.tab.comments": "Комментарии",
+	"pr.tab.files": "Файлы",
+	"pr.tab.filesUnavailable": "Файлы этого пул-реквеста здесь недоступны.",
 	"pr.tab.state.draft": "Черновик",
 	"pr.tab.state.open": "Открыт",
 	"pr.tab.state.closed": "Закрыт",

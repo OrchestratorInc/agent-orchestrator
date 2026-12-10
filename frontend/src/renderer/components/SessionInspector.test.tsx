@@ -1090,6 +1090,8 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
     expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+    // A Cloud session's files are read elsewhere, so its PR has no Files tab.
+    expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.
     expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
   });
@@ -1150,6 +1152,25 @@ describe("SessionInspector PR section", () => {
     await waitFor(() => expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
       ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
     ]));
+  });
+
+  // The right sidebar has no Files panel by default, so the PR carries its own
+  // changed files, as a provider's Files tab does.
+  it("offers the PR's changed files as a tab, read only once it is opened", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    const manifestReads = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest").length;
+    const files = pane.getByRole("tab", { name: /^Files/ });
+    expect(files).toHaveTextContent("3");
+    expect(pane.getByTestId("pr-tab-side")).toBeInTheDocument();
+    const before = manifestReads();
+
+    await userEvent.click(files);
+
+    expect(files).toHaveAttribute("aria-selected", "true");
+    // The files take the whole width.
+    expect(pane.queryByTestId("pr-tab-side")).not.toBeInTheDocument();
+    await waitFor(() => expect(manifestReads()).toBeGreaterThan(before));
   });
 
   it("states the PR's own commit count in its tab's header, once read", async () => {
