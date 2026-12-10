@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,6 +103,14 @@ func TestChildWorkFilesUnderItsLaunch(t *testing.T) {
 	if result := second[0].ToolCallUpdate; result == nil || result.ToolCallId != call.ToolCallId || parentOf(t, result.Meta) != "0:call_2" ||
 		*result.Status != acpsdk.ToolCallStatusCompleted || result.RawOutput != "README.md\n" {
 		t.Fatalf("result = %+v", second[0])
+	}
+	// The result, read later than its call, restates it: one filed on a later
+	// turn has no call to update.
+	result := second[0].ToolCallUpdate
+	resultMeta, _ := result.Meta["claudeCode"].(map[string]any)
+	if result.Title == nil || *result.Title != "List files" || result.Kind == nil || *result.Kind != acpsdk.ToolKindExecute ||
+		resultMeta["toolName"] != "Bash" || !reflect.DeepEqual(result.RawInput, call.RawInput) {
+		t.Fatalf("result = %+v; want its call's title, kind, tool and input", result)
 	}
 	message := second[1].AgentMessageChunk
 	if message == nil || *message.MessageId != "subagent-message:agent-0:s2" || parentOf(t, message.Meta) != "0:call_2" ||

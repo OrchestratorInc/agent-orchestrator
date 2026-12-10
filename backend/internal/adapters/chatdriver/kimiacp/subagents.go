@@ -144,6 +144,9 @@ type wireChild struct {
 	// its prompt on, which wait for the current run's end, or those a read's
 	// ctx ended before.
 	held [][]byte
+	// calls are its tool calls filed and not yet ended, by tool call id. A
+	// result restates its call: one filed on a later turn finds none to update.
+	calls map[string]loopEvent
 }
 
 // wireFile is one journal read line by line from where the last read ended.
@@ -195,7 +198,7 @@ func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
 		r.childFile(ctx, id, child)
 		child.readRun(ctx, func(line []byte) {
 			if child.launch != "" {
-				out = append(out, childLine(id, child.launch, line)...)
+				out = append(out, child.updates(id, line)...)
 			}
 		})
 	}
@@ -350,7 +353,7 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 			child.launch, child.ended = launch, false
 			return nil, true
 		}
-		child := &wireChild{launch: launch, runs: r.priorRuns[record.SubagentID]}
+		child := &wireChild{launch: launch, runs: r.priorRuns[record.SubagentID], calls: map[string]loopEvent{}}
 		r.children[record.SubagentID] = child
 		r.childFile(ctx, record.SubagentID, child)
 	case "subagent.completed", "subagent.failed", "subagent.cancelled":
@@ -367,7 +370,7 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 		// run's are read past and filed nowhere.
 		if !child.readRun(ctx, func(line []byte) {
 			if child.launch != "" {
-				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
+				updates = append(updates, child.updates(record.SubagentID, line)...)
 			}
 		}) {
 			// Its journal could not be read, or ctx ended first: file the steps
@@ -391,8 +394,8 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 	return nil, true
 }
 
-// childLine turns one line of a child's journal into updates under launch.
-func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
+// updates turns one line of a child's journal into updates under its launch.
+func (c *wireChild) updates(child string, line []byte) []acpsdk.SessionUpdate {
 	var record wireRecord
 	if json.Unmarshal(line, &record) != nil || record.Type != "context.append_loop_event" {
 		return nil
@@ -402,7 +405,7 @@ func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
 		return nil
 	}
 	meta := func(toolName string) map[string]any {
-		claude := map[string]any{"parentToolUseId": launch}
+		claude := map[string]any{"parentToolUseId": c.launch}
 		if toolName != "" {
 			claude["toolName"] = toolName
 		}
@@ -414,11 +417,8 @@ func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
 		if event.ToolCallID == "" {
 			return nil
 		}
-		title := event.Name
-		if description, _ := event.Args["description"].(string); strings.TrimSpace(description) != "" {
-			title = description
-		}
-		update := acpsdk.StartToolCall(id, title, acpsdk.WithStartKind(toolKind(event.Name)),
+		c.calls[event.ToolCallID] = event
+		update := acpsdk.StartToolCall(id, toolTitle(event), acpsdk.WithStartKind(toolKind(event.Name)),
 			acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartRawInput(event.Args))
 		update.ToolCall.Meta = meta(event.Name)
 		return []acpsdk.SessionUpdate{update}
@@ -434,8 +434,14 @@ func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
 		if text, ok := event.Result.Output.(string); ok && text != "" {
 			options = append(options, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(text))}))
 		}
+		call, called := c.calls[event.ToolCallID]
+		if called {
+			delete(c.calls, event.ToolCallID)
+			options = append(options, acpsdk.WithUpdateTitle(toolTitle(call)), acpsdk.WithUpdateKind(toolKind(call.Name)),
+				acpsdk.WithUpdateRawInput(call.Args))
+		}
 		update := acpsdk.UpdateToolCall(id, options...)
-		update.ToolCallUpdate.Meta = meta("")
+		update.ToolCallUpdate.Meta = meta(call.Name)
 		return []acpsdk.SessionUpdate{update}
 	case "content.part":
 		if event.Part.Type != "text" || event.Part.Text == "" {
@@ -448,6 +454,15 @@ func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
 		return []acpsdk.SessionUpdate{update}
 	}
 	return nil
+}
+
+// toolTitle is a child's tool call as the chat lists it: its description, or
+// its tool's name.
+func toolTitle(call loopEvent) string {
+	if description, _ := call.Args["description"].(string); strings.TrimSpace(description) != "" {
+		return description
+	}
+	return call.Name
 }
 
 // handback is a child's report on one run, to the launch that started it.
