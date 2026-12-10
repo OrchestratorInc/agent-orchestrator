@@ -540,6 +540,7 @@ describe("FooterDevicesMenu", () => {
 		const { client } = renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await screen.findByText("Your agents, on your phone");
+		const readsBefore = mocks.devices.mock.calls.length;
 		let finishReplacement: (list: unknown[]) => void = () => {};
 		mocks.devices
 			.mockReturnValueOnce(new Promise(() => {}))
@@ -551,7 +552,7 @@ describe("FooterDevicesMenu", () => {
 			await client.cancelQueries({ queryKey: mobileDevicesQueryKey });
 			client.setQueryData(mobileDevicesQueryKey, []);
 		});
-		await waitFor(() => expect(mocks.devices).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(mocks.devices.mock.calls.length).toBe(readsBefore + 2));
 		await act(async () => finishReplacement([iphone]));
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 		expect(client.getQueryData(mobileDevicesQueryKey)).toEqual([iphone]);
