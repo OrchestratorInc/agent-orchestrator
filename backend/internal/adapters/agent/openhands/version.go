@@ -1,8 +1,9 @@
 package openhands
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"regexp"
 	"strconv"
 	"time"
@@ -51,10 +52,10 @@ func checkVersion(ctx context.Context, binary string) error {
 	defer cancel()
 	output, err := versionCommand(ctx, binary)
 	if err != nil {
-		return fmt.Errorf("openhands: check CLI version: %w", err)
+		return errors.Errorf("openhands: check CLI version: %w", err)
 	}
 	if !supportedVersion(string(output)) {
-		return fmt.Errorf("openhands: OpenHands CLI %d.%d.%d or newer is required", minVersion[0], minVersion[1], minVersion[2])
+		return errors.Errorf("openhands: OpenHands CLI %d.%d.%d or newer is required", minVersion[0], minVersion[1], minVersion[2])
 	}
 	return nil
 }

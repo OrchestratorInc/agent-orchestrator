@@ -215,6 +215,15 @@ jobs:
         run: npm ci
         working-directory: packages/product-ui
 
+      - name: Restore Vitest fsModuleCache
+        id: vitest-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: frontend/node_modules/.vitest-cache
+          key: vitest-fs-cache-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json', 'frontend/vite.renderer.config.ts', 'frontend/vitest.config.ts', 'frontend/tsconfig.json', 'frontend/vite.dev-api.ts', 'frontend/vite.sentry.ts') }}
+          restore-keys: |
+            vitest-fs-cache-${{ runner.os }}-${{ matrix.shard }}-
+
       - name: Prepare pinned agent-browser runtime
         run: npm run browser-runtime:prepare -- --quiet
 
@@ -233,6 +242,13 @@ jobs:
             read -ra related <<< "$VITEST_FILES"
             npx vitest related --run --passWithNoTests --shard=${{ matrix.shard }}/2 "${related[@]}" "${always[@]}"
           fi
+
+      - name: Save Vitest fsModuleCache
+        if: github.event_name == 'push' && steps.vitest-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: frontend/node_modules/.vitest-cache
+          key: ${{ steps.vitest-cache.outputs.cache-primary-key }}
 
   docs:
     if: contains(fromJSON(inputs.lanes), 'docs')
@@ -406,21 +422,17 @@ jobs:
 
   renderer-smoke:
     # RENDERER smoke (issue #2483, renderer slice) — the Playwright specs that run
-    # the renderer under `dev:web` with an injected window.ao + fake CDC/snapshot.
+    # the renderer against a built static bundle (VITE_NO_ELECTRON=1) with an
+    # injected window.ao + fake CDC/snapshot.
     # This is fast renderer-regression coverage; it is NOT the canonical T0/P0
     # end-to-end gate. Real daemon/storage/API/preload/PTY/FS boundaries are
     # exercised by the packaged-app pod gate (#2697), not here.
-    # playwright.config starts `dev:web` itself (webServer); the pinned container
-    # provides Chromium and its system dependencies without a live apt install.
+    # playwright.config builds once and serves via vite preview (AO_SMOKE_BUILT=1);
+    # the pinned container provides Chromium and its system dependencies without a
+    # live apt install.
     if: contains(fromJSON(inputs.lanes), 'frontend')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Two runners, half the spec files each: the suite is bound by the single
-    # Vite dev server, so more workers on one runner don't help.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     container:
       # Keep this aligned with Playwright in frontend/package-lock.json.
       image: mcr.microsoft.com/playwright:v1.60.0-noble
@@ -444,7 +456,7 @@ jobs:
         working-directory: packages/product-ui
 
       - name: Run renderer smoke suite
-        run: CI=true npm run test:e2e:renderer -- --shard=${{ matrix.shard }}/2
+        run: CI=true AO_SMOKE_BUILT=1 npm run test:e2e:renderer -- --workers=4
 
       # Screenshots and attachments from failed specs, so a flaky pixel check
       # can be inspected instead of only re-run.
@@ -453,7 +465,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # One name per attempt, so a re-run's upload can't clash with the first.
-          name: renderer-smoke-results-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          name: renderer-smoke-results-attempt-${{ github.run_attempt }}
           path: frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
