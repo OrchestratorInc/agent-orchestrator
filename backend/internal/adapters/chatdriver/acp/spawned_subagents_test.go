@@ -197,9 +197,6 @@ func TestSpawnedSubagentIgnoresAnotherSessionsChildren(t *testing.T) {
 	}
 }
 
-// A child that has ended leaves room for a later one. One still working keeps
-// its place, and so does a finished child whose own child is still working,
-// whose end arrives on its session.
 func TestSpawnedSubagentEndedChildrenMakeRoomForNewOnes(t *testing.T) {
 	conv, _ := recordTestConversation("turn-1", 4*maxSpawnedChildren, nil)
 	conv.sessionID = "parent"

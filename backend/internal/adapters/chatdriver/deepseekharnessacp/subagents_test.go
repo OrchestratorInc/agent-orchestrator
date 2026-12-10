@@ -564,10 +564,6 @@ func TestReaderNamesTheRunOfEachUpdateAndEnd(t *testing.T) {
 	}
 }
 
-// A child whose run has ended and been reported leaves room for a later one,
-// so a conversation that runs its subagents one at a time follows each of
-// them. A child still working keeps being read, and one set aside is read
-// again, under its own launch, once the parent sends it more work.
 func TestReaderMakesRoomForNewChildrenOnceEarlierOnesSettle(t *testing.T) {
 	home := t.TempDir()
 	parent := newDSHLog(t, home, parentSession, nil)
@@ -618,8 +614,6 @@ func TestReaderMakesRoomForNewChildrenOnceEarlierOnesSettle(t *testing.T) {
 	)
 }
 
-// Children that all settled before one read, as on a reattach, are each
-// reported: those reported first make room for the rest in the same read.
 func TestReaderReportsMoreChildrenThanItReadsAtOnceInOneRead(t *testing.T) {
 	home := t.TempDir()
 	parent := newDSHLog(t, home, parentSession, nil)

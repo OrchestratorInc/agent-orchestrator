@@ -841,9 +841,6 @@ func TestChildSessionRunStaysOpenWhileTheChildWorks(t *testing.T) {
 	}
 }
 
-// A child that has reported leaves room for a later launch, so a long
-// conversation that runs its subagents one at a time follows each of them,
-// and a child still working keeps its launch throughout.
 func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
 	records := newChildSessionRecords()
 	agent, conv, _ := startWithChildSessions(t, records.sessions())
@@ -906,14 +903,12 @@ func TestChildSessionReportedChildrenMakeRoomForNewLaunches(t *testing.T) {
 	}
 }
 
-// A lookup that never finds its child leaves room for the next launch once it
-// expires, and a replay of that launch is not looked up again.
 func TestChildSessionExpiredLookupsMakeRoomForNewLaunches(t *testing.T) {
-	old := childSessionFindTimeout
-	childSessionFindTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { childSessionFindTimeout = old })
 	records := newChildSessionRecords()
 	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	conv.childFindTimeout = 50 * time.Millisecond
+	conv.mu.Unlock()
 	followed := func(child string) bool {
 		conv.mu.Lock()
 		defer conv.mu.Unlock()
@@ -953,9 +948,6 @@ func TestChildSessionExpiredLookupsMakeRoomForNewLaunches(t *testing.T) {
 	}
 }
 
-// A child that streams while its own launch is being looked up takes the place
-// that lookup holds, so it is filed even with every other place taken, and its
-// run does not take a second place from the next launch.
 func TestChildSessionStreamingDuringItsLookupTakesTheLookupsPlace(t *testing.T) {
 	records := newChildSessionRecords()
 	agent, conv, _ := startWithChildSessions(t, records.sessions())
