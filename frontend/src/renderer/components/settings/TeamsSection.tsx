@@ -793,7 +793,7 @@ function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, on
 						onClick={onReinvite}
 						data-member-reinvite=""
 					>
-						<UserPlus className="size-3.5" aria-hidden="true" />
+						<UserPlus className="size-icon-sm" aria-hidden="true" />
 						{t("teams.reinvite")}
 					</Button>
 				) : null}
