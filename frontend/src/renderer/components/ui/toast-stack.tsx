@@ -18,6 +18,8 @@ export type ToastTone = "info" | "success" | "error";
 export type ToastItem = {
 	/** Stable across updates, so a toast that changes keeps its place and changes in place. */
 	id: string;
+	/** Changes when a toast is replaced under the same id: the card starts over (a close already under way is dropped) but keeps its place. */
+	version?: string | number;
 	title: string;
 	help?: ReactNode;
 	tone?: ToastTone;
@@ -166,13 +168,13 @@ function ToastSlot({ item, front, behind, hidden, height, swipe, style, onHeight
 		observer.observe(body);
 		report();
 		return () => observer.disconnect();
-	}, []);
+	}, [item.version]);
 	return (
 		// The slot carries the deck position; the card inside it carries the swipe.
 		<div ref={slotRef} data-behind={behind || undefined} data-hidden={hidden || undefined}
 			className={cn("toast-slot absolute inset-x-0 top-0 origin-top", behind && "pointer-events-none")}
 			style={style} aria-hidden={behind || undefined} inert={behind || undefined}>
-			<ToastCard item={item} muted={behind} front={front} height={height} swipe={swipe} />
+			<ToastCard key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} />
 		</div>
 	);
 }

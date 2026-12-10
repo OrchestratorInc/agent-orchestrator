@@ -20,6 +20,9 @@ export function GlobalToast() {
 
 	const items: ToastItem[] = toasts.map((toast) => ({
 		id: toast.dedupeKey ?? String(toast.nonce),
+		// A replacement under the same key is a new card in the same place, so a
+		// close still running on the old one can only dismiss the old nonce.
+		version: toast.nonce,
 		title: toast.title,
 		help: toast.body,
 		tone: toast.tone,

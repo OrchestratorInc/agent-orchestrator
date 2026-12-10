@@ -163,6 +163,19 @@ describe("GlobalToast", () => {
 		expect(screen.queryByText("Needs your input")).not.toBeInTheDocument();
 	});
 
+	it("keeps a keyed replacement that arrives while the old card is closing", async () => {
+		vi.useFakeTimers();
+		useUiStore.getState().showGlobalToast("Project removed", undefined, { dedupeKey: "remove:p1", durationMs: 0 });
+		render(<GlobalToast />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		act(() => useUiStore.getState().showGlobalToast("Could not remove project", undefined, { tone: "error", dedupeKey: "remove:p1", durationMs: 0 }));
+		await act(async () => { vi.advanceTimersByTime(1_000); });
+
+		expect(screen.getByText("Could not remove project")).toBeInTheDocument();
+		expect(useUiStore.getState().globalToasts).toHaveLength(1);
+	});
+
 	it("replaces a keyed toast and restarts its custom dismissal timer", () => {
 		vi.useFakeTimers();
 		const store = useUiStore.getState();
