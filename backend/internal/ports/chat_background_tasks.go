@@ -12,7 +12,7 @@ import (
 var ErrBackgroundTasksPartial = errors.New("background task reporting is event-derived")
 
 // ErrBackgroundTasksUnsupported distinguishes missing reporting from a known
-// empty native task registry.
+// empty native task registry. It holds for the life of the conversation.
 var ErrBackgroundTasksUnsupported = errors.New("provider cannot report background tasks")
 
 // ErrBackgroundTaskNotStoppable means the provider cannot stop this task now:

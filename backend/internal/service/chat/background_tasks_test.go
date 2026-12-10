@@ -176,6 +176,33 @@ func TestStopBackgroundTaskRefusesProvidersWithoutStopAndNeverWakesASession(t *t
 	}
 }
 
+func TestBackgroundTasksUnsupportedIsCachedForTheController(t *testing.T) {
+	conv := &stoppableConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation(), err: ports.ErrBackgroundTasksUnsupported}}
+	h := newHarnessWithConversation(t, conv)
+	read := func(wantCalls int) {
+		t.Helper()
+		reading, err := h.svc.BackgroundTasks(t.Context(), testSession)
+		if err != nil || reading.Availability != "unavailable" || conv.calls != wantCalls {
+			t.Fatalf("reading=%+v err=%v calls=%d, want unavailable after %d calls", reading, err, conv.calls, wantCalls)
+		}
+	}
+	read(1)
+	h.advance(time.Hour)
+	read(1)
+	if err := h.svc.StopBackgroundTask(t.Context(), testSession, "shell"); err != nil {
+		t.Fatal(err)
+	}
+	read(2)
+	if err := h.svc.Stop(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+	conv.fakeConversation = newFakeConversation()
+	if _, err := h.svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: h.workspace}); err != nil {
+		t.Fatal(err)
+	}
+	read(3)
+}
+
 func TestBackgroundTasksFailedReadBacksOffLongerThanTimeout(t *testing.T) {
 	conv := &backgroundConversation{fakeConversation: newFakeConversation(), err: errors.New("provider hung")}
 	h := newHarnessWithConversation(t, conv)

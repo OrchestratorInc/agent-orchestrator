@@ -46,6 +46,9 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	if closed {
 		return nil, errConversationClosed
 	}
+	if c.backgroundTerminalsUnsupported.Load() {
+		return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
+	}
 	var recoveryTurns []string
 	recoveryIdle := false
 	if needHistory {
@@ -96,10 +99,8 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 		if err := c.conn.request(ctx, "thread/backgroundTerminals/list", params, &response); err != nil {
 			var rpcErr *rpcError
 			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-				if tasks := c.backgroundObserved.Snapshot(time.Now()); len(tasks) > 0 {
-					return tasks, ports.ErrBackgroundTasksPartial
-				}
-				return nil, ports.ErrBackgroundTasksUnsupported
+				c.backgroundTerminalsUnsupported.Store(true)
+				return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
 			}
 			return nil, err
 		}
