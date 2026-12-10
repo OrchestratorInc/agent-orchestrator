@@ -60,6 +60,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { CloudChatConnectorsMenu } from "./CloudChatConnectorsMenu";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -3074,6 +3075,7 @@ export function CloudSessionChatSurface({
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
+			connectorsMenu={cloud ? <CloudChatConnectorsMenu orgId={cloud.orgId} sessionId={session.id} owned={ownSession} /> : undefined}
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}

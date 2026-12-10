@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, Loader2, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Terminal, Trash2 } from "@/components/app-icons";
+import { cloudUnavailableReason, useCloudConnectors } from "../../hooks/useCloudConnectors";
 import { connectorKeyFrom, connectorsApi, connectorsQueryKey, useConnectors, type Connector } from "../../hooks/useConnectors";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -39,7 +40,11 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [search, setSearch] = useState("");
 	const [signingIn, setSigningIn] = useState<Connector | null>(null);
 	const [removing, setRemoving] = useState<Connector | null>(null);
-	const refresh = () => queryClient.invalidateQueries({ queryKey: connectorsQueryKey });
+	const cloud = useCloudConnectors();
+	const refresh = async () => {
+		await queryClient.invalidateQueries({ queryKey: connectorsQueryKey });
+		cloud.resyncIfSaved();
+	};
 
 	const act = useMutation({
 		mutationFn: async (action: { kind: "enable"; connector: Connector; enabled: boolean } | { kind: "test" | "signOut" | "remove"; connector: Connector }) => {
@@ -74,6 +79,13 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 			return step && stepKeys[step] ? t(stepKeys[step]) : t("settings.connectors.status.unavailable");
 		}
 		return t("settings.connectors.status.unchecked");
+	};
+
+	const cloudNote = (connector: Connector) => {
+		if (!cloud.ready || !connector.enabled) return null;
+		const reason = cloudUnavailableReason(connector, cloud.saved ? cloud.connectors : undefined);
+		if (!reason) return null;
+		return <span className="block text-warning" data-cloud-unavailable={reason}>{t(`settings.connectors.cloud.unavailable.${reason}`)}</span>;
 	};
 
 	return (
@@ -130,6 +142,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 										<>
 											<span className="break-all font-mono text-xs">{connectorTarget(connector)}</span>
 											<span className={tone} title={failed ? connector.statusDetail?.error : undefined}>{` · ${statusLine(connector)}`}</span>
+											{cloudNote(connector)}
 										</>
 									)}
 								>
@@ -185,6 +198,19 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				{act.error && !removing ? <div className="settings-row-bar text-caption text-error" role="alert">{act.error.message}</div> : null}
 			</SettingsSection>
 			<p className="px-(--settings-row-inset) text-control leading-4 text-settings-muted">{t("settings.connectors.note")}</p>
+			{cloud.ready ? (
+				<SettingsSection title={t("settings.connectors.cloud.title")} grouped>
+					<SettingsRow label={t("settings.connectors.cloud.use")} description={t("settings.connectors.cloud.useBody")}>
+						<Switch
+							aria-label={t("settings.connectors.cloud.use")}
+							checked={cloud.change.isPending ? cloud.change.variables : cloud.saved}
+							disabled={cloud.change.isPending}
+							onCheckedChange={(on) => cloud.change.mutate(on)}
+						/>
+					</SettingsRow>
+					{cloud.change.error ? <div className="settings-row-bar text-caption text-error" role="alert">{cloud.change.error.message}</div> : null}
+				</SettingsSection>
+			) : null}
 			{connectorShelves.map((shelf) => {
 				const presets = offered.filter((preset) => preset.shelf === shelf);
 				if (presets.length === 0) return null;
