@@ -1445,6 +1445,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		seed := m.seedRecord(cfg, project.Config, m.clock())
 		seed.Metadata.Model = resolvedSelection.Model
 		seed.Metadata.Effort = resolvedSelection.Effort
+		if cfg.ParentSessionID != "" {
+			_, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: read parent %s: %w", cfg.ParentSessionID, err)
+			}
+			if found {
+				seed.ParentSessionID = cfg.ParentSessionID
+			}
+		}
 		// Visible from its first row: without this, a view that opens the session
 		// before beginAsyncChatSpawn reads a ready session with no controller.
 		if asyncChat {
@@ -4527,6 +4536,10 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		(meta.Branch == "" && projectKindForSession(project, rec.ProjectID) != domain.ProjectKindScratch) {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
+	chatMode := domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+	if chatMode && !forceFresh && strings.TrimSpace(meta.ProviderConversationID) == "" {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
+	}
 	ws := ports.WorkspaceInfo{
 		Path:      meta.WorkspacePath,
 		RepoPath:  meta.WorkspaceRepoPath,
@@ -4534,7 +4547,42 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 		SessionID: rec.ID,
 		ProjectID: rec.ProjectID,
 	}
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || meta.RuntimeHandleID == "" {
+	prepOwed := false
+	if chatMode && !rec.NeedsImportResume() {
+		var prepErr error
+		prepOwed, prepErr = m.workspacePrepOwed(rec.ID)
+		if prepErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, prepErr))
+		}
+	}
+	if m.workspace != nil {
+		needsRestore, statErr := m.resumeNeedsWorkspaceRestore(ctx, project, rec)
+		if statErr != nil {
+			return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: inspect workspace: %w", operation, rec.ID, statErr))
+		}
+		if needsRestore {
+			if chatMode && !rec.NeedsImportResume() {
+				if err := m.noteWorkspacePrepOwed(rec.ID); err != nil {
+					return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+				}
+			}
+			restoredWS, restoreErr := m.restoreMissingResumeWorkspace(ctx, project, rec)
+			if restoreErr != nil {
+				return RestoreResult{}, relaunchFailed("workspace", errors.Errorf("%s %s: workspace: %w", operation, rec.ID, restoreErr))
+			}
+			ws = restoredWS
+			prepOwed = true
+		}
+	}
+	if chatMode {
+		if forceFresh {
+			rec.Metadata.ProviderConversationID = ""
+		}
+		return m.resumeChatControllerWithWorkspace(
+			ctx, operation, rec, project, ws, requireNativeHistory, false, prepOwed, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict,
+		)
+	}
+	if meta.RuntimeHandleID == "" {
 		return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, nil, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 	}
 	handle := ports.RuntimeHandle{ID: meta.RuntimeHandleID}
@@ -5927,6 +5975,39 @@ func workspacePathMissing(path string) (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (m *Manager) resumeNeedsWorkspaceRestore(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (bool, error) {
+	missing, err := workspacePathMissing(rec.Metadata.WorkspacePath)
+	if err != nil || missing {
+		return missing, err
+	}
+	if projectKindForSession(project, rec.ProjectID) == domain.ProjectKindWorkspace {
+		rows, err := m.workspaceProjectRestoreRows(ctx, project, rec)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			missing, err := workspacePathMissing(row.Path)
+			if err != nil || missing {
+				return missing, err
+			}
+		}
+	}
+	return m.setupOwed(rec.ID, false)
+}
+
+func (m *Manager) restoreMissingResumeWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	releaseWorkspaceGate := m.acquireWorkspaceGate(rec.ProjectID)
+	defer releaseWorkspaceGate()
+	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
+	if ws.RepoPath == "" {
+		ws.RepoPath = rec.Metadata.WorkspaceRepoPath
+	}
+	return ws, nil
 }
 
 func (m *Manager) workspaceProjectRestoreRows(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) ([]ports.WorkspaceRepoInfo, error) {
@@ -7549,6 +7630,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 				cfg.OrchestratorSessionID = string(orchestratorID)
 			}
 		}
+		parentID, err := m.reportingParent(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		cfg.ParentSessionID = string(parentID)
 		rules, err := buildProjectRules(projectRulesConfig{
 			ProjectPath:    project.Path,
 			Rules:          project.Config.AgentRules,
@@ -7636,6 +7722,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	browserRemoteFile := filepath.ToSlash(filepath.Join(dir, "commands", "browser-remote.md"))
 	previewFile := filepath.ToSlash(filepath.Join(dir, "commands", "preview.md"))
 	renderFile := filepath.ToSlash(filepath.Join(dir, "commands", "render.md"))
+	mediaFile := filepath.ToSlash(filepath.Join(dir, "commands", "media.md"))
 	previewSection := "For frontend work, read `" + previewFile + "` before previewing or starting an app. Static file targets passed to `ao preview` are relative to the session workspace root, regardless of the shell's current directory: use `ao preview README.md`, not `../README.md`. Orchestrator serves workspace files through its existing confined loopback preview; do not use `file://` or start a server just to display static files. Never create or modify `package.json` or install dependencies solely to display static files. Do not create `.ao/launch.json` unless the user asks. Never open an artifact with `ao preview`, whatever its file type, unless the user asks: `ao artifact add` shows it in the session's Artifacts tab. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		previewSection +
@@ -7671,7 +7758,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 		"## Showing pages in chat\n\n" +
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 		"call `html_preview` then `html_render` (search tools if hidden; else read `" + renderFile + "` and run `ao render`). " +
-		"Do not use a built-in visualize skill."
+		"Do not use a built-in visualize skill. " +
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `" + mediaFile + "`)."
 }
 
 func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
@@ -7707,6 +7795,18 @@ func (m *Manager) activeOrchestratorSessionID(ctx context.Context, project domai
 		}
 	}
 	return "", false, nil
+}
+
+func (m *Manager) reportingParent(ctx context.Context, id domain.SessionID) (domain.SessionID, error) {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil || !found || rec.ParentSessionID == "" {
+		return "", err
+	}
+	parent, found, err := m.store.GetSession(ctx, rec.ParentSessionID)
+	if err != nil || !found || parent.Kind == domain.KindOrchestrator || parent.IsTerminated {
+		return "", err
+	}
+	return parent.ID, nil
 }
 
 func (m *Manager) writeSystemPromptFile(id domain.SessionID, systemPrompt string) (string, error) {

@@ -9,9 +9,28 @@ import {
 	subagentLaunch as launch,
 	subagentMessage as message,
 } from "../../test/subagent-fixtures";
-import { liveTaskLabel } from "./ChatTimelineItems";
+import type { ConversationItem } from "../../types/conversation";
+import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
+import { ChatImageSourceProvider } from "./chat-image-source";
+import { ChatLinkProvider } from "./ChatMarkdown";
 import { SubagentPanel } from "./SubagentPanel";
-import type { SubagentRef } from "./subagent-team";
+import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from "./subagent-team";
+
+const child = vi.hoisted(() => ({
+	calls: [] as unknown[][],
+	items: undefined as unknown,
+	turns: [] as unknown[],
+	hasOlder: false,
+	loadOlder: (() => {}) as () => void,
+	unavailable: undefined as { code: string; message: string } | undefined,
+}));
+vi.mock("../../hooks/useConversation", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
+	useConversation: (...args: unknown[]) => {
+		child.calls.push(args);
+		return { snapshot: child.items ? { items: child.items, turns: child.turns } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder, unavailable: child.unavailable };
+	},
+}));
 
 // Launched in this order: a finished, b still working, c refused by the provider.
 const finished: SubagentRef = {
@@ -135,7 +154,7 @@ describe("SubagentPanel", () => {
 		expect(screen.getByText("Sent by the parent agent")).toBeInTheDocument();
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Read-only. Audit: info pages.");
 		// What it ran and said, in order, drawn as the main chat draws them.
-		expect(screen.getByText("cd /repo/app; git ls-files")).toBeInTheDocument();
+		expect(screen.getByText("Checked repository")).toBeInTheDocument();
 		expect(screen.getByText("Looking at the FAQ next.")).toBeInTheDocument();
 		// The hand-back is its report, not another step.
 		expect(screen.getByText("Report")).toBeInTheDocument();
@@ -230,5 +249,83 @@ describe("SubagentPanel", () => {
 	it("says so when the chat has no subagents", () => {
 		panel({ subagents: [] });
 		expect(screen.getByText("This chat has no subagents yet.")).toBeInTheDocument();
+	});
+
+	it("reads a spawned child's own chat from this chat's host, and names its assignment once the start is read", async () => {
+		const spawn: ConversationItem = {
+			kind: "activity",
+			id: "act-kid",
+			turnId: "t1",
+			providerItemId: "ao-action:session.spawned:kid",
+			sequence: 5,
+			revision: 0,
+			activityKind: "ao_action",
+			status: "completed",
+			summary: "Spawned an agent",
+			detail: { action: "session.spawned", targetSessionId: "kid", displayName: "kid-helper", harness: "codex" },
+			createdAt: "2026-12-08T10:00:00.000Z",
+		};
+		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
+		const launchItem = items.find((item) => item.id === "act-kid")!;
+		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
+		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user", turnId?: string): ConversationItem => ({
+			kind: "message",
+			id,
+			turnId,
+			sequence,
+			revision: 0,
+			role,
+			origin: role === "user" ? "human" : "provider",
+			text,
+			streaming: false,
+			createdAt: "2026-12-08T10:00:00.000Z",
+		});
+		const loadOlder = vi.fn();
+		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now. ![chart](chart.png)", 91, "assistant"), said("links", "See [my change](src/app.ts) and [docs](https://example.com).", 92, "assistant")], hasOlder: true, loadOlder });
+		const view = () => (
+			<ChatImageSourceProvider sessionId="parent-1" assetBaseUrl="http://127.0.0.1:3001">
+				<ChatLinkProvider sessionId="parent-1" onFileOpen={vi.fn()} onLinkOpen={vi.fn()} workspacePaths={["src/app.ts"]}>
+					<ChatHostId.Provider value="h_b">
+						<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
+					</ChatHostId.Provider>
+				</ChatLinkProvider>
+			</ChatImageSourceProvider>
+		);
+		const { rerender } = render(view());
+
+		expect(child.calls).toContainEqual(["kid", "h_b"]);
+		expect(screen.getByText("Adding them now.")).toBeInTheDocument();
+		const chart = screen.getByRole("img", { name: "chart" }).getAttribute("src") ?? "";
+		expect(chart).toContain("kid");
+		expect(chart).not.toContain("parent-1");
+		expect(screen.queryByRole("link", { name: /my change/ })).not.toBeInTheDocument();
+		expect(screen.getByText("my change")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /docs/ })).toBeInTheDocument();
+		expect(screen.queryByTestId("subagent-prompt")).not.toBeInTheDocument();
+		expect(screen.getByTestId("subagent-follow-up")).toHaveTextContent("A later note");
+		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		expect(loadOlder).toHaveBeenCalledOnce();
+
+		Object.assign(child, {
+			items: [
+				said("first", "Add the two numbers", 1),
+				said("late", "A later note", 90),
+				said("withdrawn", "Never mind, stop", 95, "user", "t-withdrawn"),
+				said("undone", "Rolled back ask", 96, "user", "t-undone"),
+				{ ...spawn, id: "grandchild", turnId: "t-undone", detail: { action: "session.spawned", targetSessionId: "gk", displayName: "gk-helper" } },
+			],
+			turns: [{ id: "t-withdrawn", state: "cancelled" }, { id: "t-undone", state: "completed", rolledBack: true }],
+			hasOlder: false,
+		});
+		rerender(view());
+		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
+		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
+		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
+		expect(screen.queryByText("Rolled back ask")).not.toBeInTheDocument();
+
+		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });
+		rerender(view());
+		expect(screen.getByText("This session runs in a terminal.")).toBeInTheDocument();
+		Object.assign(child, { unavailable: undefined, turns: [] });
 	});
 });

@@ -75,7 +75,6 @@ const {
 	spawnMock,
 	resumeOrchestratorMock,
 	updateStatusMock,
-	commandPaletteEnabled,
 	trustedApi,
 } = vi.hoisted(
 	() => ({
@@ -104,7 +103,6 @@ const {
 		updateStatusMock: vi.fn(),
 		downloadUpdateMock: vi.fn(),
 		checkUpdateMock: vi.fn(),
-		commandPaletteEnabled: { current: true },
 		trustedApi: { current: false },
 	}),
 );
@@ -170,9 +168,6 @@ vi.mock("../hooks/useCloudLocalAuth", () => ({
 			throw new Error("useCloudLocalAuth is mocked");
 		},
 	}),
-}));
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => commandPaletteEnabled.current,
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -563,7 +558,6 @@ beforeEach(() => {
 	dragOvers.clear();
 	dragStarts.clear();
 	document.documentElement.style.removeProperty("--ao-sidebar-w");
-	commandPaletteEnabled.current = true;
 	trustedApi.current = false;
 	cloudGateState.cloudEnabled = true;
 	cloudGateState.localEnabled = true;
@@ -575,7 +569,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		newDesktopUi: false,
 		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
@@ -1032,11 +1025,13 @@ describe("Sidebar", () => {
 		// the footer content while the sidebar slides away and leave its border behind.
 		expect(expandedButton?.closest("[hidden]")).toBeNull();
 		expect(collapsedButton).toHaveAttribute("tabindex", "0");
-		// The sidebar content is off-screen while collapsed: inert + aria-hidden, but the
-		// edge rail that reopens it stays live.
-		const inertRegion = collapsedButton?.closest("[inert]");
-		expect(inertRegion).toHaveAttribute("aria-hidden", "true");
-		expect(inertRegion?.closest('[data-slot="sidebar-container"]')).not.toBeNull();
+		// Collapsed, the sidebar is a rail of its nav buttons: the rail and its
+		// Settings control stay live, and only the faded lists are inert and hidden
+		// from assistive tech.
+		expect(collapsedButton?.closest("[inert]")).toBeNull();
+		const lists = document.querySelector("[data-sidebar-sections]");
+		expect(lists).toHaveAttribute("inert");
+		expect(lists).toHaveAttribute("aria-hidden", "true");
 		expect(document.querySelector('[data-sidebar="rail"]')?.closest("[inert]")).toBeNull();
 	});
 
@@ -1479,7 +1474,7 @@ describe("Sidebar", () => {
 		const row = document.querySelector('li[data-project-id="agent-shared"]') as HTMLElement;
 		fireEvent.contextMenu(within(row).getAllByText("Shared agent")[0]!);
 		expect(await screen.findByRole("menuitem", { name: /Pin to top/ })).toBeInTheDocument();
-		for (const name of [/New task/, /Open dashboard/, /Project settings/, /Remove project/, /orchestrator/i]) {
+		for (const name of [/New task/, /Open board/, /Project settings/, /Remove project/, /orchestrator/i]) {
 			expect(screen.queryByRole("menuitem", { name })).toBeNull();
 		}
 		await user.keyboard("{Escape}");
@@ -1487,7 +1482,7 @@ describe("Sidebar", () => {
 		// A regular project still offers a new task and its board.
 		await user.click(screen.getByLabelText("Project actions for Project One"));
 		expect(await screen.findByRole("menuitem", { name: /New task/ })).toBeInTheDocument();
-		await user.click(await screen.findByRole("menuitem", { name: /Open dashboard/ }));
+		await user.click(await screen.findByRole("menuitem", { name: /Open board/ }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
@@ -1721,7 +1716,7 @@ describe("Sidebar", () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const boardButton = screen.getByLabelText("Open Project One dashboard");
+		const boardButton = screen.getByLabelText("Open Project One board");
 		expect(boardButton).toBeInTheDocument();
 		expect(document.querySelector('[data-telemetry-id="sidebar.project_orchestrator"]')).toBeNull();
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-label", "Spawn Project One orchestrator");
@@ -1754,7 +1749,7 @@ describe("Sidebar", () => {
 		mockParams.sessionId = undefined;
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open Project One board" })).toHaveAttribute("aria-current", "page");
 		expect(screen.getByText("Project One").closest("button")).not.toHaveAttribute("aria-current");
 
 		cleanup();
@@ -1763,14 +1758,14 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
 
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).not.toHaveAttribute("aria-current");
+		expect(screen.getByRole("button", { name: "Open Project One board" })).not.toHaveAttribute("aria-current");
 	});
 
 	it("reveals orchestrator and kebab buttons on the project row when openOrchestratorOnProjectClick is off", () => {
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 		renderSidebar();
 
-		expect(screen.queryByLabelText("Open Project One dashboard")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Open Project One board")).not.toBeInTheDocument();
 		expect(screen.getByLabelText("Spawn Project One orchestrator")).toBeInTheDocument();
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 	});
@@ -1782,7 +1777,7 @@ describe("Sidebar", () => {
 		expect(disclosure.tagName).toBe("BUTTON");
 		// The overlay folder button duplicates the project row's tab stop.
 		expect(disclosure).toHaveProperty("tabIndex", -1);
-		expect(screen.getByLabelText("Open Project One dashboard")).toHaveProperty("tabIndex", 0);
+		expect(screen.getByLabelText("Open Project One board")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -1830,18 +1825,11 @@ describe("Sidebar", () => {
 			"opacity-100",
 			"focus-visible-in-session-row:opacity-0",
 		);
-		// Without Interface v2 a project's rows keep their plain indent.
-		expect(openSession).toHaveClass("pl-1.5");
-		expect(openSession.closest("li")).toHaveClass("pl-0.5");
-		expect(openSession.closest(".sidebar-tree")).toBeNull();
-		// Under Interface v2 they sit in its tree: the rail fills the indent and the
+		// A project's rows sit in its tree: the rail fills the indent and the
 		// pill starts after the arm, with the indent still pressable.
-		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
-		const treeSession = screen.getByLabelText("Open fix login");
-		expect(treeSession).toHaveClass("pl-0.5", "before:w-(--tree-indent)");
-		expect(treeSession.closest("li")).toHaveClass("sidebar-tree-item");
-		expect(treeSession.closest(".sidebar-tree")).not.toHaveAttribute("data-tree-more");
-		act(() => useUiStore.setState({ newDesktopUi: false }));
+		expect(openSession).toHaveClass("pl-0.5", "before:w-(--tree-indent)");
+		expect(openSession.closest("li")).toHaveClass("sidebar-tree-item");
+		expect(openSession.closest(".sidebar-tree")).not.toHaveAttribute("data-tree-more");
 	});
 
 	it("keeps session status and actions stable when an action receives keyboard focus", async () => {
@@ -2085,7 +2073,7 @@ describe("Sidebar", () => {
 			params: { projectId: "proj-1", sessionId: "shared-orc" },
 		});
 		expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Open Project One dashboard" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open Project One board" }));
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 		expect(spawnMock).not.toHaveBeenCalled();
 	});
@@ -2230,7 +2218,7 @@ describe("Sidebar", () => {
 	it("keeps the owner's project actions on a project of their own", () => {
 		renderSidebar({ workspaces: [{ ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] }], expandedProjectIds: ["proj-1"] });
 		expect(screen.getByRole("button", { name: "Project actions for Project One" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Open Project One dashboard" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Open Project One board" })).toBeTruthy();
 	});
 
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
@@ -2320,7 +2308,8 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "Set up project" })).toBeInTheDocument();
 		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith("Choose a project repository");
 		const dialog = screen.getByRole("dialog", { name: "Set up project" });
-		expect(dialog).toHaveClass("left-1/2", "top-1/2", "-translate-x-1/2", "-translate-y-1/2");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
+		expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "translate-x-[-50%]", "translate-y-[-50%]");
 		await user.click(screen.getByRole("button", { name: "Create and start" }));
 
 		await waitFor(() =>
@@ -2700,7 +2689,7 @@ describe("Sidebar", () => {
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Go Back" }));
+		await user.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
 		expect(onCreateProject).not.toHaveBeenCalled();
 	});
@@ -3034,12 +3023,6 @@ describe("Sidebar", () => {
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 	});
 
-	it("hides Search when the command palette feature is disabled", () => {
-		commandPaletteEnabled.current = false;
-		renderSidebar();
-		expect(screen.queryByRole("button", { name: /Search/ })).not.toBeInTheDocument();
-	});
-
 	it("shows the project name and context in the ConfirmDialog description", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
@@ -3140,7 +3123,6 @@ describe("Sidebar", () => {
 
 	it("starts the same inline rename from the session context menu", async () => {
 		const user = userEvent.setup();
-		useUiStore.setState({ developerMode: true, newDesktopUi: true });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
@@ -3169,18 +3151,8 @@ describe("Sidebar", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("shows no letter keys on menu rows without Interface v2", async () => {
-		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
-
-		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		const rename = await screen.findByRole("menuitem", { name: "Rename fix login" });
-		expect(rename).not.toHaveAttribute("aria-keyshortcuts");
-		expect(rename.closest('[role="menu"]')?.querySelector("[data-menu-accelerator]")).toBeNull();
-	});
-
 	it("runs a session menu row from its letter while the menu is open", async () => {
 		const user = userEvent.setup();
-		useUiStore.setState({ developerMode: true, newDesktopUi: true });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
@@ -3434,12 +3406,9 @@ describe("Sidebar", () => {
 		expect(within(list).getByText("Agent 6")).toBeInTheDocument();
 		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
-		expect(list.closest(".sidebar-tree")).toBeNull();
-		// Under Interface v2, Show more is the tree's last leaf, so the rail's elbow ends on it.
-		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
+		// Show more is the tree's last leaf, so the rail's elbow ends on it.
 		expect(list.closest(".sidebar-tree")).toHaveAttribute("data-tree-more", "");
 		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toHaveAttribute("data-tree-more", "");
-		act(() => useUiStore.setState({ newDesktopUi: false }));
 
 		await user.click(screen.getByRole("button", { name: "Show 3 more agents" }));
 
@@ -3734,15 +3703,17 @@ describe("Sidebar", () => {
 
 		const workingDot = sessionDot("working task");
 		expect(workingDot).toHaveAttribute("data-session-spinner");
-		expect(workingDot).toHaveClass("animate-spin", "text-status-working");
+		expect(workingDot).toHaveClass("session-spinner", "text-status-working");
+		expect(workingDot).not.toHaveClass("animate-spin");
 
-		// A working agent spins even when its PR has a state to flag.
-		expect(sessionDot("ci failed task")).toHaveAttribute("data-session-spinner");
+		const fixingCiDot = sessionDot("ci failed task");
+		expect(fixingCiDot).toHaveAttribute("data-session-spinner");
+		expect(fixingCiDot).toHaveClass("session-spinner", "text-status-validating");
 		expect(sessionDot("review task")).toHaveAttribute("data-session-marker", "review");
 		expect(sessionDot("review task")).toHaveClass("icon-circle-alert", "text-status-in-review");
 		expect(sessionDot("ready task")).toHaveAttribute("data-session-marker", "ready");
 		expect(sessionDot("merged task")).toHaveAttribute("data-session-marker", "merged");
-		expect(sessionDot("merged task")).not.toHaveClass("animate-spin");
+		expect(sessionDot("merged task")).not.toHaveAttribute("data-session-spinner");
 	});
 
 	it("shows a red alert icon instead of a dot when a session needs input", () => {
@@ -4241,7 +4212,7 @@ describe("Sidebar", () => {
 			.getByLabelText("Open idle task receiving work")
 			.querySelector<HTMLElement>("[data-session-status]");
 		expect(dot).toHaveAttribute("data-session-spinner");
-		expect(dot).toHaveClass("animate-spin");
+		expect(dot).toHaveClass("session-spinner");
 	});
 
 	it("keeps idle sessions quiet and shows a review marker without motion", async () => {
@@ -5519,10 +5490,10 @@ describe("Memoized Sidebar with unchanged props", () => {
 		const client = newClient();
 		const view = render(shell(client, <Sidebar workspaces={[alpha]} {...handlers} />));
 		fireEvent.contextMenu(document.querySelector('[data-project-id="alpha"] [data-project-label]')!);
-		expect(await screen.findByRole("menuitem", { name: "Open dashboard" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Open board" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: /^Archived sessions/ })).not.toBeInTheDocument();
 		await user.keyboard("{Escape}");
-		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Open dashboard" })).not.toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Open board" })).not.toBeInTheDocument());
 
 		const archived = { ...alpha, sessions: [...alpha.sessions, { ...alpha.sessions[0]!, id: "alpha-2", title: "old task", kanbanColumn: "archive" as const }] };
 		view.rerender(shell(client, <Sidebar workspaces={[archived]} {...handlers} />));

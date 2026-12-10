@@ -180,10 +180,6 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default. Existing tests expect the classic UI unless
-	// they opt in, so start with it off; a test that wants it sets
-	// `newDesktopUi: true` on the store (or clears localStorage before booting).
-	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -277,6 +273,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -284,7 +282,6 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -366,6 +363,10 @@ if (typeof window !== "undefined") {
 				: { id: "file-manager", name: "Finder", kind: "file_manager" },
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
+		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
 		},
 		telemetry: {
 			getBootstrap: async () => null,
@@ -650,6 +651,10 @@ if (typeof window !== "undefined") {
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),
 			previewFolderUpload: async () => ({ status: "ok", source: "import", leftOut: [] }),
+			prepareBrowserSignins: async () => ({ token: "test", sites: [], warnings: [] }),
+			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			discardBrowserSignins: async () => undefined,
+			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

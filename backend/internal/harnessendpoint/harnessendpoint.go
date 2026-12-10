@@ -12,7 +12,6 @@ package harnessendpoint
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // AuthStyle selects which of a harness's credential variables carries the key.
@@ -319,14 +320,14 @@ func (s *Store) Load(agentID string) (Config, bool, error) {
 		return Config{}, false, nil
 	}
 	if err != nil {
-		return Config{}, false, fmt.Errorf("read %s endpoint: %w", agentID, err)
+		return Config{}, false, errors.Errorf("read %s endpoint: %w", agentID, err)
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, false, fmt.Errorf("parse %s endpoint: %w", agentID, err)
+		return Config{}, false, errors.Errorf("parse %s endpoint: %w", agentID, err)
 	}
 	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
-		return Config{}, false, fmt.Errorf("parse %s endpoint: base URL and API key are required", agentID)
+		return Config{}, false, errors.Errorf("parse %s endpoint: base URL and API key are required", agentID)
 	}
 	return cfg, true, nil
 }
@@ -465,10 +466,10 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 		return Status{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return Status{}, fmt.Errorf("create %s endpoint dir: %w", agentID, err)
+		return Status{}, errors.Errorf("create %s endpoint dir: %w", agentID, err)
 	}
 	if err := writeFileAtomic(path, data); err != nil {
-		return Status{}, fmt.Errorf("write %s endpoint: %w", agentID, err)
+		return Status{}, errors.Errorf("write %s endpoint: %w", agentID, err)
 	}
 	status, _, err := s.Status(agentID)
 	return status, err
@@ -483,7 +484,7 @@ func (s *Store) Delete(agentID string) error {
 	}
 	defer lockPath(path)()
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("delete %s endpoint: %w", agentID, err)
+		return errors.Errorf("delete %s endpoint: %w", agentID, err)
 	}
 	return nil
 }
@@ -510,7 +511,7 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 		return nil, err
 	}
 	if !secureEndpoint(cfg.BaseURL) {
-		return nil, fmt.Errorf("%s endpoint would send its key in cleartext", agentID)
+		return nil, errors.Errorf("%s endpoint would send its key in cleartext", agentID)
 	}
 	style := cfg.AuthStyle
 	if _, ok := spec.KeyEnv[style]; !ok {
@@ -566,7 +567,7 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 				continue
 			}
 			if set && configured != value {
-				return "", false, fmt.Errorf("%w: the project sets %s more than once with different letter case; keep one spelling", ErrIncompleteOverride, name)
+				return "", false, errors.Errorf("%w: the project sets %s more than once with different letter case; keep one spelling", ErrIncompleteOverride, name)
 			}
 			value, set = configured, true
 		}
@@ -590,7 +591,7 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 	}
 	if urlSet && !sameOrigin(projectURL, env[spec.BaseURLEnv]) {
 		if !hasKey {
-			return nil, fmt.Errorf("%w: set %s for %s or remove %s from the project", ErrIncompleteOverride, keyEnvNames(spec), agentID, spec.BaseURLEnv)
+			return nil, errors.Errorf("%w: set %s for %s or remove %s from the project", ErrIncompleteOverride, keyEnvNames(spec), agentID, spec.BaseURLEnv)
 		}
 		// Another gateway: only the project's own key goes with it, and the
 		// saved endpoint's model, which names a model of the saved gateway.
