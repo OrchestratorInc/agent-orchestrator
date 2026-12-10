@@ -298,6 +298,43 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	}
 }
 
+type limitTurnStore struct {
+	*fakeStore
+	facts map[domain.SessionID]domain.LatestTurnFacts
+}
+
+func (f limitTurnStore) ListFailedLatestTurns(context.Context, []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := map[domain.SessionID]domain.LatestTurnFacts{}
+	for id, facts := range f.facts {
+		out[id] = facts
+	}
+	return out, nil
+}
+
+// immybot-448 kept reading Dec 4's "resets 8pm" days after that limit reset: a
+// limit that has reset since says so, and one still in force reads as before.
+func TestLastTurnErrorSaysWhenItsLimitHasReset(t *testing.T) {
+	now := time.Date(2026, 12, 9, 21, 0, 0, 0, time.UTC)
+	st := newFakeStore()
+	for _, id := range []domain.SessionID{"mer-1", "mer-2"} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
+	}
+	reset := time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC)
+	limit := "You've hit your weekly limit · resets 8pm (America/Chicago)"
+	svc := &Service{clock: func() time.Time { return now }, store: limitTurnStore{fakeStore: st, facts: map[domain.SessionID]domain.LatestTurnFacts{
+		"mer-1": {Failed: true, Error: limit, LimitResetAt: reset},
+		"mer-2": {Failed: true, Error: limit, LimitResetAt: now.Add(time.Hour)},
+	}}}
+	past, err := svc.Get(context.Background(), "mer-1")
+	if err != nil || past.LastTurnError != limit+" (that limit reset "+reset.Local().Format("Jan 2 15:04")+")" {
+		t.Fatalf("lastTurnError = %q, %v, want it to say the limit has reset", past.LastTurnError, err)
+	}
+	current, err := svc.Get(context.Background(), "mer-2")
+	if err != nil || current.LastTurnError != limit {
+		t.Fatalf("lastTurnError = %q, %v, want the limit as it is", current.LastTurnError, err)
+	}
+}
+
 func TestTaskPreparationsStayOutOfSessionReads(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", IsTaskPreparation: true}

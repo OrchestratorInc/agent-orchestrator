@@ -403,3 +403,52 @@ func TestUsageLimitUndonePromptShowsNoResume(t *testing.T) {
 		t.Fatalf("card facts = %+v, %v, want no resume for an undone prompt", facts, err)
 	}
 }
+
+// immybot-462: Codex refused a remote compaction with its reset only in the
+// text, in this machine's time, and no usable reset of its own. A provider
+// reset already past at the refusal is no deadline either.
+func TestUsageLimitCodexTextResetSchedulesTheResume(t *testing.T) {
+	const refusal = "Usage limit exceeded\n\nError running remote compact task: You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2026 6:06 AM."
+	want := time.Date(2026, 12, 10, 6, 6, 0, 0, time.Local).UTC()
+	for _, tc := range []struct {
+		name     string
+		provider func(*harness) time.Time
+	}{
+		{"no provider reset", func(*harness) time.Time { return time.Time{} }},
+		{"a provider reset already past", func(h *harness) time.Time { return h.now().Add(-time.Hour) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarnessForHarness(t, domain.HarnessCodex)
+			source := failUsageLimitedTurnAt(t, h, refusal, tc.provider(h))
+			if source.UsageLimit == nil || !source.UsageLimit.AutoResume || source.UsageLimit.ResetsAt == nil || !source.UsageLimit.ResetsAt.Equal(want) {
+				t.Fatalf("limited prompt = %+v, want it scheduled at %s", source.UsageLimit, want)
+			}
+		})
+	}
+}
+
+// The second one-time pass arms only prompts whose reset Codex's text gives.
+func TestUsageLimitCodexTextPassArmsOnlyCodexTextPrompts(t *testing.T) {
+	for _, tc := range []struct {
+		name, refusal string
+		want          bool
+	}{
+		{"codex text", "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2026 6:06 AM.", true},
+		{"claude text", timedUsageLimit, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			source := failUsageLimitedTurn(t, h, tc.refusal)
+			if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.svc.ArmCodexTextLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := h.st.TurnByID(ctx, source.ID); err != nil || after.UsageLimit.AutoResume != tc.want {
+				t.Fatalf("source = %+v, %v, want armed %v", after.UsageLimit, err, tc.want)
+			}
+		})
+	}
+}

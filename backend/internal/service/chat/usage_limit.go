@@ -258,9 +258,14 @@ func (c *Controller) firstUsageLimitFailure(ctx context.Context, event ports.Cha
 	if !ok || limit == nil {
 		return "", time.Time{}
 	}
+	// The provider's own reset, unless it is missing or already past: then the
+	// refusal's text, which never names a past one.
 	resetsAt := event.UsageLimitResetsAt
-	if resetsAt.IsZero() && limit.ResetsAt != nil {
-		resetsAt = *limit.ResetsAt
+	if !resetsAt.After(now) {
+		resetsAt = time.Time{}
+		if limit.ResetsAt != nil {
+			resetsAt = *limit.ResetsAt
+		}
 	}
 	if resetsAt.IsZero() {
 		return "", time.Time{}
@@ -308,6 +313,19 @@ type usageLimitBackfillStore interface {
 // ArmUsageLimitedTurns arms, once, the prompts a usage limit refused before
 // limited prompts were armed as they failed, so those sessions resume too.
 func (s *Service) ArmUsageLimitedTurns(ctx context.Context) error {
+	return s.armUsageLimitedTurns(ctx, nil)
+}
+
+// ArmCodexTextLimitedTurns arms, once, the prompts whose reset only Codex's
+// text gives, which nothing could schedule before that text was read. None of
+// them was ever armed, so none can be a resume a person cancelled.
+func (s *Service) ArmCodexTextLimitedTurns(ctx context.Context) error {
+	return s.armUsageLimitedTurns(ctx, func(turn domain.ConversationTurn) bool {
+		return domain.UsageLimitResetFromCodexText(turn.ErrorMessage)
+	})
+}
+
+func (s *Service) armUsageLimitedTurns(ctx context.Context, only func(domain.ConversationTurn) bool) error {
 	store, ok := s.store.(usageLimitStore)
 	backfill, canList := s.store.(usageLimitBackfillStore)
 	if !ok || !canList {
@@ -319,7 +337,7 @@ func (s *Service) ArmUsageLimitedTurns(ctx context.Context) error {
 	}
 	var errs []error
 	for _, source := range sources {
-		if source.UsageLimit == nil {
+		if source.UsageLimit == nil || only != nil && !only(source) {
 			continue
 		}
 		record, err := s.requireChatSession(ctx, source.HandledBySessionID)
