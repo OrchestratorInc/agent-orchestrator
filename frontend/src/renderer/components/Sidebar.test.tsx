@@ -1025,11 +1025,13 @@ describe("Sidebar", () => {
 		// the footer content while the sidebar slides away and leave its border behind.
 		expect(expandedButton?.closest("[hidden]")).toBeNull();
 		expect(collapsedButton).toHaveAttribute("tabindex", "0");
-		// The sidebar content is off-screen while collapsed: inert + aria-hidden, but the
-		// edge rail that reopens it stays live.
-		const inertRegion = collapsedButton?.closest("[inert]");
-		expect(inertRegion).toHaveAttribute("aria-hidden", "true");
-		expect(inertRegion?.closest('[data-slot="sidebar-container"]')).not.toBeNull();
+		// Collapsed, the sidebar is a rail of its nav buttons: the rail and its
+		// Settings control stay live, and only the faded lists are inert and hidden
+		// from assistive tech.
+		expect(collapsedButton?.closest("[inert]")).toBeNull();
+		const lists = document.querySelector("[data-sidebar-sections]");
+		expect(lists).toHaveAttribute("inert");
+		expect(lists).toHaveAttribute("aria-hidden", "true");
 		expect(document.querySelector('[data-sidebar="rail"]')?.closest("[inert]")).toBeNull();
 	});
 
