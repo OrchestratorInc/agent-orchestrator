@@ -2859,11 +2859,11 @@ export function CloudSessionChatSurface({
 	}) : undefined, [client, cloud?.orgId]);
 	// A side composer's files go to the session's attachments, as the main composer's do.
 	const stageSideAttachments = useCallback(async (items: OutgoingAttachment[]) => {
-		if (!attachmentSource || !cloudAttachments) throw new Error(appI18n.t("sideChat.sideChatIsUnavailable"));
+		if (!attachmentSource || !cloudAttachments) throw new AoError("CLOUD_SIDE_CHAT_UNAVAILABLE", appI18n.t("sideChat.sideChatIsUnavailable"));
 		return Promise.all(items.map(async (item) => {
 			const name = item.name || "attachment";
 			const size = item.file && !item.data ? item.file.size : Math.floor(item.data.length * 3 / 4);
-			if (size > cloudAttachments.maxBytes) throw new Error(`${name} is larger than a Cloud chat file may be.`);
+			if (size > cloudAttachments.maxBytes) throw new AoError("CLOUD_ATTACHMENT_TOO_LARGE", `${name} is larger than a Cloud chat file may be.`);
 			const file = item.file && !item.data ? { name, bytes: new Uint8Array(await item.file.arrayBuffer()) } : { name, data: item.data };
 			return cloudAttachmentReference(await uploadCloudAttachment(attachmentSource.baseUrl, attachmentSource.orgId, attachmentSource.sessionId, file));
 		}));

@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { SideCloseEntry, SideCloseState } from "../../shared/side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
@@ -197,7 +198,7 @@ async function attempt<T>(run: () => Promise<T>): Promise<SideChatResult<T>> {
 	}
 }
 
-const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new Error("Cloud side chats do not offer this yet.") });
+const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new AoError("CLOUD_SIDE_CHAT_UNSUPPORTED", "Cloud side chats do not offer this yet.") });
 
 export interface CloudSideChatBackendOptions {
 	client: CloudSideChatClient;
