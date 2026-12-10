@@ -2756,6 +2756,8 @@
 	"shell.openSession": "打开{{title}}",
 	"shell.openOrchestrator": "打开编排器",
 	"shell.orchestrator": "编排器",
+	"shell.orchestratorPreview.more": "还有 {{count}} 个",
+	"shell.orchestratorPreview.thisComputer": "此电脑",
 	"shell.orchestratorNewReply": "新回复",
 	"shell.orchestratorWorking": "工作中",
 	"shell.orchestratorBoard": "编排器看板",
