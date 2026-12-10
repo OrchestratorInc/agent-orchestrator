@@ -4238,6 +4238,19 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 // the native provider conversation when there is no live Chat controller. This
 // also retries a failed wake after its durable marker was cleared.
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
+	return m.wakeChat(ctx, id, m.ResumeAgentWithMode)
+}
+
+// WakeChatAutomatically is WakeHibernatedChat for a resume AO scheduled: it
+// joins a resume already in progress the same way, but resumes only the
+// agent's own conversation and never moves the session to another account.
+func (m *Manager) WakeChatAutomatically(ctx context.Context, id domain.SessionID) error {
+	return m.wakeChat(ctx, id, func(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+		return m.resumeAgentWithMode(ctx, id, true, nil)
+	})
+}
+
+func (m *Manager) wakeChat(ctx context.Context, id domain.SessionID, resume func(context.Context, domain.SessionID) (RestoreResult, error)) error {
 	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
@@ -4264,7 +4277,7 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 		if rec.HibernatedAt == nil && m.chat != nil && m.chat.HasLiveChatController(id) {
 			return nil
 		}
-		_, err = m.ResumeAgentWithMode(ctx, id)
+		_, err = resume(ctx, id)
 		if errors.Is(err, ErrResumeInProgress) {
 			m.agentOpMu.Lock()
 			operation = m.agentOperations[id]

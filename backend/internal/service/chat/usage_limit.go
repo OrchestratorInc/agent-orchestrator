@@ -370,7 +370,8 @@ func validateUsageLimitSession(record domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(record.Mode) != domain.SessionModeChat {
 		return ErrNotChatMode
 	}
-	if record.MovedTo != nil {
+	// A pending move is a person's to finish or roll back.
+	if record.MovedTo != nil || record.MoveStarted != "" {
 		return errors.Errorf("%w: this session moved to AO Cloud", ErrUsageLimitAutoResumeInvalid)
 	}
 	if record.IsTerminated || record.ProvisionState.WithDefault() != domain.SessionProvisionReady {
@@ -621,6 +622,11 @@ func permanentUsageLimitResumeError(err error) bool {
 // errAgentNotStarted ends a resume whose exited agent could not be started.
 var errAgentNotStarted = errors.New("the agent could not be started")
 
+// ErrAgentStartDeferred is a start refused for now, with nothing started:
+// another operation holds the session, or its harness is being installed. The
+// scheduled resume tries again.
+var ErrAgentStartDeferred = errors.New("the agent cannot start yet")
+
 // ResumeUsageLimitedTurns preserves consent through temporary failures. Only a
 // permanent refusal or the transaction recording a retry consumes it.
 func (s *Service) ResumeUsageLimitedTurns(ctx context.Context) error {
@@ -752,7 +758,7 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 			attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 			_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
 			cancel()
-			if errors.Is(err, ErrNoController) && s.resumeAgent != nil {
+			if errors.Is(err, ErrNoController) && s.autoResumeAgent != nil {
 				stillLimited, err = s.resumeExitedAgent(ctx, source)
 			}
 			unlock()
@@ -825,11 +831,11 @@ func (s *Service) resumeExitedAgent(ctx context.Context, source domain.Conversat
 	}
 	resumeCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if err := s.resumeAgent(resumeCtx, source.HandledBySessionID); err != nil {
+	if err := s.autoResumeAgent(resumeCtx, source.HandledBySessionID); err != nil {
 		if errors.Is(err, ports.ErrChatUsageLimited) {
 			return true, err
 		}
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if errors.Is(err, ErrAgentStartDeferred) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return false, err
 		}
 		return false, errors.Errorf("%w: %w", errAgentNotStarted, err)

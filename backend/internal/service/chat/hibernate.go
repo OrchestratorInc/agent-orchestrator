@@ -72,6 +72,14 @@ func (s *Service) SetResumeAgentCallback(resume func(context.Context, domain.Ses
 	s.resumeAgent = resume
 }
 
+// SetAutoResumeAgentCallback connects a usage-limited prompt's scheduled resume
+// to Session Manager's automatic resume. It joins a resume already in progress
+// and, unlike a person's, resumes only the agent's own conversation and never
+// moves the session to another account.
+func (s *Service) SetAutoResumeAgentCallback(resume func(context.Context, domain.SessionID) error) {
+	s.autoResumeAgent = resume
+}
+
 // SetChatView records a short-lived view lease. Registration and the final
 // hibernation check use the same controller gate, so opening a view either
 // prevents shutdown or waits for shutdown and then wakes the native session.

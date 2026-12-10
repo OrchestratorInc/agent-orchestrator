@@ -57,7 +57,7 @@ func TestUsageLimitResumeAfterRestartStartsTheExitedAgent(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
 	starts := 0
-	restarted.SetResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
+	restarted.SetAutoResumeAgentCallback(func(ctx context.Context, id domain.SessionID) error {
 		starts++
 		_, err := restarted.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: testProject,
 			Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"})
@@ -150,6 +150,11 @@ func TestUsageLimitResumeSkipsTerminatedAndStoppedSessions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"moving to AO Cloud", func(t *testing.T, h *harness) {
+			if set, err := h.st.SetSessionMoveStarted(context.Background(), testSession, "move-1", h.now()); err != nil || !set {
+				t.Fatalf("start a move = %v, %v", set, err)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -157,7 +162,7 @@ func TestUsageLimitResumeSkipsTerminatedAndStoppedSessions(t *testing.T) {
 			failUsageLimitedTurn(t, h, timedUsageLimit)
 			tc.stop(t, h)
 			starts := 0
-			h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+			h.svc.SetAutoResumeAgentCallback(func(context.Context, domain.SessionID) error {
 				starts++
 				return nil
 			})
@@ -220,7 +225,7 @@ func TestUsageLimitStillLimitedResumeIsPostponedThenLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	starts := 0
-	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+	h.svc.SetAutoResumeAgentCallback(func(context.Context, domain.SessionID) error {
 		starts++
 		return ports.ErrChatUsageLimited
 	})
@@ -240,6 +245,33 @@ func TestUsageLimitStillLimitedResumeIsPostponedThenLeft(t *testing.T) {
 	}
 	if starts != 3 {
 		t.Fatalf("agent starts = %d, want 3", starts)
+	}
+}
+
+// An agent that cannot start yet (another resume holds it, its harness is
+// being installed) keeps its scheduled resume and is started on a later try.
+func TestUsageLimitDeferredStartKeepsTheScheduledResume(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	source := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	h.svc.SetAutoResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		starts++
+		return errors.Join(chatsvc.ErrAgentStartDeferred, errors.New("session: harness install active"))
+	})
+	for range 2 {
+		h.advance(time.Minute)
+		_ = h.svc.ResumeUsageLimitedTurns(ctx)
+		after, err := h.st.TurnByID(ctx, source.ID)
+		if err != nil || !after.UsageLimit.AutoResume || after.UsageLimit.ResumeError != "" {
+			t.Fatalf("source = %+v, %v, want its resume still scheduled", after.UsageLimit, err)
+		}
+	}
+	if starts != 2 {
+		t.Fatalf("start attempts = %d, want one per try", starts)
 	}
 }
 
@@ -287,7 +319,7 @@ func TestUsageLimitStopDuringTheResumeKeepsTheAgentDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	starts := 0
-	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+	h.svc.SetAutoResumeAgentCallback(func(context.Context, domain.SessionID) error {
 		starts++
 		return nil
 	})
