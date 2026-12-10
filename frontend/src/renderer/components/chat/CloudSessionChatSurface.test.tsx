@@ -1428,14 +1428,14 @@ describe("CloudSessionChatSurface", () => {
 		expect(unheld.turns[0]).toMatchObject({ state: "failed", usageLimit: { autoResume: false, resetsAt: "2026-11-27T11:00:00Z" } });
 		expect(unheld.turns[0]).not.toHaveProperty("providerTurnId");
 		const hold = { turnId: "turn-1", heldAt: "2026-11-27T07:00:05Z", resetsAt: "2026-11-27T11:00:00Z", autoResume: true };
-		const held = toSnapshot({ ...session, cloud: { ...session.cloud!, agentUsageLimit: hold } }, events);
+		const held = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: hold } }, events);
 		expect(held.turns[0]).toMatchObject({ state: "failed", providerTurnId: "turn-1", usageLimit: { autoResume: true, resetsAt: "2026-11-27T11:00:00Z" } });
 		expect(held.turns[1].state).toBe("queued");
 		expect(held.controller.state).toBe("ready");
 		// The reset belongs to the account that hit it: after a move, Resume.
-		const moved = toSnapshot({ ...session, cloud: { ...session.cloud!, agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } } }, events);
+		const moved = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: { ...hold, resetsAt: undefined, accountChanged: true } } }, events);
 		expect(moved.turns[0].usageLimit).toEqual({ autoResume: false });
-		const resumed = toSnapshot({ ...session, cloud: { ...session.cloud!, agentUsageLimit: hold } }, [...events, { sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T11:00:20Z" }]);
+		const resumed = toSnapshot({ ...session, cloud: { orgId: "org-1", agentUsageLimit: hold } }, [...events, { sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T11:00:20Z" }]);
 		expect(resumed.turns[0].state).toBe("running");
 		expect(resumed.turns[0].usageLimit).toBeUndefined();
 	});
