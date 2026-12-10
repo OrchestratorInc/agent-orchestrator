@@ -5,8 +5,9 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"encoding/binary"
-	"fmt"
 	"math"
 )
 
@@ -83,7 +84,7 @@ type GetOutputReq struct {
 func EncodeMessage(msgType byte, payload []byte) ([]byte, error) {
 	n := len(payload)
 	if n > math.MaxUint32 {
-		return nil, fmt.Errorf("conpty: payload too large (%d bytes, max %d)", n, math.MaxUint32)
+		return nil, errors.Errorf("conpty: payload too large (%d bytes, max %d)", n, math.MaxUint32)
 	}
 	payloadLen := uint32(n) // safe: n <= math.MaxUint32 checked above
 	frame := make([]byte, 5+n)

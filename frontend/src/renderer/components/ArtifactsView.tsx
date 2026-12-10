@@ -38,6 +38,7 @@ import {
 	type ArtifactSharing,
 	type ArtifactType,
 } from "../lib/artifacts";
+import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
 import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
@@ -143,6 +144,13 @@ export function ArtifactsView() {
 	}, [previewKey]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
+	// An artifact picked in the command palette opens here once.
+	const openArtifact = useArtifactsViewStore((state) => state.openArtifact);
+	useEffect(() => {
+		if (!openArtifact) return;
+		setPreview({ ...openArtifact, source: openArtifact.row.shared ? "shared_with_me" : "page" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+	}, [openArtifact]);
 	// A shared link opened from outside the app (ao-app://shared-artifact) opens here once.
 	const openSharedArtifact = useArtifactsViewStore((state) => state.openSharedArtifact);
 	useEffect(() => {
@@ -389,7 +397,7 @@ export function ArtifactsView() {
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
 	}, [showSections, recentOthers, cards, view, untitled]);
-	// Only the first few pages and PDFs render live; the rest show their thumbnail.
+	// Only the first few pages, PDFs and local videos render live; the rest show their thumbnail.
 	// Someone else's page in the first two Recently opened cards (shown at every
 	// width) comes first: it has no snapshot to fall back on.
 	const livePreviews = useMemo(() => {
@@ -403,7 +411,8 @@ export function ArtifactsView() {
 			const remote = row.hostId && row.hostId !== LOCAL_HOST;
 			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
 			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
-			if (page || pdf) live.add(artifactKey(row));
+			const video = !row.cloud && fileMediaKind(row.path) === "video" && Boolean(row.rawUrl);
+			if (page || pdf || video) live.add(artifactKey(row));
 		}
 		return live;
 	}, [recentCards, recentFolded, cards]);
@@ -966,10 +975,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						aria-disabled={Boolean(selection?.disabledReason) || undefined}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
 						data-telemetry-id={selection ? undefined : "artifacts.open"}
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${projectName} · ${row.sessionTitle} · ${row.path}`}

@@ -1,5 +1,5 @@
 import { Check, ExternalLink, FolderOpen, GitFork, TriangleAlert } from "@/components/app-icons";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -18,7 +18,8 @@ import {
 import { botColorVar } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
-import { formatMessageTimestamp } from "../chat/ChatTimelineItems";
+import { BubbleReplies, formatMessageTimestamp } from "../chat/ChatTimelineItems";
+import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -123,10 +124,12 @@ export function BotSetupRecords({ bot, record, onChange, disabled }: {
 	disabled?: boolean;
 }) {
 	const { t } = useTranslation();
+	const bubble = useContext(BubbleReplies);
 	const answered = setupSteps(record).filter((step) => record[step]);
 	if (answered.length === 0) return null;
 	return (
-		<ol aria-label={t("bots.setup.answers")} className="flex flex-col gap-3.5">
+		// In a bubbles chat the answers sit under the bubbles, past the face beside them.
+		<ol aria-label={t("bots.setup.answers")} className={cn("flex flex-col gap-3.5", bubble && "pl-7")}>
 			{answered.map((step) => (
 				<SetupRecord key={step} bot={bot} record={record} step={step} disabled={disabled} onChange={onChange ? () => onChange(step) : undefined} />
 			))}
@@ -349,28 +352,43 @@ function createdLabel(iso: string, language: string): string {
 	return `${relative.charAt(0).toLocaleUpperCase(language)}${relative.slice(1)} ${formatMessageTimestamp(iso, created)}`;
 }
 
+/** One thing the bot says in its setup: a bubble like its replies in a bubbles chat, otherwise its face and the words. */
+function BotLine({ bot, children, ...rest }: { bot: Bot; children: ReactNode; "data-setup-ready"?: string }) {
+	if (useContext(BubbleReplies)) {
+		// Each setup line is a response of its own, so each has the face, as the bot's replies do.
+		return (
+			<div className="flex items-start gap-2" {...rest}>
+				<span className="flex w-5 shrink-0 justify-center pt-2.5"><BotMascot color={bot.color} size="sm" /></span>
+				<p className={REPLY_BUBBLE_CLASS}>{children}</p>
+			</div>
+		);
+	}
+	return (
+		<p className="flex items-center gap-2.5 text-sm text-foreground" {...rest}>
+			<BotMascot color={bot.color} size="sm" />
+			<span className="min-w-0">{children}</span>
+		</p>
+	);
+}
+
 /** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
 export function BotSetupGreeting({ bot }: { bot: Bot }) {
 	const { t, i18n } = useTranslation();
 	return (
 		<>
 			<p className="self-center text-xs tabular-nums text-muted-foreground">{createdLabel(bot.createdAt, i18n.language)}</p>
-			<p className="flex items-center gap-2.5 text-sm text-foreground">
-				<BotMascot color={bot.color} size="sm" />
-				<span className="min-w-0">{t("bots.setup.intro", { name: bot.name })}</span>
-			</p>
+			<BotLine bot={bot}>{t("bots.setup.intro", { name: bot.name })}</BotLine>
 		</>
 	);
 }
 
-/** The bot's line once its repos are picked, under the setup answers. */
+/** The bot's line once its setup is done, under the setup answers: with repos or with Add later. */
 export function BotSetupReady({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	return (
-		<p className="flex items-center gap-2.5 text-sm text-foreground" data-setup-ready="">
-			<BotMascot color={bot.color} size="sm" />
-			<span className="min-w-0">{t("bots.setup.ready")}</span>
-		</p>
+		<BotLine bot={bot} data-setup-ready="">
+			{t("bots.setup.ready")}
+		</BotLine>
 	);
 }
 
@@ -387,6 +405,7 @@ export function BotSetup({ bot, record, onRecord }: {
 	onRecord: (record: BotSetupRecord) => void;
 }) {
 	const { t } = useTranslation();
+	const bubble = useContext(BubbleReplies);
 	const replaceRepos = useReplaceBotRepos();
 	const { data: bots = [] } = useBots();
 	const { data: workspaces = [] } = useWorkspaceQuery();
@@ -511,8 +530,9 @@ export function BotSetup({ bot, record, onRecord }: {
 	let choices: Choice[] = [];
 	let footerStart: ReactNode;
 	let footerEnd: ReactNode;
+	// A real choice next to Continue, so a filled secondary button rather than a muted one that reads as disabled.
 	const later = (onClick: () => void) => (
-		<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={onClick}>
+		<Button variant="secondary" size="sm" disabled={busy} onClick={onClick}>
 			{t("bots.setup.later")}
 		</Button>
 	);
@@ -553,6 +573,8 @@ export function BotSetup({ bot, record, onRecord }: {
 		<div className="flex flex-col gap-3.5" data-bot-setup="">
 			<BotSetupGreeting bot={bot} />
 			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
+			{/* In a bubbles chat the question sits under the bubbles, past the face beside them. */}
+			<div className={bubble ? "pl-7" : "contents"}>
 			{step === "repos" && toSetUp ? (
 				<BotRepoSetupQueue
 					items={toSetUp}
@@ -580,6 +602,7 @@ export function BotSetup({ bot, record, onRecord }: {
 					footerEnd={footerEnd}
 				/>
 			) : null}
+			</div>
 			{adding.elements}
 		</div>
 	);

@@ -41,7 +41,8 @@ vi.mock("./BotRepoSetup", () => ({
 }));
 
 import { TooltipProvider } from "../ui/tooltip";
-import { BotSetup } from "./BotSetup";
+import { BubbleReplies } from "../chat/ChatTimelineItems";
+import { BotSetup, BotSetupReady } from "./BotSetup";
 
 const bot: Bot = {
 	id: "b1",
@@ -75,6 +76,24 @@ describe("BotSetup", () => {
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
 		latest = {};
+	});
+
+	it("says its greeting and ready line in bubbles in a bubbles chat, and beside its face otherwise", () => {
+		const greeting = "Hi, I'm Bot 2. One quick question and I'll get to work.";
+		const { unmount } = render(<Harness />);
+		expect(screen.getByText(greeting)).not.toHaveClass("chat-bubble");
+		unmount();
+		render(
+			<BubbleReplies.Provider value>
+				<Harness />
+				<BotSetupReady bot={bot} />
+			</BubbleReplies.Provider>,
+		);
+		expect(screen.getByText(greeting)).toHaveClass("chat-bubble");
+		expect(screen.getByText("Let's get started. What should I work on?")).toHaveClass("chat-bubble");
+		// Each setup line is its own response, with the face beside it; the question lines up under the bubbles.
+		expect(screen.getByText(greeting).parentElement?.querySelector("[data-bot-character]")).toBeInTheDocument();
+		expect(reposCard().closest(".pl-7")).toBeInTheDocument();
 	});
 
 	it("greets by name and asks only the repos: every bot is an orchestrator, no role is asked", () => {

@@ -6,25 +6,29 @@ import { fileMediaKind } from "../../lib/file-media";
 // its durable history.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
 export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
-	const match = ATTACHMENT_REFERENCE_BLOCK.exec(text);
-	if (!match?.[1]) return { body: text, attachments: [] };
-
-	const attachments = match[1]
-		.trimEnd()
-		.split("\n")
-		.map((line) => line.slice(2));
-	// Only reinterpret paths AO itself stages. A user can write an identically
-	// worded example about docs/screenshot.png; that prose must remain untouched.
-	if (attachments.length === 0 || attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) {
-		return { body: text, attachments: [] };
+	let body = text;
+	let attachments: string[] = [];
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
+		const paths = match[1]
+			.trimEnd()
+			.split("\n")
+			.map((line) => line.slice(2));
+		// Only reinterpret paths AO itself stages. A user can write an identically
+		// worded example about docs/screenshot.png; that prose must remain untouched.
+		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
+		attachments = [...paths, ...attachments];
+		// The match begins at the generated separator, so slicing at its index
+		// removes only AO-owned text and preserves the authored body byte-for-byte.
+		body = body.slice(0, match.index);
 	}
-	// The match begins at the generated separator, so slicing at its index
-	// removes only AO-owned text and preserves the authored body byte-for-byte.
-	return { body: text.slice(0, match.index), attachments };
+	return { body, attachments };
 }
 
 /**

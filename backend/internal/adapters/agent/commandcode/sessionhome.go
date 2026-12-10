@@ -4,12 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Command Code reads user-tier memory in both Terminal and Chat, including after
@@ -52,7 +52,7 @@ func PrepareSessionHome(dataDir string, sessionID domain.SessionID, systemPrompt
 	}
 	profile := filepath.Join(home, ".commandcode")
 	if err := os.MkdirAll(profile, 0o700); err != nil {
-		return "", fmt.Errorf("command-code: create session profile: %w", err)
+		return "", errors.Errorf("command-code: create session profile: %w", err)
 	}
 	source := realCommandCodeDir()
 	if source != "" && source != profile {
@@ -68,7 +68,7 @@ func PrepareSessionHome(dataDir string, sessionID domain.SessionID, systemPrompt
 	}
 	memory := composeSessionMemory(systemPrompt, source, profile)
 	if err := writePrivateFile(filepath.Join(profile, "AGENTS.md"), memory); err != nil {
-		return "", fmt.Errorf("command-code: write session memory: %w", err)
+		return "", errors.Errorf("command-code: write session memory: %w", err)
 	}
 	return home, nil
 }
@@ -838,7 +838,7 @@ func mirrorProfileFiles(source, destination string) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				if err := os.Remove(filepath.Join(destination, name)); err != nil && !os.IsNotExist(err) {
-					return fmt.Errorf("command-code: remove stale profile %s: %w", name, err)
+					return errors.Errorf("command-code: remove stale profile %s: %w", name, err)
 				}
 			}
 			continue
