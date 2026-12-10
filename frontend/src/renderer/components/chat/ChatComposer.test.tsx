@@ -2433,9 +2433,11 @@ describe("slash commands", () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
 		const options = screen.getAllByRole("option");
-		expect(options).toHaveLength(2);
-		// The prefix match leads; the mid-name match follows.
-		expect(options[0]?.textContent).toMatch(/^Review/);
+		expect(options).toHaveLength(3);
+		// The prefix match leads; the mid-name match follows; Orchestrator's Review feature comes last.
+		expect(options[0]?.textContent).toMatch(/^ReviewLook it over/);
+		expect(options[1]?.textContent).toMatch(/^Code Review/);
+		expect(options[2]?.textContent).toMatch(/^Review.*pull request/);
 	});
 
 	// The whole point of gating on the provider's answer: with nothing to offer,
@@ -2488,7 +2490,7 @@ describe("slash commands", () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "look here /rev");
 		expect(screen.getByRole("listbox")).toBeInTheDocument();
-		expect(screen.getByRole("option", { name: /^Review/ })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: /^ReviewLook it over/ })).toBeInTheDocument();
 	});
 
 	it("moves the highlight with the arrow keys and wraps", async () => {

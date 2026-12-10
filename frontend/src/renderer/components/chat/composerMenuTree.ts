@@ -85,7 +85,8 @@ function commandRow(command: ChatSkill, provider: string | undefined): Suggestio
 
 export function slashMenu(source: SlashMenuSource, level: MenuLevel, query: string, labels: SlashMenuLabels): Suggestion[] {
 	if (query.trim() !== "") {
-		// Features first, then commands and skills, each ranked as before.
+		// The agent's commands and skills first, ranked as before, then Orchestrator's
+		// features: `/rev` still means the agent's own review skill.
 		const featureSkills: ChatSkill[] = source.features.map((feature) => ({
 			name: feature.id,
 			displayName: feature.label,
@@ -103,7 +104,7 @@ export function slashMenu(source: SlashMenuSource, level: MenuLevel, query: stri
 			if (command && commandNames.has(match.value)) return commandRow(command, source.provider);
 			return { ...match, badge: undefined, icon: { kind: "skill" as const } };
 		});
-		return [...features, ...rest].slice(0, MAX_SUGGESTIONS);
+		return [...rest, ...features].slice(0, MAX_SUGGESTIONS);
 	}
 
 	const [group, plugin] = level;

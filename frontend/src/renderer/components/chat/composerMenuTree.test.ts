@@ -60,6 +60,8 @@ describe("the / tree", () => {
 		expect(rows.some((row) => row.back || row.opens)).toBe(false);
 		expect(rows.map((row) => row.value)).toContain("compound-engineering:ce-work");
 		expect(slash([], "brow")[0]?.feature?.id).toBe("browser");
+		// The agent's own skills lead; a matching feature follows them.
+		expect(slash([], "s").at(-1)?.feature?.id).toBe("browser");
 	});
 
 	it("leaves out the Skills group when there are no skills", () => {
