@@ -213,7 +213,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
 				<>
-					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-7" /></span>}
+					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-icon-lg" /></span>}
 					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
 				</>
 			) : page ? (
