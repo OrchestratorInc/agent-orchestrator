@@ -142,6 +142,48 @@ function wireUpdaterLogger(): void {
   };
 }
 
+/**
+ * The channel an RC tester goes back to once the RC they run has shipped as
+ * Stable: a published vX.Y.Z at or above the running vX.Y.Z-rc.N. Undefined
+ * while they should stay on RC. Only the running build counts; someone on the
+ * RC channel who never installed an RC has nothing to finish.
+ */
+export function promotedRcReturnChannel(
+  settings: Pick<UpdateSettings, "channel" | "feature" | "rcReturnChannel">,
+  runningVersion: string,
+  releases: GitHubReleaseSummary[],
+): "latest" | "nightly" | undefined {
+  if (settings.channel !== "rc" || settings.feature) return undefined;
+  if (semver.valid(runningVersion) === null || semver.prerelease(runningVersion)?.[0] !== "rc") return undefined;
+  const shipped = releases.some((release) =>
+    !release.draft && !release.prerelease && STABLE_TAG.test(release.tag_name) && semver.gt(release.tag_name, runningVersion));
+  return shipped ? settings.rcReturnChannel ?? "latest" : undefined;
+}
+
+// Puts an RC tester back on the channel they left for RC once their RC has
+// shipped as Stable, persisted so Settings shows it. The caller's usual check
+// then updates them there. A failed releases fetch changes nothing; the next
+// check tries again.
+async function returnFromPromotedRc(
+  stateDir: string,
+  settings: UpdateSettings,
+): Promise<UpdateSettings> {
+  if (settings.channel !== "rc" || settings.feature || semver.prerelease(app.getVersion())?.[0] !== "rc") return settings;
+  const coordinates = readAppUpdateYml();
+  const releases = coordinates && await fetchPublishedReleases(coordinates.owner, coordinates.repo);
+  const channel = releases && promotedRcReturnChannel(settings, app.getVersion(), releases);
+  if (!channel) return settings;
+  let moved = false;
+  const latest = await updateUpdateSettings(stateDir, (current) => {
+    if (current.channel !== "rc" || current.feature) return current;
+    moved = true;
+    const { rcReturnChannel: _left, ...rest } = current;
+    return { ...rest, channel, nightlyAck: channel === "nightly" };
+  });
+  if (moved) console.info(`[auto-updater] release candidate ${app.getVersion()} shipped as Stable; returned to ${channel}`);
+  return latest;
+}
+
 // reconcileAndPersist clears a pinned feature build whose PR has been retired
 // (merged/closed/deleted/expired) and persists the change, so the next check
 // resolves the home channel and moves the user back automatically. A fetch
@@ -152,7 +194,10 @@ async function reconcileAndPersist(
 ): Promise<UpdateSettings> {
   const checkedPr = settings.feature?.pr;
   const rec = await reconcileFeaturePin(settings);
-  if (!rec.cleared || checkedPr === undefined) return rec.settings;
+  // Only RC can be promoted; other channels keep their exact check timing.
+  if (!rec.cleared || checkedPr === undefined) {
+    return rec.settings.channel === "rc" ? returnFromPromotedRc(stateDir, rec.settings) : rec.settings;
+  }
 
   let cleared = false;
   const latest = await updateUpdateSettings(stateDir, (current) => {
@@ -165,7 +210,7 @@ async function reconcileAndPersist(
       "[feature-builds] pinned PR retired; cleared pin, falling back to home channel",
     );
   }
-  return latest;
+  return latest.channel === "rc" ? returnFromPromotedRc(stateDir, latest) : latest;
 }
 
 // configureFeed sets the update channel on electron-updater. The repo/owner
@@ -973,11 +1018,8 @@ export function selectFeedRelease(
  * Failures fall back to the channel's configured provider (for RC, one that
  * offers nothing) so API rate limits or an outage never break update checks.
  */
-async function fetchLatestCompletedPrereleaseTag(
-  owner: string,
-  repo: string,
-  channel: string,
-): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
+/** The public releases list, revalidated with its ETag; undefined on any failure. */
+async function fetchPublishedReleases(owner: string, repo: string): Promise<GitHubReleaseSummary[] | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -1001,6 +1043,20 @@ async function fetchLatestCompletedPrereleaseTag(
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
+    return releases;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fetchLatestCompletedPrereleaseTag(
+  owner: string,
+  repo: string,
+  channel: string,
+): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
+  try {
+    const releases = await fetchPublishedReleases(owner, repo);
+    if (releases === undefined) return undefined;
     const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
     // The body comes back on the same response, so carrying it costs nothing.
@@ -2841,6 +2897,10 @@ async function persistRendererUpdateSettings(
   return updateUpdateSettings(stateDir, current => ({
     ...settings,
     macDifferentialUpdates: current.macDifferentialUpdates === true,
+    // Where an RC tester goes back once their RC ships, owned by main: kept
+    // while on RC, captured from the channel left when joining it.
+    rcReturnChannel: settings.channel !== "rc" ? undefined
+      : current.channel === "rc" ? current.rcReturnChannel : current.channel,
   }));
 }
 

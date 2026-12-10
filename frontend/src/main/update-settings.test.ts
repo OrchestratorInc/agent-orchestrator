@@ -198,4 +198,14 @@ describe("update-settings", () => {
 	it("never enables macOS differential transfer on the RC channel", () => {
 		expect(macDifferentialUpdatesEnabled({ platform: "darwin", settings: { channel: "rc", feature: null, macDifferentialUpdates: true } })).toBe(false);
 	});
+
+	it.each([
+		["kept on RC", { channel: "rc", feature: null, macDifferentialUpdates: true, rcReturnChannel: "nightly" }, "nightly"],
+		["dropped off RC", { channel: "nightly", feature: null, rcReturnChannel: "nightly" }, undefined],
+		["dropped when Developer Mode is off", { channel: "rc", feature: null, rcReturnChannel: "nightly" }, undefined],
+		["dropped when not a home channel", { channel: "rc", feature: null, macDifferentialUpdates: true, rcReturnChannel: "rc" }, undefined],
+	])("persists the RC return channel only while on RC: %s", async (_name, raw, expected) => {
+		await writeFile(path.join(dir, UPDATE_SETTINGS_FILE_NAME), JSON.stringify(raw));
+		expect((await readUpdateSettings(dir)).rcReturnChannel).toBe(expected);
+	});
 });

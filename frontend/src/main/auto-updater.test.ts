@@ -14,6 +14,7 @@ type UpdateSettings = {
   nightlyAck: boolean;
   feature: { pr: number } | null;
   macDifferentialUpdates?: boolean;
+  rcReturnChannel?: "latest" | "nightly";
 };
 
 type UpdateSettingsReader = ReturnType<
@@ -5971,6 +5972,95 @@ describe("release candidate channel", () => {
       expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
       h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
       expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    });
+  });
+
+  describe("returning a tester to their previous channel once their RC ships as Stable", () => {
+    const shipped = [
+      release("v0.15.11-nightly.202612090000", true, ["nightly"]),
+      release("v0.15.10", false, ["latest"]),
+      release("v0.15.10-rc.1", true, ["rc"]),
+    ];
+
+    it("remembers the channel a user left for RC and keeps it while on RC", async () => {
+      serveReleases([]);
+      const h = await rcHarness("0.15.9", { enabled: true, channel: "nightly", nightlyAck: true, feature: null, macDifferentialUpdates: true });
+      await h.module.checkForUpdatesNow(stateDir, { settings: { ...rc, enabled: true } });
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+      // A later save on RC (another RC selection, the automatic switch) keeps it.
+      await h.module.setUpdateSettings(stateDir, { ...rc, enabled: false });
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+      // Leaving RC by hand forgets it.
+      await h.module.setUpdateSettings(stateDir, { ...stable, macDifferentialUpdates: true });
+      expect((await h.readUpdateSettings()).rcReturnChannel).toBeUndefined();
+    });
+
+    it("moves a Nightly user running the promoted RC back to Nightly and downloads the usual Nightly update", async () => {
+      serveReleases(shipped);
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, enabled: true, rcReturnChannel: "nightly" } as UpdateSettings);
+      let feedAtCheck: Record<string, unknown> | undefined;
+      let channelAtCheck = "";
+      let autoDownloadAtCheck = false;
+      h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+        feedAtCheck = feedCalls(h).at(-1);
+        channelAtCheck = h.autoUpdater.channel;
+        autoDownloadAtCheck = h.autoUpdater.autoDownload;
+        return undefined;
+      });
+      await h.module.startAutoUpdates(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "nightly", nightlyAck: true });
+      expect((await h.readUpdateSettings()).rcReturnChannel).toBeUndefined();
+      expect(channelAtCheck).toBe("nightly");
+      expect(feedAtCheck).toMatchObject({ provider: "generic", channel: "nightly", url: expect.stringMatching(/v0\.15\.11-nightly\.202612090000$/) });
+      expect(autoDownloadAtCheck).toBe(true);
+      expect(h.autoUpdater.allowDowngrade).toBe(false);
+    });
+
+    it("returns to Stable when no previous channel was recorded", async () => {
+      serveReleases(shipped);
+      const h = await rcHarness("0.15.10-rc.1");
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "latest", nightlyAck: false });
+      expect(h.autoUpdater.channel).toBe("latest");
+    });
+
+    it.each([
+      ["its RC has not shipped yet", "0.15.10-rc.1", [release("v0.15.9", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])]],
+      ["it runs a Nightly, not an RC", "0.15.11-nightly.202612070000", shipped],
+      ["it runs the Stable, not an RC", "0.15.10", shipped],
+      ["only a draft Stable exists", "0.15.10-rc.1", [{ ...release("v0.15.10", false, ["latest"]), draft: true }]],
+    ])("stays on RC while %s", async (_name, running, releases) => {
+      serveReleases(releases);
+      const h = await rcHarness(running, { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+    });
+
+    it("stays on RC when the releases list cannot be fetched, and returns on a later check", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status: 403 })));
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("rc");
+      serveReleases(shipped);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("nightly");
+    });
+
+    it("replaces a staged Stable from the RC channel with the Nightly after returning", async () => {
+      serveReleases([release("v0.15.10-rc.1", true, ["rc"])]);
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("rc");
+      // The promoted Stable downloads on the RC channel, then the next check returns.
+      h.autoUpdater.channel = "latest";
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+      h.autoUpdater.channel = "rc";
+      expect(h.module.getUpdateStatus().staged).toMatchObject({ version: "0.15.10" });
+      serveReleases(shipped);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("nightly");
+      expect(h.autoUpdater.channel).toBe("nightly");
+      expect(h.module.getUpdateStatus().staged).toBeUndefined();
     });
   });
 
