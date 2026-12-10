@@ -132,3 +132,52 @@ func TestParseText(t *testing.T) {
 		t.Fatalf("events = %#v, want %#v", sink.events, want)
 	}
 }
+
+// Recorded from codewhale 0.10.1 `exec --output-format stream-json`.
+func TestParseCodewhaleExecStream(t *testing.T) {
+	output := strings.Join([]string{
+		`{"type":"content","content":"KI","schema_version":1,"schema":"codewhale.exec-stream"}`,
+		`{"type":"content","content":"WI","schema_version":1,"schema":"codewhale.exec-stream"}`,
+		`{"type":"session_capture","content":"<redacted:transcript>","saved_session_id":"94ac8f04-1","schema_version":1,"schema":"codewhale.exec-stream"}`,
+		`{"type":"done","schema_version":1,"schema":"codewhale.exec-stream"}`,
+	}, "\n")
+	sink := &recordedSink{}
+	if err := Parse(strings.NewReader(output), FormatJSONLines, sink); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sink.events, []string{"text:KI", "text:WI"}) || sink.nativeID != "94ac8f04-1" {
+		t.Fatalf("events = %#v native = %q", sink.events, sink.nativeID)
+	}
+}
+
+// Tau prints Pi's events (tau_agent/events.py, 0.4.13).
+func TestParsePiEvents(t *testing.T) {
+	output := strings.Join([]string{
+		`{"type":"agent_start"}`,
+		`{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}`,
+		`{"type":"message_update","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","delta":"Hi. "}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Hi. "}],"stopReason":"toolUse"}}`,
+		`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"ls"}}`,
+		`{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{"content":[{"type":"text","text":"a.go"}]},"isError":false}`,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop"}}`,
+		`{"type":"agent_end","messages":[]}`,
+	}, "\n")
+	sink := &recordedSink{}
+	if err := Parse(strings.NewReader(output), FormatPiEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"thought:hmm", "text:Hi. ", "tool:c1:bash", "done:c1:ok:a.go", "text:Done."}
+	if !reflect.DeepEqual(sink.events, want) {
+		t.Fatalf("events = %#v, want %#v", sink.events, want)
+	}
+
+	failed := &recordedSink{}
+	_ = Parse(strings.NewReader(`{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"no API key"}}`), FormatPiEvents, failed)
+	if failed.failure != "no API key" {
+		t.Fatalf("failure = %q", failed.failure)
+	}
+}

@@ -84,11 +84,11 @@ These Chat drivers use the following transports:
 | `stakpak` | Native ACP (`stakpak acp`) |
 | `prime-agent` | Native ACP (`prime-agent --mode acp`) |
 | `openhands` | Native ACP (`openhands acp`) |
-| `aider`, `amp`, `crush`, `continue`, `memcode`, `codewhale`, `mastra-code`, `tau` | Orchestrator's headless bridge (`ao chat-bridge`): one non-interactive provider run per turn |
+| `aider`, `amp`, `crush`, `continue`, `memcode`, `codewhale`, `mastra-code`, `tau` | Orchestrator's headless bridge (`ao chat-bridge`): one non-interactive provider run per turn (memcode: one process per Chat) |
 
 Choose the initial interface with `ao spawn --mode chat|tui`. Compatible Claude Code and Codex sessions can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree.
 
-Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak's ACP server does not reload a conversation's history on `session/load`, so after a restart Stakpak continues without earlier turns in context. Bridged harnesses have no interactive approvals: auto and bypass use each CLI's auto-approve flag, and default runs under the CLI's non-interactive default, which refuses actions that need approval. Check readiness and the provider options offered by your installed Orchestrator version before launching.
+Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak's ACP server does not reload a conversation's history on `session/load`, so a Stakpak Chat whose process has exited cannot be resumed. Bridged harnesses have no interactive approvals, so like Unreal Agent they require bypass permissions, which selects each CLI's own auto-approve flag. Check readiness and the provider options offered by your installed Orchestrator version before launching.
 
 Chat registration does not imply interface handoff support. Use the switch action and its disabled reason in the session UI. Experimental reviewer modes and prompts do not sandbox tools or network access.
 
