@@ -215,7 +215,8 @@ export function FileContentPane({
 	const outsideWorkspace = source.kind === "workspace" && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
-		refetchOnWindowFocus: true,
+		// Artifact events already refresh local media; remote hosts send none.
+		refetchOnWindowFocus: Boolean(hostId) || !(source.kind === "artifact" && fileMediaKind(path ?? "")),
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };

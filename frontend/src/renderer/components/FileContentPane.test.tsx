@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -279,6 +279,27 @@ describe("FileContentPane", () => {
 		expect(getMock).toHaveBeenCalledTimes(3);
 		expect(replacement).not.toHaveAttribute("src", src);
 		expect(replacement.currentTime).toBe(0);
+	});
+
+	it.each([
+		{ path: "recording.mp4", hostId: undefined, reads: 1 },
+		{ path: "notes.txt", hostId: undefined, reads: 2 },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2 },
+	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads }) => {
+		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
+		vi.stubGlobal("fetch", fetchMock);
+		onTestFinished(() => {
+			focusManager.setFocused(undefined);
+			vi.unstubAllGlobals();
+		});
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId={hostId} initialMode="file" path={path} sessionId="sess-1" source={{ kind: "artifact", rawUrl: `http://127.0.0.1:3001/${path}` }} split={false} />);
+		await (path === "notes.txt" ? screen.findByText("text") : screen.findByLabelText(path));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(reads));
 	});
 
 	it("previews a workspace SVG while keeping its source editable", async () => {

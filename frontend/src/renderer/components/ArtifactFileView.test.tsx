@@ -109,7 +109,7 @@ describe("ArtifactFileView", () => {
 		const rawUrl = `http://ao-preview-artifact.abc123.localhost:3001/${path}?raw=true`;
 		const cancel = vi.fn();
 		const response = new Response(new ReadableStream({ cancel }), { headers: { "Content-Length": "104857600" } });
-		// The daemon's preview/files route only registers GET, including for media.
+		// An older daemon's preview/files route only registers GET, including for media.
 		fetchMock.mockImplementation((_url, init?: RequestInit) => Promise.resolve(
 			init?.method && init.method !== "GET" ? new Response(null, { status: 405 }) : response,
 		));
@@ -121,7 +121,7 @@ describe("ArtifactFileView", () => {
 		expect(media.tagName.toLowerCase()).toBe(tag);
 		const contentUrl = `http://127.0.0.1:3001/api/v1/sessions/sess-1/preview/files/${path}?source=artifact&raw=true`;
 		expect(media).toHaveAttribute("src", expect.stringContaining(`${contentUrl}&v=`));
-		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(contentUrl);
+		expect(fetchMock.mock.calls).toEqual([[contentUrl, { method: "HEAD" }], [contentUrl]]);
 		expect(cancel).toHaveBeenCalledOnce();
 		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
 		if (tag === "video") {
@@ -131,7 +131,7 @@ describe("ArtifactFileView", () => {
 			expect(screen.getByRole("button", { name: "Full screen" })).toBeInTheDocument();
 		} else if (tag === "audio") expect(media).toHaveAttribute("controls");
 		if (tag !== "img") {
-			expect(media).toHaveAttribute("preload", "metadata");
+			expect(media).toHaveAttribute("preload", tag === "video" ? "auto" : "metadata");
 			// Videos start on their own in the app's player; audio waits for a press.
 			if (tag === "video") expect(media).toHaveAttribute("autoplay");
 			else expect(media).not.toHaveAttribute("autoplay");

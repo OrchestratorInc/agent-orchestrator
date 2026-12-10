@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
+import { Check, LoaderCircle, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
 import { TooltipProvider } from "../ui/tooltip";
-import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, MediaSlider, PLAYBACK_SPEEDS, SKIP_SECONDS, VOLUME_STEP } from "../VideoPlayer";
+import { bufferedEnd, COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, MediaSlider, PLAYBACK_SPEEDS, SKIP_SECONDS, VOLUME_STEP } from "../VideoPlayer";
 import { cn } from "../../lib/utils";
 import {
 	artifactCommentAnchorKey,
@@ -156,6 +156,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
 	const [playing, setPlaying] = useState(false);
+	const [buffered, setBuffered] = useState(0);
+	const [loading, setLoading] = useState(kind === "video");
 	const [muted, setMuted] = useState(false);
 	const [fullscreen, setFullscreen] = useState(false);
 	useEffect(() => {
@@ -488,6 +490,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		else return;
 		event.preventDefault();
 	};
+	const showWhenReady = (video: HTMLVideoElement) => {
+		// Autoplay waits for more than the first frame: until it starts, the video is still loading.
+		if (!(video.autoplay && video.paused)) setLoading(false);
+	};
 	const seekTo = (fraction: number) => {
 		if (duration > 0) seek(Math.min(duration, Math.max(0, fraction * duration)));
 	};
@@ -507,8 +513,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					autoPlay={mayAutoplay && shownNow}
 					crossOrigin={crossOrigin}
 					className="absolute inset-0 h-full w-full object-contain"
+					onCanPlay={(event) => showWhenReady(event.currentTarget)}
+					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={() => {
+						setLoading(false);
 						// Its view token ran out (or the host refused it): once per URL, a fresh one, back at the same moment.
 						const current = sourceRef.current;
 						if (!current || retriedFor.current === src) {
@@ -519,6 +528,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						pendingSeek.current ??= selectedTimeRef.current ?? lastTime.current;
 						current.refresh();
 					}}
+					onLoadStart={() => {
+						setLoading(true);
+						setBuffered(0);
+					}}
+					onLoadedData={(event) => showWhenReady(event.currentTarget)}
 					onLoadedMetadata={(event) => {
 						const video = event.currentTarget;
 						setDuration(Number.isFinite(video.duration) ? video.duration : 0);
@@ -532,24 +546,45 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					}}
 					onPause={(event) => {
 						setPlaying(false);
+						if (event.currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(false);
 						// Paused by the person (not by the view hiding, nor at the end): it stays paused, even across a new file version.
 						if (shownNow && !event.currentTarget.ended) setMayAutoplay(false);
 					}}
 					onEnded={() => setMayAutoplay(false)}
 					onPlay={() => setPlaying(true)}
-					onSeeked={(event) => noteTime(event.currentTarget.currentTime)}
-					onTimeUpdate={(event) => noteTime(event.currentTarget.currentTime)}
+					onPlaying={() => setLoading(false)}
+					onProgress={(event) => setBuffered(bufferedEnd(event.currentTarget))}
+					onSeeked={(event) => {
+						noteTime(event.currentTarget.currentTime);
+						setBuffered(bufferedEnd(event.currentTarget));
+					}}
+					onStalled={(event) => {
+						// A stalled download with frames still in hand keeps showing them.
+						if (event.currentTarget.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(true);
+					}}
+					onTimeUpdate={(event) => {
+						noteTime(event.currentTarget.currentTime);
+						setBuffered(bufferedEnd(event.currentTarget));
+					}}
+					onWaiting={() => setLoading(true)}
 					loop={loop}
 					onVolumeChange={(event) => {
 						setMuted(event.currentTarget.muted);
 						setVolume(event.currentTarget.volume);
 					}}
 					playsInline
-					preload="metadata"
+					preload={autoPlay && shownNow ? "auto" : "metadata"}
 					ref={videoRef}
 					src={src}
 				/>
 				{overlay}
+				{loading ? (
+					<div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity delay-200 duration-(--duration-fast) motion-reduce:transition-none starting:opacity-0" data-testid="artifact-video-loading">
+						<span aria-label={t("common.loading")} className="rounded-full bg-background p-2 text-foreground shadow-sm" role="status">
+							<LoaderCircle aria-hidden="true" className="size-icon-lg animate-spin motion-reduce:animate-none" />
+						</span>
+					</div>
+				) : null}
 			</div>
 			<TooltipProvider>
 				{/* The seek bar, with a badge at each commented moment, over the
@@ -578,6 +613,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 							role="slider"
 							tabIndex={0}
 						>
+							{duration > 0 && buffered > 0 ? (
+								<span className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-passive/40" data-testid="artifact-video-buffered" style={{ width: percent(Math.min(1, buffered / duration)) }} />
+							) : null}
 							<span className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-muted-foreground/50" style={{ width: duration > 0 ? percent(Math.min(1, time / duration)) : 0 }} />
 							{duration > 0
 								? artifactCommentTimelinePoints(groups, duration).map((point) => {
