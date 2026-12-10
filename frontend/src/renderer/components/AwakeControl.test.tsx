@@ -767,6 +767,8 @@ describe("footer Stay Awake menu row", () => {
 		await user.click(row);
 		await waitFor(() => expect(row).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./));
 		expect(row).not.toHaveAccessibleDescription(/Try again/);
+		// Focus stays on the row, so the failure is announced, not only described.
+		expect(screen.getByRole("alert")).toHaveTextContent("helper unavailable");
 	});
 
 	it("keeps a failed toggle badged and explained after the menu closes", async () => {

@@ -131,33 +131,42 @@ function MacAwakeMenuIconItem({ stay }: { stay: StayAwake }) {
 	// next click is not a retry: say what failed, then what a click does now.
 	const description = stay.error ? `${t("awake.updateFailed", "Couldn’t update Stay Awake.")}\n${next}` : next;
 	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<DropdownMenuItem
-					aria-checked={stay.on}
-					aria-describedby={descriptionId}
-					aria-label={t("awake.title", "Stay Awake")}
-					className={cn(
-						"w-8 shrink-0 justify-center px-0",
-						highlighted && "bg-interactive-active text-foreground [&_svg]:text-foreground",
-					)}
-					data-testid="awake-menu-item"
-					disabled={!stay.supported}
-					onSelect={(event) => {
-						event.preventDefault();
-						stay.toggle();
-					}}
-					role="menuitemcheckbox"
-				>
-					<span className="relative grid place-items-center">
-						<Coffee aria-hidden="true" />
-						{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
-					</span>
-					<span className="sr-only" id={descriptionId}>{description}</span>
-				</DropdownMenuItem>
-			</TooltipTrigger>
-			<TooltipContent className="max-w-72 whitespace-pre-line" side="top">{description}</TooltipContent>
-		</Tooltip>
+		<>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<DropdownMenuItem
+						aria-checked={stay.on}
+						aria-describedby={descriptionId}
+						aria-label={t("awake.title", "Stay Awake")}
+						className={cn(
+							"w-8 shrink-0 justify-center px-0",
+							highlighted && "bg-interactive-active text-foreground [&_svg]:text-foreground",
+						)}
+						data-testid="awake-menu-item"
+						disabled={!stay.supported}
+						onSelect={(event) => {
+							event.preventDefault();
+							stay.toggle();
+						}}
+						role="menuitemcheckbox"
+					>
+						<span className="relative grid place-items-center">
+							<Coffee aria-hidden="true" />
+							{awakeNeedsAttention(stay) ? <TriangleAlert className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error" strokeWidth={2.5} aria-hidden="true" /> : null}
+						</span>
+						<span className="sr-only" id={descriptionId}>{description}</span>
+					</DropdownMenuItem>
+				</TooltipTrigger>
+				<TooltipContent className="max-w-72 whitespace-pre-line" side="top">{description}</TooltipContent>
+			</Tooltip>
+			{/* Focus stays on the item after a toggle, and a changed description is
+			    not announced, so the failure is said aloud as well. */}
+			{stay.error ? (
+				<span className="sr-only" role="alert">
+					{stay.error}
+				</span>
+			) : null}
+		</>
 	);
 }
 

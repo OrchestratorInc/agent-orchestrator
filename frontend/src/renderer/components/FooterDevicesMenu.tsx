@@ -450,7 +450,10 @@ export function FooterDevicesMenu({
 								onSelect={() => {
 									setOpen(false);
 									setView("list");
-									onOpenConnectPage();
+									// Guarded like Connect: the status may still be unread, and
+									// pairing from Settings would turn the connection on and
+									// unpair the devices listed.
+									openConnectPage();
 								}}
 							>
 								<Settings aria-hidden="true" />

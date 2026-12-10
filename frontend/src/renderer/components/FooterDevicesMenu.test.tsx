@@ -303,6 +303,21 @@ describe("FooterDevicesMenu", () => {
 		expect(onOpenConnectPage).toHaveBeenCalledTimes(1);
 	});
 
+	it("only shows the Connect mobile page from Open in Settings while phones are paired and the status is unread", async () => {
+		// With the status unread the connection may be off, and pairing from Settings
+		// would turn it on, which unpairs the iPhone.
+		mocks.devices.mockResolvedValue([iphone]);
+		mocks.status.mockReturnValue(new Promise(() => {}));
+		const user = userEvent.setup();
+		const { onOpenConnectPage, onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: /^Devices/ }));
+		await screen.findByText("iPhone 17 Pro");
+		await user.click(await screen.findByTestId("devices-connect"));
+		await user.click(await screen.findByTestId("devices-open-settings"));
+		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
+		expect(onOpenConnectPage).not.toHaveBeenCalled();
+	});
+
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();
