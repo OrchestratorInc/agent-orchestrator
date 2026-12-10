@@ -11,6 +11,7 @@ import { isMacPlatform } from "../lib/platform";
 
 const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.fn(), putMock: vi.fn(), remotePostMock: vi.fn() }));
 
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: () => () => undefined }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
 	apiErrorMessage: (error: unknown, fallback?: string) => error instanceof Error ? error.message : fallback ?? "error",
