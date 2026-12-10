@@ -499,3 +499,30 @@ func TestExitAgentFailsWhenItCannotCancelTheRestart(t *testing.T) {
 		t.Fatal("ExitAgent reported success while the restart marker remains")
 	}
 }
+
+// The quit records its markers before it stops the agent: a crash during the
+// stop must not leave a session stopped with nothing to bring it back.
+func TestStopAgentsForQuitRecordsMarkersBeforeStopping(t *testing.T) {
+	manager, store, runtime, _ := newManager()
+	manager.dataDir = t.TempDir()
+	store.sessions["mer-orch"] = domain.SessionRecord{
+		ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "tmux-mer-orch", RuntimeLaunchID: "launch-current"},
+	}
+	runtime.aliveByHandle = map[string]bool{"tmux-mer-orch": true}
+	manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
+	stopped := false
+	runtime.onDestroy = func(int, ports.RuntimeHandle) {
+		stopped = true
+		if !resumeMarked(t, manager, "mer-orch") || !startMarked(t, manager, "mer-orch") {
+			t.Error("the agent was stopped before the quit recorded its markers")
+		}
+	}
+	if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !stopped || !resumeMarked(t, manager, "mer-orch") || !startMarked(t, manager, "mer-orch") {
+		t.Fatalf("stopped=%v; want the agent stopped and both markers kept", stopped)
+	}
+}
