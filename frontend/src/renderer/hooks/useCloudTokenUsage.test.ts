@@ -35,10 +35,16 @@ describe("cloudReportHours", () => {
 
 	it("hands the daemon each hour's session, model and counts, the account's agent when the session is gone", () => {
 		expect(cloudReportHours([hour])).toEqual([{
-			hour: "2026-12-03T10:00:00Z", sessionId: "s-1", sessionTitle: "Fix the build", harness: "claude-code", projectId: "p-1",
+			hour: "2026-12-03T10:00:00Z", sessionId: "s-1", sessionTitle: "Fix the build", harness: "claude-code", agent: "claude-code", projectId: "p-1",
 			upstream: "anthropic", model: "claude-opus-5-5", requests: 3, inputTokens: 10, cacheCreationInputTokens: 1000,
 			cacheReadInputTokens: 2000, outputTokens: 100,
 		}]);
 		expect(cloudReportHours([{ ...hour, harness: "codex" }])[0]?.harness).toBe("codex");
+	});
+
+	it("keeps the agent that made the requests apart from the session's agent now", () => {
+		const [row] = cloudReportHours([{ ...hour, harness: "claude-code", agent: "agy", upstream: "google", model: "gemini-4-neon" }]);
+		expect(row?.harness).toBe("claude-code");
+		expect(row?.agent).toBe("agy");
 	});
 });
