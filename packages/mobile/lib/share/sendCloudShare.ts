@@ -1,0 +1,56 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
+import { base64Bytes, MAX_CLOUD_ATTACHMENTS, uploadCloudSource, type CloudUploadDeps, type CloudUploadSource } from "../cloud/attachments";
+import { CLOUD_CHAT_LATEST_PAGE, CLOUD_CHAT_NEWEST } from "../cloud/chatHistory";
+import type { CloudClient } from "../cloud/client";
+import { cloudConversationSnapshot } from "../cloud/conversation";
+import type { CloudSession } from "../cloud/types";
+import type { PickedSpawnAttachment } from "../spawn-attachments";
+import { lastReplyMarkdown } from "./shareTargets";
+
+export type CloudShareSend = {
+	orgId: string;
+	sessionId: string;
+	text: string;
+	files: readonly PickedSpawnAttachment[];
+	/** The largest file the organization's plan takes; undefined when it takes none. */
+	maxBytes: number | undefined;
+	clientMessageId: string;
+};
+
+function uploadSource(file: PickedSpawnAttachment, readBytes: CloudUploadDeps["readBytes"]): CloudUploadSource {
+	return {
+		name: file.name,
+		mimeType: file.mimeType,
+		size: file.bytes,
+		// A file the share kept on the phone is read as bytes; otherwise from its base64.
+		read: file.previewUri ? () => readBytes(file.previewUri!) : async () => base64Bytes(await file.readData()),
+	};
+}
+
+/**
+ * Sends a share into a Cloud chat the way its own composer does: each file is
+ * uploaded to the session within the plan's limit, then the message names them.
+ * The message id keys the send, so a retry never posts it twice.
+ */
+export async function sendCloudShare(
+	client: Pick<CloudClient, "uploadAttachment" | "sendMessage">,
+	share: CloudShareSend,
+	deps: Pick<CloudUploadDeps, "readBytes" | "sha256">,
+): Promise<void> {
+	const text = share.text.trim();
+	if (share.files.length && share.maxBytes === undefined) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
+	if (share.files.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
+	const attachmentIds: string[] = [];
+	for (const file of share.files) {
+		const uploaded = await uploadCloudSource(client, { orgId: share.orgId, sessionId: share.sessionId }, uploadSource(file, deps.readBytes), share.maxBytes!, deps.sha256);
+		attachmentIds.push(uploaded.id);
+	}
+	if (!text && !attachmentIds.length) return;
+	await client.sendMessage(share.orgId, share.sessionId, { text, ...(attachmentIds.length ? { attachmentIds } : {}) }, share.clientMessageId);
+}
+
+/** A Cloud session's newest reply, read from the newest page of its chat. */
+export async function cloudLastReply(client: Pick<CloudClient, "listChatEvents">, orgId: string, session: CloudSession): Promise<string> {
+	const page = await client.listChatEvents(orgId, session.id, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_CHAT_LATEST_PAGE });
+	return lastReplyMarkdown(cloudConversationSnapshot(session, page.events).items);
+}

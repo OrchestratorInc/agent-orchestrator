@@ -20,6 +20,8 @@ import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
+import { onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
+import { holdNewTaskPage } from "../lib/shareLink";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
@@ -1017,6 +1019,35 @@ function SpawnPage() {
 		void addAttachments(async () => picks, "Couldn't read the pasted image.", joinAttachmentErrors(error, skipped))
 			.then((added) => { if (added > 0) haptics.tap(); });
 	};
+
+	const [incomingShare, setIncomingShare] = useState<IncomingShare>();
+	useEffect(() => {
+		// Shares arrive through the Share to sheet, which hands them here when New task is picked.
+		const release = holdNewTaskPage();
+		const take = () => {
+			const share = takeHandedShare();
+			if (share) setIncomingShare((held) => held ? { text: [held.text, share.text].filter(Boolean).join("\n\n"), files: [...held.files, ...share.files] } : share);
+		};
+		take();
+		const unsubscribe = onShareHanded(take);
+		return () => {
+			release();
+			unsubscribe();
+		};
+	}, []);
+	useEffect(() => {
+		if (!incomingShare || !draftRestored) return;
+		const { text, files } = incomingShare;
+		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
+		if (files.length && !takesFiles) {
+			if (text) setIncomingShare({ text: "", files });
+			return;
+		}
+		setIncomingShare(undefined);
+		if (files.length) void addAttachments(async () => files, "Couldn't read what you shared.");
+		// Applied once the saved draft is in, and the files once this task can take them.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [incomingShare, draftRestored, takesFiles]);
 
 	const onSpawn = async () => {
 		if (!selectedHostId || (!config && !cloudSelected)) {

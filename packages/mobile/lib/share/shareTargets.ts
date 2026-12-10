@@ -1,0 +1,55 @@
+import type { DashboardSession } from "../api";
+import { isArchived } from "../agentsView";
+import type { ChatImage, ConversationItem } from "../chat/types";
+import type { HostedProjectRow } from "../hostedRows";
+
+/**
+ * A chat worker the share can go to: one the phone can message the way its chat
+ * does, on a paired machine or in Orchestrator Cloud. Terminal workers and
+ * orchestrators (they sit in the strip) are left out.
+ */
+export function shareableWorker(session: DashboardSession & { hostId?: string }): boolean {
+	if (isArchived(session)) return false;
+	if (session.mode !== "chat") return false;
+	if (session.kind === "orchestrator") return false;
+	return true;
+}
+
+/** The strip's squares: orchestrators running now, on a paired machine or in Orchestrator Cloud. */
+export function shareableOrchestrator(row: HostedProjectRow): row is HostedProjectRow & { link: NonNullable<HostedProjectRow["link"]> } {
+	return row.action === "open" && Boolean(row.link?.id);
+}
+
+/**
+ * Keeps the order the sheet opened with, so a poll never moves a row out from
+ * under the thumb; workers that appear later go after the ones already shown.
+ */
+export function holdOrder<T>(items: readonly T[], keyOf: (item: T) => string, held: readonly string[]): T[] {
+	const rank = new Map(held.map((key, index) => [key, index]));
+	return items
+		.map((item, index) => ({ item, rank: rank.get(keyOf(item)) ?? held.length + index }))
+		.sort((a, b) => a.rank - b.rank)
+		.map(({ item }) => item);
+}
+
+/**
+ * The target's newest reply, whole and as written, to draw the way the chat
+ * draws it above the composer, so the user writes knowing what it said last.
+ * Empty when it has not replied yet.
+ */
+export function lastReplyMarkdown(items: readonly ConversationItem[]): string {
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		if (item.kind !== "message" || item.role !== "assistant") continue;
+		const text = item.text.trim();
+		if (text) return text;
+	}
+	return "";
+}
+
+/** Images the harness can see itself; every file is also staged in the workspace. */
+export function inlineImages(files: readonly ChatImage[], harnessTakesImages: boolean): ChatImage[] | undefined {
+	if (!harnessTakesImages) return undefined;
+	const images = files.filter((file) => file.mimeType.startsWith("image/"));
+	return images.length ? images : undefined;
+}

@@ -292,6 +292,8 @@ function Shell() {
 				    starting the task replaces it with that conversation. */}
 				{/* Android: the chat's pill bar over its frost, as Settings has. */}
 				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
+				{/* Share to: its own sheet over what was open, so it can grow into a composer. */}
+				<Stack.Screen name="share" options={{ presentation: "transparentModal", animation: "none", headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: "transparent" } }} />
 				{/* A page pushed over the board, like Settings. */}
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
 				{/* The page renames itself to the project once it loads. */}
