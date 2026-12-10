@@ -108,6 +108,36 @@ func TestBackgroundTasksACPNativeReadFailureDoesNotPretendEmpty(t *testing.T) {
 	}
 }
 
+func TestBackgroundTasksACPNativeUnsupportedIsAskedOnce(t *testing.T) {
+	calls := 0
+	nativeErr := ports.ErrBackgroundTasksPartial
+	c := &conversation{
+		announcedSubagents: &AnnouncedSubagents{},
+		backgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			calls++
+			return nil, nativeErr
+		},
+	}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "shell", Kind: "shell", State: "running"}, now)
+	read := func(wantTasks, wantCalls int) {
+		t.Helper()
+		tasks, err := c.BackgroundTasks(t.Context())
+		if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != wantTasks || calls != wantCalls {
+			t.Fatalf("tasks=%+v err=%v calls=%d; want %d observed tasks, %d calls", tasks, err, calls, wantTasks, wantCalls)
+		}
+	}
+	// An inventory that is not ready yet is asked again.
+	read(1, 1)
+	read(1, 2)
+	nativeErr = ports.ErrBackgroundTasksUnsupported
+	read(1, 3)
+	// Observed tasks and announced subagents still show once native reads stop.
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child"), Kind: "agent", State: "running"}, now)
+	read(2, 3)
+	read(2, 3)
+}
+
 func TestBackgroundTasksNativeListKeepsAnnouncedSubagentRuns(t *testing.T) {
 	native := func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
 		return []ports.ChatBackgroundTask{{ID: "dev", Kind: "shell", State: "running", Stoppable: true}}, nil

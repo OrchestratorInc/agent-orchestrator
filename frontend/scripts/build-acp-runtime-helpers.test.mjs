@@ -222,7 +222,7 @@ describe("patchClaudeBackgroundTasks", () => {
 
 	it("counts only the complete native background set, not foreground starts", () => {
 		const h = harness();
-		expect(h.read).toThrow("unavailable");
+		expect(h.read()).toEqual({ ready: false });
 		h.emit({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
 		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Dev server" }] });
 		expect(h.read().tasks).toMatchObject([{ id: "server", kind: "shell", description: "Dev server", state: "running" }]);

@@ -559,7 +559,7 @@ export function patchClaudeBackgroundTasks(adapterPath) {
             const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
             if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
             // Until a native level arrives, absence of events does not prove empty.
-            if (!session.aoBackgroundReady) throw RequestError.methodNotFound("Background task snapshot unavailable.");
+            if (!session.aoBackgroundReady) return { ready: false };
             aoObserveBackgroundTasks(session, { subtype: "prune" });
             const tasks = [...session.aoBackgroundLive.values(), ...session.aoBackgroundRecent.values()];
             return { tasks: tasks.map(({ id, runId, kind, description, state, startedAt, endedAt }) => ({

@@ -3,6 +3,7 @@ package claudeacp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -20,11 +21,17 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 	if err != nil {
 		var rpcErr *acpsdk.RequestError
 		if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+			// Adapters from before the ready field outlive app updates and answer
+			// a snapshot that has not arrived yet with this code.
+			if strings.Contains(rpcErr.Message, "Background task snapshot unavailable") {
+				return nil, ports.ErrBackgroundTasksPartial
+			}
 			return nil, ports.ErrBackgroundTasksUnsupported
 		}
 		return nil, err
 	}
 	var result struct {
+		Ready *bool `json:"ready"`
 		Tasks []struct {
 			ID          string     `json:"id"`
 			RunID       string     `json:"runId"`
@@ -39,6 +46,9 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, err
+	}
+	if result.Ready != nil && !*result.Ready {
+		return nil, ports.ErrBackgroundTasksPartial
 	}
 	if result.Tasks == nil {
 		return nil, errors.Errorf("background task response is missing tasks")

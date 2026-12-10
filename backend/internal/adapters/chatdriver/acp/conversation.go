@@ -321,6 +321,9 @@ type conversation struct {
 	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
+	// nativeBackgroundTasksUnsupported stops backgroundTasks from being called
+	// again once the agent has answered that it has no such method.
+	nativeBackgroundTasksUnsupported atomic.Bool
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.

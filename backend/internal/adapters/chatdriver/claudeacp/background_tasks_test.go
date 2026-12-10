@@ -16,6 +16,7 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name, response       string
 		wantErr, unsupported bool
+		partial              bool
 		count                int
 	}{
 		{name: "empty", response: `{"tasks":[]}`},
@@ -26,6 +27,8 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 		{name: "missing id", response: `{"tasks":[{"state":"running"}]}`, wantErr: true},
 		{name: "unknown state", response: `{"tasks":[{"id":"s","state":"unknown"}]}`, wantErr: true},
 		{name: "unsupported", unsupported: true, wantErr: true},
+		{name: "not ready", response: `{"ready":false}`, wantErr: true, partial: true},
+		{name: "not ready from an older adapter", response: "older adapter", wantErr: true, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, server := net.Pipe()
@@ -34,7 +37,7 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 			acpsdk.NewAgentSideConnection(backgroundTaskAgent{t: t, response: tc.response}, server, server)
 			conn := acpsdk.NewClientSideConnection(nil, client, client)
 			tasks, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
-			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || len(tasks) != tc.count {
+			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
 				t.Fatalf("tasks=%+v err=%v", tasks, err)
 			}
 		})
@@ -56,6 +59,9 @@ func (a backgroundTaskAgent) HandleExtensionMethod(_ context.Context, method str
 	}
 	if a.response == "" {
 		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	if a.response == "older adapter" {
+		return nil, &acpsdk.RequestError{Code: -32601, Message: `"Method not found": Background task snapshot unavailable.`}
 	}
 	return json.RawMessage(a.response), nil
 }
