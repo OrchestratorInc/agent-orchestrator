@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -442,6 +443,48 @@ func TestAppMemoryIncludesDetachedReviewerRoot(t *testing.T) {
 	}
 	if rv.Memory.RSSBytes != reviewer || rv.Memory.ProcessCount != 2 {
 		t.Fatalf("reviewer memory = %+v, want %d bytes across 2 processes", rv.Memory, reviewer)
+	}
+}
+
+func TestAppMemoryCountsChatReviewers(t *testing.T) {
+	var hostIDs []domain.SessionID
+	reader := NewMemoryReader(MemoryReaderDeps{
+		Store:   memStore{},
+		Runtime: memRuntime{roots: map[string][]int{"review-tui": {700}}},
+		Reviewers: reviewerHandleStore{handles: []domain.ReviewerHandle{
+			{ReviewID: "chat", SessionID: "s-a", Harness: domain.ReviewerCodex, HandleID: "review-chat:chat"},
+			{ReviewID: "stopped", SessionID: "s-b", Harness: domain.ReviewerCodex, HandleID: "review-chat:stopped"},
+			{ReviewID: "tui", SessionID: "s-c", Harness: domain.ReviewerClaudeCode, HandleID: "review-tui"},
+		}},
+		ChatHostPID: func(id domain.SessionID) (int, bool) {
+			hostIDs = append(hostIDs, id)
+			return 500, id == "review-chat"
+		},
+		Snapshot: func(context.Context) (*procmem.Table, error) {
+			return procmem.Parse(`
+  500     1   700 ao-chat-host
+  600   500 50000 codex
+  700     1  3000 claude
+`)
+		},
+		Now: func() time.Time { return time.Unix(1000, 0) },
+	})
+
+	app, err := reader.AppMemory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.SessionID{"review-chat", "review-stopped"}; !slices.Equal(hostIDs, want) {
+		t.Fatalf("chat hosts looked up = %v, want %v", hostIDs, want)
+	}
+	if len(app.Reviewers) != 2 || app.Reviewers[0].ReviewID != "chat" || app.Reviewers[1].ReviewID != "tui" {
+		t.Fatalf("Reviewers = %+v, want the running chat and terminal reviewers", app.Reviewers)
+	}
+	if got := app.Reviewers[0].Memory; got.RSSBytes != 50700*1024 || got.ProcessCount != 2 {
+		t.Fatalf("chat reviewer memory = %+v, want its host and codex", got)
+	}
+	if app.RSSBytes != 53700*1024 || app.ProcessCount != 3 {
+		t.Fatalf("AppMemory = %d bytes in %d processes, want both reviewer trees", app.RSSBytes, app.ProcessCount)
 	}
 }
 

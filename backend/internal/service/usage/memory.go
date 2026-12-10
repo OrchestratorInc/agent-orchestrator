@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +36,9 @@ type MemoryReaderDeps struct {
 	// process trees at all (they silently fold into nothing, not into Own —
 	// the whole point is they are not a daemon descendant either).
 	Reviewers memoryReviewerStore
-	// ChatHostPID names the provider host of a runtime-less Chat session.
+	// ChatHostPID names the provider host of a Chat session or Chat reviewer.
 	// Nil means Chat sessions are not measured.
-	ChatHostPID func(sessionID domain.SessionID) (int, bool)
+	ChatHostPID func(hostID domain.SessionID) (int, bool)
 	Snapshot    func(context.Context) (*procmem.Table, error)
 	Now         func() time.Time
 	// AppRootPIDs names AO's own processes (daemon, desktop shell). Nil means
@@ -270,8 +271,8 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 			return domain.AppMemory{}, err
 		}
 		for _, h := range handles {
-			reviewerRoots, err := r.deps.Runtime.ProcessRootPIDs(ctx, ports.RuntimeHandle{ID: h.HandleID})
-			if err != nil || len(reviewerRoots) == 0 {
+			reviewerRoots := r.reviewerRootPIDs(ctx, h)
+			if len(reviewerRoots) == 0 {
 				// A stale handle whose process is already gone is not a leak
 				// to report: omit it, same as an unmeasured session.
 				continue
@@ -322,19 +323,35 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 // yield no roots so the session is omitted rather than reported as zero.
 func (r *MemoryReader) rootPIDs(ctx context.Context, rec domain.SessionRecord) []int {
 	if rec.Mode == domain.SessionModeChat {
-		if r.deps.ChatHostPID == nil {
-			return nil
-		}
-		pid, ok := r.deps.ChatHostPID(rec.ID)
-		if !ok {
-			return nil
-		}
-		return []int{pid}
+		return r.chatHostRoots(rec.ID)
 	}
 	if rec.Metadata.RuntimeHandleID == "" {
 		return nil
 	}
-	roots, err := r.deps.Runtime.ProcessRootPIDs(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID})
+	return r.runtimeRoots(ctx, rec.Metadata.RuntimeHandleID)
+}
+
+// reviewerRootPIDs is rootPIDs for a reviewer.
+func (r *MemoryReader) reviewerRootPIDs(ctx context.Context, h domain.ReviewerHandle) []int {
+	if strings.HasPrefix(h.HandleID, domain.ReviewerChatHandlePrefix) {
+		return r.chatHostRoots(domain.ReviewerChatHostID(h.ReviewID))
+	}
+	return r.runtimeRoots(ctx, h.HandleID)
+}
+
+func (r *MemoryReader) chatHostRoots(hostID domain.SessionID) []int {
+	if r.deps.ChatHostPID == nil {
+		return nil
+	}
+	pid, ok := r.deps.ChatHostPID(hostID)
+	if !ok {
+		return nil
+	}
+	return []int{pid}
+}
+
+func (r *MemoryReader) runtimeRoots(ctx context.Context, handleID string) []int {
+	roots, err := r.deps.Runtime.ProcessRootPIDs(ctx, ports.RuntimeHandle{ID: handleID})
 	if err != nil {
 		return nil
 	}

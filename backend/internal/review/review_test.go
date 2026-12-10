@@ -393,6 +393,15 @@ func (f *fakeStore) ListRecoverableChatReviews(context.Context) ([]domain.Review
 	return f.recoverableReviews, f.recoverableReviewsErr
 }
 
+func (f *fakeStore) ReviewChatBusy(_ context.Context, id string) (bool, error) {
+	for _, run := range f.runs {
+		if run.ReviewID == id && run.Status.IsActive() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeStore) RecordReviewChatControllerError(_ context.Context, id, message string, _ time.Time) (bool, error) {
 	if f.recoveryErrors == nil {
 		f.recoveryErrors = make(map[string]string)
@@ -466,6 +475,9 @@ func (sqliteReviewChatController) SendReviewChat(context.Context, string, string
 func (sqliteReviewChatController) ReviewChatAlive(string) bool                       { return true }
 func (sqliteReviewChatController) InterruptReviewChat(context.Context, string) error { return nil }
 func (sqliteReviewChatController) StopReviewChat(context.Context, string) error      { return nil }
+func (sqliteReviewChatController) StopIdleReviewChat(context.Context, string, time.Duration) (bool, error) {
+	return true, nil
+}
 
 type fakeLauncher struct {
 	interfaceMode    domain.ReviewerInterfaceMode
@@ -511,6 +523,14 @@ type fakeLauncher struct {
 	// killOnDestroy makes Destroy confirm the kill, as a real process-group
 	// kill does.
 	killOnDestroy bool
+	// idleStops are the chat reviewers StopIdleChat was asked to stop.
+	idleStops    []string
+	keepIdleChat bool
+}
+
+func (f *fakeLauncher) StopIdleChat(_ context.Context, reviewID string, _ time.Duration) (bool, error) {
+	f.idleStops = append(f.idleStops, reviewID)
+	return !f.keepIdleChat, nil
 }
 
 func (f *fakeLauncher) ReportsActivity(domain.ReviewerHarness) bool { return f.reportsActivity }
@@ -664,6 +684,147 @@ func TestRecoverChatReviewersRequiresStoreRecoveryQuery(t *testing.T) {
 
 	if err := eng.RecoverChatReviewers(context.Background()); !errors.Is(err, want) {
 		t.Fatalf("RecoverChatReviewers() error = %v, want %v", err, want)
+	}
+}
+
+// chatReviewerStore seeds one chat reviewer with a finished pass, plus a
+// running one when running is set.
+func chatReviewerStore(t *testing.T, worker domain.SessionRecord, running bool) (*sqlite.Store, domain.Review) {
+	t.Helper()
+	ctx := context.Background()
+	store := newSQLiteReviewStore(t)
+	seedReviewWorker(t, store, worker)
+	now := time.Now().UTC().Truncate(time.Second)
+	review := domain.Review{ID: "rev-1", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex,
+		InterfaceMode: domain.ReviewerInterfaceChat, ReviewerHandleID: "review-chat:rev-1", AgentSessionID: "conv-1",
+		ProviderConversationID: "conv-1", ControllerGeneration: "gen-1", CreatedAt: now, UpdatedAt: now}
+	if err := store.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	runs := []domain.ReviewRun{{ID: "done", TargetSHA: "sha0", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved}}
+	if running {
+		runs = append(runs, domain.ReviewRun{ID: "running", TargetSHA: "sha1", Status: domain.ReviewRunRunning})
+	}
+	for _, run := range runs {
+		run.ReviewID, run.SessionID, run.Harness = review.ID, worker.ID, review.Harness
+		run.PRURL, run.CreatedAt = "https://github.com/o/r/pull/1", now
+		if err := store.InsertReviewRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store, review
+}
+
+func assertChatReviewerStopped(t *testing.T, store *sqlite.Store, reviewID string) {
+	t.Helper()
+	got, _, err := store.GetReviewByID(context.Background(), reviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ControllerGeneration != "" || got.ReviewerHandleID != "" {
+		t.Fatalf("stopped reviewer still reads as running: %+v", got)
+	}
+	if got.ProviderConversationID != "conv-1" || got.AgentSessionID != "conv-1" || got.IsArchived {
+		t.Fatalf("stopped reviewer lost its conversation: %+v", got)
+	}
+}
+
+func TestRecoverChatReviewersRestoresOnlyWorkingReviewers(t *testing.T) {
+	asleep := time.Unix(0, 0).UTC()
+	for name, tt := range map[string]struct {
+		running      bool
+		hibernatedAt *time.Time
+	}{
+		"idle":                {},
+		"idle, hibernated":    {hibernatedAt: &asleep},
+		"running":             {running: true},
+		"running, hibernated": {running: true, hibernatedAt: &asleep},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			worker := liveWorker()
+			worker.HibernatedAt = tt.hibernatedAt
+			store, review := chatReviewerStore(t, worker, tt.running)
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: review.ReviewerHandleID}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if err := engine.RecoverChatReviewers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if launcher.restored != tt.running {
+				t.Fatalf("restored = %v, want %v", launcher.restored, tt.running)
+			}
+			if tt.running {
+				return
+			}
+			assertChatReviewerStopped(t, store, review.ID)
+			if err := engine.ResumeChatReviewer(ctx, review); err != nil {
+				t.Fatal(err)
+			}
+			if !launcher.restored || launcher.gotSpec.ProviderConversationID != "conv-1" {
+				t.Fatalf("resume launch = %+v, want the saved conversation", launcher.gotSpec)
+			}
+		})
+	}
+}
+
+func TestStoppedChatReviewerResumesItsConversationOnNextTrigger(t *testing.T) {
+	ctx := context.Background()
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerCodex
+	store, review := chatReviewerStore(t, worker, false)
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: review.ReviewerHandleID}
+	engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if err := engine.StopIdleChatReviewers(ctx, "", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	assertChatReviewerStopped(t, store, review.ID)
+	res, err := trigger(ctx, engine, worker.ID, "", domain.AgentConfig{})
+	if err != nil || !res.Created {
+		t.Fatalf("trigger = %+v, %v", res, err)
+	}
+	if launcher.gotSpec.ProviderConversationID != "conv-1" {
+		t.Fatalf("trigger launch = %+v, want the saved conversation", launcher.gotSpec)
+	}
+}
+
+func TestStopIdleChatReviewers(t *testing.T) {
+	for name, tt := range map[string]struct {
+		workerID domain.SessionID
+		running  bool
+		keep     bool
+		asked    bool
+	}{
+		"idle":               {workerID: "mer-1", asked: true},
+		"every worker":       {asked: true},
+		"pass running":       {workerID: "mer-1", running: true},
+		"another worker":     {workerID: "mer-2"},
+		"chat still working": {workerID: "mer-1", keep: true, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			worker := liveWorker()
+			store, review := chatReviewerStore(t, worker, tt.running)
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, keepIdleChat: tt.keep}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			for range 2 {
+				if err := engine.StopIdleChatReviewers(ctx, tt.workerID, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if asked := len(launcher.idleStops) > 0; asked != tt.asked {
+				t.Fatalf("idle stops = %v, want asked=%v", launcher.idleStops, tt.asked)
+			}
+			if tt.asked && !tt.keep {
+				if len(launcher.idleStops) != 1 {
+					t.Fatalf("stopped reviewer was stopped again: %v", launcher.idleStops)
+				}
+				assertChatReviewerStopped(t, store, review.ID)
+				return
+			}
+			if got, _, err := store.GetReviewByID(ctx, review.ID); err != nil || got.ControllerGeneration != "gen-1" || got.ReviewerHandleID == "" {
+				t.Fatalf("running reviewer changed: %+v, %v", got, err)
+			}
+		})
 	}
 }
 
