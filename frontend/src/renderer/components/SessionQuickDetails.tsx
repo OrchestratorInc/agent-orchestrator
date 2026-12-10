@@ -5,6 +5,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	ChevronsUpDown,
 	CircleCheck,
 	CircleX,
 	Cloud,
@@ -61,7 +62,7 @@ import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMen
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** Minimum session canvas width (px) before Quick Details reserves horizontal space instead of floating over the chat. */
@@ -358,7 +359,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			) : null}
 
 			{/* Where it runs, and the move to the other place */}
-			{!orchestrator && !hostId ? <QuickMoveRow session={session} /> : null}
+			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -494,37 +495,57 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 });
 
 /**
- * Where the session runs, This computer or Cloud, with the move to the other
- * place on the right. With the modular sidebar on, this row is the move's only
- * one-click home (the top bar drops its Continue in cloud and Continue on this
- * computer buttons). A move stops the agent and pushes the branch, so the row
- * only opens the same move dialog, which says what moves first. Shown only
- * while that move is offered.
+ * Where the session runs, This computer or Cloud, as a menu of the two places
+ * with the current one checked. With the modular sidebar on, this is the
+ * move's only home (the top bar drops its Continue in cloud and Continue on
+ * this computer buttons). Picking the other place opens the move dialog, which
+ * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
+ * there: the menu itself never opens the browser. Shown only while that move
+ * is offered.
  */
-function QuickMoveRow({ session }: { session: WorkspaceSession }) {
+function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const toCloud = useContinueInCloud(session);
 	const toHere = useContinueHere(session);
-	const move = session.cloud ? toHere : toCloud;
-	if (!move.available) return null;
+	const openMoveSession = useUiStore((state) => state.openMoveSession);
+	const available = session.cloud ? toHere.available : toCloud.available;
+	if (!available) return null;
+	const place = session.cloud ? "cloud" : "local";
 	const Icon = session.cloud ? Cloud : Laptop;
 	return (
-		<button
-			className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
-			data-quick-details-row=""
-			data-testid="quick-details-move-row"
-			disabled={move.busy}
-			onClick={move.start}
-			type="button"
-		>
-			<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
-				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
-				<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
-			</span>
-			<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
-				{session.cloud ? t("moveHere.submit") : t("move.submit")}
-			</span>
-		</button>
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button
+					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					data-quick-details-row=""
+					data-testid="quick-details-move-row"
+					type="button"
+				>
+					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
+						<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+					</span>
+					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" className="min-w-48">
+				<DropdownMenuRadioGroup
+					value={place}
+					onValueChange={(value) => {
+						if (value !== place) openMoveSession(session);
+					}}
+				>
+					<DropdownMenuRadioItem data-testid="quick-details-move-local" value="local">
+						<Laptop aria-hidden="true" />
+						{t("shell.orchestratorPreview.thisComputer")}
+					</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem data-testid="quick-details-move-cloud" value="cloud">
+						<Cloud aria-hidden="true" />
+						{t("shell.cloudProjectBadge")}
+					</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }
 

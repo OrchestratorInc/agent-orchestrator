@@ -60,7 +60,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
 }));
 
-// The move row's own hooks reach Cloud; each test says what they offer.
+// The move menu's availability hooks reach Cloud; each test says what they offer.
 const moves = vi.hoisted(() => ({
 	toCloud: { available: false, signingIn: false, busy: false, start: vi.fn() },
 	toHere: { available: false, busy: false, start: vi.fn() },
@@ -133,39 +133,46 @@ beforeEach(() => {
 	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
 	moves.toHere = { available: false, busy: false, start: vi.fn() };
 	window.localStorage.removeItem("ao.quickDetails.open");
-	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false, moveSessionTarget: null });
 	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
-	it("says a local session runs on this computer and offers the move to Cloud", () => {
+	it("says a local session runs on this computer and opens the move from the menu, never a sign-in", () => {
 		moves.toCloud.available = true;
-		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		const session = makeSession();
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable />);
 		const row = screen.getByTestId("quick-details-move-row");
 		expect(within(row).getByText("This computer")).toBeInTheDocument();
-		expect(within(row).getByText("Move to cloud")).toBeInTheDocument();
-		fireEvent.click(row);
-		expect(moves.toCloud.start).toHaveBeenCalledTimes(1);
-		expect(moves.toHere.start).not.toHaveBeenCalled();
+
+		fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+		expect(screen.getByTestId("quick-details-move-local")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByTestId("quick-details-move-cloud")).toHaveAttribute("aria-checked", "false");
+		// The current place is not a move.
+		fireEvent.click(screen.getByTestId("quick-details-move-local"));
+		expect(useUiStore.getState().moveSessionTarget).toBeNull();
+
+		fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+		fireEvent.click(screen.getByTestId("quick-details-move-cloud"));
+		// The dialog handles a signed-out user; the menu never starts the browser sign-in.
+		expect(useUiStore.getState().moveSessionTarget?.id).toBe(session.id);
+		expect(moves.toCloud.start).not.toHaveBeenCalled();
 	});
 
-	it("says a Cloud session runs in Cloud and offers the move to this computer", () => {
+	it("says a Cloud session runs in Cloud and opens the move to this computer from the menu", () => {
 		moves.toHere.available = true;
-		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
+		const session = makeSession({ cloud: { orgId: "org-1" } });
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable />);
 		const row = screen.getByTestId("quick-details-move-row");
 		expect(within(row).getByText("Cloud")).toBeInTheDocument();
-		expect(within(row).getByText("Move to this computer")).toBeInTheDocument();
-		fireEvent.click(row);
-		expect(moves.toHere.start).toHaveBeenCalledTimes(1);
+
+		fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+		expect(screen.getByTestId("quick-details-move-cloud")).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(screen.getByTestId("quick-details-move-local"));
+		expect(useUiStore.getState().moveSessionTarget?.id).toBe(session.id);
 	});
 
-	it("holds the move row while that session's move is open", () => {
-		moves.toCloud = { ...moves.toCloud, available: true, busy: true };
-		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
-		expect(screen.getByTestId("quick-details-move-row")).toBeDisabled();
-	});
-
-	it("shows no move row when no move is offered, for an orchestrator, or on a remote host", () => {
+	it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {
 		const { unmount } = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 		expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 		unmount();
