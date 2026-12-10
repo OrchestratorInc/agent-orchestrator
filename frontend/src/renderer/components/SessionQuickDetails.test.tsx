@@ -804,7 +804,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
-		useUiStore.setState({ newDesktopUi: true, developerMode: true, modularSidebar: true });
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });
 		renderWithProviders(
@@ -855,7 +855,6 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("offers a blocked GitHub PR Bypass and merge when the account may bypass its rules, only after a confirmation that starts on Cancel", async () => {
-		useUiStore.setState({ newDesktopUi: true });
 		const queryClient = makeQueryClient();
 		seedMergeAccess(queryClient, true);
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ ci: { state: "failing", autoInjectCI: false, failingChecks: [], checks: [] } as unknown as SessionPRSummary["ci"] })], linkedPrs: [] });
@@ -982,7 +981,6 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("puts the next step in Merge's place: Ready for review on a draft, Reopen when closed, nothing once merged or queued", async () => {
-		useUiStore.setState({ newDesktopUi: true });
 		const actionRows = async (over: Partial<SessionPRSummary>) => {
 			const queryClient = makeQueryClient();
 			queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary(over)], linkedPrs: [] });
@@ -1002,7 +1000,6 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("a Cloud PR row's menu has no separate Open, since a click already opens the provider", async () => {
-		useUiStore.setState({ newDesktopUi: true });
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
