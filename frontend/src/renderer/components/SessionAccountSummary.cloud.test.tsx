@@ -69,6 +69,17 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		expect(cloud.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", "s-1", { accountId: "a-2" });
 	});
 
+	it("shows the current account's usage limits", async () => {
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
+			{ accountId: "a-1", agent: "codex", source: "response_headers", observedAt: "2026-12-01T00:00:00Z",
+				windows: [{ id: "five-hour", label: "5h", usedPercent: 40, resetsAt: "2099-01-01T00:00:00Z", durationMinutes: 300 }] },
+		] });
+		renderSummary(session());
+		const bar = await screen.findByRole("progressbar", { name: /5-hour/i });
+		expect(bar).toHaveAttribute("aria-valuenow", "40");
+		expect(bar).toHaveAccessibleName(/40%/);
+	});
+
 	it("shows a single account as text, not a picker", async () => {
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account("a-1", "work@example.com")] });
 		renderSummary(session());

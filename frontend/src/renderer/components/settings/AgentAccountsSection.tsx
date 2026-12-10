@@ -565,11 +565,16 @@ function AccountHandoffRow() {
 	</>;
 }
 
+type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt">;
+
 /** The account's limit meters, shared by the Harness Account tab and the session summary. */
 export function AccountLimits({ account }: { account: AgentAccount }) {
+	return <LimitMeters windows={account.limits?.windows ?? []} extra={account.limits?.extraUsage} />;
+}
+
+/** The limit meters, for a local account's limits or a Cloud account's reading. */
+export function LimitMeters({ windows, extra }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"] }) {
 	const { t, i18n } = useTranslation();
-	const windows = account.limits?.windows ?? [];
-	const extra = account.limits?.extraUsage;
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
@@ -622,7 +627,7 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 	}
 }
 
-function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale: string }) {
+function LimitRow({ window, locale }: { window: LimitWindow; locale: string }) {
 	const { t } = useTranslation();
 	// The provider reports consumed capacity; the meter fills as usage grows.
 	const used = Math.max(0, Math.min(100, window.usedPercent));

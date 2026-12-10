@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
 import { agentAccountChoiceOption, agentAccountProviderFor, oneRowPerLogin, useAgentAccountActions, useAgentAccountLabel, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
-import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
@@ -12,8 +12,9 @@ import { LOCAL_HOST } from "../lib/hosts";
 import type { WorkspaceSession } from "../types/workspace";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { AccountLimits } from "./settings/AgentAccountsSection";
+import { AccountLimits, LimitMeters } from "./settings/AgentAccountsSection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { cloudWindowLabel } from "./usage/CloudUsageLimits";
 
 /** The account a session's agent runs under, and the move to another account.
  * A move is the session's durable controller handoff: the agent restarts in the
@@ -295,6 +296,14 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
+	const limits = useCloudAgentAccountLimits(shown);
+	const reading = limits.data?.find((r) => r.accountId === choice?.value);
+	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
+	const windows = (reading?.windows ?? []).map((w) => ({
+		...w,
+		label: cloudWindowLabel(w, t),
+		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
+	}));
 	if (!shown || !choice) return null;
 	const current = choice.options.find((option) => option.id === choice.value);
 	const line = status || error;
@@ -323,6 +332,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 			</div>
 		</div>
 		{line ? <p className="mt-2 text-xs text-muted-foreground" role="status">{line}</p> : null}
+		{windows.length ? <LimitMeters windows={windows} /> : null}
 		{dialog}
 	</section>;
 }
