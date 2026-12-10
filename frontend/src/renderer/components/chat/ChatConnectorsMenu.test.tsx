@@ -228,6 +228,27 @@ describe("ChatConnectorsMenu", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid_grant");
 	});
 
+	it("groups Codex's servers by what its inventory on the chat's machine says", async () => {
+		const get = vi.fn(async (path: string) => (path.endsWith("/mcp-servers")
+			? { data: { servers: [{ name: "repl", source: "plugin", status: "on" }, { name: "tracker", source: "user", status: "on" }] } }
+			: { data: { connectors: [] } }));
+		const forHost = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: get } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentId="codex" agentName="Codex" servers={[{ name: "repl", status: "failed" }, { name: "tracker", status: "ready" }]} />
+			</QueryClientProvider>,
+		);
+		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
+		expect(get).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers", expect.anything());
+		await user.click(chip);
+		expect(within(await screen.findByRole("list", { name: "Codex · From plugins" })).getByRole("listitem")).toHaveTextContent("replFailed");
+		expect(within(screen.getByRole("list", { name: "Codex · Your servers" })).getByRole("listitem")).toHaveTextContent("trackerConnected");
+		expect(get).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers", { params: { path: { agent: "codex" } } });
+		expect(forHost).toHaveBeenLastCalledWith("air");
+	});
+
 	it("turns one of Claude's own servers off and back on for this project", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
 		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: undefined } as never);

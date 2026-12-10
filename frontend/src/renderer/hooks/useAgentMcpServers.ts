@@ -14,7 +14,7 @@ export const MCP_SERVER_SOURCES = [
 	{ source: "claude.ai", title: "settings.harness.mcp.claudeAi" },
 ] as const;
 
-export function serverSource(name: string): (typeof MCP_SERVER_SOURCES)[number]["source"] {
+export function serverSource(name: string): string {
 	if (name.startsWith("plugin:")) return "plugin";
 	return name.startsWith("claude.ai ") ? "claude.ai" : "user";
 }
@@ -55,8 +55,9 @@ export const agentMcpApi = {
 		ok(await clientForSessionHost(hostId).DELETE("/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", { params: { path: { agent: agentId, signInId } } })),
 };
 
-export function useAgentMcpServers(agentId: string, hostId?: string) {
+export function useAgentMcpServers(agentId: string, hostId?: string, enabled = true) {
 	return useQuery({
+		enabled,
 		queryKey: agentMcpServersQueryKey(agentId, hostId),
 		queryFn: () => agentMcpApi.list(agentId, hostId),
 		staleTime: 60_000,

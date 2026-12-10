@@ -3,7 +3,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
-import { CLAUDE_CONNECTORS_URL, MCP_SERVER_SOURCES, serverLabel, serverSource } from "../../hooks/useAgentMcpServers";
+import { CLAUDE_CONNECTORS_URL, MCP_SERVER_SOURCES, serverLabel, serverSource, useAgentMcpServers } from "../../hooks/useAgentMcpServers";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { ConnectorSignInDialog } from "../settings/ConnectorSignInDialog";
 import type { ReadyConnector } from "../../stores/connector-restart-store";
@@ -66,9 +66,10 @@ function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	);
 }
 
-export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
 	sessionId: string;
 	hostId?: string;
+	agentId?: string;
 	agentName: string;
 	servers: readonly McpServer[];
 	ownSignIn?: boolean;
@@ -85,6 +86,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 		refetchInterval: open ? 3000 : false,
 		staleTime: 30_000,
 	});
+	const inventory = useAgentMcpServers("codex", hostId, open && agentId === "codex");
 	const serverCount = servers.length;
 	const { refetch } = query;
 	useEffect(() => {
@@ -93,8 +95,9 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	if (!query.data) return null;
 	const connectors = query.data;
 	const keys = new Set(connectors.map((connector) => connector.key));
+	const inventorySource = new Map(agentId === "codex" ? inventory.data?.map((server) => [server.name, server.source]) : []);
 	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"))
-		.map((server) => ({ ...server, source: serverSource(server.name) }));
+		.map((server) => ({ ...server, source: inventorySource.get(server.name) ?? serverSource(server.name) }));
 	const toggleOwn = (name: string, enabled: boolean) => {
 		setToggling((pending) => new Set(pending).add(name));
 		connectorsApi.setOwnEnabled(sessionId, name, enabled, hostId)
