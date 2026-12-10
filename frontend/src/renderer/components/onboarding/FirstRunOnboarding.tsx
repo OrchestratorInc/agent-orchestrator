@@ -384,7 +384,10 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	// The page the flow opens on is passed over too when it has nothing to do,
 	// once its check answers; until then its copy stays hidden, so a page that
 	// is about to be passed over never flashes. Only until the person moves.
-	const toolsSettled = !toolsGate.checking && !ghAuth.isPending && agentReadiness.data !== undefined;
+	// A harness still being checked doesn't count as not ready (as in useAgentInventoryTelemetry).
+	const readinessSettled = agentReadiness.data?.agents.every((agent) => agent.installation.freshness !== "checking" && agent.authentication.freshness !== "checking");
+	// The agents' own checks too, not only a cached answer still being checked.
+	const toolsSettled = !toolsGate.checking && !ghAuth.isPending && readinessSettled === true;
 	const settled = (candidate: Step) =>
 		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
 	const [opening, setOpening] = useState(true);
@@ -402,14 +405,14 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 		}
 		const next = STEPS.slice(index + 1).find((candidate) => !skips(candidate));
 		skipOnboardingStep(FUNNEL_STEP[step], "already_done");
-		// The defaults page is never passed over, so there is always a next.
+		setOpening(false);
+		// Sign in is last: opening on it, already signed in, setup is over.
 		if (next) setStep(next, { byPerson: false });
+		else onFinish();
 	});
 	// Pages report their view here and their completion from goNext, never on
 	// leaving, since Back leaves a page without finishing it.
 	// Unknown (not sent) until the check answers, rather than a false 0.
-	// A harness still being checked doesn't count as not ready (as in useAgentInventoryTelemetry).
-	const readinessSettled = agentReadiness.data?.agents.every((agent) => agent.installation.freshness !== "checking" && agent.authentication.freshness !== "checking");
 	const readyAgentCount = readinessSettled ? agentReadiness.data?.agents.filter((agent) => agent.effectiveReadiness === "ready").length : undefined;
 	const ghInstalled = toolsGate.requirements.find((requirement) => requirement.id === "gh")?.satisfied;
 	const toolsMissing = (): string | undefined => {
@@ -425,7 +428,6 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	const toolsViewed = () => ({ missing: toolsMissing(), agents_ready: readyAgentCount });
 	// Tools' view carries what it found missing, so it waits for the checks
 	// behind that (a resumed run can open straight onto it), or TOOLS_VIEW_WAIT_MS.
-	const toolsChecksAnswered = !toolsGate.checking && !ghAuth.isPending && readinessSettled === true;
 	const [toolsWaitOver, setToolsWaitOver] = useState(false);
 	useEffect(() => {
 		if (step !== "tools" || toolsWaitOver) return;
@@ -435,7 +437,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	useOnboardingStep("work_defaults", step === "defaults", { autoComplete: false });
 	useOnboardingStep("tools", step === "tools" && !opening, {
 		autoComplete: false,
-		viewReady: toolsChecksAnswered || toolsWaitOver,
+		viewReady: toolsSettled || toolsWaitOver,
 		viewed: step === "tools" ? toolsViewed() : undefined,
 	});
 	// A browser sign-in started on the Sign in page can come back after the

@@ -757,7 +757,7 @@
 	"firstRun.checkAgain": "Erneut prüfen",
 	"firstRun.agentMissing": "Nicht installiert",
 	"firstRun.continue": "Weiter",
-	"firstRun.defaultsTitle": "Mach Orchestrator zu deinem",
+	"firstRun.defaultsTitle": "Gestalte Orchestrator nach deinen Wünschen",
 	"firstRun.defaultsBody": "Jedes Projekt, das du hinzufügst, startet damit. Du kannst es später für jedes Projekt oder jeden Chat ändern.",
 	"firstRun.defaultsArchive": "Chats archivieren, wenn ihr PR gemergt ist",
 	"firstRun.defaultsArchiveDetail": "Hält Seitenleiste und Board frei von erledigter Arbeit.",
