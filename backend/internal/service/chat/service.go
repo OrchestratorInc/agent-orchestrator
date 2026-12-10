@@ -147,6 +147,8 @@ type Service struct {
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
+	// crashedReviews are reviewer chats whose provider exited on its own.
+	crashedReviews map[string]bool
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
 	handoffInterrupted map[domain.SessionID]string
@@ -339,6 +341,7 @@ func New(opts Options) *Service {
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
 		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
 		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
+		crashedReviews:         make(map[string]bool),
 		gates:                  make(map[domain.ConversationOwner]controllerGate),
 		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
@@ -1576,6 +1579,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	cfg.FastMode, cfg.AutoCompactWindow = false, ""
 	s.startConfigs[owner] = cloneStartConfig(cfg)
 	delete(s.awakeInterrupted, owner)
+	delete(s.crashedReviews, reviewOwnerID(owner))
 	controller.start()
 	s.mu.Unlock()
 
@@ -1588,7 +1592,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		if current, ok := s.ownerControllers[owner]; ok && current == controller {
 			controller.mu.Lock()
 			interrupted := controller.transportInterrupted && !controller.explicitClose
+			crashed := !controller.explicitClose && controller.handoff != controllerHandoffHibernate
 			controller.mu.Unlock()
+			if crashed && owner.Kind == domain.ConversationOwnerReview {
+				s.crashedReviews[owner.ID] = true
+			}
 			if interrupted && owner.Kind == domain.ConversationOwnerSession && cfg.ExpectedControllerOwner.ControllerGeneration != "" {
 				s.awakeInterrupted[owner] = domain.AwakeAgentTarget{SessionID: cfg.SessionID, Owner: cfg.ExpectedControllerOwner}
 			}

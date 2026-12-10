@@ -686,6 +686,12 @@ func (s *Service) idleReviewState(ctx context.Context, review domain.Review) por
 		review.ControllerError != "" || review.ReviewerActivityState == domain.ActivityExited {
 		return ports.ChatControllerStopped
 	}
+	s.mu.RLock()
+	crashed := s.crashedReviews[review.ID]
+	s.mu.RUnlock()
+	if crashed {
+		return ports.ChatControllerStopped
+	}
 	worker, found, err := s.sessions.GetSession(ctx, review.SessionID)
 	if err != nil || !found || worker.IsTerminated {
 		return ports.ChatControllerStopped

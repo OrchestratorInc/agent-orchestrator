@@ -243,6 +243,44 @@ func TestFailedIdleStopIsFinishedLater(t *testing.T) {
 	}
 }
 
+func TestCrashedReviewReadsAsStoppedUntilItResumes(t *testing.T) {
+	ctx := context.Background()
+	h, reviewer, resumed := idleReviewHarness(t)
+	h.svc.SetReviewWakeCallback(func(context.Context, string) error { return nil })
+	wantState := func(want ports.ChatControllerState) {
+		t.Helper()
+		snapshot, err := h.svc.SnapshotForReview(ctx, idleReviewID)
+		if err != nil || snapshot.Controller != want {
+			t.Fatalf("reviewer snapshot = %q, %v; want %q", snapshot.Controller, err, want)
+		}
+	}
+	controller, err := h.svc.ControllerForOwner(idleReviewOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	controller.Wait()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := h.svc.ControllerForOwner(idleReviewOwner); errors.Is(err, chatsvc.ErrNoController) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("crashed controller was not removed")
+		}
+	}
+	wantState(ports.ChatControllerStopped)
+
+	startIdleReviewer(t, h, reviewer.ProviderConversationID())
+	h.advance(time.Hour)
+	stopIdleReview(t, h)
+	if resumed.calls.Load() != 1 {
+		t.Fatalf("resumed reviewer stops = %d, want 1", resumed.calls.Load())
+	}
+	wantState(ports.ChatControllerHibernated)
+}
+
 func TestFailedReviewReadsAsStopped(t *testing.T) {
 	ctx := context.Background()
 	h, _, _ := idleReviewHarness(t)
