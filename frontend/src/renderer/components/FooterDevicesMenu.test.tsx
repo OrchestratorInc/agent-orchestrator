@@ -547,9 +547,11 @@ describe("FooterDevicesMenu", () => {
 			client.setQueryData(mobileDevicesQueryKey, []);
 		});
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		// The revoke's own refresh lands with the iPhone, which was there before Connect.
+		await act(() => client.invalidateQueries({ queryKey: mobileDevicesQueryKey }));
 		await waitFor(() => expect(client.getQueryData(mobileDevicesQueryKey)).toEqual([iphone]));
 		expect(document.querySelector("[data-devices-paired]")).toBeNull();
-		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 	});
 
 	it("offers the code again when it could not be made", async () => {
