@@ -17,6 +17,8 @@ const RAW_WEB_URL = /https?:\/\/[^\s<>"'`]+/gi;
 /** Characters that may immediately precede a standalone URL. */
 const ALLOWED_BEFORE = /^[\s([{<"'“‘«‹]$/;
 
+const MARKDOWN_DESTINATION_PREFIX = /\]\([ \t]*<?$/;
+
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const TRAILING_QUOTES = /["'`”’»›>]+$/;
 const PAIRED_DELIMITERS: ReadonlyArray<readonly [open: string, close: string]> = [
@@ -81,7 +83,7 @@ export function continuesComposerUrl(text: string): boolean {
 export function precedesComposerUrlInvalidly(text: string): boolean {
 	if (!text) return false;
 	const last = text[text.length - 1]!;
-	if (text.endsWith("](")) return true;
+	if (MARKDOWN_DESTINATION_PREFIX.test(text)) return true;
 	return !ALLOWED_BEFORE.test(last);
 }
 
