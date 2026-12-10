@@ -179,9 +179,12 @@ func TestAOChatTransportDrivesTheBridge(t *testing.T) {
 			t.Fatalf("StartDeferredTurn: %v", err)
 		}
 	}
-	waitFor(t, resumed.Events(), func(e ports.ChatEvent) bool {
+	resumedEvents := waitFor(t, resumed.Events(), func(e ports.ChatEvent) bool {
 		return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == ref.ProviderTurnID
 	})
+	if last := resumedEvents[len(resumedEvents)-1]; last.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("resumed turn state = %q", last.TurnState)
+	}
 
 	argv, err := os.ReadFile(argvLog)
 	if err != nil {

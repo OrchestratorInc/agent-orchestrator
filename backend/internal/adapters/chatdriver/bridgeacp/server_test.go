@@ -298,3 +298,16 @@ echo "Aider v0.86.2 banner and cost lines"
 		t.Fatal("the prompt must not travel on argv")
 	}
 }
+
+func TestResourcePathKeepsNetworkHosts(t *testing.T) {
+	for uri, want := range map[string]string{
+		"file:///tmp/a%20b.go":    "/tmp/a b.go",
+		"file://localhost/tmp/x":  "/tmp/x",
+		"file://server/share/x":   "//server/share/x",
+		"file:///C:/work/main.go": "C:/work/main.go",
+	} {
+		if got := filepath.ToSlash(resourcePath(uri)); got != want {
+			t.Errorf("%s -> %q, want %q", uri, got, want)
+		}
+	}
+}

@@ -84,8 +84,9 @@ type session struct {
 	mode    ports.PermissionMode
 	cancel  context.CancelFunc
 	running bool
-	// live is the session's provider process for Recipe.Live harnesses.
-	live *liveProcess
+	// live is the session's provider process for Recipe.Live harnesses; closed stops a starting one from attaching.
+	live   *liveProcess
+	closed bool
 }
 
 // sessionState is the durable record behind session/load.
@@ -242,6 +243,9 @@ func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionReques
 	delete(a.sessions, params.SessionId)
 	a.mu.Unlock()
 	if s != nil {
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
 		s.stop()
 		s.closeLive()
 	}
@@ -306,6 +310,14 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}
 	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
 	s.mu.Unlock()
+	// Serve sets closing before it cancels running turns, so a turn admitted just before shutdown either has its
+	// cancel registered in time for cancelAll or sees closing here.
+	a.mu.Lock()
+	closing := a.closing
+	a.mu.Unlock()
+	if closing {
+		cancel()
+	}
 	defer func() {
 		cancel()
 		s.mu.Lock()
@@ -691,6 +703,9 @@ func resourcePath(uri string) string {
 		return strings.TrimPrefix(uri, "file://")
 	}
 	path := parsed.Path
+	if host := parsed.Host; host != "" && !strings.EqualFold(host, "localhost") {
+		return filepath.FromSlash("//" + host + path) // file://server/share/x is a network path
+	}
 	if len(path) >= 3 && path[0] == '/' && path[2] == ':' {
 		path = path[1:] // file:///C:/x on Windows
 	}

@@ -15,9 +15,12 @@ import (
 // New launches `gemini --acp` from the exact binary resolved by the existing Gemini agent plugin.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:              domain.HarnessGemini,
-		Configure:            configure,
-		SessionPreamble:      acpdriver.StandingPreamble,
+		Harness:         domain.HarnessGemini,
+		Configure:       configure,
+		SessionPreamble: acpdriver.StandingPreamble,
+		// Gemini's modes are its approval modes, fixed at launch and chosen with AO's permission picker; offering
+		// them as provider modes too would let the live mode drift from the approval AO stores and relaunches with.
+		SuppressSessionModes: true,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Gemini CLI approval mode", approvalMode),
 	}, log)

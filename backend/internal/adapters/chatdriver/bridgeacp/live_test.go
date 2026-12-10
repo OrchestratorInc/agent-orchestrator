@@ -2,6 +2,8 @@ package bridgeacp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,4 +111,66 @@ func TestMemcodeTurnsShareOneProtocolProcess(t *testing.T) {
 		!strings.Contains(turns[2], "previous_conversation") || !strings.Contains(turns[2], "first") {
 		t.Fatalf("turns = %q", turns)
 	}
+}
+
+func scriptProvider(t *testing.T, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake provider is a POSIX shell script")
+	}
+	path := filepath.Join(t.TempDir(), "memcode")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func memcodeAgent(t *testing.T, provider string) (*agent, acpsdk.SessionId) {
+	t.Helper()
+	recipe, _ := RecipeFor(domain.HarnessMemcode)
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir(), Mode: ports.PermissionModeBypassPermissions})
+	a.conn = &recordingUpdater{}
+	t.Cleanup(a.closeLive)
+	created, err := a.NewSession(context.Background(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, created.SessionId
+}
+
+// memcode reports a missing model only as rendered display output.
+func TestMemcodeSurfacesANoticeFromATurnWithNoReply(t *testing.T) {
+	provider := scriptProvider(t, `while IFS= read -r line; do
+  case "$line" in *'"user_turn"'*)
+    printf '%s\n' '{"version":"1","type":"display","data":{"text":"\u001b[33mno model selected \u2014 run /model\u001b[0m\n"}}'
+    echo '{"version":"1","type":"result","data":{"completed":true,"spoke":false}}';;
+  esac
+done
+`)
+	a, id := memcodeAgent(t, provider)
+	_, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: id, Prompt: prompt("hi")})
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || stringData(requestErr) != "no model selected — run /model" {
+		t.Fatalf("prompt error = %v", err)
+	}
+}
+
+func TestMemcodeFailsATurnWhoseOutputCannotBeRead(t *testing.T) {
+	provider := scriptProvider(t, `read -r line; read -r line
+head -c 17000000 /dev/zero | tr '\0' 'x'
+sleep 30
+`)
+	a, id := memcodeAgent(t, provider)
+	_, err := a.Prompt(context.Background(), acpsdk.PromptRequest{SessionId: id, Prompt: prompt("hi")})
+	if err == nil || !strings.Contains(fmt.Sprint(err), "token too long") && !strings.Contains(stringDataOf(err), "token too long") {
+		t.Fatalf("prompt error = %v", err)
+	}
+}
+
+func stringDataOf(err error) string {
+	var requestErr *acpsdk.RequestError
+	if errors.As(err, &requestErr) {
+		return stringData(requestErr)
+	}
+	return ""
 }
