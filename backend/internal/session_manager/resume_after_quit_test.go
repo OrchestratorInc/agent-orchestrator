@@ -386,3 +386,28 @@ func TestStopAgentsForQuitMarksRunningOrchestratorsToStart(t *testing.T) {
 		})
 	}
 }
+
+// An orchestrator mid-turn at the crash has both markers. The turn is
+// resumed and the orchestrator asked to carry on, as any session would be;
+// starting it as an idle orchestrator first must not swallow that ask.
+func TestCrashedMidTurnOrchestratorIsAskedToContinue(t *testing.T) {
+	m, st, messenger := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+		rec.Kind = domain.KindOrchestrator
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+	})
+	if err := m.NoteInterruptedWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agentsFoundGone(st)
+	for range 2 {
+		if err := m.ResumeAfterQuit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(messenger.msgs) != 1 || !strings.Contains(messenger.msgs[0], "Pick up where you left off") {
+		t.Fatalf("msgs = %q, want the interrupted orchestrator asked to continue once", messenger.msgs)
+	}
+	if resumeMarked(t, m, "mer-1") || startMarked(t, m, "mer-1") {
+		t.Fatal("a marker outlived the resume")
+	}
+}

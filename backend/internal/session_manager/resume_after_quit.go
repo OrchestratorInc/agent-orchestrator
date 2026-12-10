@@ -202,13 +202,12 @@ func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
 	if dir == "" {
 		return nil
 	}
-	errs := []error{m.startOrchestratorsAfterRestart(ctx)}
+	// Interrupted turns first: an orchestrator mid-turn has both markers,
+	// and its resume is the one that owes it the ask to continue.
+	var errs []error
 	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return errors.Join(errs...)
-	}
-	if err != nil {
-		return errors.Join(append(errs, errors.Errorf("list sessions to resume after quit: %w", err))...)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, errors.Errorf("list sessions to resume after quit: %w", err))
 	}
 	for _, entry := range entries {
 		id := domain.SessionID(entry.Name())
@@ -224,7 +223,7 @@ func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
 			errs = append(errs, errors.Errorf("resume %s after quit: %w", id, err))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, m.startOrchestratorsAfterRestart(ctx))...)
 }
 
 func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionID) error {
@@ -320,6 +319,11 @@ func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.S
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
+	}
+	// Its interrupted turn is resumed, and then asked to continue, by the
+	// resume path: starting it here would take that ask away.
+	if _, statErr := os.Stat(m.resumeAfterQuitPath(id)); statErr == nil {
+		return nil
 	}
 	switch {
 	case !ok || rec.IsTerminated || rec.Kind != domain.KindOrchestrator:
