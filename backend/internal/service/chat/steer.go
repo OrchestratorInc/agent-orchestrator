@@ -31,8 +31,9 @@ import (
 // again".
 var (
 	// ErrSteerUnsupported reports a driver whose provider cannot take guidance into
-	// a running turn. Permanent for that harness — a client should stop offering the
-	// control rather than retry.
+	// a running turn. Permanent for that harness: a client should stop offering
+	// /steer rather than retry. /steer-or-send does not return it; for such a
+	// harness it queues the message as the next turn instead.
 	ErrSteerUnsupported = errors.New("chat driver cannot steer a running turn")
 	// ErrTurnNotSteerable reports a turn that is running but cannot absorb guidance.
 	// Codex refuses a compaction or review turn this way. Retryable once that turn
@@ -650,6 +651,17 @@ func (c *Controller) SteerOrSend(
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {
+		// An agent that cannot take guidance mid-turn (Muse Code, and every
+		// agent without steering) gets the message as its next turn, queued
+		// behind the running one, rather than a refusal: the caller asked to
+		// steer or send. Checked first, so no steer refusal is recorded for it.
+		if _, canSteer := c.steerer(); !canSteer {
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			if err != nil {
+				return SteerOrSendResult{}, err
+			}
+			return SteerOrSendResult{Turn: turn}, nil
+		}
 		steered, err := c.steerLocked(ctx, msg)
 		if err == nil {
 			return SteerOrSendResult{Steered: true, Steer: steered}, nil
