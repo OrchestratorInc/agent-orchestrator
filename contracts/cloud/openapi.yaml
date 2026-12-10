@@ -5493,6 +5493,42 @@ paths:
                 $ref: "#/components/schemas/WorkerOKResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/inputs/{requestId}/resolve:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: resolveChatInput
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Answer a question the agent asked (chat.input_requested): Claude's
+        AskUserQuestion or another ACP elicitation, or Codex's
+        request_user_input. accept carries the answers as content, keyed by
+        the requested schema's properties; decline and cancel carry none.
+        Allowed for the same people who may stop its turn (see cancelTurn).
+        409 once it is answered differently or its turn has ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatInputResolveInput"
+      responses:
+        "202":
+          description: The answer was recorded; chat.input_resolved follows on the session's events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -13535,6 +13571,23 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChatInputResolveInput:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: >-
+        The answer to a chat.input_requested event, whose payload carries
+        requestId, turnId, mode (form or url), message, and for a form the
+        requested JSON schema (schema), for a url the url to open. Its
+        chat.input_resolved event carries requestId, turnId and action.
+      properties:
+        action:
+          type: string
+          enum: [accept, decline, cancel]
+        content:
+          type: object
+          description: With accept on a form, the answers by the schema's property names.
+          additionalProperties: true
     ChatModel:
       type: object
       additionalProperties: false

@@ -1202,10 +1202,29 @@ export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSigne
 	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
 }
 
+/** A question the agent asked in its turn, as the user_input activity local Chat answers in its dock. */
+export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined): ConversationActivity | undefined {
+	const payload = eventPayload(event) as Record<string, unknown>;
+	const requestId = typeof payload.requestId === "string" ? payload.requestId : undefined;
+	const mode = payload.mode === "url" ? "url" : payload.mode === "form" ? "form" : undefined;
+	if (!requestId || !mode) return undefined;
+	const message = typeof payload.message === "string" ? payload.message : undefined;
+	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
+	if (mode === "form" && !schema) return undefined;
+	return {
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: turnID, sequence: event.sequence, revision: 1,
+		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
+		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
+		createdAt: event.createdAt,
+	} as ConversationActivity;
+}
+
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
 	const approvals = new Map<string, ConversationActivity>();
+	const inputs = new Map<string, ConversationActivity>();
+	const retries = new Map<ConversationActivity, number>();
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
@@ -1436,6 +1455,26 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			}
 			continue;
 		}
+		if (event.type === "chat.input_requested") {
+			const activity = cloudInputActivity(event, turnID);
+			if (activity && !inputs.has(activity.requestId!)) {
+				inputs.set(activity.requestId!, activity);
+				items.push(activity);
+			}
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const payload = eventPayload(event);
+			const activity = inputs.get(typeof payload.requestId === "string" ? payload.requestId : "");
+			const answered = (payload as { action?: unknown }).action;
+			const action = answered === "accept" || answered === "decline" || answered === "cancel" ? answered : undefined;
+			if (activity && action) {
+				activity.status = "resolved";
+				activity.inputResponse = { action };
+				activity.revision += 1;
+			}
+			continue;
+		}
 		if (turnID && event.type === "chat.activity") {
 			const raw = eventPayload(event).activity;
 			if (!raw || typeof raw !== "object") continue;
@@ -1463,6 +1502,27 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// The worker's one turn notice: the approval mode it ran in place of
 			// one the turn's model does not offer. Only its words are kept, so a
 			// worker row can never name a page or artifact this desktop would open.
+			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
+				const key = `${turnID}:${value.id}`;
+				const previous = activities.get(key);
+				if (previous) {
+					previous.summary = value.summary;
+					previous.detail = { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined };
+					previous.status = value.status === "completed" ? "completed" : "running";
+					previous.revision++;
+					retries.set(previous, event.sequence);
+					continue;
+				}
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
+					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				retries.set(activity, event.sequence);
+				items.push(activity);
+				continue;
+			}
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
 				if (detail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
@@ -1475,7 +1535,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				items.push(activity);
 				continue;
 			}
-			if (!["command", "file_change", "reasoning", "plan", "mcp_tool"].includes(value.kind)) continue;
+			if (!["command", "file_change", "reasoning", "plan", "mcp_tool", "error"].includes(value.kind)) continue;
 			const key = `${turnID}:${value.id}`;
 			const previous = activities.get(key);
 			if (previous) {
@@ -1652,6 +1712,16 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		});
 	}
+	// A retry settles once the agent carries on in its turn, or the turn ends, as local Chat's.
+	for (const [retry, through] of retries) {
+		if (retry.status !== "running" || !retry.turnId) continue;
+		const turnState = turns.get(retry.turnId)?.state;
+		const resumed = items.some((item) => item.turnId === retry.turnId && item.sequence > through && item !== retry
+			&& !(item.kind === "message" && item.role === "user"));
+		if (turnState === "running" && !resumed) continue;
+		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
+		retry.revision++;
+	}
 	for (const activity of activities.values()) {
 		const turnState = activity.turnId ? turns.get(activity.turnId)?.state : undefined;
 		if (activity.status === "running" && activity.turnId && turnState !== "running") {
@@ -1663,6 +1733,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	for (const message of assistant.values()) {
 		if (!message.turnId || turns.get(message.turnId)?.state !== "running") message.streaming = false;
+	}
+	for (const input of inputs.values()) {
+		if (input.status === "pending" && input.turnId && turns.get(input.turnId)?.state !== "running") {
+			input.status = "cancelled";
+			input.revision += 1;
+		}
 	}
 	for (const approval of approvals.values()) {
 		if (approval.status === "pending" && approval.turnId && ["completed", "interrupted", "failed"].includes(turns.get(approval.turnId)?.state ?? "")) {
@@ -3135,6 +3211,14 @@ export function CloudSessionChatSurface({
 				if (mode) updateSettings({ ...settingsRef.current.settings, approvalMode: mode });
 			} : undefined}
 			rememberedPermissionMode={rememberedMode.key === projectKey ? rememberedMode.mode : readRememberedApprovalMode(projectKey)}
+			onResolveInput={readOnly ? undefined : async (requestId, action, content) => {
+				if (!cloud) throw new Error("Cloud session context is unavailable.");
+				try {
+					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
+				} finally {
+					void invalidate();
+				}
+			}}
 			onDecide={(requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),

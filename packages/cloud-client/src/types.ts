@@ -263,6 +263,7 @@ export type CommentThreadPage = Schemas["CommentThreadPage"];
 export type CommentThreadParticipant = Schemas["CommentThreadParticipant"];
 export type ChatMessageInput = Schemas["ChatMessageInput"];
 export type ChatApprovalDecisionInput = Schemas["ChatApprovalDecisionInput"];
+export type ChatInputResolveInput = Schemas["ChatInputResolveInput"];
 export type TurnSteeredEvent = Schemas["TurnSteeredEvent"];
 export type TurnSteerRequestedEvent = Schemas["TurnSteerRequestedEvent"];
 export type TurnSteerFailedEvent = Schemas["TurnSteerFailedEvent"];
