@@ -1,8 +1,9 @@
 import { Copy, PanelLeft, PanelRight } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { EASE_OUT } from "../../lib/motion";
+import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
+import { EASE_OUT, MOTION_S } from "../../lib/motion";
 import { cn } from "../../lib/utils";
 import { BotMascot } from "../bots/BotMascot";
 import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
@@ -17,15 +18,15 @@ import {
 	settingsDialogFooterClass,
 	settingsDialogHeaderClass,
 } from "../ui/dialog";
-import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 
-// Laid out like ProjectClickOrchestratorNotice: a desktop window drawn at 1:1
-// and cropped by a 312px frame on top, the text and the choice below. The
-// window here is an orchestrator's page in V2, sidebar collapsed: the bot's
-// face and name in the top bar, its chat in bubbles with Copy beside the last
-// one, and its panel on the right. The bot, the repo and the chat are sample data.
+// Laid out like ProjectClickOrchestratorNotice: a page drawn at 1:1 scale and
+// cropped by a 312px frame on top, the text and the choice below. The page
+// here is an orchestrator's page in V2 at the dialog's width, sidebar
+// collapsed: the bot's face and name in the top bar, its chat in bubbles with
+// Copy beside the last one, and its panel on the right when there is room for
+// both. The bot and the chat are sample data.
 
-const SAMPLE = { name: "Juno", look: "red", repo: "web-app" } as const;
+const SAMPLE = { name: "Juno", look: "red" } as const;
 
 // The chat plays in beats: empty, the ask, the bot's first message, then its
 // second with Copy, held before it starts over.
@@ -53,8 +54,8 @@ function Appear({ show, reduce, className, children }: { show: boolean; reduce: 
 					className={className}
 					initial={{ opacity: 0, y: reduce ? 0 : 6 }}
 					animate={{ opacity: 1, y: 0 }}
-					exit={{ opacity: 0 }}
-					transition={{ duration: reduce ? 0 : 0.3, ease: EASE_OUT }}
+					exit={{ opacity: 0, transition: { duration: reduce ? 0 : MOTION_S.quick, ease: EASE_OUT } }}
+					transition={{ duration: reduce ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 				>
 					{children}
 				</motion.div>
@@ -81,7 +82,7 @@ function BotPagePreview() {
 		<div
 			role="img"
 			aria-label={t("projectBots.intro.previewLabel")}
-			className="relative h-[312px] w-full select-none overflow-hidden border-b border-(--color-border-settings-dialog) bg-sidebar"
+			className="@container relative h-[312px] w-full select-none overflow-hidden border-b border-(--color-border-settings-dialog) bg-sidebar"
 		>
 			<div className="pointer-events-none flex h-[680px] w-full flex-col bg-sidebar">
 				{/* macOS title bar band, with the page's top bar: the bot's face and name, and the panel toggle on */}
@@ -114,7 +115,7 @@ function BotPagePreview() {
 								</span>
 								<div className="flex min-w-0 flex-1 flex-col gap-2">
 									<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply1")}</div>
-									<Appear show={beat >= 3} reduce={reduce} className="flex items-end gap-1">
+									<Appear show={beat >= 3} reduce={reduce} className="flex items-center gap-1">
 										<div className={REPLY_BUBBLE_CLASS}>{t("projectBots.intro.demo.reply2")}</div>
 										<span className="inline-flex size-7 shrink-0 items-center justify-center text-passive">
 											<Copy className="size-icon-sm" />
@@ -125,20 +126,15 @@ function BotPagePreview() {
 						</div>
 					</div>
 
-					{/* The bot's panel, as BotPanel draws it, cropped at the frame's bottom edge */}
-					<div className="flex w-[248px] shrink-0 flex-col gap-6 overflow-hidden rounded-lg border border-(--color-border-settings-dialog) bg-background p-4">
+					{/* The bot's panel, as BotPanel draws it, cropped at the frame's bottom edge. In a
+					    narrow dialog the chat keeps the room, so its last bubble stays above the crop. */}
+					<div className="hidden w-[248px] shrink-0 flex-col gap-6 overflow-hidden rounded-lg border border-(--color-border-settings-dialog) bg-background p-4 @2xl:flex">
 						<div className="flex flex-col items-center gap-1">
 							<BotMascot color={SAMPLE.look} size="lg" className="size-16" />
 							<span className="flex h-8 items-center text-heading-sm font-semibold text-foreground">{SAMPLE.name}</span>
 						</div>
 						<PanelSection title={t("projectBots.objective.title")}>
 							<p className="rounded-md border border-input px-3 py-2 text-sm text-foreground">{t("projectBots.intro.demo.objective")}</p>
-						</PanelSection>
-						<PanelSection title={t("bots.repos.title")}>
-							<div className="flex min-h-10 items-center gap-2.5 rounded-lg border border-border bg-card px-3 text-sm text-foreground">
-								<WorkspaceEntryIcon kind="dir" name={SAMPLE.repo} />
-								<span className="min-w-0 flex-1 truncate">{SAMPLE.repo}</span>
-							</div>
 						</PanelSection>
 					</div>
 				</div>
@@ -167,6 +163,9 @@ export function OrchestratorV2Intro({ open, onOpenChange, onContinue, onNotNow }
 	onNotNow?: () => void;
 }) {
 	const { t } = useTranslation();
+	const gotIt = useRef<HTMLButtonElement>(null);
+	// The switch opens it from code, with no trigger for Radix to return focus to.
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
@@ -175,6 +174,12 @@ export function OrchestratorV2Intro({ open, onOpenChange, onContinue, onNotNow }
 				data-dialog-size="wide"
 				data-orchestrator-v2-intro=""
 				showCloseButton={false}
+				// It opens on Got it, so Enter keeps what the switch just turned on.
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					gotIt.current?.focus();
+				}}
+				onCloseAutoFocus={restoreFocusOnClose}
 			>
 				<BotPagePreview />
 				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
@@ -198,7 +203,7 @@ export function OrchestratorV2Intro({ open, onOpenChange, onContinue, onNotNow }
 							{t("projectBots.intro.notNow")}
 						</Button>
 					) : null}
-					<Button type="button" variant="primary" onClick={() => (onContinue ? onContinue() : onOpenChange(false))}>
+					<Button ref={gotIt} type="button" variant="primary" onClick={() => (onContinue ? onContinue() : onOpenChange(false))}>
 						{t("projectBots.intro.gotIt")}
 					</Button>
 				</div>

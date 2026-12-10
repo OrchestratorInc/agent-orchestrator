@@ -19,6 +19,11 @@ describe("OrchestratorV2Intro", () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
+	it("opens on Got it, so Enter keeps V2", () => {
+		render(<OrchestratorV2Intro open onOpenChange={vi.fn()} onContinue={vi.fn()} onNotNow={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "Got it" })).toHaveFocus();
+	});
+
 	it("Got it continues and Not now goes back", async () => {
 		const onContinue = vi.fn();
 		const onNotNow = vi.fn();

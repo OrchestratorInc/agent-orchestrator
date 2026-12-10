@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,12 +38,39 @@ describe("OrchestratorModeRow", () => {
 	});
 
 	it("Not now turns V2 back off once its save settles, and stays in Settings", async () => {
-		state.save.mockResolvedValue(true);
+		let settle: (saved: boolean) => void = () => {};
+		state.save.mockReturnValue(new Promise<boolean>((resolve) => { settle = resolve; }));
+		render(<OrchestratorModeRow />);
+		const toggle = screen.getByRole("switch", { name: "Orchestrator V2" });
+		await userEvent.click(toggle);
+		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+		// Saving V1 before V2 lands would let V2 win.
+		expect(state.update).not.toHaveBeenCalled();
+		settle(true);
+		await waitFor(() => expect(state.update).toHaveBeenCalledWith("v1"));
+		expect(leave).not.toHaveBeenCalled();
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await waitFor(() => expect(toggle).toHaveFocus());
+	});
+
+	it("Not now saves nothing when V2 did not save", async () => {
+		state.save.mockResolvedValue(false);
 		render(<OrchestratorModeRow />);
 		await userEvent.click(screen.getByRole("switch", { name: "Orchestrator V2" }));
 		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
-		expect(state.update).toHaveBeenCalledWith("v1");
-		expect(leave).not.toHaveBeenCalled();
+		await act(async () => {});
+		expect(state.update).not.toHaveBeenCalled();
+	});
+
+	it("Escape only closes the intro: V2 stays on and Settings stays open", async () => {
+		state.save.mockResolvedValue(true);
+		render(<OrchestratorModeRow />);
+		const toggle = screen.getByRole("switch", { name: "Orchestrator V2" });
+		await userEvent.click(toggle);
+		await userEvent.keyboard("{Escape}");
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(state.update).not.toHaveBeenCalled();
+		expect(leave).not.toHaveBeenCalled();
+		await waitFor(() => expect(toggle).toHaveFocus());
 	});
 });
