@@ -63,7 +63,7 @@ func (m *Manager) importReplayedThrough(ctx context.Context, id domain.SessionID
 }
 
 // ErrSessionOpenElsewhere requires the other writer to close; AO never takes it over.
-var ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
+var ErrSessionOpenElsewhere = ports.ErrSessionOpenElsewhere
 
 // applyImportedConfigEnv points a launch at the provider home that owns the
 // imported conversation. It leaves a launch alone when that home already holds
