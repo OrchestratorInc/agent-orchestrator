@@ -3093,6 +3093,8 @@
 	"shell.runsOnHost": "{{host}} üzerinde çalışır",
 	"shell.sessionActions": "Oturum işlemleri",
 	"shell.addOrchestrator": "Orkestratör ekle",
+	"shell.newOrchestrator": "Yeni orkestratör",
+	"shell.newOrchestratorFor": "Yeni orkestratör · {{name}}",
 	"shell.removeFromList": "Listeden kaldır",
 	"shell.activityWorking": "Çalışıyor",
 	"shell.activityFixingCi": "CI düzeltiliyor",

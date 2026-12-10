@@ -128,9 +128,8 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
+	DropdownMenuSegment,
+	DropdownMenuSegmentedRow,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
 	DropdownMenuSub,
@@ -220,8 +219,6 @@ const CHAT_PREFETCH_REST_MS = 100;
 const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-sm";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
-// Menu section labels the sidebar menus use: the shared micro label read as barely there.
-const LEGIBLE_MENU_LABEL_CLASS = "text-caption font-medium tracking-normal text-muted-foreground";
 
 // Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
 // Plain fill stays for non-interactive status rows; interactive rows use
@@ -1448,6 +1445,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						{!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
+								activeProjectId={selection.activeProjectId}
 								activeSessionId={selection.activeSessionId}
 								avatars={projectAvatars}
 								projects={projectWorkspaces}
@@ -2691,6 +2689,61 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 }
 
 /**
+ * The Orchestrators list's only row while it is empty: an orchestrator row
+ * whose avatar is a dashed empty tile with a plus, so it reads as the slot the
+ * new orchestrator fills. The project it starts for is in the tooltip and the
+ * accessible name, and on the second line when Detailed.
+ */
+function OrchestratorStarterRow({
+	project,
+	detailed,
+	onCreate,
+}: {
+	project: WorkspaceSummary;
+	detailed: boolean;
+	onCreate: () => void;
+}) {
+	const { t } = useTranslation();
+	const label = t("shell.newOrchestratorFor", { name: project.name });
+	return (
+		<div className={cn("group/orch-starter relative flex items-center", detailed ? "h-12" : "h-8")} data-orchestrator-starter={project.id}>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Pressable
+						aria-label={label}
+						className={cn(
+							NAV_ROW_HIGHLIGHT_HOST_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							detailed && DETAILED_ROW_REACH_CLASS,
+						)}
+						data-telemetry-id="sidebar.orchestrator_starter"
+						onClick={onCreate}
+						type="button"
+					>
+						<NavRowHighlight active={false} />
+						{/* The avatar's size and corner, dashed and empty. */}
+						<span
+							aria-hidden="true"
+							className={cn(
+								"relative z-[1] grid shrink-0 place-items-center rounded-xs border border-dashed border-muted-foreground/50 group-hover/orch-starter:border-foreground/70",
+								detailed ? "size-7" : "size-5.5",
+							)}
+						>
+							<Plus className="size-icon-sm" />
+						</span>
+						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
+							<span className="truncate">{t("shell.newOrchestrator")}</span>
+							{detailed ? <span className="truncate text-caption text-passive">{project.name}</span> : null}
+						</span>
+					</Pressable>
+				</TooltipTrigger>
+				<TooltipContent side="right">{label}</TooltipContent>
+			</Tooltip>
+		</div>
+	);
+}
+
+/**
  * The Orchestrators list at the top of the sidebar: the project orchestrators
  * the person is working with, so a few of many projects stay one click away.
  * It starts empty; "+" picks a project, which opens its orchestrator (starting
@@ -2700,10 +2753,13 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 function OrchestratorsSection({
 	projects,
 	avatars,
+	activeProjectId,
 	activeSessionId,
 }: {
 	projects: readonly WorkspaceSummary[];
 	avatars: ReadonlyMap<string, string>;
+	/** The project in the route, the one the shell is about to record as the last project. */
+	activeProjectId?: string;
 	activeSessionId?: string;
 }) {
 	const { t } = useTranslation();
@@ -2739,6 +2795,17 @@ function OrchestratorsSection({
 	// A shared project's orchestrator belongs to someone else.
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
+	// With no orchestrators listed, offer one for the project in front of the
+	// person: the open session's, else the one whose page is open (read from the
+	// route, not storage, which the shell writes only after this render), else
+	// the last one they were in, else the first.
+	const starter =
+		listed.length > 0
+			? undefined
+			: (addable.find((project) => activeSessionId && project.sessions.some((session) => session.id === activeSessionId)) ??
+				addable.find((project) => project.id === activeProjectId) ??
+				addable.find((project) => project.id === lastProjectId(addable)) ??
+				addable[0]);
 
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
@@ -2795,29 +2862,36 @@ function OrchestratorsSection({
 						</TooltipTrigger>
 						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
 					</Tooltip>
-					<DropdownMenuContent align="end" className="min-w-44" data-orchestrators-menu="">
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+					<DropdownMenuContent align="end" className="min-w-56" data-orchestrators-menu="">
+						<DropdownMenuSegmentedRow data-orchestrators-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 							{(["compact", "detailed"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{densityLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
-						<DropdownMenuSeparator />
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.sortBy")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={sort} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)}>
+						</DropdownMenuSegmentedRow>
+						<DropdownMenuSegmentedRow data-orchestrators-sort="" label={t("shell.sortBy")} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)} value={sort}>
 							{(["recent", "name"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+								<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 									{sortLabel[value]}
-								</DropdownMenuRadioItem>
+								</DropdownMenuSegment>
 							))}
-						</DropdownMenuRadioGroup>
+						</DropdownMenuSegmentedRow>
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</SidebarSectionHeader>
 			{/* The same space between rows as the session lists: 2px compact, 6px detailed. */}
 			<div className={cn("flex flex-col", density === "detailed" ? "gap-1.5" : "gap-0.5")}>
+				{starter ? (
+					<OrchestratorStarterRow
+						detailed={density === "detailed"}
+						onCreate={() => {
+							addOrchestrator(starter.id);
+							setOpenOnMount(starter.id);
+						}}
+						project={starter}
+					/>
+				) : null}
 				{listed.map((project) => (
 					<OrchestratorListRow
 						activeSessionId={activeSessionId}
@@ -3527,29 +3601,26 @@ function SessionsViewMenu({
 				</TooltipTrigger>
 				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="end" className="min-w-44" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+			<DropdownMenuContent align="end" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
 				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				{/* View choices sit inline and keep the menu open, so the list can be
-				    tried both ways without reopening it. */}
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+				{/* Each view choice is a label over a segmented track, and choosing keeps
+				    the menu open, so the list can be tried both ways without reopening it. */}
+				<DropdownMenuSegmentedRow data-sessions-density="" label={t("shell.density")} onValueChange={(value) => setDensity(value as SidebarDensity)} value={density}>
 					{(["compact", "detailed"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{densityLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.groupBy")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
+				</DropdownMenuSegmentedRow>
+				<DropdownMenuSegmentedRow data-sessions-group-by="" label={t("shell.groupBy")} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)} value={groupBy}>
 					{(["none", "projects", "folders"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+						<DropdownMenuSegment key={value} onSelect={keepMenuOpen} value={value}>
 							{groupByLabel[value]}
-						</DropdownMenuRadioItem>
+						</DropdownMenuSegment>
 					))}
-				</DropdownMenuRadioGroup>
+				</DropdownMenuSegmentedRow>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
 				{archiveHosts.length > 0 ? (

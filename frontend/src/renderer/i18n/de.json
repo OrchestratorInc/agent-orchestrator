@@ -2633,6 +2633,8 @@
 	"shell.runsOnHost": "Läuft auf {{host}}",
 	"shell.sessionActions": "Sitzungsaktionen",
 	"shell.addOrchestrator": "Orchestrator hinzufügen",
+	"shell.newOrchestrator": "Neuer Orchestrator",
+	"shell.newOrchestratorFor": "Neuer Orchestrator · {{name}}",
 	"shell.removeFromList": "Aus Liste entfernen",
 	"shell.activityWorking": "Arbeitet",
 	"shell.activityFixingCi": "CI wird behoben",

@@ -2687,6 +2687,8 @@
 	"shell.runsOnHost": "Executa em {{host}}",
 	"shell.sessionActions": "Ações da sessão",
 	"shell.addOrchestrator": "Adicionar orquestrador",
+	"shell.newOrchestrator": "Novo orquestrador",
+	"shell.newOrchestratorFor": "Novo orquestrador · {{name}}",
 	"shell.removeFromList": "Remover da lista",
 	"shell.activityWorking": "Trabalhando",
 	"shell.activityFixingCi": "Corrigindo CI",

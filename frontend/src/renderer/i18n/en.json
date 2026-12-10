@@ -3093,6 +3093,8 @@
 	"shell.runsOnHost": "Runs on {{host}}",
 	"shell.sessionActions": "Session actions",
 	"shell.addOrchestrator": "Add orchestrator",
+	"shell.newOrchestrator": "New orchestrator",
+	"shell.newOrchestratorFor": "New orchestrator · {{name}}",
 	"shell.removeFromList": "Remove from list",
 	"shell.activityWorking": "Working",
 	"shell.activityFixingCi": "Fixing CI",
