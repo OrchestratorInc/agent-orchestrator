@@ -7494,5 +7494,16 @@
 	"cloudSignInLink.error.network": "Orchestrator no pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e inténtalo de nuevo.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator no pudo leer el inicio de sesión guardado en este momento. No se cambió nada. Inténtalo de nuevo en un momento.",
 	"cloudSignInLink.error.other": "Orchestrator no pudo terminar el inicio de sesión. Inténtalo de nuevo.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Sesiones en la nube",
+	"settings.connectors.cloud.use": "Usar en sesiones en la nube",
+	"settings.connectors.cloud.useBody": "Envía estos conectores con sus inicios de sesión y valores a Orchestrator Cloud para las sesiones que inicies. Quienes compartan una sesión contigo pueden usar sus herramientas, pero nunca ven los valores.",
+	"settings.connectors.cloud.unavailable.local_command": "No en la nube: ejecuta un programa de este equipo; en la nube solo se ejecutan paquetes npx",
+	"settings.connectors.cloud.unavailable.local_address": "No en la nube: su dirección está en este equipo o en la red local",
+	"settings.connectors.cloud.unavailable.project_scoped": "No en la nube: limitado a un proyecto local",
+	"settings.connectors.cloud.unavailable.signin_missing": "No en la nube: inicia sesión primero",
+	"settings.connectors.cloud.unavailable.signin_expired": "No en la nube: el inicio de sesión caducó; AO lo renueva mientras está abierto",
+	"chat.connectors.cloudOwner": "Conectores de la persona que inició esta sesión",
+	"chat.connectors.cloudInUse": "En uso",
+	"chat.connectors.cloudUnavailable": "No en la nube"
 }

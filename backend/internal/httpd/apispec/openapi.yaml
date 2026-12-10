@@ -7088,6 +7088,38 @@ paths:
       summary: Report the desktop app's view of this computer and its suggestion verdicts
       tags:
       - sessions
+  /api/v1/desktop/connectors/cloud:
+    get:
+      operationId: exportCloudConnectors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudConnectorsExportResponse'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Export the enabled connectors with their values for the loopback desktop
+        supervisor to send to AO Cloud
+      tags:
+      - connectors
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -26210,6 +26242,56 @@ components:
       - recommend
       - reasons
       - wouldShow
+      type: object
+    CloudConnectorExport:
+      properties:
+        args:
+          items:
+            type: string
+          type: array
+        command:
+          type: string
+        env:
+          additionalProperties:
+            type: string
+          type: object
+        expiresAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        headers:
+          additionalProperties:
+            type: string
+          type: object
+        key:
+          type: string
+        name:
+          type: string
+        projectScoped:
+          type: boolean
+        signInMissing:
+          type: boolean
+        transport:
+          enum:
+          - http
+          - stdio
+          type: string
+        url:
+          type: string
+      required:
+      - key
+      - name
+      - transport
+      type: object
+    CloudConnectorsExportResponse:
+      properties:
+        connectors:
+          items:
+            $ref: '#/components/schemas/CloudConnectorExport'
+          type: array
+      required:
+      - connectors
       type: object
     CloudSuggestionConfig:
       properties:

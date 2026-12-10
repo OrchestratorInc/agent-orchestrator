@@ -7239,5 +7239,16 @@
 	"cloudSignInLink.error.network": "Orchestrator 无法连接登录服务。请检查网络连接后重试。",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator 暂时无法读取已保存的登录信息。未做任何更改。请稍后再试。",
 	"cloudSignInLink.error.other": "Orchestrator 未能完成登录。请重试。",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "云端会话",
+	"settings.connectors.cloud.use": "在云端会话中使用",
+	"settings.connectors.cloud.useBody": "将这些连接器连同登录信息和值发送到 Orchestrator Cloud,供你启动的会话使用。与你共享会话的人可以使用其工具,但永远看不到这些值。",
+	"settings.connectors.cloud.unavailable.local_command": "云端不可用:会运行这台电脑上的程序;云端只运行 npx 包",
+	"settings.connectors.cloud.unavailable.local_address": "云端不可用:地址位于这台电脑或本地网络",
+	"settings.connectors.cloud.unavailable.project_scoped": "云端不可用:仅限一个本地项目",
+	"settings.connectors.cloud.unavailable.signin_missing": "云端不可用:请先登录",
+	"settings.connectors.cloud.unavailable.signin_expired": "云端不可用:登录已过期;AO 打开时会自动续期",
+	"chat.connectors.cloudOwner": "启动此会话的人的连接器",
+	"chat.connectors.cloudInUse": "使用中",
+	"chat.connectors.cloudUnavailable": "不在云端"
 }

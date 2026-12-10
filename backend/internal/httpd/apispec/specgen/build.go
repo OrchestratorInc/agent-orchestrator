@@ -793,6 +793,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersFinishConnectorSignInRequest":          "FinishConnectorSignInRequest",
 	"ControllersSessionConnectorResponse":              "SessionConnectorResponse",
 	"ControllersListSessionConnectorsResponse":         "ListSessionConnectorsResponse",
+	"ControllersCloudConnectorExport":                  "CloudConnectorExport",
+	"ControllersCloudConnectorsExportResponse":         "CloudConnectorsExportResponse",
 	"ControllersConnectorImportCandidateResponse":      "ConnectorImportCandidateResponse",
 	"ControllersListConnectorImportCandidatesResponse": "ListConnectorImportCandidatesResponse",
 	"ControllersImportConnectorsRequest":               "ImportConnectorsRequest",
@@ -3137,6 +3139,11 @@ func connectorOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/connectors", id: "listSessionConnectors", tag: "connectors",
 			summary: "List the connectors a session got when it started, with its tool call counts", pathParams: []any{controllers.SessionIDParam{}},
 			resps: append([]respUnit{{http.StatusOK, controllers.ListSessionConnectorsResponse{}}}, failures()...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/connectors/cloud", id: "exportCloudConnectors", tag: "connectors",
+			summary: "Export the enabled connectors with their values for the loopback desktop supervisor to send to AO Cloud",
+			resps:   append([]respUnit{{http.StatusOK, controllers.CloudConnectorsExportResponse{}}}, failures()...),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/connectors/{connectorId}/disconnect", id: "signOutConnector", tag: "connectors",

@@ -7257,5 +7257,16 @@
 	"cloudSignInLink.error.network": "Orchestrator konnte den Anmeldedienst nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die gespeicherte Anmeldung gerade nicht lesen. Es wurde nichts geändert. Versuche es gleich noch einmal.",
 	"cloudSignInLink.error.other": "Orchestrator konnte die Anmeldung nicht abschließen. Versuche es erneut.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Cloud-Sitzungen",
+	"settings.connectors.cloud.use": "In Cloud-Sitzungen verwenden",
+	"settings.connectors.cloud.useBody": "Sendet diese Connectors mit ihren Anmeldungen und Werten an Orchestrator Cloud für die Sitzungen, die du startest. Personen, mit denen du eine Sitzung teilst, können ihre Tools nutzen, sehen die Werte aber nie.",
+	"settings.connectors.cloud.unavailable.local_command": "Nicht in der Cloud: startet ein Programm auf diesem Computer; in der Cloud laufen nur npx-Pakete",
+	"settings.connectors.cloud.unavailable.local_address": "Nicht in der Cloud: die Adresse liegt auf diesem Computer oder im lokalen Netz",
+	"settings.connectors.cloud.unavailable.project_scoped": "Nicht in der Cloud: auf ein lokales Projekt beschränkt",
+	"settings.connectors.cloud.unavailable.signin_missing": "Nicht in der Cloud: zuerst anmelden",
+	"settings.connectors.cloud.unavailable.signin_expired": "Nicht in der Cloud: die Anmeldung ist abgelaufen; AO erneuert sie, solange es geöffnet ist",
+	"chat.connectors.cloudOwner": "Connectors der Person, die diese Sitzung gestartet hat",
+	"chat.connectors.cloudInUse": "Aktiv",
+	"chat.connectors.cloudUnavailable": "Nicht in der Cloud"
 }

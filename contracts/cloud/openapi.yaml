@@ -529,6 +529,62 @@ paths:
                       $ref: "#/components/schemas/CloudAgentAccountLimits"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/connectors:
+    get:
+      operationId: getMyConnectors
+      tags: [Account]
+      description: >-
+        The MCP connectors the caller sent from their desktop for their Cloud
+        sessions, each with whether Cloud sessions can use it and why not.
+        Never returns header, environment or argument values.
+      responses:
+        "200":
+          description: The caller's connectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putMyConnectors
+      tags: [Account]
+      description: >-
+        Replace the caller's connectors. They are stored encrypted and given to
+        the coding agent of every session the caller starts (and its child
+        sessions), from the session's next launch or turn, including turns a
+        collaborator sends; issue intake sessions get none. Collaborators never
+        read the values. A connector Cloud cannot use (a command other than
+        npx, a local address, one local project's connector, a missing or
+        expired sign-in) is kept and reported unavailable with its reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutCloudConnectorsInput"
+      responses:
+        "200":
+          description: The saved connectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteMyConnectors
+      tags: [Account]
+      description: Delete the caller's connectors; sessions stop getting them from their next launch or turn.
+      responses:
+        "200":
+          description: The connectors are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares:
     get:
       operationId: listArtifactShares
@@ -3129,6 +3185,27 @@ paths:
                 properties:
                   transition:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/connectors:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionConnectors
+      tags: [Sessions]
+      description: >-
+        The connectors the session's agent gets: those of the session's creator,
+        whoever sends the turn. Any member who can read the session sees their
+        names and Cloud availability, never their values. Empty for an issue
+        intake session.
+      responses:
+        "200":
+          description: The session's connectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionConnectors"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
@@ -19176,6 +19253,139 @@ components:
           type: string
           format: date-time
           description: When the session started running on it.
+    CloudConnectorTransport:
+      type: string
+      enum: [http, sse, stdio]
+      description: http is streamable HTTP; stdio runs a command in the sandbox.
+    CloudConnectorUnavailableReason:
+      type: string
+      enum: [local_command, local_address, project_scoped, signin_missing, signin_expired]
+      description: >-
+        Why Cloud sessions cannot use a connector. local_command: its command
+        is not a package runner the sandbox has (only npx is). local_address:
+        its URL is on the sender's computer or private network. project_scoped:
+        it is limited to one local project. signin_missing and signin_expired:
+        its sign-in is absent or expired; the desktop renews it while it runs.
+        A client must treat an unknown value as unavailable.
+    CloudConnector:
+      type: object
+      additionalProperties: false
+      required: [key, name, transport, available]
+      properties:
+        key:
+          type: string
+          description: The name that starts each of its tools.
+        name:
+          type: string
+        transport:
+          $ref: "#/components/schemas/CloudConnectorTransport"
+        url:
+          type: string
+          description: The server address with query values hidden.
+        command:
+          type: string
+        headerKeys:
+          type: array
+          items:
+            type: string
+        envKeys:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+          description: When its sign-in expires, if it does.
+        available:
+          type: boolean
+          description: Whether Cloud sessions get it.
+        unavailableReason:
+          $ref: "#/components/schemas/CloudConnectorUnavailableReason"
+    CloudConnectors:
+      type: object
+      additionalProperties: false
+      required: [saved, connectors]
+      properties:
+        saved:
+          type: boolean
+          description: Whether the caller has sent connectors to Cloud.
+        updatedAt:
+          type: string
+          format: date-time
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudConnector"
+    SessionConnectors:
+      type: object
+      additionalProperties: false
+      required: [connectors]
+      properties:
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudConnector"
+    CloudConnectorInput:
+      type: object
+      additionalProperties: false
+      required: [key, name, transport]
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        transport:
+          $ref: "#/components/schemas/CloudConnectorTransport"
+        url:
+          type: string
+          maxLength: 2048
+          description: Required for http and sse; an https address.
+        headers:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            type: string
+            maxLength: 8192
+          description: Sent with every request, such as the Authorization of its sign-in.
+        command:
+          type: string
+          maxLength: 8192
+          description: Required for stdio.
+        args:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            maxLength: 8192
+        env:
+          type: object
+          maxProperties: 32
+          additionalProperties:
+            type: string
+            maxLength: 8192
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the sign-in in headers expires.
+        projectScoped:
+          type: boolean
+          description: The connector is limited to one local project; Cloud keeps it unavailable.
+        signInMissing:
+          type: boolean
+          description: The connector needs a sign-in the desktop does not have; Cloud keeps it unavailable.
+    PutCloudConnectorsInput:
+      type: object
+      additionalProperties: false
+      required: [connectors]
+      properties:
+        connectors:
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/CloudConnectorInput"
     SwitchSessionAgentAccountInput:
       type: object
       additionalProperties: false

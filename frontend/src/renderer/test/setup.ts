@@ -661,6 +661,9 @@ if (typeof window !== "undefined") {
 			sendBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
 			discardBrowserSignins: async () => undefined,
 			clearBrowserSignins: async () => ({ sites: 0, cookies: 0, sessions: 0, failed: 0 }),
+			cloudConnectorsStatus: async () => ({ saved: false, connectors: [] }),
+			syncCloudConnectors: async () => ({ saved: true, connectors: [] }),
+			stopCloudConnectors: async () => ({ saved: false, connectors: [] }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

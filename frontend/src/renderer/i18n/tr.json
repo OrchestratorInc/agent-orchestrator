@@ -7237,5 +7237,16 @@
 	"cloudSignInLink.error.network": "Orchestrator oturum açma hizmetine ulaşamadı. Bağlantınızı kontrol edip yeniden deneyin.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator kayıtlı oturum açma bilgisini şu anda okuyamadı. Hiçbir şey değiştirilmedi. Birazdan tekrar deneyin.",
 	"cloudSignInLink.error.other": "Orchestrator oturum açmayı tamamlayamadı. Yeniden deneyin.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Bulut oturumları",
+	"settings.connectors.cloud.use": "Bulut oturumlarında kullan",
+	"settings.connectors.cloud.useBody": "Bu bağlayıcıları oturum açma bilgileri ve değerleriyle birlikte başlattığın oturumlar için Orchestrator Cloud'a gönderir. Oturum paylaştığın kişiler araçları kullanabilir ama değerleri asla göremez.",
+	"settings.connectors.cloud.unavailable.local_command": "Bulutta yok: bu bilgisayardan bir program çalıştırır; bulutta yalnızca npx paketleri çalışır",
+	"settings.connectors.cloud.unavailable.local_address": "Bulutta yok: adresi bu bilgisayarda veya yerel ağda",
+	"settings.connectors.cloud.unavailable.project_scoped": "Bulutta yok: tek bir yerel projeyle sınırlı",
+	"settings.connectors.cloud.unavailable.signin_missing": "Bulutta yok: önce oturum aç",
+	"settings.connectors.cloud.unavailable.signin_expired": "Bulutta yok: oturum açma süresi doldu; AO açıkken yeniler",
+	"chat.connectors.cloudOwner": "Bu oturumu başlatan kişinin bağlayıcıları",
+	"chat.connectors.cloudInUse": "Kullanımda",
+	"chat.connectors.cloudUnavailable": "Bulutta yok"
 }

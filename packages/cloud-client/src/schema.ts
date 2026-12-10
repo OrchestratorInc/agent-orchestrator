@@ -215,6 +215,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The MCP connectors the caller sent from their desktop for their Cloud sessions, each with whether Cloud sessions can use it and why not. Never returns header, environment or argument values. */
+        get: operations["getMyConnectors"];
+        /** @description Replace the caller's connectors. They are stored encrypted and given to the coding agent of every session the caller starts (and its child sessions), from the session's next launch or turn, including turns a collaborator sends; issue intake sessions get none. Collaborators never read the values. A connector Cloud cannot use (a command other than npx, a local address, one local project's connector, a missing or expired sign-in) is kept and reported unavailable with its reason. */
+        put: operations["putMyConnectors"];
+        post?: never;
+        /** @description Delete the caller's connectors; sessions stop getting them from their next launch or turn. */
+        delete: operations["deleteMyConnectors"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/artifact-shares": {
         parameters: {
             query?: never;
@@ -1448,6 +1467,26 @@ export interface paths {
         get: operations["getSessionAgentAccount"];
         /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. A claude-code or codex session running on a custom model connection (customModel) uses no account: 409 CUSTOM_MODEL_BOUND. */
         put: operations["switchSessionAgentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The connectors the session's agent gets: those of the session's creator, whoever sends the turn. Any member who can read the session sees their names and Cloud availability, never their values. Empty for an issue intake session. */
+        get: operations["getSessionConnectors"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -9212,6 +9251,74 @@ export interface components {
              */
             boundAt?: string;
         };
+        /**
+         * @description http is streamable HTTP; stdio runs a command in the sandbox.
+         * @enum {string}
+         */
+        CloudConnectorTransport: "http" | "sse" | "stdio";
+        /**
+         * @description Why Cloud sessions cannot use a connector. local_command: its command is not a package runner the sandbox has (only npx is). local_address: its URL is on the sender's computer or private network. project_scoped: it is limited to one local project. signin_missing and signin_expired: its sign-in is absent or expired; the desktop renews it while it runs. A client must treat an unknown value as unavailable.
+         * @enum {string}
+         */
+        CloudConnectorUnavailableReason: "local_command" | "local_address" | "project_scoped" | "signin_missing" | "signin_expired";
+        CloudConnector: {
+            /** @description The name that starts each of its tools. */
+            key: string;
+            name: string;
+            transport: components["schemas"]["CloudConnectorTransport"];
+            /** @description The server address with query values hidden. */
+            url?: string;
+            command?: string;
+            headerKeys?: string[];
+            envKeys?: string[];
+            /**
+             * Format: date-time
+             * @description When its sign-in expires, if it does.
+             */
+            expiresAt?: string;
+            /** @description Whether Cloud sessions get it. */
+            available: boolean;
+            unavailableReason?: components["schemas"]["CloudConnectorUnavailableReason"];
+        };
+        CloudConnectors: {
+            /** @description Whether the caller has sent connectors to Cloud. */
+            saved: boolean;
+            /** Format: date-time */
+            updatedAt?: string;
+            connectors: components["schemas"]["CloudConnector"][];
+        };
+        SessionConnectors: {
+            connectors: components["schemas"]["CloudConnector"][];
+        };
+        CloudConnectorInput: {
+            key: string;
+            name: string;
+            transport: components["schemas"]["CloudConnectorTransport"];
+            /** @description Required for http and sse; an https address. */
+            url?: string;
+            /** @description Sent with every request, such as the Authorization of its sign-in. */
+            headers?: {
+                [key: string]: string;
+            };
+            /** @description Required for stdio. */
+            command?: string;
+            args?: string[];
+            env?: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the sign-in in headers expires.
+             */
+            expiresAt?: string;
+            /** @description The connector is limited to one local project; Cloud keeps it unavailable. */
+            projectScoped?: boolean;
+            /** @description The connector needs a sign-in the desktop does not have; Cloud keeps it unavailable. */
+            signInMissing?: boolean;
+        };
+        PutCloudConnectorsInput: {
+            connectors: components["schemas"]["CloudConnectorInput"][];
+        };
         SwitchSessionAgentAccountInput: {
             /** Format: uuid */
             accountId: string;
@@ -10001,6 +10108,73 @@ export interface operations {
                     "application/json": {
                         agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutCloudConnectorsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connectors are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12671,6 +12845,30 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionConnectors"];
                 };
             };
             default: components["responses"]["Error"];

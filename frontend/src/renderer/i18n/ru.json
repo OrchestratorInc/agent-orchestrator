@@ -7723,5 +7723,16 @@
 	"cloudSignInLink.error.network": "Orchestrator не смог связаться со службой входа. Проверьте подключение и повторите попытку.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не может прочитать сохранённый вход. Ничего не изменено. Попробуйте ещё раз через минуту.",
 	"cloudSignInLink.error.other": "Orchestrator не смог завершить вход. Повторите попытку.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "Облачные сеансы",
+	"settings.connectors.cloud.use": "Использовать в облачных сеансах",
+	"settings.connectors.cloud.useBody": "Отправляет эти коннекторы с их входами и значениями в Orchestrator Cloud для сеансов, которые вы запускаете. Те, с кем вы делитесь сеансом, могут пользоваться их инструментами, но никогда не видят значения.",
+	"settings.connectors.cloud.unavailable.local_command": "Не в облаке: запускает программу с этого компьютера; в облаке работают только пакеты npx",
+	"settings.connectors.cloud.unavailable.local_address": "Не в облаке: адрес находится на этом компьютере или в локальной сети",
+	"settings.connectors.cloud.unavailable.project_scoped": "Не в облаке: ограничен одним локальным проектом",
+	"settings.connectors.cloud.unavailable.signin_missing": "Не в облаке: сначала войдите",
+	"settings.connectors.cloud.unavailable.signin_expired": "Не в облаке: срок входа истёк; AO обновляет его, пока открыт",
+	"chat.connectors.cloudOwner": "Коннекторы человека, который начал этот сеанс",
+	"chat.connectors.cloudInUse": "Используется",
+	"chat.connectors.cloudUnavailable": "Не в облаке"
 }

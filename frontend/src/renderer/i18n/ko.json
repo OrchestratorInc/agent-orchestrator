@@ -7257,5 +7257,16 @@
 	"cloudSignInLink.error.network": "Orchestrator가 로그인 서비스에 연결하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
 	"cloudSignInLink.error.storeUnreadable": "Orchestrator가 지금은 저장된 로그인 정보를 읽을 수 없습니다. 변경된 내용은 없습니다. 잠시 후 다시 시도하세요.",
 	"cloudSignInLink.error.other": "Orchestrator가 로그인을 완료하지 못했습니다. 다시 시도하세요.",
-	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
+	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…",
+	"settings.connectors.cloud.title": "클라우드 세션",
+	"settings.connectors.cloud.use": "클라우드 세션에서 사용",
+	"settings.connectors.cloud.useBody": "이 커넥터를 로그인 정보와 값과 함께 Orchestrator Cloud로 보내 내가 시작하는 세션에서 사용합니다. 세션을 공유한 사람은 도구를 쓸 수 있지만 값은 볼 수 없습니다.",
+	"settings.connectors.cloud.unavailable.local_command": "클라우드에서 사용 불가: 이 컴퓨터의 프로그램을 실행합니다. 클라우드에서는 npx 패키지만 실행됩니다",
+	"settings.connectors.cloud.unavailable.local_address": "클라우드에서 사용 불가: 주소가 이 컴퓨터나 로컬 네트워크에 있습니다",
+	"settings.connectors.cloud.unavailable.project_scoped": "클라우드에서 사용 불가: 로컬 프로젝트 하나로 제한됩니다",
+	"settings.connectors.cloud.unavailable.signin_missing": "클라우드에서 사용 불가: 먼저 로그인하세요",
+	"settings.connectors.cloud.unavailable.signin_expired": "클라우드에서 사용 불가: 로그인이 만료되었습니다. AO가 열려 있는 동안 갱신합니다",
+	"chat.connectors.cloudOwner": "이 세션을 시작한 사람의 커넥터",
+	"chat.connectors.cloudInUse": "사용 중",
+	"chat.connectors.cloudUnavailable": "클라우드 외"
 }

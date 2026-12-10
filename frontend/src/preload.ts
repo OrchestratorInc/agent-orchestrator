@@ -90,6 +90,7 @@ import {
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
 import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
+import type { CloudConnectors } from "./main/cloud-connectors";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -1249,6 +1250,11 @@ const api = {
 		discardBrowserSignins: () => ipcRenderer.invoke("cloudSignins:discard") as Promise<void>,
 		clearBrowserSignins: (input: { orgId: string; projectId: string }) =>
 			ipcRenderer.invoke("cloudSignins:clear", input) as Promise<CloudSigninsSaved>,
+		// The connectors sent to Cloud for this account's sessions; sending reads
+		// their values from the daemon in main, so the renderer never holds them.
+		cloudConnectorsStatus: () => ipcRenderer.invoke("cloudConnectors:status") as Promise<CloudConnectors>,
+		syncCloudConnectors: () => ipcRenderer.invoke("cloudConnectors:sync") as Promise<CloudConnectors>,
+		stopCloudConnectors: () => ipcRenderer.invoke("cloudConnectors:stop") as Promise<CloudConnectors>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
