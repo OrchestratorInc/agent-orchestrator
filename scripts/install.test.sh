@@ -610,6 +610,12 @@ try:
     rc, out, dt = run_nightly("err503", 2, 10)
     assert rc != 0 and "HTTP 503" in out and "no nightly release has" not in out, (rc, out)
 
+    # HTTP 503 followed by timeout reports timeout rather than stale HTTP 503.
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "503", "v0.1.0-nightly.2": "hang"}
+    rc, out, dt = run_nightly("503thenhang", 1, 5)
+    assert rc != 0 and "timed out looking up nightly release" in out and "HTTP 503" not in out, (rc, out)
+
     # Zero-padded lookup/probe timeouts normalize cleanly without octal/zero bugs.
     state["tags"] = ["v0.1.0-nightly.3"]
     state["modes"] = {"v0.1.0-nightly.3": "200"}

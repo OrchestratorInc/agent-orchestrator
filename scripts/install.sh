@@ -264,7 +264,7 @@ newest_nightly() {
 			22) ;;
 			*)
 				probe_err="$rc"
-				[ -z "$probe_http" ] || last_http="$probe_http"
+				last_http="$probe_http"
 				;;
 		esac
 	done
