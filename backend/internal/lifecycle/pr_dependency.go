@@ -2,11 +2,11 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -90,7 +90,7 @@ func (m *Manager) prDependencies(ctx context.Context, all []domain.PullRequest, 
 		out[url] = deps
 	}
 	if len(errs) > 0 {
-		return out, fmt.Errorf("sweep pr follow-ups: read pr dependencies: %w", errors.Join(errs...))
+		return out, errors.Errorf("sweep pr follow-ups: read pr dependencies: %w", errors.Join(errs...))
 	}
 	return out, nil
 }
