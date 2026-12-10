@@ -237,7 +237,8 @@ type cloudTranscripts interface {
 
 // PreviewMove captures the session's worktree as ExportMove would, without
 // pushing or moving its branch, so the app can show what a move publishes,
-// and any refusal, before the agent stops.
+// and any refusal, before the agent stops. It contacts origin once, with a
+// dry-run push, to check that this machine may push the branch.
 func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePreview, error) {
 	rec, project, _, err := s.moveSource(ctx, id, false)
 	if err != nil {
@@ -253,6 +254,12 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID) (MovePre
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
 	if err := sessionmove.CheckPush(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
+		return MovePreview{}, s.moveAPIError(ctx, err)
+	}
+	// Asks origin, without writing to it, whether this machine's Git
+	// credentials can push the branch, so a refusal shows before the move
+	// stops the agent rather than after.
+	if err := sessionmove.CheckPushAccess(ctx, wt, c); err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
 	return MovePreview{Branch: c.Branch, DefaultBranch: defaultBranch, Changes: c.Changes, Withheld: c.Withheld, Transcript: s.moveTranscriptInfo(ctx, rec, project)}, nil
