@@ -637,12 +637,11 @@ function StepActions({ setSlot }: { setSlot: (slot: HTMLDivElement | null) => vo
 	);
 }
 
-/** A step's primary action: the shared primary Button, with a spinner before
- * the label while it waits. */
-function NextButton({ busy = false, children, ...props }: Omit<ButtonProps, "variant"> & { busy?: boolean }) {
+/** A step's primary action: the shared primary Button. While it waits it is
+ * only disabled, without a spinner. */
+function NextButton({ children, ...props }: Omit<ButtonProps, "variant">) {
 	return (
-		<Button type="button" variant="primary" aria-busy={busy || undefined} {...props}>
-			{busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+		<Button type="button" variant="primary" {...props}>
 			{children}
 		</Button>
 	);
@@ -1078,7 +1077,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 						>
 							{t("firstRun.notNow")}
 						</Button>
-						<NextButton onClick={signIn} disabled={browserWaiting} busy={browserWaiting}>
+						<NextButton onClick={signIn} disabled={browserWaiting}>
 							{t("firstRun.signInBrowser")}
 						</NextButton>
 					</>
