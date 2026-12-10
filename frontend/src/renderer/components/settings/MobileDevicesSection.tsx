@@ -42,8 +42,10 @@ export interface MobileDevice {
 class MobileDevicesQueryError extends Error {
 	code?: string;
 
-	constructor(message: string, code?: string) {
-		super(message);
+	// The API error stays as the cause so the renderer error reporter can tell
+	// an expected registry failure apart from a crash and skip reporting it.
+	constructor(message: string, code?: string, cause?: unknown) {
+		super(message, { cause });
 		this.code = code;
 	}
 }
@@ -60,7 +62,7 @@ let previewDevices: MobileDevice[] = [
 export async function fetchDevices(): Promise<MobileDevice[]> {
 	if (usesPreviewWorkspaceData) return previewDevices;
 	const { data, error } = await apiClient.GET("/api/v1/mobile/devices");
-	if (error || !data) throw new MobileDevicesQueryError(apiErrorMessage(error), apiErrorCode(error));
+	if (error || !data) throw new MobileDevicesQueryError(apiErrorMessage(error), apiErrorCode(error), error);
 	return data.devices as MobileDevice[];
 }
 
