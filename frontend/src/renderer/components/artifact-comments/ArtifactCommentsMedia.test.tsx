@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { Activity, useEffect, useState, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { CloudCpClient } from "../../lib/cloud-cp";
 import { TooltipProvider } from "../ui/tooltip";
@@ -472,6 +472,55 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		} finally {
 			pause.mockRestore();
 		}
+	});
+
+	it("comes back as the person left it when the inspector rebuilds it after another session was shown", async () => {
+		const key = mediaPlaybackKey("sess-1", "a.mp4");
+		const src = "https://share.test/a.mp4";
+		rememberMediaSource(key, src);
+		const first = render(<ArtifactVideoPlayer positionKey={key} src={src} title="a.mp4" />);
+		const video = screen.getByLabelText<HTMLVideoElement>("a.mp4");
+		await userEvent.click(screen.getByRole("button", { name: "Playback speed" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "1.5×" }));
+		act(() => { video.dispatchEvent(new Event("play")); });
+		act(() => { video.dispatchEvent(new Event("pause")); });
+		rememberMediaTime(key, 42);
+		first.unmount();
+
+		render(<ArtifactVideoPlayer positionKey={key} src={src} title="a.mp4" />);
+		const again = screen.getByLabelText<HTMLVideoElement>("a.mp4");
+		// Paused by the person: it stays paused, at the same moment and speed.
+		expect(again).not.toHaveAttribute("autoplay");
+		expect(again.playbackRate).toBe(1.5);
+		expect(screen.getByRole("button", { name: "Playback speed" })).toHaveTextContent("1.5×");
+		expect(screen.getByText(/^00:42 \//)).toBeInTheDocument();
+	});
+
+	it("keeps playing a video that was playing when the inspector was rebuilt", () => {
+		const key = mediaPlaybackKey("sess-1", "b.mp4");
+		const src = "https://share.test/b.mp4";
+		rememberMediaSource(key, src);
+		const first = render(<ArtifactVideoPlayer positionKey={key} src={src} title="b.mp4" />);
+		act(() => { screen.getByLabelText<HTMLVideoElement>("b.mp4").dispatchEvent(new Event("play")); });
+		// Switching sessions unmounts it without a pause of the person's.
+		first.unmount();
+		render(<ArtifactVideoPlayer positionKey={key} src={src} title="b.mp4" />);
+		expect(screen.getByLabelText("b.mp4")).toHaveAttribute("autoplay");
+	});
+
+	it("pauses when a hidden <Activity> keeps it, without taking that as the person's pause", () => {
+		const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) { this.dispatchEvent(new Event("pause")); });
+		const player = (mode: "visible" | "hidden") => <Activity mode={mode}><ArtifactVideoPlayer src="https://share.test/c.mp4" title="c.mp4" /></Activity>;
+		const view = render(player("visible"));
+		const video = screen.getByLabelText<HTMLVideoElement>("c.mp4");
+		act(() => { video.dispatchEvent(new Event("play")); });
+		Object.defineProperty(video, "paused", { configurable: true, value: false });
+		view.rerender(player("hidden"));
+		expect(pause).toHaveBeenCalledTimes(1);
+		Object.defineProperty(video, "paused", { configurable: true, value: true });
+		view.rerender(player("visible"));
+		expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+		expect(video).toHaveAttribute("autoplay");
 	});
 
 	it("the comment workspace's video doesn't autoplay, but still pauses when hidden", () => {
