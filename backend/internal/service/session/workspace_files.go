@@ -1545,7 +1545,7 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 			return err
 		}
 		rel := filepath.ToSlash(relPath)
-		if rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		if !utf8.ValidString(rel) || rel == ".git" || strings.HasPrefix(rel, ".git/") {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1799,7 +1799,7 @@ func mergeWorkspaceFilePaths(parts []string, extraPaths map[string]struct{}) ([]
 	truncated := false
 	addPath := func(part string) {
 		rel := filepath.ToSlash(part)
-		if rel == "" {
+		if rel == "" || !utf8.ValidString(rel) {
 			return
 		}
 		if _, ok := seen[rel]; ok {
