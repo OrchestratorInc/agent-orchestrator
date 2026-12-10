@@ -23,7 +23,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
-import { useChatImageSrc } from "./chat-image-source";
+import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
 
 /** Thumbnails in a gallery share one height so the row reads as a set. */
@@ -104,14 +104,27 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
  * A source that fails falls back to its alt text rather than a broken-image box,
  * matching `MarkdownImage` in the file viewer.
  */
-export function ChatImage({ src, alt, inline, onError: onLoadError }: {
+type ChatImageProps = {
 	src?: string | Blob;
 	alt?: string;
 	/** A chip sized for a line of prose. */
 	inline?: boolean;
 	/** Told when `src` fails, so the caller can offer another source in its place. */
 	onError?: () => void;
-}) {
+};
+
+export function ChatImage(props: ChatImageProps) {
+	const cloudPath = useCloudChatImagePath(typeof props.src === "string" ? props.src : undefined);
+	return cloudPath ? <CloudChatImage {...props} path={cloudPath} /> : <ChatImageView {...props} />;
+}
+
+/** A Cloud chat's workspace image, read through the control plane and drawn as any chat image. */
+function CloudChatImage({ path, ...props }: ChatImageProps & { path: string }) {
+	const src = useCloudWorkspaceImageSrc(path);
+	return <ChatImageView {...props} src={src ?? (typeof props.src === "string" ? undefined : props.src)} alt={props.alt ?? path} />;
+}
+
+function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProps) {
 	const { t } = useTranslation();
 	const inGallery = useContext(InGallery);
 	const inAttachmentRow = useContext(InAttachmentRow);

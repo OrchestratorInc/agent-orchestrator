@@ -6,7 +6,9 @@
  * across daemon ports and sessions.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCloudCp } from "../../hooks/useCloudCp";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { attachmentURL } from "./messageAttachments";
@@ -107,4 +109,37 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 	const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
 	if (!source || !artifact) return undefined;
 	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
+}
+
+/**
+ * A Cloud session's workspace image, read through the control plane: its
+ * worker returns an image whole, base64 with its media type.
+ */
+export function useCloudWorkspaceImageSrc(path: string): string | undefined {
+	const source = useChatArtifactFiles();
+	const orgId = source?.cloud?.orgId;
+	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
+	const image = useQuery({
+		queryKey: ["cloud-workspace-image", baseUrl, orgId, source?.sessionId, path],
+		enabled: Boolean(orgId && source && ready),
+		staleTime: 60_000,
+		retry: false,
+		queryFn: async () => {
+			const revision = await client.getWorkspaceReviewRevision(orgId!, source!.sessionId, { path, scope: "combined", side: "after" });
+			return revision.exists && revision.encoding === "base64" && revision.mediaType?.startsWith("image/")
+				? `data:${revision.mediaType};base64,${revision.content}`
+				: null;
+		},
+	});
+	return image.data ?? undefined;
+}
+
+/**
+ * The workspace path a Cloud chat's image names, or undefined: outside a Cloud
+ * chat, or for a source that is not relative to its workspace.
+ */
+export function useCloudChatImagePath(src: string | undefined): string | undefined {
+	const source = useContext(ChatImageSourceContext);
+	if (!source?.cloud || !src || isAbsoluteMarkdownAssetSrc(src) || src.startsWith("data:")) return undefined;
+	return resolveMarkdownAssetPath("", src) || undefined;
 }

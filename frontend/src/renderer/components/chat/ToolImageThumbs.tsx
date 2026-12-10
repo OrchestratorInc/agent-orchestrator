@@ -11,7 +11,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
-import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
+import { useChatArtifactFiles, useChatImageSrc, useChatSessionId, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
@@ -109,9 +109,8 @@ export function ToolImageThumbsRow({
 	children: (withThumbs: boolean) => ReactNode;
 }) {
 	const sessionId = useChatSessionId();
-	const cloud = Boolean(useChatArtifactFiles()?.cloud);
 	// Looked up again only when the steps change, not on every live tick.
-	const paths = useMemo(() => (sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, cloud, max]);
+	const paths = useMemo(() => (sessionId ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, max]);
 	if (paths.length === 0) return <>{children(false)}</>;
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
@@ -131,8 +130,19 @@ export function ToolImageThumbsRow({
 }
 
 function ToolImageThumb({ path }: { path: string }) {
+	return useChatArtifactFiles()?.cloud ? <CloudToolImageThumb path={path} /> : <LocalToolImageThumb path={path} />;
+}
+
+function LocalToolImageThumb({ path }: { path: string }) {
+	return <ToolImageThumbView path={path} src={useChatImageSrc(path)} />;
+}
+
+function CloudToolImageThumb({ path }: { path: string }) {
+	return <ToolImageThumbView path={path} src={useCloudWorkspaceImageSrc(path)} />;
+}
+
+function ToolImageThumbView({ path, src }: { path: string; src: string | undefined }) {
 	const { t } = useTranslation();
-	const src = useChatImageSrc(path);
 	const [failed, setFailed] = useState(false);
 	const [open, setOpen] = useState(false);
 	if (!src || failed) return null;
