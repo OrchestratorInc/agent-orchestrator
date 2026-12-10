@@ -139,6 +139,10 @@ func TestStoppedIdleReviewResumesOnTheNextUserMessage(t *testing.T) {
 	if err != nil || review.ProviderConversationID != reviewer.ProviderConversationID() {
 		t.Fatalf("stopped reviewer lost its conversation: %+v, %v", review, err)
 	}
+	// Claude's exit hook reports an idle stop too.
+	if ok, err := h.st.UpdateReviewActivity(ctx, idleReviewID, domain.ActivityExited, "", ""); err != nil || !ok {
+		t.Fatalf("record exit: %v, %v", ok, err)
+	}
 	snapshot, err := h.svc.SnapshotForReview(ctx, idleReviewID)
 	if err != nil || snapshot.Controller != ports.ChatControllerHibernated || len(snapshot.Turns) != 1 {
 		t.Fatalf("stopped reviewer snapshot = %q with %d turns, %v", snapshot.Controller, len(snapshot.Turns), err)

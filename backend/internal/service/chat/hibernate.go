@@ -683,7 +683,7 @@ func (s *Service) admitOwner(ctx context.Context, owner domain.ConversationOwner
 // hibernated when the next message resumes it, stopped when it failed.
 func (s *Service) idleReviewState(ctx context.Context, review domain.Review) ports.ChatControllerState {
 	if s.wakeReview == nil || s.sessions == nil || review.IsArchived || review.ProviderConversationID == "" ||
-		review.ControllerError != "" || review.ReviewerActivityState == domain.ActivityExited {
+		review.ControllerError != "" {
 		return ports.ChatControllerStopped
 	}
 	s.mu.RLock()

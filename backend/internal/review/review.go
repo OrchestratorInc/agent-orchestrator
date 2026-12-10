@@ -1254,8 +1254,9 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 }
 
 // RecoverChatReviewers restores each chat reviewer with work in progress by its
-// persisted review row; an idle one resumes when it is next used. It must not re-resolve the worker's current reviewer preference:
-// that preference may have changed since this particular reviewer started.
+// persisted review row; an idle one resumes when it is next used. It must not
+// re-resolve the worker's current reviewer preference: that preference may have
+// changed since this particular reviewer started.
 func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	reviews, err := e.store.ListRecoverableChatReviews(ctx)
 	if err != nil {
