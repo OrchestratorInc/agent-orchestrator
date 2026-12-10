@@ -181,12 +181,14 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 // choice. A cancellation that fails is safe: the message just sent is newer
 // than the request, so its resume stops before it sends anything.
 func (s *Service) endScheduledResume(ctx context.Context, id domain.SessionID, turnID string) {
+	// The message is accepted, so a request cancelled since does not stop this.
+	ctx = context.WithoutCancel(ctx)
 	store, ok := s.store.(usageLimitStore)
 	source, err := s.store.TurnByID(ctx, turnID)
 	if !ok || err != nil || source.UsageLimit == nil || !source.UsageLimit.AutoResume {
 		return
 	}
-	if err := store.SetTurnAutoResume(context.WithoutCancel(ctx), source.ConversationID, turnID, nil, false, ""); err != nil {
+	if err := store.SetTurnAutoResume(ctx, source.ConversationID, turnID, nil, false, ""); err != nil {
 		s.log.Warn("cancel the scheduled resume of a request resumed on another agent", "session", id, "turn", turnID, "error", err)
 	}
 }
