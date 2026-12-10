@@ -81,25 +81,16 @@ func sendToIdleReviewer(t *testing.T, h *harness, conv *hibernationConversation,
 	awaitStoreSnapshot(t, h.st, conversation.ID, func(s store.ConversationSnapshot) bool {
 		return len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].State == want
 	})
+	// The projector still holds the send lock when the turn's row lands.
+	if err := h.svc.DrainOwner(ctx, idleReviewOwner); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// stopIdleReview retries while the projector still holds the send lock it took
-// to record the turn the test just finished.
 func stopIdleReview(t *testing.T, h *harness) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		stopped, err := h.svc.StopIdleReview(context.Background(), idleReviewID, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stopped {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("idle reviewer was not stopped")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if stopped, err := h.svc.StopIdleReview(context.Background(), idleReviewID, time.Minute); err != nil || !stopped {
+		t.Fatalf("stop idle reviewer = %v, %v", stopped, err)
 	}
 }
 
@@ -190,9 +181,6 @@ func TestUserMessageHoldsOffTheIdleStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.advance(time.Hour)
-	// The projector can hold the send lock briefly after the last turn, which
-	// would also hold off the stop.
-	time.Sleep(50 * time.Millisecond)
 	sending.midSend = func() {
 		if stopped, err := h.svc.StopIdleReview(ctx, idleReviewID, time.Minute); err != nil || stopped {
 			t.Errorf("idle stop during a send = %v, %v", stopped, err)
@@ -207,6 +195,51 @@ func TestUserMessageHoldsOffTheIdleStop(t *testing.T) {
 	}
 	if sending.midSend != nil || reviewer.calls.Load() != 0 {
 		t.Fatalf("reviewer stops = %d, want the send to hold it off", reviewer.calls.Load())
+	}
+}
+
+func TestFailedIdleStopIsFinishedLater(t *testing.T) {
+	for _, next := range []string{"idle sweep", "user message"} {
+		t.Run(next, func(t *testing.T) {
+			ctx := context.Background()
+			hostErr := errors.New("host did not answer")
+			var h *harness
+			var reviewer, resumed *hibernationConversation
+			h, reviewer, resumed = idleReviewHarness(t, func(opts *chatsvc.Options) {
+				opts.StopProviderHost = func(_ context.Context, id domain.SessionID) error {
+					if id != "review-"+idleReviewID {
+						t.Errorf("stopped host %q", id)
+					}
+					if hostErr != nil {
+						return hostErr
+					}
+					return reviewer.Close()
+				}
+			})
+			h.svc.SetReviewWakeCallback(func(context.Context, string) error {
+				if !h.svc.HasLiveControllerForOwner(idleReviewOwner) {
+					startIdleReviewer(t, h, reviewer.ProviderConversationID())
+				}
+				return nil
+			})
+			h.advance(time.Hour)
+			reviewer.shutdownErr = errors.New("provider did not stop")
+			if stopped, err := h.svc.StopIdleReview(ctx, idleReviewID, time.Minute); stopped || !errors.Is(err, hostErr) {
+				t.Fatalf("failed stop = %v, %v", stopped, err)
+			}
+			hostErr = nil
+			if next == "idle sweep" {
+				stopIdleReview(t, h)
+			} else {
+				sendToIdleReviewer(t, h, resumed, true)
+				if len(resumed.sentTexts()) != 1 {
+					t.Fatalf("resumed reviewer got %v", resumed.sentTexts())
+				}
+			}
+			if live := h.svc.HasLiveControllerForOwner(idleReviewOwner); live != (next == "user message") {
+				t.Fatalf("reviewer live = %v", live)
+			}
+		})
 	}
 }
 

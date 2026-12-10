@@ -570,6 +570,10 @@ func (s *Service) StopIdleReview(ctx context.Context, reviewID string, minIdle t
 	if err != nil {
 		return false, err
 	}
+	if controller.hibernating() {
+		err := s.finishReviewStop(ctx, owner, controller)
+		return err == nil, err
+	}
 	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
 	if !ok || !controller.Capabilities().Has(ports.ChatCapabilityResume) {
 		return false, nil
@@ -583,14 +587,43 @@ func (s *Service) StopIdleReview(ctx context.Context, reviewID string, minIdle t
 	if err := s.stopQuietProvider(ctx, controller, hibernator, hostID); err != nil {
 		return false, err
 	}
+	s.removeReviewController(owner, controller)
+	s.log.Info("idle reviewer chat stopped", "review", reviewID, "session", controller.sessionID)
+	return true, nil
+}
+
+// finishReviewStop ends a reviewer whose idle stop failed, since its controller
+// no longer takes messages. The caller holds the owner's gate.
+func (s *Service) finishReviewStop(ctx context.Context, owner domain.ConversationOwner, controller *Controller) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if s.stopProviderHost != nil {
+		if err := s.stopProviderHost(ctx, domain.ReviewerChatHostID(owner.ID)); err != nil {
+			return errors.Errorf("finish stopping reviewer chat: %w", err)
+		}
+	}
+	select {
+	case <-controller.stopped:
+	case <-ctx.Done():
+		return errors.Errorf("wait for stopped reviewer chat: %w", ctx.Err())
+	}
+	s.removeReviewController(owner, controller)
+	return nil
+}
+
+func (s *Service) removeReviewController(owner domain.ConversationOwner, controller *Controller) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.ownerControllers[owner] == controller {
 		delete(s.ownerControllers, owner)
 		delete(s.startConfigs, owner)
 	}
-	s.mu.Unlock()
-	s.log.Info("idle reviewer chat stopped", "review", reviewID, "session", controller.sessionID)
-	return true, nil
+}
+
+func (c *Controller) hibernating() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.handoff == controllerHandoffHibernate
 }
 
 func (s *Service) reviewIdle(ctx context.Context, reviewID string, minIdle time.Duration) (bool, error) {
@@ -626,13 +659,12 @@ func (s *Service) admitOwner(ctx context.Context, owner domain.ConversationOwner
 			return nil, nil, err
 		}
 		controller, err := s.ControllerForOwner(owner)
-		live := false
-		if err == nil {
-			controller.mu.Lock()
-			live = controller.state != ports.ChatControllerStopped && controller.handoff != controllerHandoffHibernate
-			controller.mu.Unlock()
-		}
-		if live {
+		if err == nil && controller.hibernating() {
+			if err := s.finishReviewStop(ctx, owner, controller); err != nil {
+				gate.unlock()
+				return nil, nil, err
+			}
+		} else if err == nil && controller.State() != ports.ChatControllerStopped {
 			release := controller.beginOperation()
 			gate.unlock()
 			return controller, release, nil
