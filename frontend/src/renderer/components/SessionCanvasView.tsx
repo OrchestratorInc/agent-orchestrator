@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
+import { MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
 import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -20,6 +20,7 @@ import {
 	storeCanvas,
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
@@ -948,7 +949,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 					{canvas && frames.length === 0 && pendingFrames.length === 0 ? (
 						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-							<FrameIcon className="size-icon-display text-muted-foreground" aria-hidden="true" />
+							<RutoIllustration className="mb-1" scene="canvas" size="panel" />
 							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
 							<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
 						</div>

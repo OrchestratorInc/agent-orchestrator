@@ -9,6 +9,7 @@ import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, 
 import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { ResizeHandle } from "./ResizeHandle";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import {
@@ -344,7 +345,7 @@ export function AutomationsView() {
 					) : null}
 					{!query.isLoading && !query.error && !hasAutomations ? (
 						<div className="mt-6 flex flex-col items-center gap-3 border-t border-border pt-12 pb-8 text-center">
-							<Clock aria-hidden="true" className="size-icon-lg text-passive" />
+							<RutoIllustration scene="automations" />
 							<p className="text-control text-muted-foreground">{t("automations.empty.title")}</p>
 							<Button type="button" size="sm" variant="secondary" onClick={() => openCreate()}>{t("automations.new")}</Button>
 						</div>

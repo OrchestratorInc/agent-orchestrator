@@ -33,6 +33,7 @@ import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isMacPlatform } from "../lib/platform";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { CloseButton } from "./ui/close-button";
 import { ArchivedSessionCardAdapter, DeleteArchivedSessionDialog } from "./SessionsBoardAdapters";
@@ -496,7 +497,8 @@ export function SessionArchiveModal({
 						ref={scrollerRef}
 					>
 						{shown.length === 0 ? (
-							<div className="px-[var(--size-command-pad-x)] py-8 text-center text-control text-muted-foreground" role="status">
+							<div className="flex flex-col items-center gap-3 px-[var(--size-command-pad-x)] py-8 text-center text-control text-muted-foreground" role="status">
+								{sessions.length === 0 ? <RutoIllustration className="mt-8" scene="archive" /> : null}
 								{sessions.length === 0 ? t("archiveModal.empty") : t("command.noResults")}
 							</div>
 						) : null}

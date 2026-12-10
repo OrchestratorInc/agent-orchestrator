@@ -27,6 +27,7 @@ import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE, WORKSPACE_REVI
 import { statusLabel, statusTone } from "../../lib/workspace-file-status";
 import { useUiStore } from "../../stores/ui-store";
 import { type FileOpenOptions } from "../FileContentPane";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { VscodeGoToFileIcon } from "../icons/VscodeGoToFileIcon";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -966,6 +967,7 @@ export function WorkspaceReviewPane({
 				<EmptyMessage
 					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">{t("files.browseAll")}</Button> : undefined}
 					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
+					illustration={allFiles.length === 0 ? <RutoIllustration scene="files" size="panel" /> : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}

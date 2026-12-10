@@ -960,16 +960,18 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 }
 
 /**
- * A pane with nothing to show: an icon over a short heading and an optional
+ * A pane with nothing to show: an icon (or an empty-state drawing) over a short heading and an optional
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; title: ReactNode; action?: ReactNode }) {
+export function EmptyMessage({ icon: Icon, title, action, illustration }: { icon: AppIcon; title: ReactNode; action?: ReactNode; illustration?: ReactNode }) {
 	return (
 		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
-			<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-				<Icon className="size-5" />
-			</span>
+			{illustration ?? (
+				<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
+					<Icon className="size-5" />
+				</span>
+			)}
 			<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
 			{action ?? null}
 		</div>

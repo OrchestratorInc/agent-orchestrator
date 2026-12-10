@@ -64,6 +64,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ArtifactPreviewModal } from "./ArtifactPreviewModal";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { Button } from "./ui/button";
 import {
 	DropdownMenu,
@@ -1075,6 +1076,7 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	}
 	return (
 		<div className="flex flex-col items-center gap-1 py-24 text-center">
+			<RutoIllustration className="mb-3" scene="artifacts" />
 			<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.empty.title")}</h2>
 			<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.empty.description")}</p>
 			<CreateArtifactMenu

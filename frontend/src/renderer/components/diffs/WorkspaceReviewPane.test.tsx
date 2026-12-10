@@ -229,13 +229,13 @@ describe("WorkspaceReviewPane", () => {
 		expect(header).not.toHaveClass("bg-background");
 	});
 
-	it("shows an empty review as an icon, its message and the way to the file tree", async () => {
+	it("shows an empty review as Ruto's drawing, its message and the way to the file tree", async () => {
 		const onBrowseAll = vi.fn();
 		const data = workspace([]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data, { kind: "unstaged" })} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 		const empty = await screen.findByTestId("empty-message");
 		expect(empty).toHaveClass("flex-1", "justify-center", "items-center");
-		expect(empty.querySelector("svg")).not.toBeNull();
+		expect(empty.querySelector('svg[data-ruto-scene="files"]')).not.toBeNull();
 		expect(empty).toHaveTextContent("No unstaged changes.");
 		const browse = screen.getByRole("button", { name: "Browse all files" });
 		await userEvent.click(browse);

@@ -13,6 +13,7 @@ import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
+import { RutoIllustration } from "./illustrations/RutoIllustration";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
@@ -117,7 +118,15 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 						{t("pullRequests.loading")}
 					</p>
 				) : shown.length === 0 ? (
-					onRetry ? null : <p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					onRetry ? null : status === "all" || status === "open" ? (
+						// Nothing at all yet gets Ruto; an empty filter keeps the plain line.
+						<div className="mt-12 flex flex-col items-center gap-3 text-center" data-pull-requests-empty="">
+							<RutoIllustration scene="pullRequests" size={compact ? "panel" : "page"} />
+							<p className="max-w-72 text-xs text-muted-foreground">{empty[status]}</p>
+						</div>
+					) : (
+						<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (

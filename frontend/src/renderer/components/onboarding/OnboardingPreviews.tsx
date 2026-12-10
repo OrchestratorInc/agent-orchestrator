@@ -829,8 +829,10 @@ export function PreviewBoard({
 			<div ref={gridRef} className="onboarding-preview-board min-h-0 flex-1 overflow-hidden">
 				{sessions.length === 0 ? (
 					// A project with no work yet: SessionsBoard shows ProjectBoardEmpty
-					// with ProjectBoardActions' "empty" placement.
+					// with ProjectBoardActions' "empty" placement. The line drawing leaves out
+					// Ruto's sketch, which is shaded and would break the black-and-white style.
 					<ProjectBoardEmpty
+						illustration={false}
 						actions={
 							<div className="mt-5 flex items-center gap-2">
 								<span className="inline-flex">
