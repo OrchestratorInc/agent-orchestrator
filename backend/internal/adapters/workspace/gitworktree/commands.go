@@ -15,7 +15,7 @@ func remoteListArgs(repo string) []string {
 }
 
 func fetchBranchArgs(repo, remote, branch string) []string {
-	return []string{"-C", repo, "fetch", remote, "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
+	return []string{"-C", repo, "fetch", "--no-auto-gc", remote, "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
 }
 
 // worktreeAddForce is git's documented override for "<path> is a missing but

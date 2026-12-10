@@ -1495,11 +1495,20 @@ func TestFetchDefaultBranchRefreshesRemoteTrackingRef(t *testing.T) {
 	if target.BaseRef != "refs/remotes/origin/main" {
 		t.Fatalf("base ref = %q, want refs/remotes/origin/main", target.BaseRef)
 	}
+	trace := filepath.Join(t.TempDir(), "git-trace")
+	t.Setenv("GIT_TRACE", trace)
 	if err := ws.FetchDefaultBranch(context.Background(), repo, target); err != nil {
 		t.Fatalf("fetch default branch: %v", err)
 	}
 	if got := gitOutput(t, git, repo, "rev-parse", "refs/remotes/origin/main"); got != freshMain {
 		t.Fatalf("origin/main = %s, want refreshed %s", got, freshMain)
+	}
+	traced, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(traced), "maintenance run --auto") || strings.Contains(string(traced), "gc --auto") {
+		t.Fatalf("fetch started automatic Git maintenance:\n%s", traced)
 	}
 }
 

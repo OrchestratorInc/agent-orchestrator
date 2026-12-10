@@ -518,7 +518,7 @@ func fetchBranchArgs(repo, remote, branch string, extraGitArgs ...string) []stri
 	args := make([]string, 0, len(extraGitArgs)+8)
 	args = append(args, "-C", repo)
 	args = append(args, extraGitArgs...)
-	args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--", remote, refspec)
+	args = append(args, "fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-gc", "--", remote, refspec)
 	return args
 }
 

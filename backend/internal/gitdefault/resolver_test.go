@@ -28,6 +28,8 @@ func TestResolveUsesLiveRemoteHeadInsteadOfCheckedOutBranch(t *testing.T) {
 	// Make the local cache stale. The live bare repository still advertises dev.
 	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	trace := filepath.Join(t.TempDir(), "git-trace")
+	t.Setenv("GIT_TRACE", trace)
 	resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -40,6 +42,13 @@ func TestResolveUsesLiveRemoteHeadInsteadOfCheckedOutBranch(t *testing.T) {
 	}
 	if got := gitOutput(t, repo, "rev-parse", resolution.Ref); got != wantSHA {
 		t.Fatalf("fetched default SHA = %s, want live remote tip %s", got, wantSHA)
+	}
+	traced, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(traced), "maintenance run --auto") || strings.Contains(string(traced), "gc --auto") {
+		t.Fatalf("fetch started automatic Git maintenance:\n%s", traced)
 	}
 }
 

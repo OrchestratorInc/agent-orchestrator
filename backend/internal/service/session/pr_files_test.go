@@ -380,6 +380,8 @@ func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {
 	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
 	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://github.com/acme/repo/pull/42", Provider: "github", Host: "github.com", Repo: "acme/repo", TargetBranch: "main", BaseSHA: base, HeadSHA: head}}
 
+	trace := filepath.Join(t.TempDir(), "git-trace")
+	t.Setenv("GIT_TRACE", trace)
 	files, err := (&Service{store: st}).ListPRFiles(context.Background(), "ao-1", 42, "https://github.com/acme/repo/pull/42")
 	if err != nil {
 		t.Fatal(err)
@@ -389,5 +391,12 @@ func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {
 	}
 	if !gitCommitExists(context.Background(), checkout, base) || !gitCommitExists(context.Background(), checkout, head) {
 		t.Fatal("persisted base and head revisions were not both fetched")
+	}
+	traced, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(traced), "maintenance run --auto") || strings.Contains(string(traced), "gc --auto") {
+		t.Fatalf("fetch started automatic Git maintenance:\n%s", traced)
 	}
 }

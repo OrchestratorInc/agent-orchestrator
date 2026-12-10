@@ -425,7 +425,7 @@ func ensurePRRevisionObjects(ctx context.Context, root, remote string, pr domain
 	}
 	if strings.TrimSpace(remote) != "" && len(refspecs) > 0 {
 		fetchCtx, cancel := context.WithTimeout(ctx, workspaceReviewTimeout)
-		_, _ = gitWorkspaceOutput(fetchCtx, root, append([]string{"fetch", "--no-tags", remote}, refspecs...)...)
+		_, _ = gitWorkspaceOutput(fetchCtx, root, append([]string{"fetch", "--no-tags", "--no-auto-gc", remote}, refspecs...)...)
 		cancel()
 	}
 	if !gitCommitExists(ctx, root, pr.BaseSHA) || !gitCommitExists(ctx, root, pr.HeadSHA) {
