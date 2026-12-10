@@ -132,6 +132,7 @@ describe("ArtifactFileView", () => {
 			expect(screen.getByRole("button", { name: "Full screen" })).toBeInTheDocument();
 		} else if (tag === "audio") expect(media).toHaveAttribute("controls");
 		if (tag !== "img") {
+			// A shown video loads ahead so it plays and seeks without stalling; audio only reads its length.
 			expect(media).toHaveAttribute("preload", tag === "video" ? "auto" : "metadata");
 			// Videos start on their own in the app's player; audio waits for a press.
 			if (tag === "video") expect(media).toHaveAttribute("autoplay");
