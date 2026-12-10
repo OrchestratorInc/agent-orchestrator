@@ -72,6 +72,43 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 	}
 }
 
+func TestCloudReportCountsUsageUnderTheAgentThatMadeIt(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{testCatalog(t)})
+	reader.now = func() time.Time { return now }
+	at := func(hour int) time.Time { return time.Date(2026, 12, 3, hour, 0, 0, 0, time.UTC) }
+
+	report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{
+		// A Claude Code session reviewed by agy: the review's hour comes first.
+		{Hour: at(13), SessionID: "s-1", Harness: "claude-code", Agent: "agy",
+			Upstream: "google", Model: "gemini-4-neon", Requests: 2, InputTokens: 50},
+		{Hour: at(14), SessionID: "s-1", Harness: "claude-code", Agent: "claude-code",
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 3, InputTokens: 10},
+		// An older client that sends only the session's agent.
+		{Hour: at(14), SessionID: "s-2", Harness: "codex",
+			Upstream: "chatgpt", Model: "gpt-5.5", Requests: 1, InputTokens: 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harnesses := map[string]domain.AgentHarness{}
+	for _, row := range report.Rows {
+		harnesses[row.ModelID] = row.Harness
+	}
+	if harnesses["gemini-4-neon"] != domain.HarnessAgy || harnesses["claude-opus-5-5"] != domain.HarnessClaudeCode ||
+		harnesses["gpt-5.5"] != domain.HarnessCodex {
+		t.Fatalf("row harnesses = %v", harnesses)
+	}
+	sessions := map[domain.SessionID]domain.AgentHarness{}
+	for _, session := range report.Sessions {
+		sessions[session.SessionID] = session.Harness
+	}
+	// A session is still its own agent's, whatever agent spent in it first.
+	if sessions["s-1"] != domain.HarnessClaudeCode || sessions["s-2"] != domain.HarnessCodex {
+		t.Fatalf("session harnesses = %v", sessions)
+	}
+}
+
 func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 	// The required providers plus one Gemini model that Vertex lists too.
 	table := strings.TrimSuffix(strings.TrimSpace(reportPriceTable), "}") + `,
