@@ -6783,6 +6783,7 @@
 	"move.noteUntracked_other": "{{count}} of them are untracked. Check them for secrets:",
 	"move.noteWithheld_one": "{{file}} stays on this computer. Secret environment files are never pushed.",
 	"move.noteWithheld_other": "{{count}} secret files, such as {{file}}, stay on this computer.",
+	"move.noteWorktreeRemoved": "Its worktree here is then removed, ignored files included.",
 	"move.noteTooLarge": "The full conversation is over Orchestrator Cloud's upload limit.",
 	"moveHere.keptInUse": "The Cloud session was used again after the move, so Orchestrator kept it. Archive it in the cloud if you don't need it.",
 	"moveHere.finishKeptInUse": "Orchestrator kept the Cloud copy of a session that moved to this computer, because it was used again after the move. Archive it in the cloud if you don't need it.",

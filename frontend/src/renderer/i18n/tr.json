@@ -6736,6 +6736,7 @@
 	"move.noteUntracked_other": "Bunlardan {{count}} tanesi izlenmiyor. Gizli bilgi içermediklerini kontrol edin:",
 	"move.noteWithheld_one": "{{file}} bu bilgisayarda kalır. Gizli ortam dosyaları asla gönderilmez.",
 	"move.noteWithheld_other": "{{file}} gibi {{count}} gizli dosya bu bilgisayarda kalır.",
+	"move.noteWorktreeRemoved": "Ardından buradaki çalışma ağacı, yok sayılan dosyalar dahil kaldırılır.",
 	"move.noteTooLarge": "Konuşmanın tamamı Orchestrator Cloud yükleme sınırını aşıyor.",
 	"moveHere.keptInUse": "Cloud oturumu taşımadan sonra yeniden kullanıldı, bu yüzden Orchestrator onu korudu. Gerekmiyorsa bulutta arşivleyin.",
 	"moveHere.finishKeptInUse": "Orchestrator, bu bilgisayara taşınan bir oturumun Cloud kopyasını, taşımadan sonra yeniden kullanıldığı için korudu. Gerekmiyorsa bulutta arşivleyin.",

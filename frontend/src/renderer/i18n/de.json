@@ -6803,6 +6803,7 @@
 	"move.noteUntracked_other": "{{count}} davon sind nicht versioniert. Prüfe sie auf Geheimnisse:",
 	"move.noteWithheld_one": "{{file}} bleibt auf diesem Computer. Geheime Umgebungsdateien werden nie gepusht.",
 	"move.noteWithheld_other": "{{count}} geheime Dateien, etwa {{file}}, bleiben auf diesem Computer.",
+	"move.noteWorktreeRemoved": "Danach wird ihr Worktree hier entfernt, einschließlich ignorierter Dateien.",
 	"move.noteTooLarge": "Der vollständige Verlauf überschreitet das Upload-Limit von Orchestrator Cloud.",
 	"moveHere.keptInUse": "Die Cloud-Sitzung wurde nach dem Verschieben erneut verwendet, daher hat Orchestrator sie behalten. Archiviere sie in der Cloud, wenn du sie nicht brauchst.",
 	"moveHere.finishKeptInUse": "Orchestrator hat die Cloud-Kopie einer auf diesen Computer verschobenen Sitzung behalten, weil sie nach dem Verschieben erneut verwendet wurde. Archiviere sie in der Cloud, wenn du sie nicht brauchst.",

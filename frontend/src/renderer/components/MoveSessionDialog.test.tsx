@@ -139,7 +139,9 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	const user = userEvent.setup();
 	expect((await screen.findByTestId("move-summary")).textContent).toBe("This session moves to your app Cloud project with a summary of its conversation. It's archived on this computer.");
 	expect(screen.getByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
-	// No branch, size or worktree details anywhere.
+	// Nothing stays here, so the worktree goes, ignored files with it.
+	expect(screen.getByText("Its worktree here is then removed, ignored files included.")).toBeTruthy();
+	// No branch or size details anywhere.
 	expect(screen.queryByText("feat/x")).toBeNull();
 	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
 	// The picture is the sidebar's Projects list: a Cloud entry for the project
@@ -339,12 +341,16 @@ it("says a plan is needed and resumes the agent when Cloud refuses the session m
 	expect(screen.getByText("The agent here is running again.")).toBeTruthy();
 	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
 	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
+	// Both ways out: a plan, or another try.
+	expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 });
 
-it("says the plan's sessions are full when Cloud refuses the session for its slots", async () => {
+it("says the plan's sessions are full when Cloud refuses the session for its slots, and keeps Try again", async () => {
 	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" });
 	cloud.createSession.mockRejectedValue(new CloudCpError("All worker slots are in use.", { status: 409, code: "WORKER_SLOTS_FULL" }));
 	renderDialog();
 	const user = userEvent.setup();
@@ -352,6 +358,9 @@ it("says the plan's sessions are full when Cloud refuses the session for its slo
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText("Your plan's cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
 	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+	// A slot can free up, so Try again stays beside a bigger plan.
+	expect(screen.getByRole("button", { name: "Choose a plan" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")).toBe(false);
 });
 
 it("says the move uses the organization's Cloud project for the repository", async () => {
@@ -496,7 +505,8 @@ it("says the full conversation moves when it has subagents", async () => {
 	daemon.preview = { data: { branch: "feat/x", changes: [], transcript: { bytes: 2048, subagents: 2 } } };
 	renderDialog();
 	expect((await screen.findByTestId("move-summary")).textContent).toContain("and its full conversation move to");
-	expect(screen.queryByTestId("move-notes")).toBeNull();
+	// Nothing to push and nothing withheld: the only note is that the worktree goes.
+	expect(screen.getByTestId("move-notes").textContent).toBe("Its worktree here is then removed, ignored files included.");
 });
 
 it("keeps the dialog open and says why when the conversation could not upload", async () => {
@@ -587,6 +597,8 @@ it("says secret environment files stay on this computer", async () => {
 	renderDialog();
 	expect(await screen.findByText("2 secret files, such as .env, stay on this computer.")).toBeTruthy();
 	expect(screen.getByText("1 uncommitted file is committed and pushed with it.")).toBeTruthy();
+	// The archive keeps the worktree that holds them, so it must not say the worktree is removed.
+	expect(screen.queryByText(/worktree here is then removed/)).toBeNull();
 });
 
 it("names the one secret environment file that stays, with nothing else to push", async () => {
@@ -594,6 +606,7 @@ it("names the one secret environment file that stays, with nothing else to push"
 	renderDialog();
 	expect(await screen.findByText(".env stays on this computer. Secret environment files are never pushed.")).toBeTruthy();
 	expect(screen.queryByText(/uncommitted file/)).toBeNull();
+	expect(screen.queryByText(/worktree here is then removed/)).toBeNull();
 });
 
 it("saves the move before Cloud's create, so a relaunch finishes it under the same id", async () => {

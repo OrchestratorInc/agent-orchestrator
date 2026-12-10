@@ -7020,6 +7020,7 @@
 	"move.noteWithheld_one": "{{file}} reste sur cet ordinateur. Les fichiers d'environnement secrets ne sont jamais poussés.",
 	"move.noteWithheld_many": "{{count}} fichiers secrets, comme {{file}}, restent sur cet ordinateur.",
 	"move.noteWithheld_other": "{{count}} fichiers secrets, comme {{file}}, restent sur cet ordinateur.",
+	"move.noteWorktreeRemoved": "Son worktree est ensuite supprimé ici, fichiers ignorés compris.",
 	"move.noteTooLarge": "La conversation complète dépasse la limite d'envoi d'Orchestrator Cloud.",
 	"moveHere.keptInUse": "La session Cloud a été réutilisée après le déplacement, Orchestrator l'a donc conservée. Archivez-la dans le cloud si vous n'en avez pas besoin.",
 	"moveHere.finishKeptInUse": "Orchestrator a conservé la copie Cloud d'une session déplacée vers cet ordinateur, car elle a été réutilisée après le déplacement. Archivez-la dans le cloud si vous n'en avez pas besoin.",

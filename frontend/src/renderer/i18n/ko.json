@@ -6803,6 +6803,7 @@
 	"move.noteUntracked_other": "그중 {{count}}개는 추적되지 않는 파일입니다. 비밀 정보가 없는지 확인하세요:",
 	"move.noteWithheld_one": "{{file}}은(는) 이 컴퓨터에 남습니다. 비밀 환경 파일은 푸시되지 않습니다.",
 	"move.noteWithheld_other": "{{file}} 등 비밀 파일 {{count}}개는 이 컴퓨터에 남습니다.",
+	"move.noteWorktreeRemoved": "그런 다음 이 컴퓨터의 worktree가 무시된 파일을 포함해 삭제됩니다.",
 	"move.noteTooLarge": "전체 대화가 Orchestrator Cloud 업로드 한도를 넘습니다.",
 	"moveHere.keptInUse": "Cloud 세션이 이동 후 다시 사용되어 Orchestrator가 보관했습니다. 필요 없으면 클라우드에서 보관 처리하세요.",
 	"moveHere.finishKeptInUse": "이 컴퓨터로 이동한 세션의 Cloud 사본이 이동 후 다시 사용되어 Orchestrator가 보관했습니다. 필요 없으면 클라우드에서 보관 처리하세요.",

@@ -221,14 +221,23 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									{signIn.waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
 									{t("move.signInShort")}
 								</Button>
-							) : (needsPlan && step === undefined) || (planRefused(error) && offering.selfServeBilling && !moving) ? (
+							) : needsPlan && step === undefined ? (
 								<Button type="button" variant="primary" onClick={choosePlan}>
 									{t("move.choosePlan")}
 								</Button>
 							) : ready ? (
-								<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
-									{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
-								</Button>
+								<>
+									{/* Cloud refused the session for its plan mid-move: a bigger plan is
+									    one way out, and Try again stays, since a slot can free up. */}
+									{planRefused(error) && offering.selfServeBilling && !moving ? (
+										<Button type="button" variant="secondary" onClick={choosePlan}>
+											{t("move.choosePlan")}
+										</Button>
+									) : null}
+									<Button type="button" variant="primary" onClick={() => void start()} disabled={!target || moving}>
+										{moving ? t("move.moving") : error ? t("move.retry") : t("move.submit")}
+									</Button>
+								</>
 							) : null}
 						</>
 					)}
@@ -241,8 +250,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 /**
  * What the person should know before a move, each line only when it applies:
  * a working agent stops, uncommitted files are pushed (untracked ones named,
- * to check for secrets), secret env files stay here, and what of the
- * conversation can't upload.
+ * to check for secrets), secret env files stay here, what of the
+ * conversation can't upload, and that the worktree is removed with its
+ * ignored files (unless secret env files keep it here).
  */
 function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidecarTooLarge }: {
 	agentWorking: boolean;
@@ -260,6 +270,8 @@ function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidec
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
+	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
+	if (withheld.length === 0) notes.push({ key: "worktree", text: t("move.noteWorktreeRemoved") });
 	if (notes.length === 0) return null;
 	return (
 		<ul className="flex flex-col gap-1.5" data-testid="move-notes">

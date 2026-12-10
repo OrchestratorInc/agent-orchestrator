@@ -7020,6 +7020,7 @@
 	"move.noteWithheld_one": "{{file}} se queda en este equipo. Los archivos de entorno secretos nunca se suben.",
 	"move.noteWithheld_many": "{{count}} archivos secretos, como {{file}}, se quedan en este equipo.",
 	"move.noteWithheld_other": "{{count}} archivos secretos, como {{file}}, se quedan en este equipo.",
+	"move.noteWorktreeRemoved": "Después su worktree se elimina aquí, incluidos los archivos ignorados.",
 	"move.noteTooLarge": "La conversación completa supera el límite de subida de Orchestrator Cloud.",
 	"moveHere.keptInUse": "La sesión en la nube se volvió a usar después del traslado, así que Orchestrator la conservó. Archívala en la nube si no la necesitas.",
 	"moveHere.finishKeptInUse": "Orchestrator conservó la copia en la nube de una sesión que se movió a este ordenador, porque se volvió a usar después del traslado. Archívala en la nube si no la necesitas.",

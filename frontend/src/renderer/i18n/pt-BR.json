@@ -7020,6 +7020,7 @@
 	"move.noteWithheld_one": "{{file}} fica neste computador. Arquivos de ambiente secretos nunca são enviados.",
 	"move.noteWithheld_many": "{{count}} arquivos secretos, como {{file}}, ficam neste computador.",
 	"move.noteWithheld_other": "{{count}} arquivos secretos, como {{file}}, ficam neste computador.",
+	"move.noteWorktreeRemoved": "Depois seu worktree aqui é removido, incluindo os arquivos ignorados.",
 	"move.noteTooLarge": "A conversa completa passa do limite de envio do Orchestrator Cloud.",
 	"moveHere.keptInUse": "A sessão na nuvem foi usada de novo depois da movimentação, então o Orchestrator a manteve. Arquive-a na nuvem se não precisar dela.",
 	"moveHere.finishKeptInUse": "O Orchestrator manteve a cópia na nuvem de uma sessão movida para este computador, porque ela foi usada de novo depois da movimentação. Arquive-a na nuvem se não precisar dela.",

@@ -6803,6 +6803,7 @@
 	"move.noteUntracked_other": "そのうち {{count}} 件は未追跡です。シークレットが含まれていないか確認してください:",
 	"move.noteWithheld_one": "{{file}} はこのコンピューターに残ります。秘密の環境ファイルはプッシュされません。",
 	"move.noteWithheld_other": "{{file}} などシークレットファイル {{count}} 件はこのコンピューターに残ります。",
+	"move.noteWorktreeRemoved": "その後、このコンピュータの worktree は無視されたファイルも含めて削除されます。",
 	"move.noteTooLarge": "会話全体が Orchestrator Cloud のアップロード上限を超えています。",
 	"moveHere.keptInUse": "Cloud セッションは移動後に再び使われたため、Orchestrator はそれを残しました。不要であればクラウドでアーカイブしてください。",
 	"moveHere.finishKeptInUse": "このコンピューターに移動したセッションの Cloud 側のコピーは、移動後に再び使われたため残しました。不要であればクラウドでアーカイブしてください。",

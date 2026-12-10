@@ -6785,6 +6785,7 @@
 	"move.noteUntracked_other": "其中 {{count}} 个未被跟踪。请检查其中是否有密钥：",
 	"move.noteWithheld_one": "{{file}} 会留在这台电脑上。机密环境文件永远不会被推送。",
 	"move.noteWithheld_other": "{{file}} 等 {{count}} 个密钥文件会留在这台电脑上。",
+	"move.noteWorktreeRemoved": "随后其在此电脑上的 worktree 连同被忽略的文件一起删除。",
 	"move.noteTooLarge": "完整对话超出了 Orchestrator Cloud 的上传上限。",
 	"moveHere.keptInUse": "该 Cloud 会话在移动后被再次使用，因此 Orchestrator 保留了它。如果不需要，请在云端将其归档。",
 	"moveHere.finishKeptInUse": "Orchestrator 保留了一个已移动到这台电脑的会话的 Cloud 副本，因为它在移动后被再次使用。如果不需要，请在云端将其归档。",
