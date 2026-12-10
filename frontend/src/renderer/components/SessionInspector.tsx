@@ -8,7 +8,8 @@ import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
 import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
 import { SessionCanvasView } from "./SessionCanvasView";
-import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
@@ -311,6 +312,11 @@ export const SessionInspector = memo(function SessionInspector({
 	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
 	const canvas = canvasAvailable ? canvasQuery.data : undefined;
 	const canvasFrameCount = canvas?.frames.length ?? 0;
+	// The agent is drawing a new frame: the tab is there from that moment, not
+	// only once the frame lands. Read once the canvas has loaded, so a frame
+	// already on it is not taken for one being drawn.
+	const canvasDrawing = useCanvasDrawing(session?.id, hostId, canvas?.frames ?? NO_CANVAS_FRAMES, canvas !== undefined);
+	const canvasShown = canvasFrameCount > 0 || canvasDrawing;
 	const canvasUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
 	);
@@ -472,6 +478,18 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		useUiStore.getState().setCanvasUnseen(uiKey, true);
 	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
+	// The first frame opens the canvas as soon as the agent starts drawing it,
+	// so its skeleton is in view instead of a tab that is not there yet.
+	const drawingSeen = useRef<{ key: string; drawing: boolean } | undefined>(undefined);
+	useEffect(() => {
+		if (!uiKey) return;
+		const wasDrawing = drawingSeen.current?.key === uiKey && drawingSeen.current.drawing;
+		drawingSeen.current = { key: uiKey, drawing: canvasDrawing };
+		if (!canvasDrawing || wasDrawing || canvasFrameCount > 0) return;
+		if (isInspectorVisible && requestedView === "canvas") return;
+		useUiStore.getState().setInspectorOpen(uiKey, true);
+		setView("canvas");
+	}, [canvasDrawing, canvasFrameCount, isInspectorVisible, requestedView, setView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -522,7 +540,7 @@ export const SessionInspector = memo(function SessionInspector({
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
 		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
-		|| (entry.id === "canvas" && canvasFrameCount > 0))
+		|| (entry.id === "canvas" && canvasShown))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
@@ -533,8 +551,8 @@ export const SessionInspector = memo(function SessionInspector({
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
-			// Canvas shows once the agent has drawn on it.
-			&& (entry.id !== "canvas" || canvasFrameCount > 0)
+			// Canvas shows once the agent starts drawing on it.
+			&& (entry.id !== "canvas" || canvasShown)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
@@ -951,6 +969,7 @@ export const SessionInspector = memo(function SessionInspector({
 });
 
 const NO_DOCKED_VIEWS: string[] = [];
+const NO_CANVAS_FRAMES: CanvasFrame[] = [];
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;

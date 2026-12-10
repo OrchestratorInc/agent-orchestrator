@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
 import { Button } from "./ui/button";
@@ -41,33 +41,14 @@ import {
 	zoomAt,
 	zoomTo,
 } from "../lib/canvas-camera";
-import { conversationQueryKey } from "../hooks/useConversation";
-import { type PendingCanvasDraws, type PendingCanvasFrame, pendingCanvasDraws } from "../lib/canvas-pending-draws";
-import type { ConversationSnapshot } from "../types/conversation";
+import { usePendingCanvasDraws } from "../hooks/usePendingCanvasDraws";
+import type { PendingCanvasFrame } from "../lib/canvas-pending-draws";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
 const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
-const NO_PENDING_DRAWS: PendingCanvasDraws = { pendingFrames: [], editingFrameIds: new Set() };
-
-/** The canvas writes the agent has in flight, read from the session's conversation. */
-function usePendingCanvasDraws(sessionId: string, hostId: string | undefined, frames: readonly CanvasFrame[]): PendingCanvasDraws {
-	const queryClient = useQueryClient();
-	const key = useMemo(() => conversationQueryKey(sessionId, hostId), [hostId, sessionId]);
-	const data = useSyncExternalStore(
-		useCallback((onChange) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
-		() => queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key),
-	);
-	return useMemo(() => {
-		const pages = data?.pages;
-		if (!pages || pages.length === 0) return NO_PENDING_DRAWS;
-		const runningTurnIds = new Set(pages.flatMap((page) => page.turns.filter((turn) => turn.state === "running").map((turn) => turn.id)));
-		if (runningTurnIds.size === 0) return NO_PENDING_DRAWS;
-		return pendingCanvasDraws(pages.flatMap((page) => page.items), runningTurnIds, frames);
-	}, [data, frames]);
-}
 
 /** How long a frame's page has to answer what is under a point. */
 /** How long after the last design change it is saved into the frame. */
