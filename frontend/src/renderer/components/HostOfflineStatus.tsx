@@ -8,13 +8,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { useShellMaybe } from "../lib/shell-context";
 import { useUiStore } from "../stores/ui-store";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
-import { offlineReason, RETRY_FEEDBACK_MS } from "./RemoteHostsSection";
-
-export function hostOfflineReasonKey(host: RemoteHost | undefined) {
-	return host?.failureReason === "unauthorized" ? "remote.hostUnauthorized" as const
-		: host?.failureReason === "incompatible" ? "remote.hostIncompatible" as const
-		: "remote.hostOffline" as const;
-}
+import { offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 
 export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost | undefined; label: string; updatedAt?: number }) {
 	const { t } = useTranslation();
@@ -30,18 +24,12 @@ export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost
 		if (retrying || !shell?.retryRemoteHosts) return;
 		setRetrying(true);
 		setRetried(false);
-		let pending: Promise<unknown>;
-		try {
-			pending = Promise.resolve(shell.retryRemoteHosts());
-		} catch (error) {
-			pending = Promise.reject(error);
-		}
-		await Promise.all([pending.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, RETRY_FEEDBACK_MS))]);
+		await retryWithFeedback(shell.retryRemoteHosts);
 		if (!mounted.current) return;
 		setRetrying(false);
 		setRetried(true);
 	};
-	const reason = host?.failureReason ? t(hostOfflineReasonKey(host)) : host ? offlineReason(host, t) : t("remote.hostOffline");
+	const reason = offlineReason(host, t);
 	const action = host?.status === "connecting" || retrying
 		? <Button type="button" size="sm" variant="secondary" aria-busy="true" disabled>{t("terminal.connecting")}</Button>
 		: host?.failureReason === "unauthorized"

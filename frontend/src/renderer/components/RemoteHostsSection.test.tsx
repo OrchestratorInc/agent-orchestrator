@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: mocks.cloudBaseUrl } }) }));
 vi.mock("../lib/remote-host-removal", () => ({ removeRemoteHost: mocks.removeRemoteHost }));
 
-import { RETRY_FEEDBACK_MS, RemoteHostsSection } from "./RemoteHostsSection";
+import { RemoteHostsSection } from "./RemoteHostsSection";
+import { RETRY_FEEDBACK_MS } from "../lib/remote-host-offline";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { useUiStore } from "../stores/ui-store";
 import { SidebarMenu, SidebarMenuItem, SidebarProvider } from "./ui/sidebar";
@@ -108,7 +109,7 @@ it("ignores clicks while a Retry is still showing, and recovers when the retry i
 
 it.each([
 	["a connect error", { error: "Host does not belong to this account." }, "Host does not belong to this account."],
-	["a rejected password", { failureReason: "unauthorized" as const }, "Access rejected"],
+	["a rejected password", { failureReason: "unauthorized" as const }, "The host rejected this device."],
 	["an unknown failure", {}, "Host is offline. Check its address and password."],
 ])("says why the host is offline after %s", async (_name, change, reason) => {
 	vi.useFakeTimers();
@@ -157,7 +158,7 @@ it("does not say a host that refused this device could not be reached", async ()
 	renderHosts([{ ...dead, unreachable: undefined, failureReason: "unauthorized" }]);
 	await act(async () => { fireEvent.click(screen.getByText("Orchestrator").closest("button")!); });
 	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
-	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent(/^Access rejected$/);
+	expect(screen.getByTestId("remote-host-failure")).toHaveTextContent(/^The host rejected this device\. Pair again/);
 });
 
 it("removes an offline host from its row, from the account when this desktop syncs with it", async () => {

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import "../i18n";
 import { HostOfflineStatus } from "./HostOfflineStatus";
-import { RETRY_FEEDBACK_MS } from "./RemoteHostsSection";
+import { RETRY_FEEDBACK_MS } from "../lib/remote-host-offline";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -40,4 +40,14 @@ it("recovers when the retry itself throws, and drops the reason once the host co
 	rerenderHost({ ...dead, status: "connected", unreachable: undefined });
 	rerenderHost(dead);
 	expect(screen.queryByTestId("host-offline-reason")).toBeNull();
+});
+
+it("gives the same reason the sidebar does, for every failure", async () => {
+	const { offlineReason } = await import("../lib/remote-host-offline");
+	const t = ((key: string) => key) as never;
+	expect(offlineReason({ ...dead, failureReason: "unauthorized" }, t)).toBe("remote.hostUnauthorized");
+	expect(offlineReason({ ...dead, unreachable: undefined, failureReason: "incompatible" }, t)).toBe("remote.hostIncompatible");
+	expect(offlineReason(dead, t)).toBe("remote.notAnswering");
+	expect(offlineReason({ ...dead, unreachable: undefined, error: "disk full" }, t)).toBe("disk full");
+	expect(offlineReason(undefined, t)).toBe("remote.hostOffline");
 });

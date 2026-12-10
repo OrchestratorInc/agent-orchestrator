@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { AlertTriangle, Folder, MoreVertical, RotateCw, Settings2, Trash2 } from "@/components/app-icons";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { useSettings } from "../hooks/useSettings";
 import { removeRemoteHost } from "../lib/remote-host-removal";
+import { offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -18,22 +18,6 @@ type Props = {
 	renderProject: (host: RemoteHost, workspace: WorkspaceSummary) => ReactNode;
 	onRetry: () => Promise<void> | void;
 };
-
-/**
- * A connect that fails at once (a dead tunnel answers in tens of
- * milliseconds) would flip the row back before it ever painted "Connecting…",
- * so a Retry the user clicked shows it for at least this long.
- */
-export const RETRY_FEEDBACK_MS = 700;
-
-/** Why an offline host could not be reached, in words the row can show. */
-export function offlineReason(host: RemoteHost, t: TFunction): string {
-	if (host.failureReason === "unauthorized") return t("remote.passwordRejected");
-	if (host.failureReason === "incompatible") return t("remote.hostIncompatible");
-	if (host.unreachable) return t("remote.notAnswering");
-	if (host.error) return host.error;
-	return t("remote.hostOffline");
-}
 
 /** Only host-specific chrome lives here; project and session rows are shared. */
 export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], renderProject, onRetry }: Props) {
@@ -72,17 +56,8 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 			next.delete(host.hostId);
 			return next;
 		});
-		let pending: Promise<unknown>;
 		try {
-			pending = Promise.resolve(onRetry());
-		} catch (error) {
-			pending = Promise.reject(error);
-		}
-		try {
-			await Promise.all([
-				pending.catch(() => undefined),
-				new Promise((resolve) => setTimeout(resolve, RETRY_FEEDBACK_MS)),
-			]);
+			await retryWithFeedback(onRetry);
 		} finally {
 			if (mounted.current) {
 				setRetrying((previous) => {
