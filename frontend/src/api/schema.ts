@@ -11548,7 +11548,7 @@ export interface components {
         };
         PutCanvasFramesRequest: {
             frames: components["schemas"]["CanvasFrameInput"][];
-            /** @description Ignore x and y on frames this change creates, so the canvas places them. x and y still move frames that already exist. */
+            /** @description Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created. */
             placeNew?: boolean;
         };
         PutCanvasFramesResponse: {

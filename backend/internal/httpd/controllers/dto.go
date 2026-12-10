@@ -6051,7 +6051,7 @@ type CanvasFrameInput struct {
 type PutCanvasFramesRequest struct {
 	Frames []CanvasFrameInput `json:"frames"`
 	// PlaceNew lets the canvas place every frame this change creates.
-	PlaceNew bool `json:"placeNew,omitempty" description:"Ignore x and y on frames this change creates, so the canvas places them. x and y still move frames that already exist."`
+	PlaceNew bool `json:"placeNew,omitempty" description:"Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created."`
 }
 
 // PutCanvasFramesResponse is the canvas after the change and the frames it wrote.
