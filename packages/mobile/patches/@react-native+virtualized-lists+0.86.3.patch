@@ -1,16 +1,22 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b41..f77c1a3 100644
+index 0fa5b41..81501c0 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-@@ -53,13 +53,38 @@ export type CellMetricProps = {
+@@ -53,13 +53,45 @@ export type CellMetricProps = {
    ...
  };
  
-+type ApproxLayout = {
-+  version: number,
++type CellKeys = {
 +  data: unknown,
++  count: number,
 +  getItem: unknown,
 +  keyExtractor: unknown,
++  keys: Array<string>,
++};
++
++type ApproxLayout = {
++  version: number,
++  keys: Array<string>,
 +  lengths: Array<number>,
 +  offsets: Array<number>,
 +  prefix: Array<number>,
@@ -38,14 +44,14 @@ index 0fa5b41..f77c1a3 100644
 +  // for cells not on screen (_approxLayout) are taken again after.
 +  _metricsVersion: number = 0;
 +  _approxLayout: ?ApproxLayout = null;
++  _cellKeys: ?CellKeys = null;
    _highestMeasuredCellIndex = 0;
    _measuredCellsLength = 0;
    _measuredCellsCount = 0;
-@@ -85,6 +110,13 @@ export default class ListMetricsAggregator {
+@@ -85,6 +117,12 @@ export default class ListMetricsAggregator {
      layout: LayoutRectangle,
    }): boolean {
      this._invalidateIfOrientationChanged(orientation);
-+    this._metricsVersion++;
 +    if (this._prependedPending > 0 && !this._prependedLaidOut) {
 +      this._prependedLaidOut = true;
 +      this._prependedLaidOutAt = Date.now();
@@ -55,9 +61,16 @@ index 0fa5b41..f77c1a3 100644
  
      const next: CellMetrics = {
        index: cellIndex,
-@@ -113,8 +145,105 @@ export default class ListMetricsAggregator {
+@@ -110,11 +148,112 @@ export default class ListMetricsAggregator {
+         this._highestMeasuredCellIndex,
+         cellIndex,
+       );
++      this._metricsVersion++;
        return true;
      } else {
++      if (shifted || !curr.isMounted) {
++        this._metricsVersion++;
++      }
        curr.isMounted = true;
 +      return shifted;
 +    }
@@ -161,7 +174,7 @@ index 0fa5b41..f77c1a3 100644
    }
  
    /**
-@@ -124,6 +253,7 @@ export default class ListMetricsAggregator {
+@@ -124,6 +263,7 @@ export default class ListMetricsAggregator {
      const curr = this._cellMetrics.get(cellKey);
      if (curr) {
        curr.isMounted = false;
@@ -169,7 +182,7 @@ index 0fa5b41..f77c1a3 100644
      }
    }
  
-@@ -162,47 +292,144 @@ export default class ListMetricsAggregator {
+@@ -162,47 +302,164 @@ export default class ListMetricsAggregator {
     * cells
     */
    getCellMetricsApprox(index: number, props: CellMetricProps): CellMetrics {
@@ -201,18 +214,6 @@ index 0fa5b41..f77c1a3 100644
 -            highestMeasuredCellFrame.offset +
 -            highestMeasuredCellFrame.length +
 -            this._averageCellLength * (index - highestMeasuredCellIndex - 1);
--        }
--      }
--
--      if (offset == null) {
--        offset = this._averageCellLength * index;
--      }
--
--      const {data, getItemCount} = props;
--      invariant(
--        index >= 0 && index < getItemCount(data),
--        'Tried to get frame for out of range index ' + index,
--      );
 +    }
 +    // Where a cell not on screen is, counted from the nearest cell that is:
 +    // the lengths of the cells between, as last laid out or the average,
@@ -224,15 +225,13 @@ index 0fa5b41..f77c1a3 100644
 +    // screen empty.
 +    if (!props.getItemLayout) {
 +      const layout = this._approxLayoutFor(props);
-       return {
--        length: this._averageCellLength,
--        offset,
++      return {
 +        length: layout.lengths[index],
 +        offset: layout.offsets[index],
-         index,
-         isMounted: false,
-       };
-     }
++        index,
++        isMounted: false,
++      };
++    }
 +    // With exact layout, the nearest cell before is next to this one.
 +    const length = this.getCellLengthApprox(index, props);
 +    let offset;
@@ -253,16 +252,18 @@ index 0fa5b41..f77c1a3 100644
 +        if (metrics && metrics.isMounted) {
 +          offset = metrics.offset - between;
 +          break;
-+        }
+         }
 +        between += this.getCellLengthApprox(after, props);
-+      }
+       }
 +    }
 +    if (offset == null) {
 +      offset = frame != null ? frame.offset : this._averageCellLength * index;
 +    }
 +    return {length, offset, index, isMounted: false};
 +  }
-+
+ 
+-      if (offset == null) {
+-        offset = this._averageCellLength * index;
 +  /**
 +   * How long the cells from `first` to `last` are, as a spacer stands for
 +   * them: each as last laid out, or the average, summed. With exact layout,
@@ -287,19 +288,16 @@ index 0fa5b41..f77c1a3 100644
 +  // asks for many cells' places per scroll, and summing from the nearest
 +  // mounted cell for each walked the same cells again and again.
 +  _approxLayoutFor(props: CellMetricProps): ApproxLayout {
-+    const {data, getItem, getItemCount} = props;
-+    const keyExtractor = props.keyExtractor ?? defaultKeyExtractor;
++    const keys = this._cellKeysFor(props);
 +    const cached = this._approxLayout;
 +    if (
 +      cached != null &&
 +      cached.version === this._metricsVersion &&
-+      cached.data === data &&
-+      cached.getItem === getItem &&
-+      cached.keyExtractor === keyExtractor
++      cached.keys === keys
 +    ) {
 +      return cached;
 +    }
-+    const count = getItemCount(data);
++    const count = keys.length;
 +    const lengths: Array<number> = new Array(count);
 +    const offsets: Array<number> = new Array(count);
 +    const prefix: Array<number> = new Array(count + 1);
@@ -307,7 +305,7 @@ index 0fa5b41..f77c1a3 100644
 +    let firstMounted = -1;
 +    let end: ?number = null;
 +    for (let ii = 0; ii < count; ii++) {
-+      const frame = this._cellMetrics.get(keyExtractor(getItem(data, ii), ii));
++      const frame = this._cellMetrics.get(keys[ii]);
 +      const length = frame ? frame.length : this._averageCellLength;
 +      lengths[ii] = length;
 +      prefix[ii + 1] = prefix[ii] + length;
@@ -329,26 +327,60 @@ index 0fa5b41..f77c1a3 100644
 +          frame && frame.index === ii
 +            ? frame.offset
 +            : this._averageCellLength * ii;
-+      }
+       }
 +    }
 +    for (let ii = firstMounted - 1; ii >= 0; ii--) {
 +      offsets[ii] = offsets[ii + 1] - lengths[ii];
 +    }
 +    const layout = {
 +      version: this._metricsVersion,
-+      data,
-+      getItem,
-+      keyExtractor,
++      keys,
 +      lengths,
 +      offsets,
 +      prefix,
 +    };
 +    this._approxLayout = layout;
 +    return layout;
++  }
+ 
+-      const {data, getItemCount} = props;
+-      invariant(
+-        index >= 0 && index < getItemCount(data),
+-        'Tried to get frame for out of range index ' + index,
+-      );
+-      return {
+-        length: this._averageCellLength,
+-        offset,
+-        index,
+-        isMounted: false,
+-      };
++  // Every cell's key, kept for as long as the data: the layout above is taken
++  // again as cells measure, and keying each item again each time cost as
++  // much as the rest of it.
++  _cellKeysFor(props: CellMetricProps): Array<string> {
++    const {data, getItem, getItemCount} = props;
++    const keyExtractor = props.keyExtractor ?? defaultKeyExtractor;
++    const count = getItemCount(data);
++    const cached = this._cellKeys;
++    if (
++      cached != null &&
++      cached.data === data &&
++      cached.count === count &&
++      cached.getItem === getItem &&
++      cached.keyExtractor === keyExtractor
++    ) {
++      return cached.keys;
+     }
++    const keys: Array<string> = new Array(count);
++    for (let ii = 0; ii < count; ii++) {
++      keys[ii] = keyExtractor(getItem(data, ii), ii);
++    }
++    this._cellKeys = {data, count, getItem, keyExtractor, keys};
++    return keys;
    }
  
    /**
-@@ -232,6 +459,24 @@ export default class ListMetricsAggregator {
+@@ -232,6 +489,24 @@ export default class ListMetricsAggregator {
      return null;
    }
  
@@ -373,7 +405,7 @@ index 0fa5b41..f77c1a3 100644
    /**
     * Gets an approximate offset to an item at a given index. Supports
     * fractional indices.
-@@ -305,6 +550,7 @@ export default class ListMetricsAggregator {
+@@ -305,11 +580,13 @@ export default class ListMetricsAggregator {
    _invalidateIfOrientationChanged(orientation: ListOrientation): void {
      if (orientation.rtl !== this._orientation.rtl) {
        this._cellMetrics.clear();
@@ -381,6 +413,12 @@ index 0fa5b41..f77c1a3 100644
      }
  
      if (orientation.horizontal !== this._orientation.horizontal) {
+       this._averageCellLength = 0;
+       this._highestMeasuredCellIndex = 0;
++      this._metricsVersion++;
+       this._measuredCellsLength = 0;
+       this._measuredCellsCount = 0;
+     }
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 index 2264507..f1a0a65 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
