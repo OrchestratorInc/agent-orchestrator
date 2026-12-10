@@ -100,7 +100,7 @@ type SCMObservation struct {
 }
 
 // What made the SCM observer read a PR, reported as trigger on
-// ao.scm.feedback_delivered.
+// ao.pr_feedback.delivered.
 const (
 	// SCMTriggerTick is the regular poll cadence.
 	SCMTriggerTick = "tick"

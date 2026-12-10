@@ -56,8 +56,8 @@ const feedbackTrackMax = 1024
 // duplicate send the Chat ignored, or a session that ended).
 const feedbackPickupTTL = 24 * time.Hour
 
-// feedbackTelemetry tracks the in-memory timing behind ao.scm.feedback_delivered
-// and ao.scm.feedback_picked_up. The zero value is ready to use.
+// feedbackTelemetry tracks the in-memory timing behind ao.pr_feedback.delivered
+// and ao.pr_feedback.picked_up. The zero value is ready to use.
 type feedbackTelemetry struct {
 	mu      sync.Mutex
 	held    map[string]feedbackHold   // nudge key

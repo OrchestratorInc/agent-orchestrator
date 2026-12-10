@@ -94,7 +94,7 @@ type pendingNudge struct {
 	// threadID is the review thread a review-comment nudge relays; it is
 	// re-checked against the provider right before sending.
 	threadID string
-	// fb carries the nudge's latency facts to ao.scm.feedback_delivered.
+	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
 	fb feedbackFacts
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // OfficialBuild is set from the CLI release stamp before any exporter starts.
@@ -487,7 +488,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	// SCM feedback latency (internal/deliverytelemetry/feedback.go): how long
 	// after a CI failure, review or merge conflict happened on GitHub AO told
 	// the worker, and for Chat sessions when the agent picked it up.
-	"ao.scm.feedback_delivered": {
+	"ao.pr_feedback.delivered": {
 		"feedback_kind":         {},
 		"harness":               {},
 		"mode":                  {},
@@ -501,34 +502,16 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"project_telemetry_id":  {},
 		"session_telemetry_id":  {},
 	},
-	"ao.scm.feedback_picked_up": {
+	"ao.pr_feedback.picked_up": {
 		"feedback_kind":        {},
 		"harness":              {},
 		"pickup_ms":            {},
 		"project_telemetry_id": {},
 		"session_telemetry_id": {},
 	},
-	// SCM observer health (internal/observe/scm/telemetry.go): hourly totals,
-	// and one event per rate-limit cooldown.
-	"ao.scm.poll_stats": {
-		"window_ms":  {},
-		"tick_ms":    {},
-		"polls":      {},
-		"slow_polls": {},
-		"p50_ms":     {},
-		"p95_ms":     {},
-		"max_ms":     {},
-	},
-	"ao.scm.provider_request_stats": {
-		"window_ms": {},
-		"stage":     {},
-		"requests":  {},
-		"errors":    {},
-		"p50_ms":    {},
-		"p95_ms":    {},
-		"max_ms":    {},
-	},
-	"ao.scm.rate_limited": {
+	// SCM observer health (internal/observe/scm/telemetry.go): one event per
+	// rate-limit cooldown. Its poll summary's keys are added in init.
+	"ao.scm_providers.rate_limited": {
 		"provider":    {},
 		"cooldown_ms": {},
 	},
@@ -583,6 +566,7 @@ func init() {
 	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
+	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
 }
 
 type postHogClient interface {

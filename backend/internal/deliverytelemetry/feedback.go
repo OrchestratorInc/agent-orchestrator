@@ -37,7 +37,7 @@ type Feedback struct {
 	SentAt time.Time
 }
 
-// FeedbackDelivered reports ao.scm.feedback_delivered: how long after an event
+// FeedbackDelivered reports ao.pr_feedback.delivered: how long after an event
 // happened on the provider AO delivered it to the worker, and where that time
 // went (polling, holds, AO itself). Times only: never a URL, repo or text.
 func (r *Recorder) FeedbackDelivered(ctx context.Context, rec domain.SessionRecord, f Feedback) {
@@ -76,17 +76,17 @@ func (r *Recorder) FeedbackDelivered(ctx context.Context, rec domain.SessionReco
 	if skew {
 		payload["clock_skew_suspect"] = true
 	}
-	r.emitGrouped(ctx, "ao.scm.feedback_delivered", rec, payload)
+	r.emitGrouped(ctx, "ao.pr_feedback.delivered", rec, payload)
 }
 
-// FeedbackPickedUp reports ao.scm.feedback_picked_up: how long a feedback
+// FeedbackPickedUp reports ao.pr_feedback.picked_up: how long a feedback
 // message AO handed to a Chat session waited before the agent started a turn
 // with it. Chat only: a terminal pane write has no acceptance signal.
 func (r *Recorder) FeedbackPickedUp(ctx context.Context, rec domain.SessionRecord, kind string, handedOffAt, pickedUpAt time.Time) {
 	if !r.enabled() || rec.ID == "" || kind == "" {
 		return
 	}
-	r.emitGrouped(ctx, "ao.scm.feedback_picked_up", rec, map[string]any{
+	r.emitGrouped(ctx, "ao.pr_feedback.picked_up", rec, map[string]any{
 		"feedback_kind": kind,
 		"harness":       string(rec.Harness),
 		"pickup_ms":     nonNegative(pickedUpAt.Sub(handedOffAt).Milliseconds()),

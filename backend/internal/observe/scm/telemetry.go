@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
-// statsWindow is how often poll and provider request durations are reported.
-// A poll runs every 30s, so they are aggregated rather than sent per poll.
-const statsWindow = time.Hour
+// statsWindow is how often poll and provider request durations are reported:
+// one event per window (about 4 a day for an always-on daemon), since a poll
+// runs every 30s.
+const statsWindow = 6 * time.Hour
 
 // statsSampleMax caps the durations kept per series in one window.
 // ponytail: percentiles come from the first statsSampleMax samples of a
@@ -34,16 +36,18 @@ func (s *durationSeries) add(d time.Duration, failed bool) {
 	}
 }
 
-// summary adds count and p50/p95/max of the series to payload.
-func (s *durationSeries) summary(payload map[string]any) {
+// percentile returns the p-th percentile of the kept samples (p 0..100).
+func (s *durationSeries) percentile(p int) int64 {
+	if len(s.ms) == 0 {
+		return 0
+	}
 	sorted := slices.Clone(s.ms)
 	slices.Sort(sorted)
-	at := func(p int) int64 { return sorted[(len(sorted)-1)*p/100] }
-	payload["p50_ms"], payload["p95_ms"], payload["max_ms"] = at(50), at(95), sorted[len(sorted)-1]
+	return sorted[(len(sorted)-1)*p/100]
 }
 
-// scmStats aggregates ao.scm.poll_stats and ao.scm.provider_request_stats for
-// one window. The zero value is ready to use.
+// scmStats aggregates telemetrymeta.SCMPollSummaryEvent for one window. The
+// zero value is ready to use.
 type scmStats struct {
 	mu          sync.Mutex
 	windowStart time.Time
@@ -67,13 +71,13 @@ func (o *Observer) recordPoll(started, completed time.Time) {
 	if d >= o.tick {
 		s.slowPolls++
 	}
-	var events []ports.TelemetryEvent
+	var payload map[string]any
 	if completed.Sub(s.windowStart) >= statsWindow {
-		events = s.drainLocked(completed, o.tick)
+		payload = s.drainLocked(completed, o.tick)
 	}
 	s.mu.Unlock()
-	for _, ev := range events {
-		o.telemetry.Emit(context.Background(), ev)
+	if payload != nil {
+		o.telemetry.Emit(context.Background(), statsEvent(telemetrymeta.SCMPollSummaryEvent, completed, payload))
 	}
 }
 
@@ -96,35 +100,39 @@ func (o *Observer) recordProviderRequest(stage string, d time.Duration, failed b
 	series.add(d, failed)
 }
 
-// drainLocked builds the window's events and starts the next window.
-func (s *scmStats) drainLocked(now time.Time, tick time.Duration) []ports.TelemetryEvent {
-	window := now.Sub(s.windowStart).Milliseconds()
-	var events []ports.TelemetryEvent
-	if s.polls.count > 0 {
-		payload := map[string]any{"window_ms": window, "tick_ms": tick.Milliseconds(), "polls": s.polls.count, "slow_polls": s.slowPolls}
-		s.polls.summary(payload)
-		events = append(events, statsEvent("ao.scm.poll_stats", now, payload))
+// drainLocked builds the window's payload and starts the next window. Each
+// request stage gets its own prefixed keys (telemetrymeta.SCMPollSummaryKeys).
+func (s *scmStats) drainLocked(now time.Time, tick time.Duration) map[string]any {
+	payload := map[string]any{
+		"window_ms":  now.Sub(s.windowStart).Milliseconds(),
+		"tick_ms":    tick.Milliseconds(),
+		"polls":      s.polls.count,
+		"slow_polls": s.slowPolls,
+		"p50_ms":     s.polls.percentile(50),
+		"p95_ms":     s.polls.percentile(95),
+		"max_ms":     s.polls.percentile(100),
 	}
 	for stage, series := range s.requests {
-		payload := map[string]any{"window_ms": window, "stage": stage, "requests": series.count, "errors": series.errors}
-		series.summary(payload)
-		events = append(events, statsEvent("ao.scm.provider_request_stats", now, payload))
+		payload[stage+"_requests"] = series.count
+		payload[stage+"_errors"] = series.errors
+		payload[stage+"_p95_ms"] = series.percentile(95)
+		payload[stage+"_max_ms"] = series.percentile(100)
 	}
 	s.windowStart, s.polls, s.slowPolls, s.requests = now, durationSeries{}, 0, nil
-	return events
+	return payload
 }
 
 func statsEvent(name string, at time.Time, payload map[string]any) ports.TelemetryEvent {
 	return ports.TelemetryEvent{Name: name, Source: "scm_observer", OccurredAt: at, Level: ports.TelemetryLevelInfo, Payload: payload}
 }
 
-// reportRateLimited emits ao.scm.rate_limited when a provider enters a new
+// reportRateLimited emits ao.scm_providers.rate_limited when a provider enters a new
 // cooldown (not when an active one is extended). Rare by nature.
 func (o *Observer) reportRateLimited(provider string, cooldown time.Duration) {
 	if o.telemetry == nil {
 		return
 	}
-	o.telemetry.Emit(context.Background(), statsEvent("ao.scm.rate_limited", time.Now(), map[string]any{
+	o.telemetry.Emit(context.Background(), statsEvent("ao.scm_providers.rate_limited", time.Now(), map[string]any{
 		"provider":    provider,
 		"cooldown_ms": cooldown.Milliseconds(),
 	}))
