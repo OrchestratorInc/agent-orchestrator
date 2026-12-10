@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -567,6 +568,24 @@ func (m *Manager) resumeChatController(
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
+	return m.resumeChatControllerWithWorkspace(
+		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, historyPolicy, awakeTargets...,
+	)
+}
+
+func (m *Manager) resumeChatControllerWithWorkspace(
+	ctx context.Context,
+	operation string,
+	rec domain.SessionRecord,
+	project domain.ProjectRecord,
+	ws ports.WorkspaceInfo,
+	requireNativeHistory bool,
+	reconnectOnly bool,
+	prepareRestoredWorkspace bool,
+	controllerGeneration string,
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
+	awakeTargets ...domain.AwakeAgentTarget,
+) (RestoreResult, error) {
 	if m.chat == nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
@@ -643,7 +662,27 @@ func (m *Manager) resumeChatController(
 	}
 	// An imported chat's workspace preparation above already shared the skills.
 	if agent, ok := m.agents.Agent(rec.Harness); ok && !reconnectOnly && !rec.NeedsImportResume() {
-		m.syncSkills(ctx, agent, rec.ID, launchPath, env)
+		if prepareRestoredWorkspace {
+			systemPromptFile := ""
+			if m.dataDir != "" && strings.TrimSpace(systemPrompt) != "" {
+				var promptErr error
+				systemPromptFile, promptErr = m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt)
+				if promptErr != nil {
+					m.cleanupSystemPromptDir(rec.ID)
+					return RestoreResult{}, relaunchFailed("system prompt file", errors.Errorf("%s %s: system prompt file: %w", operation, rec.ID, promptErr))
+				}
+			}
+			restoreCtx := restoredWorkspaceContext(rec, false)
+			if rec.Harness == domain.HarnessKimi {
+				restoreCtx = workspaceRestoreContext{}
+			}
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx); err != nil {
+				return RestoreResult{}, relaunchFailed("workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
+			}
+			m.clearWorkspacePrepOwed(rec.ID)
+		} else {
+			m.syncSkills(ctx, agent, rec.ID, launchPath, env)
+		}
 	}
 	freshIfMissing := !requireNativeHistory && !reconnectOnly && providerHandoff == nil && m.providerNeverPersisted(ctx, rec)
 	var awakeTarget *domain.AwakeAgentTarget

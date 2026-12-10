@@ -17134,6 +17134,108 @@ paths:
         for AO Cloud, so the move resumes it there
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/owner:
+    delete:
+      operationId: deleteSessionOwner
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionOwnerResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Clear the outside bot that owns a session
+      tags:
+      - webhook
+    put:
+      operationId: putSessionOwner
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersPutSessionOwnerRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersSessionOwnerResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set the outside bot that owns a session; events of the session also
+        go to its webhook
+      tags:
+      - webhook
   /api/v1/sessions/{sessionId}/panes:
     get:
       operationId: getSessionPanes
@@ -27966,6 +28068,28 @@ components:
       - kind
       - title
       type: object
+    ControllersPutSessionOwnerRequest:
+      properties:
+        id:
+          description: Stable id of the bot that owns the session, such as an Orchestrator
+            Cloud API key id.
+          maxLength: 128
+          type: string
+        name:
+          description: Name shown for the bot; cut to 60 characters.
+          maxLength: 200
+          type: string
+        webhookKey:
+          description: Sent as a Bearer token with each event. Never returned.
+          type: string
+        webhookUrl:
+          description: Where events of the sessions this bot owns are also sent. https
+            over remote access or with a token.
+          type: string
+      required:
+      - id
+      - name
+      type: object
     ControllersRemoteHostAccountTokenResponse:
       properties:
         hostId:
@@ -28168,6 +28292,18 @@ components:
       - title
       - exists
       type: object
+    ControllersSessionOwnerResponse:
+      properties:
+        ok:
+          type: boolean
+        ownerName:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      type: object
     ControllersSessionView:
       properties:
         activity:
@@ -28292,6 +28428,8 @@ components:
           - pr
           - artifact
           - pr_artifact
+          type: string
+        ownerName:
           type: string
         parentSessionId:
           type: string
