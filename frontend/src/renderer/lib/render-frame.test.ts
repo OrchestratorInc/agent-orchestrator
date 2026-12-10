@@ -50,6 +50,14 @@ describe("render-frame helpers", () => {
 		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, path: "https://evil.example/x.mp4" } })).toBeUndefined();
 		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, kind: "audio" as never } })).toBeUndefined();
 		expect(readMediaRef({ event: "render" as const })).toBeUndefined();
+		// A photo's pixel size is kept only as a pair of positive whole numbers.
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, width: 600, height: 640 } })).toMatchObject({ width: 600, height: 640 });
+		for (const size of [{ width: 600 }, { width: 0, height: 640 }, { width: 600, height: -1 }, { width: 1.5, height: 2 }, { width: "600", height: 640 }]) {
+			const ref = readMediaRef({ event: "media" as const, media: { ...ok.media, ...size } as never });
+			expect(ref).toBeDefined();
+			expect(ref).not.toHaveProperty("width");
+			expect(ref).not.toHaveProperty("height");
+		}
 		expect(mediaFileName({ id: "m1.mp4", title: "Login demo.mp4", filename: "demo.mp4" })).toBe("Login demo.mp4");
 		expect(mediaFileName({ id: "m2.png", title: "Before / After", filename: "shot.png" })).toBe("Before After.png");
 	});

@@ -58,7 +58,15 @@ export function readMediaRef(detail: ConversationActivity["detail"]): MediaRef |
 	};
 	if (typeof media.caption === "string" && media.caption.trim() !== "") ref.caption = media.caption;
 	if (typeof media.filename === "string" && media.filename.trim() !== "") ref.filename = media.filename;
+	if (isPixelSize(media.width) && isPixelSize(media.height)) {
+		ref.width = media.width;
+		ref.height = media.height;
+	}
 	return ref;
+}
+
+function isPixelSize(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 /** Download file name for a posted photo or video, preserving its canonical extension. */

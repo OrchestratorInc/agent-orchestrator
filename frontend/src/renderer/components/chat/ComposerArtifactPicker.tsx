@@ -436,7 +436,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 			</div>
 			<div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-2.5">
 				<span role={tooMany ? "alert" : undefined} className={cn("min-w-0 flex-1 truncate text-xs text-muted-foreground", tooMany && "text-destructive")}>{status}</span>
-				<Button type="button" size="sm" variant="quiet" onClick={onClose}>{t("confirm.cancel")}</Button>
+				<Button type="button" size="sm" variant="secondary" onClick={onClose}>{t("confirm.cancel")}</Button>
 				<Button type="button" size="sm" disabled={selected.size === 0 || tooMany} onClick={() => add([...selected.values()])}>
 					{selected.size > 1 ? t("artifactPicker.addCount", { count: selected.size }) : t("artifactPicker.add")}
 				</Button>

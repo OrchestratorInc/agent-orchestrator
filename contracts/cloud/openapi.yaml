@@ -8097,6 +8097,45 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: keyId
+        in: path
+        required: true
+        description: The key the bot uses, the owner of its sessions on the machine.
+        schema:
+          type: string
+    get:
+      operationId: getRemoteHostBot
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        The machine asks whether a bot may still get its sessions' events,
+        before it sends one to the bot's webhook. A deployment that predates
+        this route answers 404 without an error envelope.
+      responses:
+        "200":
+          description: Whether the bot may.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostBot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/tunnel:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -9096,6 +9135,14 @@ components:
         repair:
           type: boolean
           description: Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset.
+    RemoteHostBot:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          type: boolean
+          description: False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed.
     RemoteHostTunnel:
       type: object
       additionalProperties: false
@@ -11564,7 +11611,7 @@ components:
           description: Why the last poll failed; absent when it did not.
     AutomationHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
       description: >-
         Harnesses an automation can run: those with a Chat controller, whose
         opening turn tells the control plane the run finished.
@@ -15021,6 +15068,9 @@ components:
               type: string
             name:
               type: string
+        ownerName:
+          type: string
+          description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -16752,7 +16802,7 @@ components:
           type: boolean
     CloudReviewerHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
     HarnessStatus:
       type: object
       additionalProperties: false
