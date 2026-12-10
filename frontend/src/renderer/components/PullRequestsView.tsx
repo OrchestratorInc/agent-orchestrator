@@ -1,16 +1,16 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { GitPullRequest, Loader2 } from "@/components/app-icons";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
+import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
 import type { PRState } from "../types/workspace";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
-import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
 // The Pull requests page: every pull request the sessions own, across
@@ -26,6 +26,9 @@ export function PullRequestsView() {
 	const counts = useMemo(() => countPullRequestsByState(rows), [rows]);
 	const shown = useMemo(() => rows.filter((row) => row.pr.state === status), [rows, status]);
 	const openSession = useNavigateToSession();
+	const tabsId = useId();
+	const tabId = (state: PRState) => `${tabsId}-tab-${state}`;
+	const panelId = `${tabsId}-panel`;
 	const tabLabels: Record<PRState, string> = {
 		open: t("pullRequests.tab.open"),
 		draft: t("pullRequests.tab.draft"),
@@ -43,26 +46,28 @@ export function PullRequestsView() {
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
 			<section aria-label={t("pullRequests.list")} className="flex min-h-0 min-w-0 flex-1 flex-col">
 				<div className="flex min-h-control-md shrink-0 items-center gap-1 pt-3 pr-4 pl-(--space-4_5)">
-					<div aria-label={t("pullRequests.tabs")} className="flex items-center gap-1" role="tablist">
+					{/* Arrow keys, Home and End move between the tabs; only the selected one is a Tab stop. */}
+					<div aria-label={t("pullRequests.tabs")} className="flex items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
 						{PULL_REQUEST_STATES.map((state) => (
-							<Button
+							<Pressable
+								aria-controls={panelId}
 								aria-selected={status === state}
+								className="inline-flex h-control-md items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[active=true]:bg-interactive-active data-[active=true]:text-foreground"
 								data-active={status === state}
 								data-pull-requests-tab={state}
+								id={tabId(state)}
 								key={state}
 								onClick={() => setStatus(state)}
 								role="tab"
-								size="sm"
-								type="button"
-								variant="ghost"
+								tabIndex={status === state ? 0 : -1}
 							>
 								{tabLabels[state]}
 								{counts[state] > 0 ? <span className="tabular-nums text-muted-foreground">{counts[state]}</span> : null}
-							</Button>
+							</Pressable>
 						))}
 					</div>
 				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-4">
+				<div aria-labelledby={tabId(status)} className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-4" id={panelId} role="tabpanel">
 					{workspaceQuery.isLoading && rows.length === 0 ? (
 						<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
 							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
