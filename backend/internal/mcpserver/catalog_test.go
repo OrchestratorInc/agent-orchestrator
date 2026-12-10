@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/anthropicnative"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
@@ -433,6 +435,36 @@ func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
 	}
 	if _, has := body["projectId"]; has || body["parentSessionId"] != "ao-1" || body["prompt"] != "fix the login crash" {
 		t.Fatalf("bot spawn body = %v", body)
+	}
+}
+
+func TestNativeSessionWaitUsesSessionScopedMCP(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","provisionState":"ready","status":"needs_input","activity":{"state":"waiting_input"}}}`)})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	server := newServer(NewDaemonClient(), "test")
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := server.mcp.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	tool, err := anthropicnative.SessionWaitTool(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := tool.Execute(ctx, anthropicnative.ToolCall{Name: tool.Name, ID: "job", Input: json.RawMessage(`{"sessionIds":["ao-2"]}`)})
+	if err != nil || !strings.Contains(text, `needs_input`) {
+		t.Fatalf("MCP wait: %q %v", text, err)
+	}
+	if _, err = tool.Execute(ctx, anthropicnative.ToolCall{Name: tool.Name, ID: "self", Input: json.RawMessage(`{"sessionIds":["ao-1"]}`)}); err == nil {
+		t.Fatal("native tool bypassed self-wait refusal")
 	}
 }
 

@@ -18,10 +18,8 @@ func defaultAgentPriorityRank(id string) int {
 	return len(DefaultAgentPriority)
 }
 
-// agentLaunchable mirrors isLaunchableAgent: only definite failures rule an
-// agent out; unknown readiness is not a rejection.
-func agentLaunchable(agent AgentReadinessSnapshot) bool {
-	return agent.Installation.State != AgentInstallationNotInstalled &&
+func defaultAgentCandidate(agent AgentReadinessSnapshot) bool {
+	return AgentHarness(agent.ID) != HarnessAnthropicNative && agent.Installation.State != AgentInstallationNotInstalled &&
 		agent.Authentication.State != AgentAuthenticationUnauthorized
 }
 
@@ -60,7 +58,7 @@ func PreferredProjectAgent(agents []AgentReadinessSnapshot) AgentHarness {
 	var best *AgentReadinessSnapshot
 	for i := range agents {
 		agent := &agents[i]
-		if !agentLaunchable(*agent) {
+		if !defaultAgentCandidate(*agent) {
 			continue
 		}
 		if best == nil || preferAgent(*agent, *best) {
@@ -79,7 +77,7 @@ func PreferredProjectAgent(agents []AgentReadinessSnapshot) AgentHarness {
 // unchecked it would always save Claude Code.
 func PreferredInstalledProjectAgent(agents []AgentReadinessSnapshot) AgentHarness {
 	for _, agent := range agents {
-		if agentLaunchable(agent) && agent.Installation.State == AgentInstallationInstalled {
+		if defaultAgentCandidate(agent) && agent.Installation.State == AgentInstallationInstalled {
 			// Installed agents rank above unchecked ones, so the top pick is one.
 			return PreferredProjectAgent(agents)
 		}
@@ -102,7 +100,7 @@ func PreferredProjectAgentNeedsChecks(agents []AgentReadinessSnapshot) bool {
 	var first *AgentReadinessSnapshot
 	for i := range agents {
 		agent := &agents[i]
-		if !agentLaunchable(*agent) {
+		if !defaultAgentCandidate(*agent) {
 			continue
 		}
 		if first == nil || priorityLess(*agent, *first) {

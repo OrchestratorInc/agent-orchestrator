@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -97,6 +98,11 @@ const (
 // specs is the reviewed registry. Variable names come from each harness's own
 // documentation; clients can never supply variable names.
 var specs = map[string]Spec{
+	"anthropic-native": {
+		AgentID: "anthropic-native", BaseURLEnv: "NINEROUTER_BASE_URL",
+		KeyEnv: map[AuthStyle]string{AuthBearer: "NINEROUTER_API_KEY"}, DefaultAuthStyle: AuthBearer,
+		ModelEnv: "ANTHROPIC_MODEL", ModelsPath: "/v1/models",
+	},
 	"claude-code": {
 		AgentID:    "claude-code",
 		BaseURLEnv: "ANTHROPIC_BASE_URL",
@@ -357,7 +363,7 @@ func (s *Store) Status(agentID string) (Status, bool, error) {
 		status.AuthStyle = cfg.AuthStyle
 		status.Model = cfg.Model
 		status.HasAPIKey = true
-		if !secureEndpoint(cfg.BaseURL) {
+		if !spec.secureEndpoint(cfg.BaseURL) {
 			status.Error = UnusableMessage
 		}
 	}
@@ -510,7 +516,7 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 	if err != nil || !found {
 		return nil, err
 	}
-	if !secureEndpoint(cfg.BaseURL) {
+	if !spec.secureEndpoint(cfg.BaseURL) {
 		return nil, errors.Errorf("%s endpoint would send its key in cleartext", agentID)
 	}
 	style := cfg.AuthStyle
@@ -683,6 +689,9 @@ func normalize(spec Spec, in Input) (Config, error) {
 	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
 		return Config{}, &ValidationError{Message: "Use https:// for a remote endpoint. http:// is allowed only for localhost, so the API key never crosses the network in cleartext."}
 	}
+	if spec.AgentID == "anthropic-native" && !ValidRouterOrigin(baseURL) {
+		return Config{}, &ValidationError{Message: "Use an HTTP loopback IP address and explicit router port, without a path."}
+	}
 	if parsed.User != nil {
 		return Config{}, &ValidationError{Message: "Put credentials in the API key field, not the base URL."}
 	}
@@ -715,7 +724,10 @@ func normalize(spec Spec, in Input) (Config, error) {
 
 // secureEndpoint reports whether baseURL keeps a key off the network in
 // cleartext: https anywhere, or http to a loopback host.
-func secureEndpoint(baseURL string) bool {
+func (s Spec) secureEndpoint(baseURL string) bool {
+	if s.AgentID == "anthropic-native" {
+		return ValidRouterOrigin(baseURL)
+	}
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
 		return false
@@ -727,6 +739,15 @@ func secureEndpoint(baseURL string) bool {
 		return isLoopbackHost(parsed.Hostname())
 	}
 	return false
+}
+
+func ValidRouterOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Port() == "" || raw != "http://"+u.Host {
+		return false
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	return err == nil && addr.IsLoopback() && addr.Zone() == ""
 }
 
 func isLoopbackHost(host string) bool {

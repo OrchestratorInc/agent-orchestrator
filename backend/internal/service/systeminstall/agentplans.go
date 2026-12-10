@@ -51,6 +51,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetCodewhale:       "https://github.com/Hmbown/Codewhale",
 	TargetFX:              "https://fx.sh/docs",
 	TargetUnreal:          "https://github.com/unreallabsai/unreal-agent",
+	TargetAnthropicNative: "https://platform.claude.com/docs/en/api/messages",
 	TargetMiMoCode:        "https://github.com/XiaomiMiMo/MiMo-Code",
 	TargetMiniMaxCode:     "https://agent.minimax.io/docs/cli/quick-start",
 	TargetDeepSeek:        "https://github.com/deepseek-ai/deepseek-harness",
@@ -261,6 +262,8 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			"Orchestrator does not automatically install Codewhale. Follow the upstream installation instructions, then refresh harness status.",
 			agentDocumentationURLs[target],
 		)}
+	case TargetAnthropicNative:
+		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "Anthropic Native is built into Orchestrator."}}
 	case TargetUnreal:
 		plans = []Plan{{
 			Target: target, Unsupported: true, Method: "manual",

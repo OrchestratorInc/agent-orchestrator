@@ -30,6 +30,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/anthropicnative"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
@@ -101,6 +102,7 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(codexappserver.New(codexPlugin, log), codexPlugin)
 	claudePlugin := claudecode.New()
 	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
+	add(anthropicnative.New(), nil)
 	opencodePlugin := opencode.New()
 	add(opencodeacp.New(opencodePlugin, log), opencodePlugin)
 	opencodeV2Plugin := opencodev2.New()

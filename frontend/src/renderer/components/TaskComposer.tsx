@@ -53,6 +53,7 @@ import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
 	DEFAULT_AGENT_PRIORITY_RANK,
+	isDefaultCandidate,
 	isLaunchableAgent,
 	isReadyAgent,
 	unknownAgentReadiness,
@@ -118,7 +119,7 @@ const CHAT_PREFLIGHT_CODES = new Set([
 ]);
 
 // Harnesses without a terminal interface; mirrors the backend's ChatOnly.
-const CHAT_ONLY_AGENTS = new Set(["unreal-agent", "docker-agent"]);
+const CHAT_ONLY_AGENTS = new Set(["unreal-agent", "docker-agent", "anthropic-native"]);
 
 function isChatOnlyAgent(agent: string | null | undefined): boolean {
 	return Boolean(agent && CHAT_ONLY_AGENTS.has(agent));
@@ -661,6 +662,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
 		fallbackAgents: [],
+		filter: isDefaultCandidate,
 	}).find(isReadyAgent)?.id ?? "" : "";
 	// A Cloud project without an agent of its own starts with the first agent this
 	// account has connected, shown in the picker, never one picked out of sight.
@@ -1797,7 +1799,7 @@ export type TaskLaunch = ReturnType<typeof useTaskLaunch>;
 
 /** Installed, with a sign-in that works, is not needed, or has credentials not yet verified. */
 function startsLocally(agent: AgentInfo): boolean {
-	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
+	return agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured" || (agent.id === "anthropic-native" && isLaunchableAgent(agent)));
 }
 
 /** The picks a composer had for one project, parked while it shows a project of the other kind (local or Cloud). */

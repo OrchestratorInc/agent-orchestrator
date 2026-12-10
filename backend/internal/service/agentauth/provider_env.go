@@ -16,6 +16,8 @@ var deviceSupported = providerkeys.DeviceSupported
 // where that CLI has a documented environment credential source. The same
 // provider key is device-wide for AO-launched sessions, regardless of project.
 var providerEnvironment = map[string][]LoginMethod{
+	"anthropic-native": {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}},
+
 	"claude-code":  {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}},
 	"aider":        {{"env_GROQ_API_KEY", "Groq API key", true}, {"env_XAI_API_KEY", "xAI API key", true}, {"env_MISTRAL_API_KEY", "Mistral API key", true}},
 	"opencode":     {{"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}, {"env_GROQ_API_KEY", "Groq API key", true}, {"env_XAI_API_KEY", "xAI API key", true}, {"env_MISTRAL_API_KEY", "Mistral API key", true}},

@@ -6,6 +6,7 @@ type AgentHarness string
 // Supported agent harnesses.
 const (
 	HarnessClaudeCode      AgentHarness = "claude-code"
+	HarnessAnthropicNative AgentHarness = "anthropic-native"
 	HarnessCodex           AgentHarness = "codex"
 	HarnessAider           AgentHarness = "aider"
 	HarnessOpenCode        AgentHarness = "opencode"
@@ -63,13 +64,13 @@ var AllHarnesses = []AgentHarness{
 	HarnessCline, HarnessKimi, HarnessMuse, HarnessKiro, HarnessKilocode, HarnessVibe, HarnessPi,
 	HarnessKimchi, HarnessPrimeAgent, HarnessAutohand,
 	HarnessOMP, HarnessFX, HarnessUnreal, HarnessCodewhale, HarnessMiMoCode, HarnessMiniMaxCode, HarnessDeepSeek, HarnessOpenHands,
-	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes, HarnessStakpak, HarnessOpenInterpreter, HarnessTau,
+	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes, HarnessStakpak, HarnessOpenInterpreter, HarnessTau, HarnessAnthropicNative,
 }
 
 // ChatOnly reports whether h has no terminal interface, so every session on it
 // runs in Chat.
 func (h AgentHarness) ChatOnly() bool {
-	return h == HarnessUnreal || h == HarnessDockerAgent
+	return h == HarnessUnreal || h == HarnessDockerAgent || h == HarnessAnthropicNative
 }
 
 // IsKnown reports whether h is one of the supported harnesses.

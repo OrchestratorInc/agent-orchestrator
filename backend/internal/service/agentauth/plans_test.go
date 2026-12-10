@@ -56,6 +56,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"omp", "Log in to OMP", "omp", "Sign in to a provider in OMP's setup wizard, then finish or skip the remaining setup steps", "https://github.com/can1357/oh-my-pi", "", ActionLogin, []string{"omp", "setup"}},
 		{"codewhale", "Set up Codewhale", "codewhale", "Save a provider key in Codewhale's native credential store", "https://codewhale.net/en/docs/auth", "", ActionSetup, []string{"codewhale", "auth", "set", "--provider", "deepseek"}},
 		{"fx", "Log in to fx", "fx", "Select Vercel, Codex, or Grok in fx's native login flow", "https://fx.sh/docs", "", ActionLogin, []string{"fx", "login"}},
+		{"anthropic-native", "Set up Anthropic Native", "", "Configure an Anthropic Messages API key and select an exact model ID.", "https://platform.claude.com/docs/en/api/messages", "", ActionSetup, nil},
 		{"unreal-agent", "View Unreal Agent documentation", "", "Configure an OpenAI, OpenRouter, Fireworks, Codex, or Ollama provider for Orchestrator's built-in Unreal Agent", "https://github.com/Untrivial-ai/agent-orchestrator/blob/main/docs/harnesses/unreal-agent.md", "", ActionSetup, nil},
 		{"deepseek-harness", "Set up DeepSeek", "dsh", "Opens DeepSeek's Models page to store an API key and pick a model route; leave it running until the key is saved", "https://github.com/deepseek-ai/deepseek-harness", "", ActionSetup, []string{"dsh", "--profile", "web"}},
 		{"openhands", "Set up OpenHands", "openhands", "Native first-run LLM settings; Orchestrator forwards terminal input without persisting or logging the raw input, while OpenHands stores settings in ~/.openhands", "https://docs.openhands.dev/openhands/usage/cli/quick-start", "", ActionSetup, []string{"openhands"}},
@@ -79,7 +80,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		// with no command to drive. DeepSeek Harness has no login subcommand either,
 		// but its web profile serves the Models page that writes the credential, so
 		// its setup is a terminal plan.
-		case "aider", "unreal-agent", "memcode":
+		case "aider", "unreal-agent", "memcode", "anthropic-native":
 			wantLaunchMode = LaunchDocumentation
 		}
 		if seen[got.AgentID] {

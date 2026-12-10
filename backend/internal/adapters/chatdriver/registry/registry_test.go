@@ -19,6 +19,14 @@ import (
 // harness is deliberately TUI-only.
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
+	native, err := r.Driver("anthropic-native")
+	if err != nil || native.Harness() != domain.HarnessAnthropicNative || !native.Harness().IsKnown() || !native.Harness().ChatOnly() {
+		t.Fatalf("native Messages driver is not independently selectable: %v", err)
+	}
+	claude, err := r.Driver(domain.HarnessClaudeCode)
+	if err != nil || claude.Harness() != domain.HarnessClaudeCode || claude.Harness().ChatOnly() {
+		t.Fatalf("Claude Code must retain both its own chat driver and terminal: %v", err)
+	}
 
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessCodex,

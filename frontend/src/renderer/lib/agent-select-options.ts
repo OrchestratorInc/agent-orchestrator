@@ -94,7 +94,7 @@ function readinessTier(agent: AgentInfo): number {
 export function preferredAgentList(agents: readonly AgentInfo[]): string[] {
 	const priority = (agent: AgentInfo) => DEFAULT_AGENT_PRIORITY_RANK.get(agent.id) ?? Number.MAX_SAFE_INTEGER;
 	return agents
-		.filter(isLaunchableAgent)
+		.filter(isDefaultCandidate)
 		.sort(
 			(a, b) =>
 				readinessTier(b) - readinessTier(a) ||
@@ -114,7 +114,7 @@ export function preferredAgentList(agents: readonly AgentInfo[]): string[] {
 export function preferredAgentNeedsChecks(agents: readonly AgentInfo[]): boolean {
 	const priority = (agent: AgentInfo) => DEFAULT_AGENT_PRIORITY_RANK.get(agent.id) ?? Number.MAX_SAFE_INTEGER;
 	const first = agents
-		.filter(isLaunchableAgent)
+		.filter(isDefaultCandidate)
 		.sort((a, b) => priority(a) - priority(b) || agentLabelCompare(a, b))[0];
 	return first !== undefined && !isConfirmedAgent(first);
 }
@@ -178,7 +178,11 @@ export function isLaunchableAgent(agent: AgentInfo): boolean {
  * starts with Claude Code, installed or not.
  */
 export function hasInstalledAgent(agents: readonly AgentInfo[]): boolean {
-	return agents.some((agent) => isLaunchableAgent(agent) && agent.installation.state === "installed");
+	return agents.some((agent) => isDefaultCandidate(agent) && agent.installation.state === "installed");
+}
+
+export function isDefaultCandidate(agent: AgentInfo): boolean {
+	return agent.id !== "anthropic-native" && isLaunchableAgent(agent);
 }
 
 export function buildRankedAgentOptions({

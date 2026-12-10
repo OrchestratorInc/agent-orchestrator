@@ -42,6 +42,9 @@ func (m *Manager) sessionMCPServers(ctx context.Context, harness domain.AgentHar
 	if harness == domain.HarnessUnreal {
 		return nil
 	}
+	if harness == domain.HarnessAnthropicNative {
+		return m.aoMCPServers(ctx, harness, env)
+	}
 	return append(m.aoMCPServers(ctx, harness, env), m.connectorServers(ctx, harness, projectID, workspace, env)...)
 }
 

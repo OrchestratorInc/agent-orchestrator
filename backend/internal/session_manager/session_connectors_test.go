@@ -46,6 +46,11 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 	if asked.SessionID != "mer-1" || asked.ProjectID != "p1" || asked.Harness != domain.HarnessClaudeCode || asked.Workspace != "/work" {
 		t.Fatalf("asked = %+v", asked)
 	}
+	env[EnvDataDir], env[EnvRunFile], env["ANTHROPIC_API_KEY"] = t.TempDir(), "/fixture/running.json", "secret-fixture"
+	native := m.sessionMCPServers(context.Background(), domain.HarnessAnthropicNative, "p1", "/work", env)
+	if len(native) != 1 || native[0].Name != "ao" || native[0].Command != got[0].Command || !slices.Equal(native[0].Args, got[0].Args) || native[0].Env["ANTHROPIC_API_KEY"] != "" || native[0].Env[EnvSessionID] != "mer-1" || native[0].Env[EnvDataDir] != env[EnvDataDir] || native[0].Env[EnvRunFile] != env[EnvRunFile] {
+		t.Fatal("native Messages must get only the scoped AO command")
+	}
 	if got := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, "p1", "/work", env); got != nil {
 		t.Fatalf("unreal agent got tool servers: %+v", got)
 	}

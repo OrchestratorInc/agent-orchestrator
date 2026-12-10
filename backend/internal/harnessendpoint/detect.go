@@ -68,7 +68,7 @@ func Detect(ctx context.Context, client *http.Client, agentID, baseURL, key stri
 		return Detection{}, ErrUnsupported
 	}
 	fallback := Detection{Style: spec.DefaultAuthStyle}
-	if spec.ModelsPath == "" || !secureEndpoint(baseURL) {
+	if spec.ModelsPath == "" || !spec.secureEndpoint(baseURL) {
 		return fallback, nil
 	}
 	var forbidden AuthStyle
@@ -108,7 +108,7 @@ func ListModels(ctx context.Context, client *http.Client, agentID, baseURL strin
 	if spec.ModelsPath == "" {
 		return nil, ErrNoModelListing
 	}
-	if !secureEndpoint(baseURL) {
+	if !spec.secureEndpoint(baseURL) {
 		return nil, &ValidationError{Message: "Use https:// for a remote endpoint."}
 	}
 	if _, ok := spec.KeyEnv[style]; !ok {

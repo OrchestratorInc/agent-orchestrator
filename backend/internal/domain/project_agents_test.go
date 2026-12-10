@@ -51,6 +51,13 @@ func TestPreferredProjectAgent(t *testing.T) {
 			want: HarnessAider,
 		},
 		{
+			name: "native Messages requires explicit selection even when configured",
+			agents: []AgentReadinessSnapshot{
+				readinessSnapshot("anthropic-native", AgentInstallationInstalled, AgentAuthenticationConfigured),
+			},
+			want: "",
+		},
+		{
 			name: "no launchable agent",
 			agents: []AgentReadinessSnapshot{
 				readinessSnapshot("claude-code", AgentInstallationNotInstalled, AgentAuthenticationUnknown),
