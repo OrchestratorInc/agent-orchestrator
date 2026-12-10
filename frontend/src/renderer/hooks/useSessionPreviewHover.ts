@@ -197,14 +197,16 @@ function listenForScroll() {
 			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
 			// Only the scrolled list decides; a pointer resting on the card stays put.
 			if (!under || !scroller.contains(under)) return;
+			// Any nav row under the pointer dims the lit preview row, including
+			// folder headers that are not session rows themselves.
+			if (activePreviewRow) {
+				pointerOverOtherNavRow = isOtherNavRow(under, activePreviewRow);
+				syncPreviewLit();
+			}
 			const row = under.closest("[data-session-preview-row]") ?? undefined;
 			if (row === hoveredRow) return;
 			if (hoveredRow) rowControllers.get(hoveredRow)?.leave();
 			hoveredRow = row;
-			if (activePreviewRow) {
-				pointerOverOtherNavRow = Boolean(row && row !== activePreviewRow);
-				syncPreviewLit();
-			}
 			if (row) rowControllers.get(row)?.request();
 		},
 		{ capture: true, passive: true },
