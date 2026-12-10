@@ -101,7 +101,7 @@ export function useComposerReferences(session: WorkspaceSession, hostId: string 
 	});
 
 	return useMemo(
-		() => (enabled ? { onQuery, changedPaths, sessions: project.sessions, pullRequests: project.pullRequests } : undefined),
-		[changedPaths, enabled, onQuery, project],
+		() => (enabled ? { onQuery, changedPaths, sessions: project.sessions, pullRequests: project.pullRequests, provider: session.provider } : undefined),
+		[changedPaths, enabled, onQuery, project, session.provider],
 	);
 }
