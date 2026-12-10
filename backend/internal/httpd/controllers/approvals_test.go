@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -124,7 +125,7 @@ func TestAutoWorkerRequiresOneHumanDecision(t *testing.T) {
 			} else if (status != 0 && status != http.StatusForbidden) || sessions.lastSpawn.ProjectID != "" {
 				t.Fatalf("status %d, unexpected spawn %+v", status, sessions.lastSpawn)
 			}
-			if err := gate.Decide(pending["id"].(string), approval.DecisionAllowOnce); err != approval.ErrNotPending {
+			if err := gate.Decide(pending["id"].(string), approval.DecisionAllowOnce); !errors.Is(err, approval.ErrNotPending) {
 				t.Fatalf("replayed decision: %v", err)
 			}
 		})

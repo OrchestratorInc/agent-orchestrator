@@ -19,6 +19,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
+// WorkerSpawnProposal contains the inputs accepted by the worker approval endpoint.
 type WorkerSpawnProposal struct {
 	ProjectID           domain.ProjectID    `json:"projectId"`
 	ParentSessionID     domain.SessionID    `json:"parentSessionId"`

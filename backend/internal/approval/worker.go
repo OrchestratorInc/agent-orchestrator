@@ -2,6 +2,7 @@ package approval
 
 import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
 
+// WorkerSpawn records the proposed worker settings shown for approval.
 type WorkerSpawn struct {
 	ParentSessionID domain.SessionID      `json:"parentSessionId"`
 	ProjectID       domain.ProjectID      `json:"projectId"`

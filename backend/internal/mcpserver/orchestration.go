@@ -400,7 +400,7 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 
 func proposeWorkerSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
 	if stringArg(args, "kind") == "orchestrator" || os.Getenv(sessionenv.EnvBotID) != "" {
-		return nil, errors.New("Auto can request approval only for a worker in this session's project")
+		return nil, errors.New("in Auto, approval is available only for a worker in this session's project")
 	}
 	return spawnWorker(ctx, s, args, "sessions/propose-worker")
 }
