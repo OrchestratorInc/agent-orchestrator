@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 type fakeTelemetrySink struct{ events []ports.TelemetryEvent }
@@ -261,15 +262,17 @@ func (f failedTurnStore) ListFailedLatestTurns(_ context.Context, ids []domain.S
 // carries the reason on both list and get.
 func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	st := newFakeStore()
-	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3"} {
+	for _, id := range []domain.SessionID{"mer-1", "mer-2", "mer-3", "mer-4"} {
 		st.sessions[id] = domain.SessionRecord{
 			ID: id, ProjectID: "mer", Mode: domain.SessionModeChat,
 			Activity: domain.Activity{State: domain.ActivityIdle},
 		}
 	}
+	st.sessions["mer-4"] = domain.SessionRecord{ID: "mer-4", ProjectID: "mer", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
 	svc := &Service{store: failedTurnStore{fakeStore: st, failed: map[domain.SessionID]string{
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-3": "",
+		"mer-4": "a Chat turn from before the switch to Terminal",
 	}}}
 
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
@@ -280,15 +283,18 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-2": "",
 		"mer-3": "the agent's turn failed without an error message",
+		"mer-4": "",
 	}
 	for _, sess := range list {
 		if sess.LastTurnError != want[sess.ID] {
 			t.Fatalf("list %s lastTurnError = %q, want %q", sess.ID, sess.LastTurnError, want[sess.ID])
 		}
 	}
-	sess, err := svc.Get(context.Background(), "mer-1")
-	if err != nil || sess.LastTurnError != want["mer-1"] {
-		t.Fatalf("get lastTurnError = %q, %v", sess.LastTurnError, err)
+	for _, id := range []domain.SessionID{"mer-1", "mer-4"} {
+		sess, err := svc.Get(context.Background(), id)
+		if err != nil || sess.LastTurnError != want[id] {
+			t.Fatalf("get %s lastTurnError = %q, %v", id, sess.LastTurnError, err)
+		}
 	}
 }
 
@@ -332,6 +338,29 @@ func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
 		var apiError *apierr.Error
 		if !errors.As(err, &apiError) || apiError.Code != "SESSION_NOT_FOUND" {
 			t.Fatalf("GetRecord(%s) error = %v, want SESSION_NOT_FOUND", id, err)
+		}
+	}
+}
+
+func TestArtifactRecordResolvesTheDirectoryFromTheStoredRowAlone(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Metadata: domain.SessionMetadata{ArtifactDir: "/stored"}}
+	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer"}
+	st.sessions["mer-3"] = domain.SessionRecord{ID: "mer-3", ProjectID: "mer", IsTaskPreparation: true}
+	svc := &Service{store: st, dataDir: "/data"}
+
+	for id, want := range map[domain.SessionID]string{"mer-1": "/stored", "mer-2": sessionartifacts.Dir("/data", "mer-2")} {
+		rec, kept, err := svc.ArtifactRecord(context.Background(), id)
+		if err != nil || kept || rec.Metadata.ArtifactDir != want {
+			t.Fatalf("ArtifactRecord(%s) = %q, %v, %v; want %q", id, rec.Metadata.ArtifactDir, kept, err, want)
+		}
+	}
+	if st.listPRFactsCalls != 0 || st.listReviewRunsCalls != 0 {
+		t.Fatalf("ArtifactRecord read PR facts %d times and review runs %d times, want none", st.listPRFactsCalls, st.listReviewRunsCalls)
+	}
+	for _, id := range []domain.SessionID{"mer-3", "missing"} {
+		if _, _, err := svc.ArtifactRecord(context.Background(), id); !isNotFound(err) {
+			t.Fatalf("ArtifactRecord(%s) error = %v, want not found", id, err)
 		}
 	}
 }
@@ -554,6 +583,16 @@ func (f *fakeStore) SetSessionTerminateOnPRMerge(_ context.Context, id domain.Se
 	}
 	r.TerminateOnPRMerge = terminate
 	r.UpdatedAt = updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
+func (f *fakeStore) SetSessionOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	r.OwnerID, r.OwnerName, r.UpdatedAt = ownerID, ownerName, updatedAt
 	f.sessions[id] = r
 	return true, nil
 }

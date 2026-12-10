@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
+import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
@@ -62,6 +63,8 @@ export type WorkspaceFilesResponse = Omit<components["schemas"]["ListWorkspaceFi
 export type WorkspaceFileDetail = Omit<components["schemas"]["WorkspaceFileResponse"], "editable" | "fileFingerprint" | "workspaceVersion"> & {
 	/** HTTP validator for streamed artifacts, so an unchanged refetch keeps playing. */
 	mediaVersion?: string;
+	/** Main-process token URL for a local outside-workspace media file. */
+	mediaUrl?: string;
 	editable?: boolean;
 	previousPath?: string;
 	compareMode?: WorkspaceCompareMode;
@@ -78,6 +81,8 @@ export type FilesSource =
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
 	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
 	| { kind: "memory"; rootId?: string }
+	/** Local file outside the session workspace, read read-only through desktop IPC. */
+	| { kind: "local" }
 	/**
 	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
@@ -400,9 +405,9 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
 	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
-	// The artifact route only supports GET; media elements stream their own body.
-	const response = cloud ? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" }) : await fetch(contentUrl);
-	if (media && !cloud) void response.body?.cancel();
+	const response = cloud
+		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
+		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
@@ -433,6 +438,15 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		status: "unmodified",
 		workspaceVersion: "",
 	};
+}
+
+/** Older daemons only allow GET here; its body is dropped, as media elements stream their own. */
+async function probeLocalMedia(url: string): Promise<Response> {
+	const head = await fetch(url, { method: "HEAD" });
+	if (head.status !== 405) return head;
+	const response = await fetch(url);
+	void response.body?.cancel();
+	return response;
 }
 
 /**
@@ -565,6 +579,83 @@ export function sessionMemoryFileQueryOptions(sessionId: string, path: string, e
 	};
 }
 
+export const sessionLocalFileQueryKey = (sessionId: string, path: string) =>
+	["session-local-file", sessionId, path] as const;
+
+export function localFileDetailFromInspect(sessionId: string, inspected: LocalFileInspectResult): WorkspaceFileDetail {
+	if (inspected.kind === "media") {
+		const version = `${inspected.mtimeMs}:${inspected.size}`;
+		return {
+			sessionId,
+			path: inspected.path,
+			content: "",
+			size: inspected.size,
+			binary: true,
+			deleted: false,
+			contentTruncated: false,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: version,
+			mediaVersion: version,
+			mediaUrl: inspected.mediaUrl,
+		};
+	}
+	if (inspected.kind === "text") {
+		return {
+			sessionId,
+			path: inspected.path,
+			content: inspected.content,
+			size: inspected.size,
+			binary: false,
+			deleted: false,
+			contentTruncated: inspected.truncated,
+			diff: "",
+			diffTruncated: false,
+			status: "unmodified",
+			additions: 0,
+			deletions: 0,
+			editable: false,
+			fileFingerprint: `${inspected.mtimeMs}:${inspected.size}`,
+		};
+	}
+	return {
+		sessionId,
+		path: inspected.path,
+		content: "",
+		size: inspected.kind === "binary" ? inspected.size : 0,
+		binary: true,
+		deleted: false,
+		contentTruncated: false,
+		diff: "",
+		diffTruncated: false,
+		status: "unmodified",
+		additions: 0,
+		deletions: 0,
+		editable: false,
+	};
+}
+
+async function fetchSessionLocalFile(sessionId: string, path: string, errorMessage: string): Promise<WorkspaceFileDetail> {
+	try {
+		const inspected = await aoBridge.localFile.inspect({ sessionId, path });
+		return localFileDetailFromInspect(sessionId, inspected);
+	} catch (error) {
+		throw error instanceof Error && error.message.trim() ? error : new AoError("LOCAL_FILE_INSPECT_FAILED", errorMessage);
+	}
+}
+
+export function sessionLocalFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load file"): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionLocalFileQueryKey(sessionId, path),
+		queryFn: () => fetchSessionLocalFile(sessionId, path, errorMessage),
+		staleTime: 5_000,
+	};
+}
+
 export function sessionSourceFileQueryOptions(
 	sessionId: string,
 	source: FilesSource,
@@ -593,6 +684,7 @@ export function sessionSourceFileQueryOptions(
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
 	if (source.kind === "memory") return sessionMemoryFileQueryOptions(sessionId, path, errorMessage, hostId, source.rootId);
+	if (source.kind === "local") return sessionLocalFileQueryOptions(sessionId, path, errorMessage);
 	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
 	return {
 		queryKey: hostId

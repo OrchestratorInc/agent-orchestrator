@@ -7,12 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const maxDroidHistoryBytes = 64 << 20
@@ -173,7 +173,7 @@ func validateDroidHistoryReader(ctx context.Context, reader io.Reader, id, cwd s
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("droid: read native history record: %w", err)
+		return errors.Errorf("droid: read native history record: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

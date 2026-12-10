@@ -128,7 +128,7 @@ func ExitCode(err error) int {
 
 func refusedByGrant(err error) bool {
 	var apiErr apiResponseError
-	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID")
+	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN")
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these
@@ -356,9 +356,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
+	root.AddCommand(newAppCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
+	root.AddCommand(newMediaCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))

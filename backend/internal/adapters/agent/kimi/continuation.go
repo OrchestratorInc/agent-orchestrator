@@ -2,14 +2,13 @@ package kimi
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,7 +32,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	}
 	dir, err := nativeconfig.Resolve(env, kimiCodeHomeEnv, ".kimi-code")
 	if err != nil {
-		return "", fmt.Errorf("kimi: resolve config dir: %w", err)
+		return "", errors.Errorf("kimi: resolve config dir: %w", err)
 	}
 	return dir, nil
 }
@@ -63,7 +62,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 	}
 	sessionID := strings.TrimSpace(ref.NativeSessionID)
 	if !kimiNativeSessionID.MatchString(sessionID) {
-		return "", false, fmt.Errorf("kimi: invalid native session id")
+		return "", false, errors.Errorf("kimi: invalid native session id")
 	}
 	configDir := strings.TrimSpace(ref.ConfigDir)
 	if configDir == "" {
@@ -75,7 +74,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("kimi: read sessions: %w", err)
+		return "", false, errors.Errorf("kimi: read sessions: %w", err)
 	}
 	for _, workdir := range workdirs {
 		if err := ctx.Err(); err != nil {
@@ -94,7 +93,7 @@ func (p *Plugin) LocateTranscript(ctx context.Context, ref ports.NativeSessionRe
 		case errors.Is(err, os.ErrNotExist):
 			// A missing session folder is not a match; access errors stay unknown.
 		default:
-			return "", false, fmt.Errorf("kimi: stat transcript: %w", err)
+			return "", false, errors.Errorf("kimi: stat transcript: %w", err)
 		}
 	}
 	return "", false, nil

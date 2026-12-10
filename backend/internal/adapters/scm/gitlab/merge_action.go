@@ -1,6 +1,8 @@
 package gitlab
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,13 +25,13 @@ var _ ports.SCMMerger = (*Provider)(nil)
 // method); GitLab has no single-call rebase merge, so rebase is unsupported.
 func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeRequest) (ports.SCMMergeResult, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: merge provider is not configured")
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: merge provider is not configured")
 	}
 	if request.PR.Number <= 0 {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: invalid merge request number %d", request.PR.Number)
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: invalid merge request number %d", request.PR.Number)
 	}
 	if strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: invalid repository owner/name")
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: invalid repository owner/name")
 	}
 	var squash string
 	switch request.Method {
@@ -38,13 +40,13 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 	case ports.SCMMergeMerge:
 		squash = "false"
 	case ports.SCMMergeRebase:
-		return ports.SCMMergeResult{}, fmt.Errorf("%w: gitlab merge method %q", ports.ErrSCMUnsupported, request.Method)
+		return ports.SCMMergeResult{}, errors.Errorf("%w: gitlab merge method %q", ports.ErrSCMUnsupported, request.Method)
 	default:
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: unsupported merge method %q", request.Method)
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: unsupported merge method %q", request.Method)
 	}
 	expectedHead := strings.TrimSpace(request.ExpectedHeadSHA)
 	if !mergeHeadSHAPattern.MatchString(expectedHead) {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: invalid expected head sha")
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: invalid expected head sha")
 	}
 
 	client, err := p.clientForRepoErr(request.PR.Repo)
@@ -62,11 +64,11 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 	if err != nil {
 		switch resp.StatusCode {
 		case http.StatusNotFound:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		case http.StatusConflict:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
 		case http.StatusMethodNotAllowed, http.StatusNotAcceptable:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
 		default:
 			return ports.SCMMergeResult{}, err
 		}
@@ -77,7 +79,7 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 		SHA            string `json:"sha"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: decode merge response: %w", err)
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: decode merge response: %w", err)
 	}
 	// GitLab returns merge_commit_sha on success. Fall back to sha for
 	// self-managed instances that return a different field name.
@@ -86,7 +88,7 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 		mergeSHA = result.SHA
 	}
 	if mergeSHA == "" {
-		return ports.SCMMergeResult{}, fmt.Errorf("gitlab scm: merge response missing commit sha")
+		return ports.SCMMergeResult{}, errors.Errorf("gitlab scm: merge response missing commit sha")
 	}
 	return ports.SCMMergeResult{MergeCommitSHA: mergeSHA}, nil
 }
