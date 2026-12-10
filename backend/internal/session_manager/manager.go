@@ -4046,8 +4046,15 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 
 // ExitAgent stops only the current agent controller. The AO session, worktree,
 // terminal identity, and provider-native conversation remain available for an
-// exact ResumeAgentWithMode call.
+// exact ResumeAgentWithMode call. It is a stop on purpose, so the restart
+// sweep does not start the agent again.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return m.exitAgent(ctx, id, true)
+}
+
+// exitAgent is ExitAgent; a quit passes cancelRestart false to keep the
+// markers it recorded before stopping, so a crash mid-stop still resumes.
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, cancelRestart bool) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4093,8 +4100,9 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
 	}
-	// Stopped on purpose: the restart sweep must not start it again. A quit
-	// records its markers after this exit.
+	if !cancelRestart {
+		return exited, nil
+	}
 	if err := m.cancelRestart(id); err != nil {
 		return exited, errors.Errorf("exit agent %s: cancel restart: %w", id, err)
 	}
