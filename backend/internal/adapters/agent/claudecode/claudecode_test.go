@@ -1818,4 +1818,16 @@ func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
 			}
 		})
 	}
+	t.Run("windows names match in any case", func(t *testing.T) {
+		env := map[string]string{"claude_code_enable_cfc": ""}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOn, "windows")
+		if !reflect.DeepEqual(env, map[string]string{claudeInChromeEnv: "1"}) {
+			t.Fatalf("blank lowercase entry: env = %v, want only %s=1", env, claudeInChromeEnv)
+		}
+		env = map[string]string{"claude_code_enable_cfc": "1"}
+		applyClaudeInChrome(env, domain.ClaudeInChromeOff, "windows")
+		if got := claudeInChromeEnvValue(env, "windows"); got != "1" || len(env) != 1 {
+			t.Fatalf("project choice in lowercase: env = %v, effective %q, want it kept", env, got)
+		}
+	})
 }
