@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -24,6 +25,8 @@ type durationSeries struct {
 	ms     []int64
 	count  int
 	errors int
+	// maxMS covers every sample, including those past the percentile cap.
+	maxMS int64
 }
 
 func (s *durationSeries) add(d time.Duration, failed bool) {
@@ -31,9 +34,26 @@ func (s *durationSeries) add(d time.Duration, failed bool) {
 	if failed {
 		s.errors++
 	}
+	ms := max(d.Milliseconds(), 0)
+	s.maxMS = max(s.maxMS, ms)
 	if len(s.ms) < statsSampleMax {
-		s.ms = append(s.ms, max(d.Milliseconds(), 0))
+		s.ms = append(s.ms, ms)
 	}
+}
+
+// batchFetchError is err, or the first per-observation failure of a batch that
+// a composite provider answered without a top-level error, so a failed batch
+// counts once as a failed request. A not-found PR is an answer, not a failure.
+func batchFetchError(err error, batch []ports.SCMObservation) error {
+	if err != nil {
+		return err
+	}
+	for _, obs := range batch {
+		if obs.Error != nil && !errors.Is(obs.Error, ports.ErrSCMNotFound) {
+			return obs.Error
+		}
+	}
+	return nil
 }
 
 // percentile returns the p-th percentile of the kept samples (p 0..100).
@@ -110,13 +130,13 @@ func (s *scmStats) drainLocked(now time.Time, tick time.Duration) map[string]any
 		"slow_polls": s.slowPolls,
 		"p50_ms":     s.polls.percentile(50),
 		"p95_ms":     s.polls.percentile(95),
-		"max_ms":     s.polls.percentile(100),
+		"max_ms":     s.polls.maxMS,
 	}
 	for stage, series := range s.requests {
 		payload[stage+"_requests"] = series.count
 		payload[stage+"_errors"] = series.errors
 		payload[stage+"_p95_ms"] = series.percentile(95)
-		payload[stage+"_max_ms"] = series.percentile(100)
+		payload[stage+"_max_ms"] = series.maxMS
 	}
 	s.windowStart, s.polls, s.slowPolls, s.requests = now, durationSeries{}, 0, nil
 	return payload

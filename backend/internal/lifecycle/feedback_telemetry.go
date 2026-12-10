@@ -2,11 +2,11 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -139,12 +139,14 @@ func (t *feedbackTelemetry) takePickup(clientID string) (feedbackPickup, bool) {
 	return p, ok
 }
 
-// scmFeedbackClientID is the Chat client message id of an SCM feedback nudge,
-// stable per key, signature and attempt like reviewFeedbackClientID, so a Chat
-// session can report when the turn carrying it started. Terminal sessions
-// ignore it.
-func scmFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("scm-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
+// scmFeedbackClientID is the Chat client message id of one SCM feedback send,
+// so a Chat session can report when the turn carrying it started. It is unique
+// per send, never stable: Chat drops a message whose id it already holds, and
+// these nudges rely on sendOnce, not Chat, for dedup, so a retry after a failed
+// write or a re-armed merge conflict must not look like a duplicate. Terminal
+// sessions ignore it.
+func scmFeedbackClientID() string {
+	return "scm-feedback:" + uuid.NewString()
 }
 
 // holdReason maps a suppressed send to hold_reason.

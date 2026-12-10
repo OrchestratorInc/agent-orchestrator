@@ -91,3 +91,24 @@ func TestRateLimitIsReportedOncePerCooldown(t *testing.T) {
 		t.Fatalf("rate_limited events = %#v, want 2 starting with github 60000", got)
 	}
 }
+
+func TestSeriesMaxCoversSamplesPastTheCap(t *testing.T) {
+	var s durationSeries
+	for range statsSampleMax {
+		s.add(100*time.Millisecond, false)
+	}
+	s.add(time.Second, false)
+	if s.maxMS != 1000 || s.count != statsSampleMax+1 {
+		t.Fatalf("max = %d count = %d, want 1000 and %d", s.maxMS, s.count, statsSampleMax+1)
+	}
+}
+
+func TestBatchFetchErrorCountsPerObservationFailures(t *testing.T) {
+	failed := []ports.SCMObservation{{Fetched: true}, {Error: ports.ErrSCMNotFound}, {Error: context.DeadlineExceeded}}
+	if err := batchFetchError(nil, failed); err != context.DeadlineExceeded {
+		t.Fatalf("err = %v, want the per-observation failure", err)
+	}
+	if err := batchFetchError(nil, failed[:2]); err != nil {
+		t.Fatalf("a not-found PR counted as a failed request: %v", err)
+	}
+}

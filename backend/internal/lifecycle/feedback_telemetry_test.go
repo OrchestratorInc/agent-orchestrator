@@ -200,3 +200,19 @@ func TestClearedConditionDropsItsHold(t *testing.T) {
 		t.Fatalf("second conflict episode reported the first one's hold: held_ms=%v", held)
 	}
 }
+
+// Chat drops a message whose client id it already holds, so a re-armed merge
+// conflict must not reuse the first episode's id.
+func TestEverySCMSendGetsAFreshClientID(t *testing.T) {
+	m, st, msg, _, _ := newFeedbackManager(t)
+	st.sessions["mer-1"] = working("mer-1")
+	conflict := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+	for _, o := range []ports.PRObservation{conflict, {Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}, conflict} {
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.clientIDs) != 2 || msg.clientIDs[0] == msg.clientIDs[1] {
+		t.Fatalf("want two conflict sends with distinct client ids, got %v", msg.clientIDs)
+	}
+}

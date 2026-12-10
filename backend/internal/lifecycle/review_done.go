@@ -323,7 +323,9 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		m.feedbackNotSent(key, sig, clientID, outcome, fb)
 		return sendOnceSuppressed, sendErr
 	}
-	if handedOff {
+	// Sent with an error means the write was attempted but Chat may not have
+	// accepted it, so it is not reported as delivered.
+	if handedOff && sendErr == nil {
 		m.feedbackDelivered(ctx, rec, key, sig, fb)
 	}
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)

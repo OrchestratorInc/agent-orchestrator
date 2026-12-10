@@ -668,7 +668,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, activeRefs)
-		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, err)
+		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, batchFetchError(err, batch))
 		if err != nil {
 			if cooldown, rl := rateLimitCooldown(now, err); rl {
 				for _, ref := range activeRefs {
@@ -1090,7 +1090,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, err)
+		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, batchFetchError(err, batch))
 		if err != nil {
 			// If the failure is a rate-limit error, apply a per-provider
 			// cooldown so subsequent polls back off instead of hammering
@@ -2267,7 +2267,7 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, err)
+		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, batchFetchError(err, batch))
 		if err != nil {
 			if cooldown, ok := rateLimitCooldown(now, err); ok {
 				for _, ref := range active {

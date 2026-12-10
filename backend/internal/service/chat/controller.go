@@ -2618,16 +2618,21 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
 	}
-	ids := make([]string, 0, len(batch))
-	for _, q := range batch {
-		ids = append(ids, q.ClientMessageID)
-	}
-	c.reportDispatched(ids...)
+	c.reportDispatched(queuedClientIDs(batch)...)
 	return nil
 }
 
-// reportDispatched tells Options.TurnsDispatched which client messages just
-// reached the agent.
+// queuedClientIDs returns the client message ids of a claimed queued batch.
+func queuedClientIDs(batch []domain.QueuedTurn) []string {
+	ids := make([]string, 0, len(batch)+1)
+	for _, q := range batch {
+		ids = append(ids, q.ClientMessageID)
+	}
+	return ids
+}
+
+// reportDispatched tells Options.TurnsDispatched which client messages the
+// provider just accepted: a dispatched turn, a drained queue, or a steer.
 func (c *Controller) reportDispatched(clientMessageIDs ...string) {
 	if c.turnsDispatched != nil {
 		c.turnsDispatched(c.sessionID, clientMessageIDs)

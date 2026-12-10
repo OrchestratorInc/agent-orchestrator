@@ -1212,7 +1212,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// plain message.
 	var clientID string
 	if fb.kind != "" {
-		clientID = scmFeedbackClientID(key, sig, attempts)
+		clientID = scmFeedbackClientID()
 		ctx = ports.WithClientMessageID(ctx, clientID)
 	}
 	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)
