@@ -284,7 +284,7 @@ func TestEmbeddedRemoteBrowserGuidanceMatchesRemoteInterface(t *testing.T) {
 		"Desktop-only `status`, `act`, and snapshot `--delta` are not available here",
 		"untrusted external content",
 		"`ao browser` is the browser for all browsing",
-		"no browser runtime is available (`BROWSER_RUNTIME_RECONNECTING`",
+		"`BROWSER_REMOTE_UNREACHABLE` (the remote browser service is not running)",
 		"do not apply inside Orchestrator sessions",
 	} {
 		if !strings.Contains(guidance, want) {
