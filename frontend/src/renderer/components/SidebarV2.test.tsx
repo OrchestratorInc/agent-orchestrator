@@ -611,17 +611,34 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
 	});
 
-	it("adds the project, not the agent, on a second line in the Detailed density", () => {
+	it("puts a detailed row's PRs where its branch or project would be", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		const facts = (number: number, overrides: Partial<WorkspaceSession["prs"][number]> = {}) => ({
+			url: `https://github.com/acme/app/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "passing",
+			review: "review_required",
+			mergeability: "blocked",
+			reviewComments: false,
+			updatedAt: "2026-06-30T00:00:00Z",
+			...overrides,
+		});
+		const withPRs = { ...session, prs: [facts(6, { state: "merged" }), facts(7, { ci: "failing" })] };
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [withPRs] }] });
+
+		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
+		expect(detail?.querySelector("[data-session-detail-text]")).toHaveTextContent("#7 CI failing · 2 PRs");
+		expect(detail?.querySelector('[data-session-agent="claude-code"]')).not.toBeNull();
+	});
+
+	it("adds the project and agent on a second line in the Detailed density", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		// The agent is not named on the row: its time or activity ends the line.
-		expect(row.querySelector("[data-session-agent]")).toBeNull();
-		// The title has the first line to itself; the time or activity ends the second.
-		expect(row.querySelector("[data-session-detail] [data-session-activity]")).not.toBeNull();
-		expect(row.querySelectorAll("[data-session-activity]")).toHaveLength(1);
+		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
 	it("keeps a pinned detailed row's pin after its activity", () => {
@@ -629,9 +646,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const pinned = { ...session, isPinned: true, status: "needs_input" as const };
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [pinned] }] });
 
-		const detail = screen.getByRole("button", { name: "Open fix login" }).querySelector("[data-session-detail]");
 		// The activity says what it needs, and the pin still shows the row is pinned.
-		expect(detail?.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
+		const row = screen.getByRole("button", { name: "Open fix login" });
+		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
 	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
