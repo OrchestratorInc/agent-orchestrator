@@ -130,11 +130,6 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	if source.ConversationID != conversation.ID {
 		return domain.ErrNoConversationTurn
 	}
-	// A person's choice ends a switch's hold on the schedule, before it is
-	// written: a switch that fails afterwards must not put back what they changed.
-	s.autoResumeMu.Lock()
-	delete(s.autoResumeTakenOver, turnID)
-	s.autoResumeMu.Unlock()
 	if !enabled {
 		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
 		if err == nil {
@@ -725,12 +720,19 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 	}
 	stillLimited := false
 	if err == nil {
-		// Hibernation recovery already permits a 60-second native wake.
-		attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
-		cancel()
-		if errors.Is(err, ErrNoController) && s.resumeAgent != nil {
-			stillLimited, err = s.resumeExitedAgent(ctx, source)
+		// A switch that resumes this request on another agent goes first: the
+		// resume waits for it, then finds the request taken over.
+		if unlock, free := s.tryLockProviderSwitch(source.HandledBySessionID); !free {
+			err = ErrTurnRunning
+		} else {
+			// Hibernation recovery already permits a 60-second native wake.
+			attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
+			cancel()
+			if errors.Is(err, ErrNoController) && s.resumeAgent != nil {
+				stillLimited, err = s.resumeExitedAgent(ctx, source)
+			}
+			unlock()
 		}
 	}
 	if ctx.Err() != nil {
