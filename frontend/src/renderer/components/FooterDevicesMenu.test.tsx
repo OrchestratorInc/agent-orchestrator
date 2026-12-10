@@ -43,8 +43,14 @@ const onStatus = {
 	password: "pw",
 	hostId: "host-1",
 	host: "mac",
-	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001 }],
+	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001, secure: false }],
 };
+
+/** The offer a phone reads from the code: base64url JSON in the link's fragment. */
+function decodeOffer(url: string) {
+	const b64 = url.slice(url.indexOf("#") + 1).replace(/-/g, "+").replace(/_/g, "/");
+	return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
+}
 
 function renderMenu(onOpenDevicesPage = vi.fn(), rail = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -124,7 +130,16 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByTestId("devices-connect"));
 
 		const qr = await screen.findByTestId("pairing-qr");
-		expect(qr.getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/);
+		const value = qr.getAttribute("data-qr-value") ?? "";
+		expect(value).toMatch(/^aomobile:\/\/pair/);
+		// What the phone's parser needs: v2, this host, a usable endpoint (secure is
+		// a boolean) and the one-time code as the token, not the connection password.
+		expect(decodeOffer(value)).toMatchObject({
+			v: 2,
+			hostId: "host-1",
+			endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001, secure: false }],
+			token: "one-time",
+		});
 		// The status is said to screen readers; on screen the code has how to scan it under it.
 		expect(screen.getByText("Waiting for your phone…")).toHaveClass("sr-only");
 		expect(screen.getByText("Scan with your phone")).toBeInTheDocument();
