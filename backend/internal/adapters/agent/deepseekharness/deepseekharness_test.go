@@ -2,6 +2,7 @@ package deepseekharness
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -357,4 +359,12 @@ func TestDeepSeekHarnessIsAKnownHarness(t *testing.T) {
 	if !domain.HarnessDeepSeek.IsKnown() {
 		t.Fatal("domain.HarnessDeepSeek is not in AllHarnesses")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := (&Plugin{resolvedBinary: "dsh"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPromptFile: filepath.Join(t.TempDir(), "missing.md")})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/deepseekharness")
 }

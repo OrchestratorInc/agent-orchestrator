@@ -178,7 +178,7 @@ describe("ChatWorkspace rollback", () => {
 	// when the response settles without shifting the message footer.
 	it("keeps the rollback control mounted but disabled while a turn is in flight", () => {
 		render(<ChatWorkspace snapshot={chatFixture} onRollback={vi.fn()} />);
-		expect(screen.getAllByRole("button", { name: "Roll back to here" })[0]).toBeDisabled();
+		expect(screen.getAllByRole("button", { name: "Roll back to here" })[0]).toHaveAttribute("aria-disabled", "true");
 	});
 
 	// Feature detection reaches the UI as an absent callback, following how the model

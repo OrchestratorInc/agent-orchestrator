@@ -35,7 +35,7 @@ function ResizableHandle({
 		>
 			{withHandle && (
 				<div className="z-chrome flex h-4 w-3 items-center justify-center rounded-xs border bg-border">
-					<GripVerticalIcon className="size-2.5" />
+					<GripVerticalIcon className="size-icon-glyph" />
 				</div>
 			)}
 		</ResizablePrimitive.Separator>

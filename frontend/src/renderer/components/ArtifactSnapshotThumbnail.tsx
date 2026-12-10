@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl } from "../../shared/artifact-snapshot";
+import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl, isAccountBoundSnapshot } from "../../shared/artifact-snapshot";
+import {
+	artifactSnapshotJob,
+	getSnapshotStatus,
+	keepLoadedSnapshot,
+	keyedSignal,
+	markSnapshotMissing,
+	markSnapshotRendered,
+	snapshotThemeKey,
+	subscribeSnapshotStatus,
+	subscribeToSnapshotTheme,
+} from "../lib/artifact-preview";
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -19,62 +30,6 @@ const SNAPSHOT_AFTER_MS = 500;
  * costing the hidden window a render a minute.
  */
 const MAX_REQUESTS = 4;
-
-/** Listeners by key, so a change to one snapshot re-renders only the cards that show it. */
-function keyedSignal() {
-	const listeners = new Map<string, Set<() => void>>();
-	return {
-		subscribe(key: string, listener: () => void) {
-			let set = listeners.get(key);
-			if (!set) listeners.set(key, (set = new Set()));
-			set.add(listener);
-			return () => {
-				set.delete(listener);
-				if (set.size === 0 && listeners.get(key) === set) listeners.delete(key);
-			};
-		},
-		notify(key: string) {
-			listeners.get(key)?.forEach((listener) => listener());
-		},
-	};
-}
-
-// What every card knows of a snapshot URL: "missing" once it answered "not cached", so a card that
-// comes back goes straight to its live preview; "ready" once rendered since, whose URL gets a fresh
-// query so no failed load is reused. Every card showing the URL follows it, so all swap together.
-const statuses = new Map<string, "missing" | "ready">();
-const statusSignal = keyedSignal();
-// How often a rendered image then failed to load. A render after that (the cache pruned the file)
-// swaps the cards back, but only a few times, so an image that keeps failing cannot flip them
-// between it and the live preview.
-const breaks = new Map<string, number>();
-const MAX_BREAKS = 2;
-
-function setStatus(url: string, status: "missing" | "ready") {
-	if (statuses.get(url) === status) return;
-	statuses.set(url, status);
-	statusSignal.notify(url);
-}
-
-function snapshotMissing(url: string) {
-	if (statuses.get(url) === "ready") breaks.set(url, (breaks.get(url) ?? 0) + 1);
-	setStatus(url, "missing");
-}
-
-const gaveUp = (url: string) => (breaks.get(url) ?? 0) >= MAX_BREAKS;
-
-/** Swaps every card for the URL to its image, once the image is decoded, so none goes blank while it loads. */
-async function snapshotRendered(url: string) {
-	if (gaveUp(url) || statuses.get(url) === "ready") return;
-	try {
-		const image = new Image();
-		image.src = `${url}&r=1`;
-		await image.decode();
-	} catch {
-		// The cards' own <img>s report a load that fails.
-	}
-	if (!gaveUp(url)) setStatus(url, "ready");
-}
 
 // Which card may draw an HTML artifact live while it has no snapshot: the first to ask, then the
 // next when that one goes. A page runs its script in every frame it is drawn in, so two live cards
@@ -113,47 +68,6 @@ function useLiveLease(key: string, wanted: boolean): boolean {
 	return owner;
 }
 
-// One observer for every card on the page, not one each.
-const themeListeners = new Set<() => void>();
-let themeObserver: MutationObserver | undefined;
-
-function subscribeToTheme(onChange: () => void) {
-	themeListeners.add(onChange);
-	themeObserver ??= new MutationObserver(() => themeListeners.forEach((listener) => listener()));
-	if (themeListeners.size === 1) themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style-theme"] });
-	return () => {
-		themeListeners.delete(onChange);
-		if (themeListeners.size === 0) themeObserver?.disconnect();
-	};
-}
-
-const themeSnapshot = () => `${document.documentElement.dataset.theme === "light" ? "light" : "dark"}|${document.documentElement.dataset.styleTheme ?? ""}`;
-
-/**
- * The job the hidden window renders for a card. Another host's artifact is read through its proxy's
- * artifact origin, the same read-only URL the live card frames, and its snapshot is kept with the
- * account's, cleared on sign-out.
- */
-function snapshotJob(row: ArtifactRow, appearance: string, size: ArtifactSnapshotSize | undefined): ArtifactSnapshotJob {
-	const [theme, styleTheme] = appearance.split("|") as ["light" | "dark", string];
-	return {
-		sessionId: row.sessionId,
-		path: row.path,
-		name: row.name,
-		kind: row.kind,
-		updatedAt: row.updatedAt,
-		inlineUrl: row.inlineUrl,
-		rawUrl: row.rawUrl,
-		previewUrl: row.previewUrl,
-		sessionTitle: row.sessionTitle,
-		cloud: row.cloud ? { orgId: row.cloud.orgId } : undefined,
-		hostId: row.hostId,
-		theme,
-		styleTheme,
-		size,
-	};
-}
-
 /** The artifact a live preview draws, whatever shape its cards are: one live card for it at a time. */
 function liveKey(job: ArtifactSnapshotJob): string {
 	return JSON.stringify([job.hostId ?? "", job.cloud?.orgId ?? "", job.sessionId, job.path, job.updatedAt, job.theme, job.styleTheme]);
@@ -166,30 +80,33 @@ function liveKey(job: ArtifactSnapshotJob): string {
  * main renders the snapshot in the background, and every card showing it swaps to the image.
  * Of an HTML page's cards only one draws live; the others show the file's icon until the image is ready.
  */
-export function ArtifactSnapshotThumbnail({ row, previewLive = true, size }: {
+export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panelVisible = true }: {
 	row: ArtifactRow;
 	previewLive?: boolean;
 	/** The card's shape, which the snapshot is rendered in; 16:9 by default. */
 	size?: ArtifactSnapshotSize;
+	panelVisible?: boolean;
 }) {
-	const appearance = useSyncExternalStore(subscribeToTheme, themeSnapshot);
-	const job = snapshotJob(row, appearance, size);
+	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
+	const job = artifactSnapshotJob(row, appearance, size);
 	const url = artifactSnapshotUrl(job);
-	const subscribe = useCallback((listener: () => void) => statusSignal.subscribe(url, listener), [url]);
-	const status = useSyncExternalStore(subscribe, () => statuses.get(url));
+	const subscribe = useCallback((listener: () => void) => subscribeSnapshotStatus(url, listener), [url]);
+	const status = useSyncExternalStore(subscribe, () => getSnapshotStatus(url));
 	const page = row.kind === "html";
 	const live = useLiveLease(liveKey(job), page && status === "missing" && previewLive);
-	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} previewLive={previewLive} row={row} url={url} />;
+	const accountBound = isAccountBoundSnapshot(job);
+	const src = status === "ready" ? `${url}&r=1` : url;
+	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />;
 	return (
 		<span className="pointer-events-none absolute inset-0 block overflow-hidden bg-[var(--solid-muted,var(--muted))]" aria-hidden="true">
 			<img
 				alt=""
 				className="size-full object-cover object-top"
-				decoding="async"
+				decoding="sync"
 				draggable={false}
-				loading="lazy"
-				onError={() => snapshotMissing(url)}
-				src={status === "ready" ? `${url}&r=1` : url}
+				onError={() => markSnapshotMissing(url)}
+				onLoad={accountBound ? undefined : () => keepLoadedSnapshot(src)}
+				src={src}
 			/>
 		</span>
 	);
@@ -200,7 +117,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size }: {
  * has been drawn on screen for a while, or, while another card draws the page live, the file's
  * icon, which asks once it has been on screen for a while.
  */
-function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string }) {
+function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean }) {
 	const container = useRef<HTMLSpanElement>(null);
 	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
 	// one restarts the effect, and must not get a fresh budget for the same snapshot.
@@ -235,7 +152,7 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 				if (!disposed && sent.count < MAX_REQUESTS) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
-				if (ok) void snapshotRendered(url);
+				if (ok) void markSnapshotRendered(url, isAccountBoundSnapshot(job));
 				else askAgain();
 			}, askAgain);
 		};
@@ -257,7 +174,7 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block">
-			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
+			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
 		</span>
 	);
 }

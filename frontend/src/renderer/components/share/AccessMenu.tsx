@@ -81,7 +81,7 @@ export function AccessMenu({
 					<span className="truncate">{label}</span>
 					{/* Standard is what writing means by default; only another cap is worth naming. */}
 					{showCap && role === "editor" && modeCap !== "standard" ? <span className="text-passive">· {capLabel(t, modeCap)}</span> : null}
-					<ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+					<ChevronDown className="size-icon-xs shrink-0" aria-hidden="true" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align={align} className="w-68">
@@ -152,9 +152,9 @@ export function CapMenu({ value, onChange }: { value: ShareModeCap; onChange: (c
 	return (
 		<DropdownMenu modal={false}>
 			<DropdownMenuTrigger asChild>
-				<Button type="button" variant="ghost" size="none" className="h-7 gap-1 px-2 text-control text-foreground/80 hover:text-foreground" aria-label={t("share.modeCap")} data-cap-menu="">
+				<Button type="button" variant="ghost" size="none" className="h-7 gap-1 px-2 text-control text-foreground hover:text-foreground" aria-label={t("share.modeCap")} data-cap-menu="">
 					{capLabel(t, value)}
-					<ChevronDown className="size-3" aria-hidden="true" />
+					<ChevronDown className="size-icon-xs" aria-hidden="true" />
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="w-48">

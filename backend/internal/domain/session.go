@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // These ID types are distinct string types so they can't be swapped at a call
@@ -97,9 +98,15 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
+// RequestedOutputOnboarding marks the standalone chat a new user starts by
+// typing in the desktop's first-run chat. Its deliverable is an answer about
+// Orchestrator and, at most, a first project: the worker prompt is replaced by
+// the onboarding guide (session_manager/onboarding_prompt.go).
+const RequestedOutputOnboarding RequestedOutput = "onboarding"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact
+	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
@@ -446,6 +453,8 @@ type SessionRecord struct {
 	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	OwnerID         string    `json:"-"`
+	OwnerName       string    `json:"ownerName,omitempty"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -505,7 +514,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its

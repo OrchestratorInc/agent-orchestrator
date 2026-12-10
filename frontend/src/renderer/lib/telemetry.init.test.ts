@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -18,6 +18,10 @@ const posthogStub = {
 	opt_out_capturing: vi.fn(),
 	set_config: vi.fn(),
 	reloadFeatureFlags: vi.fn(),
+	stopSessionRecording: vi.fn(),
+	startSessionRecording: vi.fn(),
+	isFeatureEnabled: vi.fn(),
+	onFeatureFlags: vi.fn(() => () => {}),
 };
 
 function mockPosthog() {
@@ -27,10 +31,23 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
+	});
+
+	it("does not create an SDK client or send when the build has no key", async () => {
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "");
+		mockPosthog();
+		const { initTelemetry, captureRendererEvent } = await import("./telemetry");
+		expect(await initTelemetry()).toBe(false);
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	async function initializedUpdateCapture() {
@@ -402,6 +419,59 @@ describe("PostHog identity and opt-out", () => {
 		expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 0);
 		await captureRendererEvent("ao.tasks.created", {});
 		await vi.waitFor(() => expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 1));
+	});
+
+	it("reports project_click_opens_orchestrator on ao.app.loaded and ao.app.active", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const first = await import("./telemetry");
+		expect(await first.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: true }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: true }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		localStorage.setItem("ao.openOrchestratorOnProjectClick", "false");
+		mockBridge(async () => bootstrap);
+		const second = await import("./telemetry");
+		expect(await second.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const third = await import("./telemetry");
+		third.setProjectClickOpensOrchestratorSnapshot(false);
+		expect(await third.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
 	});
 
 	it("refreshes install age on captures from a long-lived renderer", async () => {

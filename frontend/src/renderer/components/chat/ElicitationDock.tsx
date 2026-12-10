@@ -210,7 +210,7 @@ function DockHeader({
 					onClick={onToggleCollapsed}
 					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 				>
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", collapsed && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
 				</Pressable>
 			) : null}
 			{onDismiss ? (
@@ -307,9 +307,9 @@ function URLRequest({
 					onClick={() => void consent()}
 				>
 					{opening ? (
-						<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 					) : (
-						<ExternalLink aria-hidden="true" className="size-3.5" />
+						<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					)}
 					Open {parsed?.hostname ?? "link"}
 				</Button>
@@ -521,7 +521,7 @@ function FormRequest({
 									setActiveQuestion((current) => current - 1);
 								}}
 							>
-								<ChevronLeft aria-hidden="true" className="size-4" />
+								<ChevronLeft aria-hidden="true" className="size-icon-md" />
 							</Button>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
@@ -570,13 +570,13 @@ function FormRequest({
 						disabled={disabled}
 					>
 						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-3.5 animate-spin" />
+							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
 						) : hasNextQuestion ? (
 							"Next"
 						) : (
 							<>
 								Continue
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							</>
 						)}
 					</Button>
@@ -645,7 +645,7 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"group relative flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
@@ -660,13 +660,13 @@ function FormField({
 									}
 									// Invisible but laid over the whole row, so a pointer on the row
 									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full cursor-pointer opacity-0"
+									className="absolute inset-0 m-0 size-full opacity-0"
 								/>
 								{/* The number doubles as the keyboard shortcut and the selection mark. */}
 								<span
 									aria-hidden="true"
 									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors",
+										"mt-px grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors",
 										checked
 											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
 											: "border-border-strong text-muted-foreground group-hover:text-foreground",
@@ -700,7 +700,7 @@ function FormField({
 			<>
 				<label
 					className={cn(
-						"flex min-h-10 min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
+						"flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "" : "rounded-lg",
 					)}
 				>
@@ -770,7 +770,7 @@ function FormField({
 				{/* The field itself is borderless here and global CSS strips rings from
 				    the focused element, so the row carries focus like a choice row does. */}
 				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
+					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
 						0
 					</span>
 					<label htmlFor={id} className="sr-only">
