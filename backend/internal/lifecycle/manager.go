@@ -1248,6 +1248,9 @@ retryProjection:
 			m.reportTurnEnd(next, parentEnd.event, false)
 		}
 	}
+	if intent != nil && m.agentEvents != nil {
+		m.agentEvents.NeedsInput(next)
+	}
 	if died {
 		m.agentEvents.SessionDied(next)
 	}

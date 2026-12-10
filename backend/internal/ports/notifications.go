@@ -59,6 +59,7 @@ type AgentEvents interface {
 	TurnEnded(rec domain.SessionRecord, failed bool)
 	SessionStopped(rec domain.SessionRecord)
 	SessionDied(rec domain.SessionRecord)
+	NeedsInput(rec domain.SessionRecord)
 }
 
 type stopReportKey struct{}

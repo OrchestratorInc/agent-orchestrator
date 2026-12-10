@@ -295,6 +295,14 @@ func (d *Dispatcher) SessionDied(rec domain.SessionRecord) {
 	d.queue(p)
 }
 
+// NeedsInput queues a needs_input event for the bot that owns the session. It
+// never blocks.
+func (d *Dispatcher) NeedsInput(rec domain.SessionRecord) {
+	p := agentPayload(rec, string(domain.NotificationNeedsInput), displayName(rec)+" needs your input", rec.Activity.LastActivityAt)
+	p.Body = "Your agent is waiting on you to continue."
+	d.queue(p)
+}
+
 func displayName(rec domain.SessionRecord) string {
 	if rec.DisplayName != "" {
 		return rec.DisplayName
@@ -328,26 +336,27 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 				return
 			}
 			if event.Kind == domain.NotificationCreated {
-				d.send(ctx, payloadFor(event.Record))
+				d.send(ctx, payloadFor(event.Record), true)
 			}
 		case p := <-d.agent:
-			d.send(ctx, p)
+			d.send(ctx, p, false)
 		}
 	}
 }
 
-func (d *Dispatcher) send(ctx context.Context, p Payload) {
+func (d *Dispatcher) send(ctx context.Context, p Payload, notice bool) {
 	p.HostID = d.hostID
+	needsInput := p.Type == string(domain.NotificationNeedsInput)
 	d.mu.Lock()
 	gen, owners, botActive := d.gen, d.owners, d.botActive
 	cfg, set, err := load(d.dataDir)
 	d.mu.Unlock()
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
-	} else if set {
+	} else if set && (notice || !needsInput) {
 		go d.deliver(ctx, gen, d.client, cfg, p, nil)
 	}
-	if p.SessionID == "" || owners == nil {
+	if (notice && needsInput) || p.SessionID == "" || owners == nil {
 		return
 	}
 	owner := owners(ctx, p.SessionID)
