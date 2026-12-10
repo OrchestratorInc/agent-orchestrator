@@ -59,9 +59,10 @@ let previewDevices: MobileDevice[] = [
 	{ id: "account", kind: "account", live: false, lastSeenAt: new Date().toISOString() },
 ];
 
-export async function fetchDevices(): Promise<MobileDevice[]> {
+// As a query function it gets the query's signal, so a cancelled read stops its request.
+export async function fetchDevices({ signal }: { signal?: AbortSignal } = {}): Promise<MobileDevice[]> {
 	if (usesPreviewWorkspaceData) return previewDevices;
-	const { data, error } = await apiClient.GET("/api/v1/mobile/devices");
+	const { data, error } = await apiClient.GET("/api/v1/mobile/devices", { signal });
 	if (error || !data) throw new MobileDevicesQueryError(apiErrorMessage(error), apiErrorCode(error), error);
 	return data.devices as MobileDevice[];
 }

@@ -968,7 +968,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		reclampOnWindowResize: true,
 		onExpand: () => setOpen(true),
 	});
-	// A width saved before the footer row grew, Threads turning up, or the row
+	// A width saved before the footer row grew, a control joining the row
+	// (Threads turning up, Projects back after a workspace error), or the row
 	// coming back after Settings (which hides it, so it was not measured while
 	// narrowing) or a collapse can leave the row wider than the sidebar: re-clamp
 	// to the measured floor then. The hook re-clamps on a window resize, and its
@@ -977,8 +978,15 @@ export const SidebarV2 = memo(function SidebarV2({
 	useEffect(() => {
 		if (!footerStripShown) return;
 		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
-		if (strip && strip.scrollWidth > strip.clientWidth + 0.5) window.dispatchEvent(new Event("resize"));
-	}, [threads.supported, footerStripShown]);
+		if (!strip) return;
+		const recheck = () => {
+			if (strip.scrollWidth > strip.clientWidth + 0.5) window.dispatchEvent(new Event("resize"));
+		};
+		recheck();
+		const observer = new MutationObserver(recheck);
+		observer.observe(strip, { childList: true });
+		return () => observer.disconnect();
+	}, [footerStripShown]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);

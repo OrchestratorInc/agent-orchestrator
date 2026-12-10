@@ -36,6 +36,8 @@ const QR_SIZE = 254;
 // A baseline read can be cancelled (a revoke elsewhere) and is read again; past
 // this many without a list of its own it counts as failed.
 const BASELINE_MAX_READS = 5;
+// A baseline read that has not answered by then counts as failed, so Try again shows.
+const BASELINE_DEADLINE_MS = 10_000;
 
 type View = "list" | "pair";
 
@@ -140,7 +142,9 @@ export function FooterDevicesMenu({
 		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
 	}, [codeExpired, queryClient]);
 
-	const listed = (devices.data ?? []).filter((device) => device.kind !== "account");
+	// Sorted by id, as in Settings: the daemon puts the most recently seen first,
+	// which can swap two connected devices on any refresh while the menu is read.
+	const listed = (devices.data ?? []).filter((device) => device.kind !== "account").sort((a, b) => a.id.localeCompare(b.id));
 	const anyLive = listed.some((device) => device.live);
 
 	// The devices present when the code went up; a new one is the phone that
@@ -148,6 +152,8 @@ export function FooterDevicesMenu({
 	// can miss a device paired elsewhere in the last minute), and the code stays
 	// hidden until they are known, so nothing can be scanned before the baseline exists.
 	const known = useRef<Map<string, MobileDevice> | null>(null);
+	// The code is on screen, as of the latest render; before that no scan is claimed.
+	const qrShown = useRef(false);
 	// The list's failed-read count when Connect was chosen: failures after it are
 	// told apart by count, not by clock time, which can move backwards.
 	const pairErrorCount = useRef(0);
@@ -187,6 +193,15 @@ export function FooterDevicesMenu({
 		// A retry keeps the failure (and Try again, which starts it over if this
 		// read stalls) until the read succeeds.
 		setBaselineReading(true);
+		// A stalled read would otherwise wait forever: past the deadline the attempt
+		// is dropped (its read cancelled, which aborts the request) and fails.
+		setTimeout(() => {
+			if (baselineAttempt.current !== attempt || known.current !== null) return;
+			baselineAttempt.current++;
+			void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey });
+			setBaselineReading(false);
+			setBaselineFailed(true);
+		}, BASELINE_DEADLINE_MS);
 		let tries = 0;
 		const read = async (): Promise<void> => {
 			// Left (closed, Back, unmounted) or replaced by a newer attempt: stop.
@@ -210,7 +225,7 @@ export function FooterDevicesMenu({
 					queryKey: mobileDevicesQueryKey,
 					queryFn: async ({ signal }) => {
 						readSignal = signal;
-						return (fetched = await fetchDevices());
+						return (fetched = await fetchDevices({ signal }));
 					},
 					staleTime: 0,
 				});
@@ -248,19 +263,36 @@ export function FooterDevicesMenu({
 		const before = known.current;
 		if (!devices.data || before === null) return;
 		const current = new Map(devices.data.map((device) => [device.id, device]));
+		// Until the code is on screen nothing can have scanned it: a device that
+		// pairs meanwhile (with the shared password, say) joins the baseline.
+		if (!qrShown.current) {
+			known.current = current;
+			return;
+		}
 		// A phone already paired can be re-keyed (a legacy phone registering
 		// again): its old id leaves as a new one arrives for the same phone. An
 		// arrival that matches a departed device is that, not the scan; any other
 		// arrival is the scan, even when an unrelated device left at the same time.
 		const unmatched = [...before.values()].filter((device) => !current.has(device.id));
 		const departed = unmatched.length;
+		let rekeyed = 0;
 		const scanned = devices.data.filter((device) => {
 			if (device.kind === "account" || before.has(device.id)) return false;
-			const rekeyed = unmatched.findIndex((gone) => sameDevice(gone, device));
-			if (rekeyed === -1) return true;
-			unmatched.splice(rekeyed, 1);
+			const match = unmatched.findIndex((gone) => sameDevice(gone, device));
+			if (match === -1) return true;
+			unmatched.splice(match, 1);
+			rekeyed++;
 			return false;
 		});
+		if (scanned.length === 0 && rekeyed > 0) {
+			// A re-key and a scan by another phone of the same name, as one was
+			// revoked, look alike: nothing says which. Claim neither; go back to the
+			// list, which shows the device as it is now, and Connect starts over.
+			known.current = current;
+			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+			setView("list");
+			return;
+		}
 		if (scanned.length === 0) {
 			if (departed > 0) {
 				known.current = current;
@@ -376,7 +408,9 @@ export function FooterDevicesMenu({
 	const baselineRetrying = baselineFailed && baselineReading;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
-		if (!data || !pairingCode || !baselineReady || !qrReady) return null;
+		// Only a status read for this attempt gives the address: a cached one may
+		// be old (the Mac changed networks), and the phone would try it.
+		if (!data || !pairingCode || !baselineReady || !qrReady || !statusFresh) return null;
 		return qrValueFor({
 			hostId: data.hostId ?? "",
 			host: data.endpoints?.[0]?.host ?? "",
@@ -385,6 +419,7 @@ export function FooterDevicesMenu({
 			endpoints: data.endpoints ?? [],
 		});
 	})();
+	qrShown.current = codeValue !== null;
 	const label = t("devices.title");
 	// The latest read failed, whether or not an older list is still cached.
 	const listReadFailed = devices.isError;

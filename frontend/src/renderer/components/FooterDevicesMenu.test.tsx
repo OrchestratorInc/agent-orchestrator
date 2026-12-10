@@ -91,9 +91,10 @@ describe("FooterDevicesMenu", () => {
 		renderMenu();
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		// No list and no label: the phone render, a line of copy and one button.
-		expect(await screen.findByTestId("devices-connect")).toHaveTextContent("Connect a device");
+		// The loading row has a Connect row too, so the heading says the read is done.
+		expect(await screen.findByText("Your agents, on your phone")).toBeInTheDocument();
 		expect(document.querySelector("img[data-devices-empty]")).not.toBeNull();
-		expect(screen.getByText("Your agents, on your phone")).toBeInTheDocument();
+		expect(screen.getByTestId("devices-connect")).toHaveTextContent("Connect a device");
 		expect(screen.queryByText("Devices")).toBeNull();
 		// Stay Awake is an icon toggle on Connect's row, not a row of its own.
 		expect(screen.getByTestId("awake-menu-item").parentElement).toBe(screen.getByTestId("devices-connect").parentElement);
@@ -157,15 +158,17 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByTestId("devices-connect"));
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 
-		// The same phone registers again under a new id: no pairing is claimed,
-		// but the code is replaced in case the change hid a scan.
-		const fetched = mocks.code.mock.calls.length;
+		// The same phone registers again under a new id, which another phone of
+		// that name scanning as it was revoked would look like too: no pairing is
+		// claimed, and the menu goes back to the list as it is now.
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }]);
-		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 4000 });
+		expect(await screen.findByTestId("devices-connect", {}, { timeout: 4000 })).toHaveTextContent("Connect another device");
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
 		expect(screen.queryByText("iPad Air scanned the code. Finish on the phone.")).toBeNull();
-		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 
-		// A phone that really scans still shows up.
+		// Connect starts over, and a phone that really scans still shows up.
+		await user.click(screen.getByTestId("devices-connect"));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }, iphone]);
 		expect(await screen.findByText("iPhone 17 Pro scanned the code. Finish on the phone.", {}, { timeout: 4000 })).toBeInTheDocument();
 	}, 15_000);
@@ -429,11 +432,17 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByRole("button", { name: "Devices" }));
 		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		// Turned on elsewhere: the read Connect makes says so.
-		mocks.status.mockResolvedValue(onStatus);
+		// Turned on elsewhere: the read Connect makes says so. It is held, so the
+		// menu is seen while it is pending.
+		let resolveStatus: (value: unknown) => void = () => {};
+		mocks.status.mockReturnValue(new Promise((resolve) => { resolveStatus = resolve; }));
 		await user.click(await screen.findByTestId("devices-connect"));
-		// Open in Settings is offered while the status is read again.
+		// Open in Settings is offered while the status is read again, and no code
+		// is drawn from the cached status.
 		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByTestId("pairing-qr")).toBeNull();
+		resolveStatus(onStatus);
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 		expect(onOpenDevicesPage).not.toHaveBeenCalled();
 	});
@@ -532,6 +541,25 @@ describe("FooterDevicesMenu", () => {
 		await user.click(error);
 		expect(onOpenDevicesPage).toHaveBeenCalledTimes(1);
 	});
+
+	it("does not take a device that pairs before the code is on screen for the phone that scanned", async () => {
+		mocks.devices.mockResolvedValue([]);
+		// The code is still being made when another phone pairs with the shared password.
+		let resolveCode: (value: unknown) => void = () => {};
+		mocks.code.mockReturnValue(new Promise((resolve) => { resolveCode = resolve; }));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		mocks.devices.mockResolvedValue([iphone]);
+		// Past the next 2 second poll, which sees it before any code is shown.
+		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		resolveCode({ code: "one-time", expiresAt: Date.now() + 600_000 });
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		expect(screen.queryByText("iPhone 17 Pro scanned the code. Finish on the phone.")).toBeNull();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+	}, 10_000);
 
 	it("does not take a device paired elsewhere just before Connect for the phone that scanned", async () => {
 		mocks.devices.mockResolvedValue([]);
