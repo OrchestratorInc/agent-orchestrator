@@ -1176,8 +1176,8 @@ function prURL(pr: SessionPRSummary): string | undefined {
 			url.hash = "";
 			return url.toString();
 		}
-		// GitLab: /owner/repo/-/merge_requests/N
-		const glMatch = url.pathname.match(/^(\/[^/]+\/[^/]+)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
+		// GitLab: /group/repo/-/merge_requests/N, with any number of nested subgroups
+		const glMatch = url.pathname.match(/^(\/(?:[^/]+\/)+[^/]+)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
 		if (glMatch) {
 			url.pathname = `${glMatch[1]}/-/merge_requests/${glMatch[2]}`;
 			url.search = "";
