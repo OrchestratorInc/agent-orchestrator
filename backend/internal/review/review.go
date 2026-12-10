@@ -746,7 +746,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	persistedAgentSessionID := launchAgentSessionID
 	guidance, err := e.reviewGuidance(ctx, worker.ProjectID)
 	if err != nil {
-		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, fmt.Errorf("review guidance: %w", err))
+		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, errors.Errorf("review guidance: %w", err))
 	}
 	if !freshReviewer && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)

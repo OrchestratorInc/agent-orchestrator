@@ -1,12 +1,12 @@
 package review
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // reviewGuidance is the project-authored material that tells the native
@@ -41,11 +41,11 @@ func reviewGuidancePart(projectPath, inline, rel, field string) (string, error) 
 	if rel := strings.TrimSpace(rel); rel != "" {
 		path, err := projectGuidanceFile(projectPath, rel)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", field, err)
+			return "", errors.Errorf("%s: %w", field, err)
 		}
 		data, err := os.ReadFile(path) //nolint:gosec // path is project config validated as repo-relative
 		if err != nil {
-			return "", fmt.Errorf("read %s %s: %w", field, rel, err)
+			return "", errors.Errorf("read %s %s: %w", field, rel, err)
 		}
 		if v := strings.TrimSpace(string(data)); v != "" {
 			parts = append(parts, v)
@@ -59,18 +59,18 @@ func reviewGuidancePart(projectPath, inline, rel, field string) (string, error) 
 // a symlink.
 func projectGuidanceFile(projectPath, rel string) (string, error) {
 	if strings.TrimSpace(projectPath) == "" {
-		return "", fmt.Errorf("project path is required")
+		return "", errors.Errorf("project path is required")
 	}
 	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
-		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	root, err := filepath.EvalSymlinks(projectPath)
 	if err != nil {
-		return "", fmt.Errorf("resolve project root: %w", err)
+		return "", errors.Errorf("resolve project root: %w", err)
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(projectPath, clean))
 	if err != nil {
@@ -78,7 +78,7 @@ func projectGuidanceFile(projectPath, rel string) (string, error) {
 	}
 	within, err := filepath.Rel(root, resolved)
 	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return "", errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	return resolved, nil
 }
