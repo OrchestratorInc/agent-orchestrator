@@ -1,6 +1,6 @@
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
@@ -44,6 +44,9 @@ export function useCanGoForward(): boolean {
   }, [router]);
   return canGoForward;
 }
+
+/** Stable, so a re-render never puts back the default over the measured left. */
+const V2_TOGGLE_FALLBACK_STYLE = { left: "calc(var(--sidebar-width) - 40px)" } as const;
 
 export function TitlebarNav({
   onBack,
@@ -143,17 +146,23 @@ export function TitlebarNav({
   }, [isFullScreen, showBrand, zoomFactor, leftSidebarV2]);
 
   // The sidebar's width variable is written to the sidebar's own elements, not
-  // to this row, so v2's toggle reads the sidebar's width from the element.
-  const [sidebarWidth, setSidebarWidth] = useState<number | undefined>(undefined);
-  useEffect(() => {
+  // to this row, so v2's toggle reads the sidebar's width from the element. It
+  // writes its own left straight from the observer, not through React state: the
+  // observer runs in the frame the sidebar resized, before paint, so the toggle
+  // moves in that frame instead of a render behind the drag.
+  const v2NavRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
     if (!leftSidebarV2 || !showBrand) return;
+    const nav = v2NavRef.current;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
-    if (!sidebar) return;
-    setSidebarWidth(sidebar.offsetWidth || undefined);
-    // The observer's own size, so a drag forces no layout.
+    if (!nav || !sidebar) return;
+    const place = (width: number) => {
+      if (width > 0) nav.style.left = `${Math.round(width) - 40}px`;
+    };
+    place(sidebar.offsetWidth);
+    // The observer's own size, so a drag forces no extra layout read.
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth;
-      setSidebarWidth(width ? Math.round(width) : undefined);
+      place(entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth);
     });
     observer.observe(sidebar);
     return () => observer.disconnect();
@@ -169,7 +178,9 @@ export function TitlebarNav({
         aria-label={t("shell.titlebarNavLabel")}
         className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
         data-slot="titlebar-nav"
-        style={{ left: sidebarWidth ? `${sidebarWidth - 40}px` : "calc(var(--sidebar-width) - 40px)" }}
+        ref={v2NavRef}
+        // Until the sidebar is measured; the effect above then owns it.
+        style={V2_TOGGLE_FALLBACK_STYLE}
       >
         <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
           <PanelLeft className="size-icon-md" aria-hidden="true" />

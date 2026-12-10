@@ -631,7 +631,7 @@ function WorkerRow({
 			<Pressable
 				aria-label={t("inspector.workersRowLabel", { name: child.title, state })}
 				className={cn(
-					"flex w-full min-w-0 cursor-pointer gap-2 px-2.5 focus-visible:bg-foreground/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+					"flex w-full min-w-0 gap-2 px-2.5 focus-visible:bg-foreground/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
 					compact ? "h-8 items-center" : "items-start py-2",
 				)}
 				data-worker-id={child.id}
@@ -665,7 +665,7 @@ function WorkerRow({
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-1">
 					<span className="flex min-w-0 items-center gap-1.5">
-						<AgentAvatar className="size-3.5 shrink-0" decorative provider={child.provider} />
+						<AgentAvatar className="size-icon-sm shrink-0" decorative provider={child.provider} />
 						<span className={cn("min-w-0 truncate text-sm leading-5", group === "done" ? "text-muted-foreground" : "text-foreground")}>{child.title}</span>
 						{compact && chips.length > 0 ? (
 							<span className="ml-auto flex shrink-0 items-center gap-1 pl-1">

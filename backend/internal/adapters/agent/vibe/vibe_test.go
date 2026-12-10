@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -796,4 +798,9 @@ func TestCustomAgentCarriesInstructionsWithoutPromptDiscovery(t *testing.T) {
 	if profile.SystemPromptID != "" {
 		t.Fatalf("custom prompt ID depends on separate prompt discovery: %q", profile.SystemPromptID)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/vibe")
 }

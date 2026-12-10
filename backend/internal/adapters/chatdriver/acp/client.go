@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -20,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -80,7 +80,7 @@ func (c *conversation) RequestPermission(
 					}, nil
 				}
 			}
-			return acpsdk.RequestPermissionResponse{}, fmt.Errorf(
+			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
@@ -410,11 +410,11 @@ func (c *conversation) UnstableDisconnectMcp(
 func schemaMap(schema acpsdk.UnstableElicitationSchema) (map[string]any, error) {
 	encoded, err := json.Marshal(schema)
 	if err != nil {
-		return nil, fmt.Errorf("encode ACP elicitation schema: %w", err)
+		return nil, errors.Errorf("encode ACP elicitation schema: %w", err)
 	}
 	var out map[string]any
 	if err := json.Unmarshal(encoded, &out); err != nil {
-		return nil, fmt.Errorf("normalize ACP elicitation schema: %w", err)
+		return nil, errors.Errorf("normalize ACP elicitation schema: %w", err)
 	}
 	return out, nil
 }
@@ -441,13 +441,13 @@ func validateInputResponse(request ports.ChatInputRequest, response ports.ChatIn
 			return nil
 		}
 	default:
-		return fmt.Errorf("%w: unsupported input action %q", ports.ErrChatDecisionNotOffered, response.Action)
+		return errors.Errorf("%w: unsupported input action %q", ports.ErrChatDecisionNotOffered, response.Action)
 	}
 	if request.Mode != ports.ChatInputModeForm {
-		return fmt.Errorf("%w: unsupported input mode %q", ports.ErrChatDecisionNotOffered, request.Mode)
+		return errors.Errorf("%w: unsupported input mode %q", ports.ErrChatDecisionNotOffered, request.Mode)
 	}
 	if err := validateFormContent(request.Schema, response.Content); err != nil {
-		return fmt.Errorf("%w: %s", ports.ErrChatDecisionNotOffered, err.Error())
+		return errors.Errorf("%w: %s", ports.ErrChatDecisionNotOffered, err.Error())
 	}
 	return nil
 }
@@ -469,19 +469,19 @@ func validateFormContent(schema, content map[string]any) error {
 				continue
 			}
 		}
-		return fmt.Errorf("required input %q is missing", name)
+		return errors.Errorf("required input %q is missing", name)
 	}
 	for name, value := range content {
 		rawProperty, known := properties[name]
 		if !known {
-			return fmt.Errorf("input %q is not in the requested schema", name)
+			return errors.Errorf("input %q is not in the requested schema", name)
 		}
 		property, ok := rawProperty.(map[string]any)
 		if !ok {
-			return fmt.Errorf("input %q has an invalid requested schema", name)
+			return errors.Errorf("input %q has an invalid requested schema", name)
 		}
 		if err := validateFormValue(value, property); err != nil {
-			return fmt.Errorf("input %q %s", name, err.Error())
+			return errors.Errorf("input %q %s", name, err.Error())
 		}
 	}
 	return nil
@@ -523,7 +523,7 @@ func validateFormValue(value any, property map[string]any) error {
 			}
 		}
 	default:
-		return fmt.Errorf("uses unsupported type %q", typeName)
+		return errors.Errorf("uses unsupported type %q", typeName)
 	}
 	return nil
 }
@@ -805,13 +805,15 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			Subtype    string             `json:"subtype"`
 			State      string             `json:"state"`
 			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
 	}
-	if payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init") {
+	suggestion := payload.Message.Type == "prompt_suggestion"
+	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
 		return nil
 	}
 	c.mu.Lock()
@@ -825,6 +827,12 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if suggestion {
+		if text := strings.TrimSpace(payload.Message.Suggestion); text != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: text})
+		}
 		return nil
 	}
 	if payload.Message.Subtype == "init" {
@@ -905,7 +913,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		}
 	}
 	if !sessionMatches {
-		return fmt.Errorf("ACP update for unexpected session %q", params.SessionId)
+		return errors.Errorf("ACP update for unexpected session %q", params.SessionId)
 	}
 	// itemTurn names this update's message and reasoning items: the turn's, or
 	// in a cycle the cycle's, so each cycle gets items of its own.
@@ -928,6 +936,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.completeProviderFailure(turnID, emit)
 		c.settleFinishedCompaction(emit)
 	}
+	// History replay ends nothing early, so replayed event identities stay the same.
+	inTurn := turnID != "" && cycle == nil && !replaying
+	var ended []endedText
+	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
@@ -962,6 +974,12 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// A steer goes to the parent turn, so a subagent's reply stays one
 			// message.
 			id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, childScoped("assistant", parent), itemTurn, 0))
+			follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemNested, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+			ended = append(ended, follows...)
+			if opensAgain {
+				reopened = append(reopened, withTextEventID(nestedMessageStartedEvent(turnID, id, parentID),
+					sourceID, "reopen", textItem{itemNested, id}))
+			}
 			existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
 			defer c.emitSettledCycle(late)
 			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID, "nestedAgent": true})
@@ -976,6 +994,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		}
 		c.sealUnnamed(cycle, turnID, false, true, emit)
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemMessage, update.AgentMessageChunk.MessageId, emit)
+		// A reopened message needs no start event: the store re-streams it on the delta.
+		follows, _ := c.followTextItem(inTurn, "", textItem{itemMessage, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+		ended = append(ended, follows...)
 		_, late := c.appendItemText(cycle, itemMessage, id, "", delta)
 		defer c.emitSettledCycle(late)
 		emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
@@ -1001,6 +1022,12 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			id = c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
 		}
 		parentID := c.providerItemID(parent)
+		follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
+		ended = append(ended, follows...)
+		if opensAgain {
+			reopened = append(reopened, withTextEventID(reasoningStartedEvent(turnID, id, parentID),
+				sourceID, "reopen", textItem{itemThought, id}))
+		}
 		// A child's reasoning files under its launch, also once settled.
 		existed, late := c.appendItemText(cycle, itemThought, id, parentID, delta)
 		defer c.emitSettledCycle(late)
@@ -1026,6 +1053,11 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
 		c.observeBackgroundTool(tool)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCall.Meta))...)
+		if toolTerminal(tool.status) {
+			// A subagent's output ends with the tool call it runs under.
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeChildLaunch(tool, sessionID)
@@ -1048,6 +1080,13 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
 		c.observeBackgroundTool(tool)
+		if !knownTool {
+			// An update for a tool never seen starting is that tool starting.
+			ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCallUpdate.Meta))...)
+		}
+		if toolTerminal(tool.status) {
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 		c.observeChildLaunch(tool, sessionID)
@@ -1059,6 +1098,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
 		plan.SpansTurns = c.plansSpanTurns
 		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 	case update.SessionInfoUpdate != nil:
@@ -1110,6 +1150,12 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		}
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
+	// Named apart from the frame's numbered events, which keep the indices an
+	// earlier version journaled, a rewrite's later updates' included.
+	for _, event := range reopened {
+		c.emit(event)
+	}
+	c.completeEndedText(turnID, sourceID, ended)
 	return nil
 }
 
@@ -1164,6 +1210,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.thoughts = make(map[string]string)
 	c.thoughtParents = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
+	c.textStreams, c.settledText = nil, nil
 	c.tools = make(map[string]*toolState)
 }
 

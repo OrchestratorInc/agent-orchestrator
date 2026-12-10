@@ -36,6 +36,7 @@ import {
 	systemPreferences,
 	WebContentsView,
 	webContents,
+	webFrameMain,
 	type WebContents,
 	type OpenDialogOptions,
 } from "electron";
@@ -81,7 +82,7 @@ import { createLaunchTiming } from "./main/launch-timing";
 import { createResourceSampler } from "./main/resource-sampler";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import { readNativeAppIcon } from "./main/native-app-icon";
-import { blocksRenderFrameNavigation, cloudArtifactPrefix } from "./main/render-frame-guard";
+import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
 import { agentPageRequestAllowed } from "./main/render-frame-network";
 import { isAgentPageUrl } from "./shared/agent-page-url";
 import {
@@ -222,6 +223,7 @@ import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-sh
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
+import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
@@ -762,6 +764,16 @@ function getShellWebContents(): WebContents | null {
 // browser page shows, so the native window background must match it or the
 // gutters around the panels render in the fallback colour.
 let rendererWindowBackground: string | null = null;
+let rendererCaptionSymbolColor: string | undefined;
+
+// Electron sizes the overlay in DIPs; the custom Windows title bar is 36 CSS pixels.
+function windowsCaptionOverlay(zoom: number) {
+	return {
+		height: Math.max(1, Math.round(36 * zoom)),
+		color: rendererWindowBackground ?? (nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT),
+		symbolColor: rendererCaptionSymbolColor ?? (nativeTheme.shouldUseDarkColors ? "#c7ccd4" : "#45464d"),
+	};
+}
 // macOS window transparency: the shell paints translucent surfaces and the
 // native vibrancy material underneath blurs the desktop.
 let windowTranslucent = false;
@@ -773,7 +785,11 @@ let mainWindowTransparent = false;
 let macWindowEdgeExtra = 0;
 // What each window last received, so theme changes and resizes skip identical
 // native calls. A new window (a Dock reopen) starts with no entry.
-const appliedNativeBackground = new WeakMap<BaseWindow, { vibrancy: string | null; color: string }>();
+const appliedNativeBackground = new WeakMap<BaseWindow, {
+	vibrancy: string | null;
+	color: string;
+	caption?: ReturnType<typeof windowsCaptionOverlay>;
+}>();
 
 /**
  * Keep vibrancy and the native background in sync after window/renderer
@@ -794,7 +810,13 @@ function syncNativeWindowBackground(force = false): void {
 		mainWindow.setVibrancy(vibrancy);
 	}
 	if (force || applied?.color !== color) mainWindow.setBackgroundColor(color);
-	appliedNativeBackground.set(mainWindow, { vibrancy, color });
+	const shell = windowComposition.shellWebContents;
+	const caption = process.platform === "win32" && !shell.isDestroyed() ? windowsCaptionOverlay(shell.getZoomFactor()) : undefined;
+	const previous = applied?.caption;
+	if (caption && (force || previous?.color !== caption.color || previous.symbolColor !== caption.symbolColor || previous.height !== caption.height)) {
+		mainWindow.setTitleBarOverlay(caption);
+	}
+	appliedNativeBackground.set(mainWindow, { vibrancy, color, caption });
 }
 
 function resolvedDaemonDataDir(): string {
@@ -1330,12 +1352,11 @@ async function createWindowInternal(): Promise<void> {
 		// Shown once the renderer has loaded (showWhenRendererLoaded below), so the
 		// first thing on screen is the app instead of an empty native frame.
 		show: false,
-		// Windows goes frameless and the renderer paints the whole titlebar,
-		// including custom min/max/close controls. macOS keeps the inset
-		// traffic-light chrome, and Linux uses standard frame decorations.
+		// Keep the custom Windows title bar. Electron supplies the native caption hit tests for Snap Layouts.
 		...(process.platform === "win32"
 			? {
 					titleBarStyle: "hidden" as const,
+					titleBarOverlay: windowsCaptionOverlay(1),
 					// Hide the native menu bar. A role-based menu is still installed (for
 					// accelerators) below; the visible menu is painted by WindowTitlebar.
 					autoHideMenuBar: true,
@@ -1434,25 +1455,36 @@ async function createWindowInternal(): Promise<void> {
 		}
 	});
 
+	const cloudArtifactFrames = createCloudArtifactFrameRegistry();
+	shellWebContents.on("did-navigate", () => cloudArtifactFrames.clear());
+	shellWebContents.once("destroyed", () => cloudArtifactFrames.clear());
+
 	shellWebContents.on("will-frame-navigate", (event) => {
 		if (event.isMainFrame || !event.frame) return;
 		// The app moving its own frame (to the daemon's new port, or to an
 		// artifact's inline origin) is not the page navigating away.
 		const app = shellWebContents.mainFrame;
-		if (event.initiator?.processId === app.processId && event.initiator.routingId === app.routingId) return;
+		if (event.initiator?.processId === app.processId && event.initiator.routingId === app.routingId) {
+			cloudArtifactFrames.pin(event.frame.frameTreeNodeId, event.frame.name);
+			return;
+		}
 		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url))) event.preventDefault();
 	});
 
 	// A cloud artifact frame's page can open another file of its session; the
 	// renderer follows it (the file's name, a refused link) by its URL.
-	shellWebContents.on("did-frame-navigate", (_event, url, httpResponseCode, _statusText, isMainFrame) => {
+	shellWebContents.on("did-frame-navigate", (_event, url, httpResponseCode, _statusText, isMainFrame, frameProcessId, frameRoutingId) => {
 		if (isMainFrame) return;
 		try {
 			if (cloudArtifactPrefix(new URL(url)) === undefined) return;
 		} catch {
 			return;
 		}
-		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode });
+		const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+		if (!frame || frame.parent !== shellWebContents.mainFrame) return;
+		const frameName = cloudArtifactFrames.resolve(frame.frameTreeNodeId);
+		if (!frameName) return;
+		shellWebContents.send("cloudArtifact:frameNavigated", { url, status: httpResponseCode, frameName });
 	});
 
 	// Agent pages framed in the chat (renders, HTML artifacts) stay off this
@@ -3846,7 +3878,9 @@ ipcMain.handle("app:closePrivacyGuide", (event) => {
 
 ipcMain.handle("window:getZoomFactor", () => {
 	const shell = getShellWebContents();
+	// Native menu zoom roles only resize the renderer, which calls this getter to resync caption geometry.
 	if (process.platform === "darwin" && mainWindow && shell) syncMacWindowButtons(mainWindow, shell, macWindowEdgeExtra);
+	if (process.platform === "win32") syncNativeWindowBackground();
 	return shell?.getZoomFactor() ?? 1;
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
@@ -3883,9 +3917,10 @@ ipcMain.handle("theme:system-appearance", (): "light" | "dark" => {
 	return nativeTheme.shouldUseDarkColors ? "dark" : "light";
 });
 
-ipcMain.handle("theme:set-window-background", (_event, color: unknown) => {
+ipcMain.handle("theme:set-window-background", (_event, color: unknown, symbolColor?: unknown) => {
 	if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) {
 		rendererWindowBackground = color;
+		rendererCaptionSymbolColor = typeof symbolColor === "string" && /^#[0-9a-f]{6}$/i.test(symbolColor) ? symbolColor : undefined;
 		syncNativeWindowBackground();
 	}
 });
@@ -5094,6 +5129,18 @@ registerCloudFolderPushIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 	chosenFolder: isChosenFolder,
+});
+registerCloudSigninsIpc(ipcMain, {
+	readCookies: (sourceId, profileIds, signal) => {
+		if (!browserProfileImporter) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser import is unavailable.");
+		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
+	},
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getToken: () => getCloudAccessToken(cloudDataDir()),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
 });
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId));

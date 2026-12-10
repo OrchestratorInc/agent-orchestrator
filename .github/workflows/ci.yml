@@ -25,6 +25,9 @@ jobs:
       frontend: ${{ steps.pick.outputs.frontend }}
       full: ${{ steps.pick.outputs.full }}
       vitest: ${{ steps.pick.outputs.vitest }}
+      go_core: ${{ steps.pick.outputs.go_core }}
+      go_core_shards: ${{ steps.pick.outputs.go_core_shards }}
+      go_storage: ${{ steps.pick.outputs.go_storage }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +52,9 @@ jobs:
     uses: ./.github/workflows/go.yml
     with:
       windows: ${{ needs.changes.outputs.full == 'true' }}
+      core_packages: ${{ needs.changes.outputs.go_core }}
+      core_shards: ${{ needs.changes.outputs.go_core_shards }}
+      storage_packages: ${{ needs.changes.outputs.go_storage }}
 
   cli-e2e:
     needs: changes
@@ -83,7 +89,7 @@ jobs:
           node-version: 24
 
       - name: Test CI scripts
-        run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
+        run: node --test scripts/ci-lanes.test.mjs scripts/ci-go-affected.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs scripts/ci-test-delta.test.mjs
 
   ci-ok:
     # Run on any success/failure/skip outcome, but skip when the run itself is

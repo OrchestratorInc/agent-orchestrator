@@ -71,7 +71,7 @@ function FileCard({
 	return (
 		<div data-chat-file-card={kind} className={CHAT_BOX_CLASS}>
 			<ChatBoxHeader
-				icon={<ChatFileIcon path={path} className="size-4" />}
+				icon={<ChatFileIcon path={path} className="size-icon-md" />}
 				label={<span data-chat-file-card-name="" className="flex min-w-0"><WorkspacePathSegments path={label} nameClassName="text-foreground" /></span>}
 				title={label}
 				extra={additions !== undefined && deletions !== undefined ? (

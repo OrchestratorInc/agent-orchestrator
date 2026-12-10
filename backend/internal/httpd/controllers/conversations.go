@@ -1246,6 +1246,14 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 // sendConversationMessageResponse reports an accepted send. An empty turn means
 // the client message id was already delivered. Reporting the duplicate
 // explicitly lets a retrying client stop rather than assume a new turn began.
+// queuedSwitchTarget is the agent a turn still in the queue waits to switch to.
+func queuedSwitchTarget(turn domain.ConversationTurn) string {
+	if turn.State != domain.TurnStateQueued {
+		return ""
+	}
+	return string(chatsvc.QueuedSwitchTarget(turn.ProviderSwitchJSON))
+}
+
 func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversationMessageResponse {
 	return SendConversationMessageResponse{
 		TurnID:         turn.ID,
@@ -1646,6 +1654,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_USAGE_LIMITED", "the agent's account reached its usage limit", nil)
 
+	case errors.Is(err, ports.ErrSessionOpenElsewhere):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"SESSION_OPEN_ELSEWHERE", ports.ErrSessionOpenElsewhere.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
@@ -1730,6 +1742,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
 			Plan:            turnPlanPayload(turn.Plan),
 			RolledBack:      turn.RolledBackAt != nil,
+			SwitchTo:        queuedSwitchTarget(turn),
 		})
 	}
 

@@ -168,7 +168,7 @@ function runRows(path: string, plan: BotRepoPlan, progress: Partial<Record<StepI
 }
 
 function StepIcon({ state, look }: { state: StepState; look?: string }) {
-	const className = "size-3.5 shrink-0";
+	const className = "size-icon-sm shrink-0";
 	if (state === "running" && look) return <BotMascot color={look} size="xs" />;
 	if (state === "done") return <Check aria-hidden="true" className={cn(className, "text-success")} />;
 	if (state === "running") return <LoaderCircle aria-hidden="true" className={cn(className, "animate-spin text-muted-foreground motion-reduce:animate-none")} />;
