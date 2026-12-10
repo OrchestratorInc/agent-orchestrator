@@ -8,7 +8,7 @@ import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { invalidateCloudModelCatalogs } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
+import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
@@ -60,6 +60,7 @@ import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/use
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "./continue-prompt";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -118,6 +119,8 @@ type EventPayload = {
 	stoppedBy?: unknown;
 	/** chat.user_message: the files the message carries. */
 	attachments?: unknown;
+	/** chat.user_message: a Continue after a Stop. */
+	continuation?: unknown;
 	/** chat.user_message and chat.turn_steered: the people and teams it named, with their names then. */
 	mentions?: unknown;
 	/** chat.user_message and chat.turn_steered: the aside a message that named people started. */
@@ -1550,6 +1553,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
 			};
 			items.push(message);
@@ -1674,6 +1678,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
+	const continueTurn = orderedTurns.findLast((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt !== undefined));
 	// A cloud Claude worker also sends its quota refusal, or the API error that
 	// failed the turn, as the turn's reply. A local turn has no reply there, only
 	// the outcome carrying the sentence, so the echo is dropped and the two read
@@ -1688,6 +1693,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		controller: { state: hasRunningTurn ? "busy" : "ready" }, turns: orderedTurns, items: shownItems.filter((item) => !echoesLimit(item)),
 		latestSequence: events.at(-1)?.sequence ?? 0, oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial, settings: {}, capabilities: activeTurn && steerableTurns.has(activeTurn.id) ? ["steer"] : [],
+		continueTurnId: continueTurn?.state === "interrupted" ? continueTurn.id : "",
 		...(usage ? { usage } : {}),
 		// File captures reach a Cloud agent inlined in the message text.
 		supportsFileReferences: true,
@@ -2224,7 +2230,7 @@ export function CloudSessionChatSurface({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
 			// message to a session no longer shown goes without them, and its worker
@@ -2255,6 +2261,7 @@ export function CloudSessionChatSurface({
 				// The agent reads the text, where each chip is written as @Name; the
 				// people and teams it names travel beside it.
 				...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
+				...(continuation ? { continuation } : {}),
 			};
 			const message = cloudMessageBody(text, display);
 			// A session whose work is moving takes no messages; the user is told
@@ -2662,6 +2669,9 @@ export function CloudSessionChatSurface({
 	// when it does not. Without queued-steer the queue offers no Steer: a
 	// control plane that cannot record it would leave the message queued.
 	const queuedSteerOffered = offering.features.includes(QUEUED_STEER_FEATURE) && !readOnly && session.isTerminated !== true;
+	const continueOffered = offering.features.includes(TURN_CONTINUE_FEATURE) && !readOnly && session.isTerminated !== true;
+	// One id per stopped turn, so a click after an unanswered Continue cannot send it twice.
+	const continueIntent = useRef<{ turnId: string; clientMessageId: string }>(undefined);
 	const steerQueued = useMutation({
 		mutationFn: async (turnId: string) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
@@ -3162,6 +3172,17 @@ export function CloudSessionChatSurface({
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
 			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
+			onContinueTurn={continueOffered ? () => {
+				const turnId = `${session.id}:${snapshot.continueTurnId ?? ""}`;
+				if (continueIntent.current?.turnId !== turnId) continueIntent.current = { turnId, clientMessageId: crypto.randomUUID() };
+				return send.mutateAsync({
+					sessionId: session.id,
+					orgId: cloud?.orgId,
+					text: CONTINUE_STOPPED_TURN_PROMPT,
+					continuation: true,
+					clientMessageId: continueIntent.current.clientMessageId,
+				});
+			} : undefined}
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });

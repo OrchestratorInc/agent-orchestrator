@@ -1041,6 +1041,77 @@ describe("CloudSessionChatSurface", () => {
 		expect(partial.turns.find((turn) => turn.id === "turn-ended")?.state).toBe("cancelled");
 	});
 
+	// Continue after a Stop, as local offers it: only for the latest turn that
+	// ran, once a Stop ended it, and never while a turn runs or is queued.
+	it("offers Continue for the latest stopped turn only", () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const stopped = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.assistant_delta", { turnId: "turn-run", itemId: "a", text: "Looking" }),
+			at(4, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		expect(toSnapshot(session, stopped).continueTurnId).toBe("turn-run");
+		// A message deleted from the queue, or one a Stop ended before it ran, does not count.
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "never mind", turnId: "turn-deleted" }),
+			at(6, "chat.turn_interrupted", { turnId: "turn-deleted", attempt: 0, reason: "deleted" }),
+			at(7, "chat.user_message", { text: "swept", turnId: "turn-swept" }),
+			at(8, "chat.turn_interrupted", { turnId: "turn-swept", attempt: 0 }),
+		]).continueTurnId).toBe("turn-run");
+		// A turn running, or a completed or failed one after it.
+		expect(toSnapshot(session, stopped.slice(0, 3)).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped, at(5, "chat.user_message", { text: "next", turnId: "turn-next" })]).continueTurnId).toBe("");
+		expect(toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "next", turnId: "turn-next" }),
+			at(6, "chat.turn_started", { turnId: "turn-next", attempt: 1 }),
+			at(7, "chat.turn_completed", { turnId: "turn-next", attempt: 1 }),
+		]).continueTurnId).toBe("");
+		// The Continue itself reads as a Continued marker, and once it runs nothing is left to continue.
+		const continued = toSnapshot(session, [...stopped,
+			at(5, "chat.user_message", { text: "Continue from where you stopped.", turnId: "turn-continue", continuation: true, continuationContext: "Interrupted task context (JSON):\n{}" }),
+		]);
+		expect(continued.items.find((item) => item.kind === "message" && item.turnId === "turn-continue")).toMatchObject({ continuation: true, text: "Continue from where you stopped." });
+		expect(continued.continueTurnId).toBe("");
+	});
+
+	it("continues a stopped turn through the control plane only when it offers turn-continue", async () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>) =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: `2026-12-09T09:0${sequence}:00Z` });
+		const events = [
+			at(1, "chat.user_message", { text: "fix the test", turnId: "turn-run" }),
+			at(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			at(3, "chat.turn_interrupted", { turnId: "turn-run", attempt: 1 }),
+		];
+		const mount = async (features: string[], ended = false) => {
+			cloudSetup.features = features;
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 0 });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
+			return view;
+		};
+		const offered = () => cloudMocks.chatProps.mock.lastCall?.[0].onContinueTurn as (() => Promise<unknown>) | undefined;
+
+		(await mount([])).unmount();
+		expect(offered()).toBeUndefined();
+		(await mount(["turn-continue"], true)).unmount();
+		expect(offered()).toBeUndefined();
+
+		await mount(["turn-continue"]);
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		await act(async () => { await offered()!(); });
+		await act(async () => { await offered()!(); });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(2);
+		const [first, second] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(first.slice(0, 3)).toEqual(["org-1", session.id, expect.objectContaining({ text: "Continue from where you stopped.", continuation: true })]);
+		// The same stopped turn keeps one idempotency key, so a retry cannot continue twice.
+		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
+	});
+
 	// A turn its session's end cut off (an orchestrator's ao kill, a person's
 	// delete, a cleanup) says so, with who ended it, rather than reading as the
 	// viewer's Stop. A Stop, and an older control plane that sends no reason,
