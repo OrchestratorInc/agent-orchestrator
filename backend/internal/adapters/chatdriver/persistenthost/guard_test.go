@@ -31,9 +31,6 @@ func TestRunStopsWhenItLosesItsOwner(t *testing.T) {
 			}
 		}},
 		{"data dir deleted", time.Hour, func(t *testing.T, cfg Config) {
-			if runtime.GOOS == "windows" {
-				t.Skip("the host's open log blocks deleting its directory")
-			}
 			if err := os.RemoveAll(cfg.DataDir); err != nil {
 				t.Fatal(err)
 			}
@@ -59,6 +56,9 @@ func TestRunStopsWhenItLosesItsOwner(t *testing.T) {
 		{"detached past the idle TTL", 2 * time.Second, func(*testing.T, Config) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "data dir deleted" && runtime.GOOS == "windows" {
+				t.Skip("the host's open log blocks deleting its directory")
+			}
 			interval, ttl := guardInterval, detachedIdleTTL
 			guardInterval, detachedIdleTTL = 50*time.Millisecond, tc.idleTTL
 			t.Cleanup(func() { guardInterval, detachedIdleTTL = interval, ttl })
@@ -68,17 +68,26 @@ func TestRunStopsWhenItLosesItsOwner(t *testing.T) {
 				Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
 				Argv: []string{os.Args[0], "-test.run=TestProviderHelper"},
 			}
-			done := make(chan error, 1)
-			go func() { done <- Run(context.Background(), cfg) }()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			var runErr error
+			go func() {
+				defer close(done)
+				runErr = Run(ctx, cfg)
+			}()
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
 			d := awaitDescriptor(t, cfg.DataDir, cfg.SessionID)
 			transport := awaitAttach(t, d)
 			pid := requestProviderPID(t, transport, 1, "pid")
 			_ = transport.Stdin.Close()
 			tc.lose(t, cfg)
 			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("host exit: %v", err)
+			case <-done:
+				if runErr != nil {
+					t.Fatalf("host exit: %v", runErr)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("host kept running")
