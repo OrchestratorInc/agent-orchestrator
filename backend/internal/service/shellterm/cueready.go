@@ -27,10 +27,8 @@ func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-var powershellQuoteEscaper = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
-
 func powershellSingleQuote(value string) string {
-	return "'" + powershellQuoteEscaper.Replace(value) + "'"
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func prepareCueShellReadiness(dataDir string, argv []string, env map[string]string) (cueShellReadiness, error) {
