@@ -964,13 +964,17 @@ func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int
 	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
 		n := calls.Add(1)
 		// A wake clears the hibernation marker before it launches the agent,
-		// so a later attempt resumes a stopped agent.
-		rec, found, err := h.st.GetSession(ctx, id)
+		// so a later attempt resumes a stopped agent. This bookkeeping runs
+		// outside the attempt's deadline: on a slow runner a store call can
+		// outlast the short test limit, and its deadline error would be a
+		// timeout the wake rightly retries, not the answer attempt gives.
+		storeCtx := context.WithoutCancel(ctx)
+		rec, found, err := h.st.GetSession(storeCtx, id)
 		if err != nil || !found {
 			return fmt.Errorf("read session: found=%v err=%w", found, err)
 		}
 		if rec.HibernatedAt != nil {
-			if cleared, err := h.st.SetSessionHibernated(ctx, id, rec.Revision, nil); err != nil || !cleared {
+			if cleared, err := h.st.SetSessionHibernated(storeCtx, id, rec.Revision, nil); err != nil || !cleared {
 				return fmt.Errorf("clear hibernation: applied=%v err=%w", cleared, err)
 			}
 		}
