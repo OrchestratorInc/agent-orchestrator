@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	archiveExtraction,
 	createWorkDirectory,
@@ -157,16 +157,23 @@ for (const name of nativeClaudePackages) {
 		throw new Error(`ACP runtime contains packaged Claude Code dependency ${name}`);
 	}
 }
-// Start the patched adapter once, so a patch that stops it loading fails the
-// build instead of every Claude chat.
-const probe = spawnSync(expectedNode, [expectedAdapter], {
-	input: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n',
-	encoding: "utf8",
-	timeout: 60_000,
-	windowsHide: true,
+// Start the patched adapter once and ask it to initialize, so a patch that
+// stops it loading or answering fails the build instead of every Claude chat.
+// Stdin stays open until its first answer: the adapter drops a request whose
+// connection closes before it has answered.
+const adapter = spawn(expectedNode, [expectedAdapter], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+let answer = "";
+adapter.stdout.on("data", (chunk) => {
+	answer += chunk;
+	if (answer.includes("\n")) adapter.kill();
 });
-if (!probe.stdout?.includes('"protocolVersion"')) {
-	throw new Error(`patched claude-agent-acp did not answer initialize: ${probe.error?.message ?? probe.stderr}`);
+adapter.stdin.on("error", () => {});
+adapter.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}\n');
+const timer = setTimeout(() => adapter.kill(), 60_000);
+const failure = await new Promise((done) => adapter.on("close", () => done("")).on("error", (error) => done(error.message)));
+clearTimeout(timer);
+if (!answer.includes('"protocolVersion"')) {
+	throw new Error(`patched claude-agent-acp did not answer initialize: ${failure || answer || "see its output above"}`);
 }
 writeFileSync(markerPath, `${JSON.stringify({ signature: buildSignature, node: NODE_VERSION }, null, 2)}\n`);
 
