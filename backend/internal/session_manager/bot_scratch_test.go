@@ -60,7 +60,7 @@ func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
 			t.Errorf("scratch prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
 	}
-	for _, unwanted := range []string{"## Pull Requests for This Session", "## Worktree Git Isolation", "--pr-created", "own branch", "the bot's rules"} {
+	for _, unwanted := range []string{"## Git and PRs/MRs", "`.git/config`", "--pr-created", "own branch", "the bot's rules"} {
 		if strings.Contains(start.SystemPrompt, unwanted) {
 			t.Errorf("scratch prompt has %q:\n%s", unwanted, start.SystemPrompt)
 		}
@@ -222,9 +222,10 @@ func TestBotWithoutReposWorksAndTakesARepoLater(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	// REPOS.md and the folder's record that Orchestrator wrote it; no copies.
-	if err != nil || !slices.Equal(names, []string{".ao-owned.json", domain.BotReposFileName}) {
-		t.Fatalf("repo-less home folder = %v, err %v; want only REPOS.md and its record", names, err)
+	// OBJECTIVE.md, REPOS.md and the folder's record that Orchestrator wrote
+	// them; no copies.
+	if err != nil || !slices.Equal(names, []string{".ao-owned.json", domain.BotObjectiveFileName, domain.BotReposFileName}) {
+		t.Fatalf("repo-less home folder = %v, err %v; want only OBJECTIVE.md, REPOS.md and their record", names, err)
 	}
 	if got := readReposFile(t, homeFolder); !strings.Contains(got, "None yet") {
 		t.Fatalf("repo-less REPOS.md = %q", got)

@@ -17,6 +17,22 @@ file is there. Put quotes around a path that contains spaces. It names a regular
 file or a bundle directory (`.icon`, `.app`, `.bundle`, `.xcassets`), which is
 listed as one artifact.
 
+## What belongs in the artifact directory
+
+- A finished deliverable the user asked for or will open directly: a document,
+  page, dashboard, image, video, dataset, or export.
+- Files a deliverable needs to work, such as images a page links to. Keep the
+  relative links between them intact.
+
+Everything else is working material and goes in the system temp directory unless
+the user asked for it: frames and partial renders, drafts, downloaded inputs,
+caches, build output, logs, and the scripts that generate the deliverable. Do not
+write deliverables into the git workspace, even temporarily or under `docs/` or
+`notes/`.
+
+A chart, table, or diagram that answers a question in a chat goes in the thread
+(`html_render`), not here.
+
 ## What registering does
 
 Only registered files are listed as the session's artifacts. Other files stay in

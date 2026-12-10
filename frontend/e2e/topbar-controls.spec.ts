@@ -27,8 +27,8 @@ for (const mode of ["light", "dark"]) {
 			});
 			await expect(button).toHaveCSS("color", foreground);
 		}
-		await expect(button).toHaveCSS("transition-property", /gap/);
-		await expect(button).toHaveCSS("transition-property", /padding-inline/);
+		await expect(button).not.toHaveCSS("transition-property", /gap/);
+		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
 		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
 		await button.hover();
 		const hoverFill = await button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
@@ -49,7 +49,7 @@ for (const mode of ["light", "dark"]) {
 			element.parentElement!.append(clone);
 		});
 		const disabled = page.getByTestId("disabled-topbar-fixture");
-		await expect(disabled).toHaveCSS("cursor", "not-allowed");
+		await expect(disabled).toHaveCSS("cursor", "default");
 		await expect(disabled).toHaveCSS("pointer-events", "auto");
 		await expect(disabled).toHaveCSS("opacity", "0.35");
 		await disabled.hover();

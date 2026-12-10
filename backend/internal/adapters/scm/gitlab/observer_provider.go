@@ -1,6 +1,8 @@
 package gitlab
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -197,7 +199,7 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, update
 	_, err = hc.doGETPaginated(ctx, path, q, func(body []byte) error {
 		var mrs []restMR
 		if err := json.Unmarshal(body, &mrs); err != nil {
-			return fmt.Errorf("gitlab scm: unmarshal MR list: %w", err)
+			return errors.Errorf("gitlab scm: unmarshal MR list: %w", err)
 		}
 		for i := range mrs {
 			// Store the full restMR into the MR-detail cache (ticket 03). The
@@ -241,7 +243,7 @@ func (p *Provider) ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, 
 	_, err = hc.doGETPaginated(ctx, path, q, func(body []byte) error {
 		var mrs []restMR
 		if err := json.Unmarshal(body, &mrs); err != nil {
-			return fmt.Errorf("gitlab scm: unmarshal branch MR list: %w", err)
+			return errors.Errorf("gitlab scm: unmarshal branch MR list: %w", err)
 		}
 		for i := range mrs {
 			if mrs[i].SourceProjectID != 0 && mrs[i].SourceProjectID != mrs[i].TargetProjectID {
@@ -391,7 +393,7 @@ func safeTime(t *time.Time) time.Time {
 // of a commit, allowing the observer to skip unchanged CI state.
 func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
 	if headSHA == "" {
-		return ports.SCMGuardResult{}, fmt.Errorf("gitlab scm: empty head SHA: %w", ErrNotFound)
+		return ports.SCMGuardResult{}, errors.Errorf("gitlab scm: empty head SHA: %w", ErrNotFound)
 	}
 	path := fmt.Sprintf("/projects/%s/pipelines", projectPath(repo.Owner, repo.Name))
 	q := url.Values{
@@ -431,7 +433,7 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 // finding #1).
 func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
 	if len(refs) > 25 {
-		return nil, fmt.Errorf("gitlab scm: batch size %d exceeds limit 25", len(refs))
+		return nil, errors.Errorf("gitlab scm: batch size %d exceeds limit 25", len(refs))
 	}
 	results := make([]ports.SCMObservation, len(refs))
 	var mu sync.Mutex
@@ -506,7 +508,7 @@ func (p *Provider) fetchSingleMR(ctx context.Context, ref ports.SCMPRRef) (ports
 			return ports.SCMObservation{}, err
 		}
 		if err := json.Unmarshal(mrResp.Body, &mr); err != nil {
-			return ports.SCMObservation{}, fmt.Errorf("gitlab scm: unmarshal MR detail: %w", err)
+			return ports.SCMObservation{}, errors.Errorf("gitlab scm: unmarshal MR detail: %w", err)
 		}
 	}
 
@@ -540,7 +542,7 @@ func (p *Provider) fetchSingleMR(ctx context.Context, ref ports.SCMPRRef) (ports
 	if mr.SourceProjectID != 0 && mr.SourceProjectID != mr.TargetProjectID {
 		path, err := p.fetchSourceProjectCached(ctx, hc, repo.Host, mr.SourceProjectID)
 		if err != nil {
-			return ports.SCMObservation{}, fmt.Errorf("gitlab scm: fetch source project %d: %w", mr.SourceProjectID, err)
+			return ports.SCMObservation{}, errors.Errorf("gitlab scm: fetch source project %d: %w", mr.SourceProjectID, err)
 		}
 		if path != "" {
 			prObs.HeadRepo = path
@@ -552,7 +554,7 @@ func (p *Provider) fetchSingleMR(ctx context.Context, ref ports.SCMPRRef) (ports
 	// than overwriting it with "unknown"
 	ciObs, err := p.fetchCI(ctx, repo, mr.SHA)
 	if err != nil {
-		return ports.SCMObservation{}, fmt.Errorf("gitlab scm: fetch CI: %w", err)
+		return ports.SCMObservation{}, errors.Errorf("gitlab scm: fetch CI: %w", err)
 	}
 
 	// 3. Fetch approvals for review decision. A transient failure here must
@@ -560,7 +562,7 @@ func (p *Provider) fetchSingleMR(ctx context.Context, ref ports.SCMPRRef) (ports
 	// rather than overwriting it with "none"
 	reviewDecision, err := p.fetchApprovalDecision(ctx, repo, ref.Number)
 	if err != nil {
-		return ports.SCMObservation{}, fmt.Errorf("gitlab scm: fetch approvals: %w", err)
+		return ports.SCMObservation{}, errors.Errorf("gitlab scm: fetch approvals: %w", err)
 	}
 
 	// Override the review decision when the MR has requested_changes —
@@ -624,7 +626,7 @@ func (p *Provider) fetchSourceProjectCached(ctx context.Context, hc *Client, hos
 	}
 	var srcProj restProject
 	if err := json.Unmarshal(projResp.Body, &srcProj); err != nil {
-		return "", fmt.Errorf("gitlab scm: unmarshal source project %d: %w", sourceProjectID, err)
+		return "", errors.Errorf("gitlab scm: unmarshal source project %d: %w", sourceProjectID, err)
 	}
 	p.cache.setForkProject(host, sourceProjectID, srcProj.PathWithNamespace)
 	return srcProj.PathWithNamespace, nil
@@ -655,12 +657,12 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 
 	resp, err := hc.doGET(ctx, path, q)
 	if err != nil {
-		return ports.SCMCIObservation{}, fmt.Errorf("fetch pipelines: %w", err)
+		return ports.SCMCIObservation{}, errors.Errorf("fetch pipelines: %w", err)
 	}
 
 	var pipelines []restPipeline
 	if err := json.Unmarshal(resp.Body, &pipelines); err != nil {
-		return ports.SCMCIObservation{}, fmt.Errorf("unmarshal pipelines: %w", err)
+		return ports.SCMCIObservation{}, errors.Errorf("unmarshal pipelines: %w", err)
 	}
 	if len(pipelines) == 0 {
 		return ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: headSHA}, nil
@@ -672,7 +674,7 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 	// Fetch jobs from the latest pipeline
 	checks, failedChecks, partial, err := p.fetchPipelineJobs(ctx, repo, latest.ID)
 	if err != nil {
-		return ports.SCMCIObservation{}, fmt.Errorf("fetch pipeline jobs: %w", err)
+		return ports.SCMCIObservation{}, errors.Errorf("fetch pipeline jobs: %w", err)
 	}
 
 	// Canceling a pipeline does not undo a required job that already failed.
@@ -710,13 +712,13 @@ func (p *Provider) fetchPipelineJobs(ctx context.Context, repo ports.SCMRepo, pi
 	truncated, err := hc.doGETPaginated(ctx, path, q, func(body []byte) error {
 		var jobs []restJob
 		if err := json.Unmarshal(body, &jobs); err != nil {
-			return fmt.Errorf("unmarshal pipeline jobs: %w", err)
+			return errors.Errorf("unmarshal pipeline jobs: %w", err)
 		}
 		allJobs = append(allJobs, jobs...)
 		return nil
 	})
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("fetch pipeline jobs: %w", err)
+		return nil, nil, false, errors.Errorf("fetch pipeline jobs: %w", err)
 	}
 
 	var checks, failed []ports.SCMCheckObservation
@@ -789,12 +791,12 @@ func (p *Provider) fetchApprovalsCached(ctx context.Context, repo ports.SCMRepo,
 
 	resp, err := hc.doGET(ctx, path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("fetch approvals: %w", err)
+		return nil, errors.Errorf("fetch approvals: %w", err)
 	}
 
 	var approvals restApprovals
 	if err := json.Unmarshal(resp.Body, &approvals); err != nil {
-		return nil, fmt.Errorf("unmarshal approvals: %w", err)
+		return nil, errors.Errorf("unmarshal approvals: %w", err)
 	}
 	p.cache.setApprovals(repo.Host, repo.Repo, mrIID, &approvals)
 	return &approvals, nil
@@ -840,7 +842,7 @@ type restApprovals struct {
 func (p *Provider) FetchFailedCheckLogTail(ctx context.Context, repo ports.SCMRepo, check ports.SCMCheckObservation) (string, error) {
 	jobID := check.ProviderID
 	if jobID == "" {
-		return "", fmt.Errorf("gitlab scm: empty job ID")
+		return "", errors.Errorf("gitlab scm: empty job ID")
 	}
 	path := fmt.Sprintf("/projects/%s/jobs/%s/trace", projectPath(repo.Owner, repo.Name), jobID)
 	hc, err := p.clientForRepoErr(repo)
@@ -877,7 +879,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	truncated, err := hc.doGETPaginated(ctx, path, q, func(body []byte) error {
 		var page []restDiscussion
 		if err := json.Unmarshal(body, &page); err != nil {
-			return fmt.Errorf("gitlab scm: unmarshal discussions: %w", err)
+			return errors.Errorf("gitlab scm: unmarshal discussions: %w", err)
 		}
 		discussions = append(discussions, page...)
 		return nil
@@ -950,7 +952,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	// decision and the review summaries.
 	approvalsPtr, err := p.fetchApprovalsCached(ctx, repo, ref.Number)
 	if err != nil {
-		return ports.SCMReviewObservation{}, fmt.Errorf("gitlab scm: %w", err)
+		return ports.SCMReviewObservation{}, errors.Errorf("gitlab scm: %w", err)
 	}
 	approvals := *approvalsPtr
 	decision := approvalDecision(approvals)
