@@ -1374,7 +1374,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					{/* Every pull request the sessions own, across projects. */}
 					<SidebarMenuItem>
 						<SidebarTopNavRow
 							active={selection.isPullRequests}

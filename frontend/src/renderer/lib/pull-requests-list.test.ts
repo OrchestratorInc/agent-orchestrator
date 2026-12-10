@@ -50,6 +50,15 @@ describe("collectPullRequests", () => {
 		expect(rows.map((row) => row.repository).sort()).toEqual(["o/one", "o/two"]);
 	});
 
+	it("keeps same-numbered merge requests in nested GitLab groups apart", () => {
+		const mr = (repo: string): PullRequestFacts => ({ ...pr(3, "open", "2026-12-01T00:00:00Z"), url: `https://gitlab.com/group/subgroup/${repo}/-/merge_requests/3` });
+		const rows = collectPullRequests([
+			workspace("a", [session("s1", [mr("one")]), session("s2", [mr("two")])]),
+		]);
+		expect(rows.map((row) => row.repository).sort()).toEqual(["group/subgroup/one", "group/subgroup/two"]);
+		expect(rows.every((row) => row.otherSessions === 0)).toBe(true);
+	});
+
 	it("skips bot home sessions and carries a remote host", () => {
 		const rows = collectPullRequests([
 			workspace("a", [

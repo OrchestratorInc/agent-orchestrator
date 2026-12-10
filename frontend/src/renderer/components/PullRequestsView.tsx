@@ -11,12 +11,8 @@ import { cn } from "../lib/utils";
 import type { PRState } from "../types/workspace";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
+import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
-
-// The Pull requests page: every pull request the sessions own, across
-// projects, one row each. Open, Draft, Merged and Closed tabs with counts,
-// newest activity first. A row opens the session that owns the PR, where its
-// Pull request panel has the checks, reviews and actions.
 
 export function PullRequestsView() {
 	const { t } = useTranslation();
@@ -46,7 +42,6 @@ export function PullRequestsView() {
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
 			<section aria-label={t("pullRequests.list")} className="flex min-h-0 min-w-0 flex-1 flex-col">
 				<div className="flex min-h-control-md shrink-0 items-center gap-1 pt-3 pr-4 pl-(--space-4_5)">
-					{/* Arrow keys, Home and End move between the tabs; only the selected one is a Tab stop. */}
 					<div aria-label={t("pullRequests.tabs")} className="flex items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
 						{PULL_REQUEST_STATES.map((state) => (
 							<Pressable
@@ -73,6 +68,11 @@ export function PullRequestsView() {
 							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							{t("pullRequests.loading")}
 						</p>
+					) : workspaceQuery.isError && rows.length === 0 ? (
+						<div className="flex flex-col items-start gap-2 px-3 py-6">
+							<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
+							<Button onClick={() => void workspaceQuery.refetch()} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
+						</div>
 					) : shown.length === 0 ? (
 						<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
 					) : (
@@ -90,11 +90,6 @@ export function PullRequestsView() {
 	);
 }
 
-/**
- * One pull request: its state icon, the session that owns it and that
- * session's project, the repository and number, when it last moved, and what
- * stands in an open PR's way (failing checks, a conflict, requested changes).
- */
 function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const { pr } = row;
@@ -111,7 +106,6 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 	const number = t("pr.others.short", { number: pr.number });
 	return (
 		<Pressable
-			aria-label={t("pullRequests.rowLabel", { number: pr.number, session: row.sessionTitle })}
 			className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-lg px-3 py-2.5 transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 			data-pull-request-row={row.key}
 			data-pr-state={pr.state}
@@ -120,7 +114,6 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 			<Icon aria-hidden="true" className={cn("mt-0.5 size-icon-md shrink-0", state.className)} />
 			<span className="flex min-w-0 items-baseline gap-1.5">
 				<span className="truncate text-control text-foreground">{row.sessionTitle}</span>
-				{/* A standalone session's project carries the session's own name: said once. */}
 				{row.projectName && row.projectName !== row.sessionTitle ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
 			</span>
 			<time className="text-caption tabular-nums text-muted-foreground" dateTime={pr.updatedAt}>{formatTimeCompact(pr.updatedAt)}</time>

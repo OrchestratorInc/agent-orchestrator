@@ -1334,6 +1334,7 @@ describe("pull request repositories", () => {
 		const { prRepositoryFromUrl } = await import("./pr-display");
 		expect(prRepositoryFromUrl("https://github.com/acme/11x/pull/12")).toBe("acme/11x");
 		expect(prRepositoryFromUrl("https://gitlab.com/acme/app/-/merge_requests/3")).toBe("acme/app");
+		expect(prRepositoryFromUrl("https://gitlab.com/group/subgroup/app/-/merge_requests/3")).toBe("group/subgroup/app");
 		expect(prRepositoryFromUrl("not a url")).toBeUndefined();
 	});
 
