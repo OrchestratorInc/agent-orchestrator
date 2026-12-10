@@ -69,10 +69,11 @@ These Chat drivers use the following transports:
 | `command-code` | Native ACP (`cmd acp`) |
 | `copilot` | Native ACP (`copilot --acp`) |
 | `agy` | Native ACP (`agy acp`); separately installed `agy_acp_server` fallback |
+| `autohand` | Separately installed `autohand-acp` adapter (`npm install -g @autohandai/autohand-acp`); needs `autohand login` |
 
 Choose the initial interface with `ao spawn --mode chat|tui`. Compatible Claude Code and Codex sessions can hand off between Chat and Terminal UI while retaining the Orchestrator session and worktree.
 
-Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. MiMo Code needs version 0.1.14 or newer and is Terminal UI-only, as is Gemini. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Stakpak is Terminal UI-only: its ACP server does not reload a conversation's history on `session/load`. Check readiness and the provider options offered by your installed Orchestrator version before launching.
+Qwen Chat needs version 0.16 or newer; OMP Chat needs version 15 or newer. MiMo Code needs version 0.1.14 or newer and is Terminal UI-only, as is Gemini. Unreal Agent is built into Orchestrator for macOS/Linux, is Chat-only, and requires bypass permissions because it has no interactive approval flow. DeepSeek Chat uses `dsh --profile acp`. Autohand needs its own account sign-in (`autohand login`, or **Log in to Autohand** in Orchestrator) for both Terminal UI and Chat; a provider API key only chooses the model and does not replace it. Stakpak is Terminal UI-only: its ACP server does not reload a conversation's history on `session/load`. Check readiness and the provider options offered by your installed Orchestrator version before launching.
 
 Chat registration does not imply interface handoff support. Use the switch action and its disabled reason in the session UI. Experimental reviewer modes and prompts do not sandbox tools or network access.
 

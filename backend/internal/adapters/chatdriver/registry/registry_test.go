@@ -12,7 +12,7 @@ import (
 //
 // Registration is the whole capability gate — a harness with no driver here cannot
 // run chat mode — so the shipped set is a release decision, not an implementation
-// detail. Codex uses its native app-server; Auggie, Claude, Cline,
+// detail. Codex uses its native app-server; Auggie, Autohand, Claude, Cline,
 // Cursor, Goose, Kilo Code, Kiro, OpenCode, Droid, Kimi, Kimchi, Pi, Qwen,
 // Vibe, OMP, and Agy (through Google's Antigravity ACP server) use the reusable
 // ACP transport; Unreal Agent is embedded behind the persistent host. Every
@@ -24,6 +24,7 @@ func TestShippedChatDrivers(t *testing.T) {
 		domain.HarnessCodex,
 		domain.HarnessClaudeCode,
 		domain.HarnessAuggie,
+		domain.HarnessAutohand,
 		domain.HarnessCline,
 		domain.HarnessGoose,
 		domain.HarnessKilocode,

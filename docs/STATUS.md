@@ -64,8 +64,8 @@ surface (`npm run sqlc`, `npm run api`).
   archive/projection, controller-generation fencing, turns, messages,
   activities, approvals, structured input, usage, compaction, and rollback.
 - Chat drivers for the user's installed Codex (native app-server), Claude Code
-  (claude-agent-acp), Auggie (native `auggie --acp`), Cline (native
-  `cline --acp`), Goose (native `goose acp`),
+  (claude-agent-acp), Auggie (native `auggie --acp`), Autohand
+  (`autohand-acp`), Cline (native `cline --acp`), Goose (native `goose acp`),
   Kilo Code (native `kilocode acp`), Kiro (native `kiro-cli acp`), Vibe
   (native `vibe-acp`), Cursor, OpenCode 1 and 2, Droid, Grok, Kimchi, Kimi, Pi,
   OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
