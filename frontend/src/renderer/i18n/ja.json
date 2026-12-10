@@ -2772,6 +2772,8 @@
 	"shell.openSession": "{{title}} を開く",
 	"shell.openOrchestrator": "オーケストレーターを開く",
 	"shell.orchestrator": "オーケストレーター",
+	"shell.orchestratorPreview.more": "他 {{count}} 件",
+	"shell.orchestratorPreview.thisComputer": "このコンピューター",
 	"shell.orchestratorNewReply": "新しい返信",
 	"shell.orchestratorWorking": "作業中",
 	"shell.orchestratorBoard": "オーケストレーターボード",

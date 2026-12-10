@@ -2772,6 +2772,8 @@
 	"shell.openSession": "{{title}} öffnen",
 	"shell.openOrchestrator": "Orchestrator-Agenten öffnen",
 	"shell.orchestrator": "Orchestrator",
+	"shell.orchestratorPreview.more": "{{count}} weitere",
+	"shell.orchestratorPreview.thisComputer": "Dieser Computer",
 	"shell.orchestratorNewReply": "Neue Antwort",
 	"shell.orchestratorWorking": "Arbeitet",
 	"shell.orchestratorBoard": "Orchestrator-Board",
