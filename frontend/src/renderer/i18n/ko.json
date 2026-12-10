@@ -1948,6 +1948,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "요약",
 	"pr.tab.comments": "댓글",
+	"pr.tab.files": "파일",
+	"pr.tab.filesUnavailable": "여기서는 이 풀 리퀘스트의 파일을 읽을 수 없습니다.",
 	"pr.tab.state.draft": "초안",
 	"pr.tab.state.open": "열림",
 	"pr.tab.state.closed": "닫힘",

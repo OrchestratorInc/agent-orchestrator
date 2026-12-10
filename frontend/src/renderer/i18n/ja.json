@@ -1948,6 +1948,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "概要",
 	"pr.tab.comments": "コメント",
+	"pr.tab.files": "ファイル",
+	"pr.tab.filesUnavailable": "このプルリクエストのファイルはここでは読み込めません。",
 	"pr.tab.state.draft": "ドラフト",
 	"pr.tab.state.open": "オープン",
 	"pr.tab.state.closed": "クローズ",

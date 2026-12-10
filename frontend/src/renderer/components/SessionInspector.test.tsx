@@ -1090,6 +1090,8 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
     expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+    // A Cloud session's files are read elsewhere, so its PR has no Files tab.
+    expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.
     expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
   });
@@ -1150,6 +1152,75 @@ describe("SessionInspector PR section", () => {
     await waitFor(() => expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
       ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
     ]));
+  });
+
+  // The right sidebar has no Files panel by default, so the PR carries its own
+  // changed files, as a provider's Files tab does.
+  it("offers the PR's changed files as a tab, read only once it is opened", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    const manifestReads = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest").length;
+    const files = pane.getByRole("tab", { name: /^Files/ });
+    expect(files).toHaveTextContent("3");
+    expect(pane.getByTestId("pr-tab-side")).toBeInTheDocument();
+    const before = manifestReads();
+
+    await userEvent.click(files);
+
+    expect(files).toHaveAttribute("aria-selected", "true");
+    // The files take the whole width.
+    expect(pane.queryByTestId("pr-tab-side")).not.toBeInTheDocument();
+    await waitFor(() => expect(manifestReads()).toBeGreaterThan(before));
+    // This daemon's manifest reads only the worktree, which would show the
+    // session's own changes under the PR's name: the tab says so instead.
+    expect(await pane.findByText("This pull request's files can't be read here.")).toBeInTheDocument();
+  });
+
+  // Even with the PR's branch checked out here: a branch reads against the
+  // default branch (a stacked PR would show its parent's changes) and may hold
+  // unpushed commits, so the tab stays on the PR's own range.
+  it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
+    let current = prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "sha-7" });
+    const { queryClient } = servePRTab(current);
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/sessions/{sessionId}/pr") return { data: { prs: [current], linkedPrs: [] } };
+      if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
+        return { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/workspace/branches") {
+        return { data: { sessionId: "sess-1", supported: true, truncated: false, branches: [
+          { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
+        ] }, error: undefined };
+      }
+      // A read that succeeds, so a retry can't pass for a fresh read below.
+      if (path === "/api/v1/sessions/{sessionId}/workspace/history") {
+        return { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: current.headSha, baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined };
+      }
+      return respond(path, ...rest);
+    });
+    const historyQueries = () => getMock.mock.calls
+      .filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/history")
+      .map(([, options]) => (options as { params: { query?: unknown } }).params.query);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+
+    await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
+
+    await waitFor(() => expect(historyQueries()).toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
+    await waitFor(() => expect(getMock.mock.calls.some(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/branches")).toBe(true));
+    // Give a move to the local branch the chance to happen; it must not.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
+    expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
+
+    // A push to the PR moves its head: its history is read again, still as the PR.
+    // The first read succeeded, so nothing retries it: the second read is the head's.
+    const prReads = () => historyQueries().filter((query) => (query as { prNumber?: number } | undefined)?.prNumber === 7).length;
+    expect(prReads()).toBe(1);
+    current = { ...current, headSha: "sha-7-pushed" };
+    act(() => seedPRSummaries(queryClient, [current]));
+    await waitFor(() => expect(prReads()).toBe(2));
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
   });
 
   it("states the PR's own commit count in its tab's header, once read", async () => {
@@ -1536,7 +1607,7 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     expect(pane.getByRole("heading", { level: 2 })).toHaveTextContent(summary.title);
     expect(pane.getByText(/#7$/)).toBeInTheDocument();
-    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4"]);
+    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4", "Files2"]);
     expect(pane.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     const panel = (text: HTMLElement) => text.closest("[role='tabpanel']");
     expect(panel(pane.getByText("Adds the search box."))).toHaveAttribute("data-state", "active");

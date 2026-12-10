@@ -1948,6 +1948,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "Zusammenfassung",
 	"pr.tab.comments": "Kommentare",
+	"pr.tab.files": "Dateien",
+	"pr.tab.filesUnavailable": "Die Dateien dieses Pull Requests können hier nicht gelesen werden.",
 	"pr.tab.state.draft": "Entwurf",
 	"pr.tab.state.open": "Offen",
 	"pr.tab.state.closed": "Geschlossen",

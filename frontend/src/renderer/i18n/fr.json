@@ -1983,6 +1983,8 @@
 	"pr.tab.label": "PR #{{number}}",
 	"pr.tab.summary": "Résumé",
 	"pr.tab.comments": "Commentaires",
+	"pr.tab.files": "Fichiers",
+	"pr.tab.filesUnavailable": "Impossible de lire ici les fichiers de cette pull request.",
 	"pr.tab.state.draft": "Brouillon",
 	"pr.tab.state.open": "Ouverte",
 	"pr.tab.state.closed": "Fermée",
