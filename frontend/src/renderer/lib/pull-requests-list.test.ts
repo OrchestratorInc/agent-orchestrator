@@ -41,6 +41,7 @@ describe("collectPullRequests", () => {
 		]);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({ sessionId: "reviewer", otherSessions: 1 });
+		expect([...rows[0].sessionIds].sort()).toEqual(["author", "reviewer"]);
 	});
 
 	it("keeps same-numbered PRs from different repositories apart", () => {

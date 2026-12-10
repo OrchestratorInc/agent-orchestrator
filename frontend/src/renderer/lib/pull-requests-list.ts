@@ -12,6 +12,7 @@ export type PullRequestListRow = {
 	projectName: string;
 	hostId?: string;
 	otherSessions: number;
+	sessionIds: string[];
 };
 
 export const PULL_REQUEST_STATES: readonly PRState[] = ["open", "draft", "merged", "closed"];
@@ -33,14 +34,16 @@ export function collectPullRequests(workspaces: readonly WorkspaceSummary[] | un
 					projectName: workspace.name,
 					hostId: session.hostId ?? workspace.hostId,
 					otherSessions: 0,
+					sessionIds: [session.id],
 				};
 				const seen = byKey.get(key);
 				if (!seen) {
 					byKey.set(key, row);
 				} else if (activity(pr) > activity(seen.pr)) {
-					byKey.set(key, { ...row, otherSessions: seen.otherSessions + 1 });
+					byKey.set(key, { ...row, otherSessions: seen.otherSessions + 1, sessionIds: [...seen.sessionIds, session.id] });
 				} else {
 					seen.otherSessions += 1;
+					seen.sessionIds.push(session.id);
 				}
 			}
 		}

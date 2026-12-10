@@ -75,6 +75,22 @@ describe("PullRequestsList", () => {
 		expect(screen.queryByText("No draft pull requests.")).not.toBeInTheDocument();
 	});
 
+	it("keeps loading while signed-in Cloud lists load, instead of an empty tab", () => {
+		queries.workspace = query({ data: [] });
+		queries.sessions = query({ isLoading: true });
+		render(<PullRequestsList />);
+		expect(screen.getByRole("status")).toHaveTextContent("Loading pull requests");
+		expect(screen.queryByText(/No open pull requests/)).not.toBeInTheDocument();
+	});
+
+	it("tags the current session's PR even when a newer session owns the row", () => {
+		const newer = { ...openPR, updatedAt: "2026-12-05T00:00:00Z" };
+		queries.workspace = query({ data: [{ ...workspaces[0], sessions: [{ id: "s1", title: "Build it", prs: [openPR] } as WorkspaceSession, { id: "s2", title: "Review it", prs: [newer] } as WorkspaceSession] }] });
+		render(<PullRequestsList compact currentSessionId="s1" />);
+		expect(screen.getByText("Review it")).toBeInTheDocument();
+		expect(screen.getByText("This session")).toBeInTheDocument();
+	});
+
 	it("tags the current session's PR", () => {
 		render(<PullRequestsList compact currentSessionId="s1" />);
 		expect(screen.getByText("This session")).toBeInTheDocument();

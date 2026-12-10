@@ -35,6 +35,7 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 	const cloudOrg = useCloudOrg();
 	const cloudActive = cloudOrg.ready && cloudOrg.org !== undefined;
 	const failed = [workspaceQuery, ...(cloudActive ? [cloudProjects, cloudSessions, sharedWorkspaces] : [])].filter((query) => query.isError);
+	const cloudLoading = cloudActive && [cloudProjects, cloudSessions, sharedWorkspaces].some((query) => query.isLoading);
 	const retry = () => {
 		for (const query of failed) void query.refetch();
 	};
@@ -87,7 +88,7 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 						<Button onClick={retry} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
 					</div>
 				) : null}
-				{workspaceQuery.isLoading && rows.length === 0 ? (
+				{(workspaceQuery.isLoading || cloudLoading) && shown.length === 0 ? (
 					<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
 						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 						{t("pullRequests.loading")}
@@ -98,7 +99,7 @@ export function PullRequestsList({ currentSessionId, compact = false }: { curren
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (
 							<li key={row.key}>
-								<PullRequestRow compact={compact} current={row.sessionId === currentSessionId} onOpen={() => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)} row={row} />
+								<PullRequestRow compact={compact} current={currentSessionId !== undefined && row.sessionIds.includes(currentSessionId)} onOpen={() => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)} row={row} />
 							</li>
 						))}
 					</ul>
