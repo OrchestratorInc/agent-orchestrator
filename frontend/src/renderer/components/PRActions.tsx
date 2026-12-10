@@ -232,6 +232,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
  * false until it answers, and when it can't.
  */
 export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefined, enabled: boolean): boolean {
+	const asked = enabled && Boolean(pr.url);
 	const access = useQuery({
 		queryKey: ["pr-merge-access", hostId ?? "", pr.url],
 		queryFn: async () => {
@@ -241,11 +242,13 @@ export function usePRMergeAccess(pr: SessionPRSummary, hostId: string | undefine
 			if (error || !data) throw apiErrorException(error, "merge access");
 			return data;
 		},
-		enabled: enabled && Boolean(pr.url),
+		enabled: asked,
 		staleTime: 10 * 60_000,
 		retry: false,
 	});
-	return access.data?.canMergeAsAdmin === true;
+	// A cached answer from when the question applied says nothing now: a PR that
+	// has since hit a conflict, or can merge normally, never offers bypass.
+	return asked && access.data?.canMergeAsAdmin === true;
 }
 
 /** Removes a PR from its base branch's merge queue. */

@@ -789,9 +789,6 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
 	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
 	const busy = merge.isPending || change.isPending;
-	// Each merge reads the method last picked for the repository in the PR tab
-	// (squash until one is) when it runs, so a pick made while this row stayed
-	// mounted still counts.
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
 	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
@@ -801,6 +798,9 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
+	// Each merge reads the method last picked for the repository in the PR tab
+	// (squash until one is) when it runs, so a pick made while this row stayed
+	// mounted still counts.
 	if (mergeable) {
 		if (canMerge) {
 			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr) }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
