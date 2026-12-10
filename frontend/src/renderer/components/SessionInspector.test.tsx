@@ -1176,20 +1176,35 @@ describe("SessionInspector PR section", () => {
     expect(await pane.findByText("This pull request's files can't be read here.")).toBeInTheDocument();
   });
 
-  it("reads the PR's own commits in its Files tab, not the checked-out branch", async () => {
+  // Even with the PR's branch checked out here: a branch reads against the
+  // default branch (a stacked PR would show its parent's changes) and may hold
+  // unpushed commits, so the tab stays on the PR's own range.
+  it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
     servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7" }));
     const respond = getMock.getMockImplementation()!;
-    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest"
-      ? { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined }
-      : respond(path, ...rest));
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
+        return { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/workspace/branches") {
+        return { data: { sessionId: "sess-1", supported: true, truncated: false, branches: [
+          { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
+        ] }, error: undefined };
+      }
+      return respond(path, ...rest);
+    });
+    const historyQueries = () => getMock.mock.calls
+      .filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/history")
+      .map(([, options]) => (options as { params: { query?: unknown } }).params.query);
     const pane = within(await screen.findByTestId("pr-tab-pane"));
 
     await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
 
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith(
-      "/api/v1/sessions/{sessionId}/workspace/history",
-      expect.objectContaining({ params: { path: { sessionId: "sess-1" }, query: { prNumber: 7, sourceUrl: "https://example.com/pr/7" } } }),
-    ));
+    await waitFor(() => expect(historyQueries()).toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
+    await waitFor(() => expect(getMock.mock.calls.some(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/branches")).toBe(true));
+    // Give a move to the local branch the chance to happen; it must not.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
     expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
   });
 

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../hooks/useFilesReviewSelection";
-import { clearMissingWorkspace, sessionWorkspaceFilesQueryOptions, type FilesBranchTarget } from "../hooks/useSessionWorkspaceFiles";
+import { clearMissingWorkspace, sessionWorkspaceFilesQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { ALL_COMMITS, annotationSource, isLegacyManifest } from "../lib/files-review-selection";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
@@ -14,8 +14,8 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 /**
  * The PR's changed files in its tab, the way a provider's Files tab shows
  * them: every commit of the PR against its base, file by file. It is the Files
- * review pinned to this PR, with its own pick, so it never moves the Files
- * panel's branch or commits. The review scrolls inside the box it is given.
+ * review pinned to this PR, with its own fixed pick, so it never moves the
+ * Files panel's branch or commits. The review scrolls inside the box it is given.
  */
 export function PRFiles({ hostId, pr, session }: { hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -26,20 +26,19 @@ export function PRFiles({ hostId, pr, session }: { hostId?: string; pr: SessionP
 function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const sessionId = session.id;
-	// The PR as the Files review names it; the review follows it to a local branch that owns it.
-	const pinned = useMemo<FilesBranchTarget>(() => ({ kind: "pull_request", number: pr.number, url: pr.url, branch: pr.sourceBranch }), [pr.number, pr.sourceBranch, pr.url]);
-	// The review may move the pick to the local branch that carries the PR.
-	const [picked, setPicked] = useState<{ url: string; branch: FilesBranchTarget }>();
-	const branch = picked?.url === pr.url ? picked.branch : pinned;
+	// The pick is the PR, every commit, and never moves. The review would follow
+	// it to a local branch that carries the PR, but a branch reads against the
+	// default branch (a stacked PR would show its parent's changes too) and may
+	// hold unpushed commits; the PR reads against its own base. A PR that can't
+	// be read isn't swapped for the checked-out branch either, which would show
+	// another change under this PR's name: the review shows the read's error
+	// with a way to try again.
 	const selectionStore = useMemo<FilesSelectionStore>(() => ({
 		key: `${sessionUiKey(sessionId, hostId)}:pr:${pr.url}`,
-		stored: { branch, changes: ALL_COMMITS },
-		set: (next) => setPicked({ url: pr.url, branch: next.branch }),
-		// A PR the review can't read is never swapped for the checked-out branch,
-		// which would show another change under this PR's name. The pick stays,
-		// and the review shows the read's error with a way to try again.
+		stored: { branch: { kind: "pull_request", number: pr.number, url: pr.url, branch: pr.sourceBranch }, changes: ALL_COMMITS },
+		set: () => undefined,
 		reset: () => undefined,
-	}), [branch, hostId, pr.url, sessionId]);
+	}), [hostId, pr.number, pr.sourceBranch, pr.url, sessionId]);
 	const filesQuery = useQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId));
 	const review = useFilesReviewSelection({ sessionId, hostId, manifest: filesQuery.data, selectionStore });
 	const annotation = useFileAnnotation(sessionId, { hostId, source: annotationSource(review.target.branch) });
