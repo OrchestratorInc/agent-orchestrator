@@ -71,7 +71,9 @@ surface (`npm run sqlc`, `npm run api`).
   OMP, Qwen, DeepSeek Harness, GitHub Copilot, Gemini CLI, MiniMax Code, MiMo
   Code, Devin, Muse, fx, Open Interpreter, Stakpak, Prime Agent, OpenHands
   (each native ACP), Aider, Amp, Crush, Continue, memcode, Codewhale, Mastra
-  Code, and Tau (headless CLIs behind AO's `ao chat-bridge` ACP agent), and
+  Code, and Tau (headless CLIs behind AO's `ao chat-bridge` ACP agent, which
+  like Pi are admitted only in bypass-permissions because headless modes
+  cannot ask for approval), and
   the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit

@@ -34,6 +34,8 @@ const (
 	FormatJSONLines
 	// FormatJSONDocument is a single JSON document printed when the turn ends.
 	FormatJSONDocument
+	// FormatPiEvents is Pi's JSON event stream (message_update, tool_execution_*, message_end), which Tau prints.
+	FormatPiEvents
 )
 
 // maxLine bounds a single stdout line.
@@ -59,6 +61,14 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 		}
 		p.document(value)
 		return nil
+	case FormatPiEvents:
+		p := &piParser{sink: sink}
+		return scanLines(r, func(line string) {
+			var event map[string]any
+			if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) == nil {
+				p.event(event)
+			}
+		})
 	case FormatJSONLines:
 		p := newEventParser(sink)
 		return scanLines(r, func(line string) {
@@ -139,7 +149,7 @@ func (p *eventParser) prose(text string) {
 }
 
 func (p *eventParser) session(event map[string]any) {
-	for _, key := range []string{"session_id", "sessionId", "thread_id", "threadId", "conversation_id", "conversationId"} {
+	for _, key := range []string{"session_id", "sessionId", "saved_session_id", "thread_id", "threadId", "conversation_id", "conversationId"} {
 		if id := stringField(event, key); id != "" {
 			p.sink.NativeSession(id)
 			return
@@ -160,7 +170,9 @@ func (p *eventParser) event(event map[string]any) {
 		kind = strings.ToLower(stringField(event, "event"))
 	}
 	switch {
-	case kind == "system" || kind == "init" || kind == "session" || kind == "session_started" || kind == "start":
+	case kind == "system" || kind == "init" || kind == "session" || kind == "session_started" || kind == "start" ||
+		kind == "session_capture" || kind == "status_msg" || kind == "usage":
+		// Codewhale's session_capture carries a redacted transcript, never reply text.
 		return
 	case kind == "assistant" || kind == "user":
 		// Claude Code stream-json: a whole message with typed content blocks.
@@ -183,7 +195,7 @@ func (p *eventParser) event(event map[string]any) {
 		p.sink.Thought(firstNonEmpty(stringField(event, "delta"), stringField(event, "text"), stringField(event, "content"), stringField(event, "thinking")))
 	case strings.Contains(kind, "tool"):
 		p.tool(kind, event)
-	case strings.Contains(kind, "delta") || kind == "chunk" || kind == "token":
+	case strings.Contains(kind, "delta") || kind == "chunk" || kind == "token" || kind == "content":
 		p.sawDeltas = true
 		p.text(firstNonEmpty(stringField(event, "delta"), stringField(event, "text"), stringField(event, "content"), nestedString(event, "delta", "text")))
 	case kind == "message" || kind == "assistant_message" || kind == "agent_message" || kind == "text" || kind == "response" || kind == "final" || kind == "answer" || kind == "done" || kind == "complete" || kind == "completed" || kind == "turn_end" || kind == "end":
@@ -379,4 +391,70 @@ func firstNonNil(values ...any) any {
 		}
 	}
 	return nil
+}
+
+// piParser reads Pi's JSON events: text and thinking stream as message_update deltas, and message_end carries the whole assistant message.
+type piParser struct {
+	sink     Sink
+	streamed bool
+	open     map[string]bool
+}
+
+func (p *piParser) event(event map[string]any) {
+	message, _ := event["message"].(map[string]any)
+	switch stringField(event, "type") {
+	case "message_start":
+		p.streamed = false
+	case "message_update":
+		update, _ := event["assistantMessageEvent"].(map[string]any)
+		switch stringField(update, "type") {
+		case "text_delta":
+			if delta := stringField(update, "delta"); delta != "" {
+				p.streamed = true
+				p.sink.Text(delta)
+			}
+		case "thinking_delta":
+			p.sink.Thought(stringField(update, "delta"))
+		}
+	case "message_end":
+		if stringField(message, "role") != "assistant" {
+			return
+		}
+		switch stringField(message, "stopReason") {
+		case "error", "aborted":
+			p.sink.Failed(firstNonEmpty(stringField(message, "errorMessage"), "the provider reported a failed turn"))
+			return
+		}
+		if p.streamed {
+			return
+		}
+		blocks, _ := message["content"].([]any)
+		for _, raw := range blocks {
+			block, _ := raw.(map[string]any)
+			switch stringField(block, "type") {
+			case "text":
+				p.sink.Text(stringField(block, "text"))
+			case "thinking":
+				p.sink.Thought(stringField(block, "thinking"))
+			}
+		}
+	case "tool_execution_start":
+		id := stringField(event, "toolCallId")
+		if id == "" {
+			return
+		}
+		if p.open == nil {
+			p.open = map[string]bool{}
+		}
+		p.open[id] = true
+		p.sink.ToolStarted(id, firstNonEmpty(stringField(event, "toolName"), "tool"), event["args"])
+	case "tool_execution_end":
+		id := stringField(event, "toolCallId")
+		if !p.open[id] {
+			return
+		}
+		delete(p.open, id)
+		result, _ := event["result"].(map[string]any)
+		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]))
+	}
 }

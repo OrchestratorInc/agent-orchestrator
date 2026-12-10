@@ -22,3 +22,14 @@ func TestConfigureMirrorsTheTUIConfirmationPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureAppliesTheSelectedModelLikeTheTUI(t *testing.T) {
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{Model: "openai/gpt-5", Permissions: ports.PermissionModeAuto})
+	if err != nil || !reflect.DeepEqual(args, []string{"acp", "--override-with-envs", "--llm-approve"}) || env["LLM_MODEL"] != "openai/gpt-5" {
+		t.Fatalf("args = %#v env = %#v err = %v", args, env, err)
+	}
+	args, env, _ = configure(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"LLM_API_KEY": "k"}})
+	if !reflect.DeepEqual(args, []string{"acp", "--override-with-envs"}) || env != nil {
+		t.Fatalf("session LLM env: args = %#v env = %#v", args, env)
+	}
+}

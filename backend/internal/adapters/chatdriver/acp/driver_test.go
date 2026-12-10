@@ -2697,6 +2697,26 @@ func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	}
 }
 
+func TestACPDriverRefusesAContextlessRestore(t *testing.T) {
+	agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}}
+	driver := New(Config{
+		Harness:          domain.HarnessStakpak,
+		Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:            func(context.Context) error { return nil },
+		Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		LoadLosesContext: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	_, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string

@@ -1,7 +1,9 @@
 package bridgeacp
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +31,8 @@ type Turn struct {
 	StateDir string
 	// Env is the provider process environment.
 	Env map[string]string
+	// PromptFile holds Prompt for CLIs that read it from a file; the bridge removes it after the turn.
+	PromptFile string
 }
 
 // Invocation is one provider process.
@@ -36,8 +40,10 @@ type Invocation struct {
 	Args []string
 	// Env is merged over the session environment.
 	Env map[string]string
-	// NativeID is an id the bridge minted for the provider; it is kept only once a turn succeeds.
+	// NativeID is an id the bridge minted for the provider; it is kept once a turn succeeds or Recipe.Exists finds it.
 	NativeID string
+	// Stdin is written to the provider's stdin. Prompts go here rather than argv, which Windows caps at 8,191 characters for npm shims.
+	Stdin string
 }
 
 // Recipe describes how one headless CLI runs a Chat turn.
@@ -50,6 +56,12 @@ type Recipe struct {
 	Snapshot func(Turn) any
 	// Discover finds the provider session id after a successful turn, for CLIs that never print it.
 	Discover func(turn Turn, before any) string
+	// Reply returns the assistant's reply from provider state after a successful turn, in place of stdout; "" falls back to stdout.
+	Reply func(turn Turn, before any) string
+	// Exists reports whether a minted session id was created by a turn that then failed or was cancelled.
+	Exists func(turn Turn, id string) bool
+	// Live keeps one provider process per Chat session and runs each turn over memcode's stream-json control protocol.
+	Live bool
 }
 
 // Recipes lists every harness the bridge serves.
@@ -90,7 +102,7 @@ func appendModel(args []string, model string) []string {
 	return args
 }
 
-// Amp: `amp -x <prompt> --stream-json` prints Claude Code-compatible stream-json whose session_id is the Amp thread id; later turns continue it with `amp threads continue <id>`.
+// Amp: `amp -x --stream-json` reads the prompt from stdin and prints Claude Code-compatible stream-json whose session_id is the Amp thread id; later turns continue it with `amp threads continue <id>`.
 var ampRecipe = Recipe{
 	Harness: domain.HarnessAmp,
 	Format:  FormatJSONLines,
@@ -104,45 +116,47 @@ var ampRecipe = Recipe{
 			args = append(args, "--dangerously-allow-all")
 		}
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "-x", t.Prompt)}, nil
+		return Invocation{Args: append(args, "-x"), Stdin: t.Prompt}, nil
 	},
 }
 
-// Crush: `crush run` prints plain prose and never the session id, so the bridge gives every AO session a private Crush data directory and continues its most recent session.
+// Crush: `crush run` reads the prompt from stdin, prints plain prose and never the session id, so the bridge gives every AO session a private Crush data directory and continues its most recent session.
+// `-y` is a root flag that must precede `run`, and releases before 0.105 have no `-yy`.
 var crushRecipe = Recipe{
 	Harness: domain.HarnessCrush,
 	Format:  FormatText,
 	Build: func(t Turn) (Invocation, error) {
-		args := []string{"run", "--quiet", "--cwd", t.Cwd, "--data-dir", filepath.Join(t.StateDir, "crush")}
+		var args []string
+		if autonomous(t.Mode) {
+			args = append(args, "-y")
+		}
+		args = append(args, "run", "--quiet", "--cwd", t.Cwd, "--data-dir", filepath.Join(t.StateDir, "crush"))
 		if t.NativeID != "" {
 			args = append(args, "--continue")
 		}
-		switch ports.NormalizePermissionMode(t.Mode) {
-		case ports.PermissionModeAuto:
-			args = append(args, "-y")
-		case ports.PermissionModeBypassPermissions:
-			args = append(args, "-yy")
-		}
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--", t.Prompt)}, nil
+		return Invocation{Args: args, Stdin: t.Prompt}, nil
 	},
 	Discover: func(Turn, any) string { return "crush-private-data-dir" },
 }
 
-// Continue: `cn -p --format json` prints one JSON document.
+// Continue: `cn -p --format=json` reads the prompt from stdin and prints one JSON document.
+// Values use `--flag=value` because cn ignores stdin when a bare word follows -p, and it reads a separate flag value as one.
 var continueRecipe = Recipe{
 	Harness: domain.HarnessContinue,
 	Format:  FormatJSONDocument,
 	Build: func(t Turn) (Invocation, error) {
-		args := []string{"-p", "--format", "json"}
+		args := []string{"-p", "--format=json"}
 		if t.NativeID != "" {
-			args = append(args, "--fork", t.NativeID)
+			args = append(args, "--fork="+t.NativeID)
 		}
 		if autonomous(t.Mode) {
 			args = append(args, "--auto")
 		}
-		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--", t.Prompt)}, nil
+		if model := strings.TrimSpace(t.Model); model != "" {
+			args = append(args, "--model="+model)
+		}
+		return Invocation{Args: args, Stdin: t.Prompt}, nil
 	},
 	Snapshot: func(t Turn) any { return sessionFileNames(continueSessionDir(t)) },
 	Discover: func(t Turn, before any) string {
@@ -220,15 +234,15 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// Aider has no session id.
+// Aider has no session id: each AO session keeps a private chat-history file, which also holds the reply without Aider's banner and cost lines.
 var aiderRecipe = Recipe{
 	Harness: domain.HarnessAider,
 	Format:  FormatText,
 	Build: func(t Turn) (Invocation, error) {
 		args := []string{
 			"--no-pretty", "--no-stream", "--no-fancy-input", "--no-check-update",
-			"--no-show-release-notes", "--analytics-disable",
-			"--chat-history-file", filepath.Join(t.StateDir, "aider.chat.history.md"),
+			"--no-show-release-notes", "--no-analytics", "--no-gitignore",
+			"--chat-history-file", aiderHistory(t),
 			"--input-history-file", filepath.Join(t.StateDir, "aider.input.history"),
 		}
 		if t.NativeID != "" {
@@ -238,32 +252,70 @@ var aiderRecipe = Recipe{
 			args = append(args, "--yes-always")
 		}
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--message", t.Prompt)}, nil
+		return Invocation{Args: append(args, "--message-file", t.PromptFile)}, nil
 	},
+	Snapshot: func(t Turn) any { return fileSize(aiderHistory(t)) },
 	Discover: func(Turn, any) string { return "aider-chat-history" },
+	Reply: func(t Turn, before any) string {
+		offset, _ := before.(int64)
+		return aiderReply(aiderHistory(t), offset)
+	},
 }
 
-// memcode: `memcode run --protocol stream-json` streams JSON events and resumes by session id.
+func aiderHistory(t Turn) string { return filepath.Join(t.StateDir, "aider.chat.history.md") }
+
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+// aiderReply keeps the assistant's words from what this turn appended to Aider's chat history. Aider writes the user's message as `####` lines and its notices as `>` quotes, each ending in a two-space Markdown line break.
+func aiderReply(path string, offset int64) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return ""
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "# aider chat started at ") {
+			continue
+		}
+		if (strings.HasPrefix(line, ">") || strings.HasPrefix(line, "####")) && strings.HasSuffix(line, "  ") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+// memcode: `memcode run --protocol stream-json` is a multi-turn control protocol on stdin and stdout that ignores argv prompts and --resume, so the bridge keeps one process per Chat session (see live.go).
 var memcodeRecipe = Recipe{
 	Harness: domain.HarnessMemcode,
-	Format:  FormatJSONLines,
+	Live:    true,
 	Build: func(t Turn) (Invocation, error) {
 		args := []string{"run", "--protocol", "stream-json"}
-		if t.NativeID != "" {
-			args = append(args, "--resume", t.NativeID)
-		}
 		switch ports.NormalizePermissionMode(t.Mode) {
 		case ports.PermissionModeAuto:
 			args = append(args, "--auto")
 		case ports.PermissionModeBypassPermissions:
 			args = append(args, "--allow-all")
 		}
-		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--", t.Prompt)}, nil
+		return Invocation{Args: args}, nil
 	},
 }
 
-// Codewhale: `codewhale exec --output-format stream-json` streams JSON events and resumes by session id.
+// Codewhale: `codewhale exec --output-format stream-json` reads the prompt from stdin, streams JSON events and resumes the id its session_capture event saved.
 var codewhaleRecipe = Recipe{
 	Harness: domain.HarnessCodewhale,
 	Format:  FormatJSONLines,
@@ -273,7 +325,7 @@ var codewhaleRecipe = Recipe{
 			args = append(args, "--resume", t.NativeID)
 		}
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--", t.Prompt)}, nil
+		return Invocation{Args: args, Stdin: t.Prompt}, nil
 	},
 }
 
@@ -290,7 +342,7 @@ func codewhaleMode(mode ports.PermissionMode) string {
 	}
 }
 
-// Mastra Code: headless `--output json` prints one document with the final text and the thread id, which `--thread` resumes.
+// Mastra Code: headless `--output json --prompt -` reads the prompt from stdin and prints one document with the final text and the thread id, which `--thread` resumes.
 var mastraRecipe = Recipe{
 	Harness: domain.HarnessMastraCode,
 	Format:  FormatJSONDocument,
@@ -305,14 +357,15 @@ var mastraRecipe = Recipe{
 		}
 		args = append(args, "--permission-mode", policy)
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--prompt", t.Prompt)}, nil
+		return Invocation{Args: append(args, "--prompt", "-"), Stdin: t.Prompt}, nil
 	},
 }
 
-// Tau: print mode takes an exact session id, so the bridge mints it on the first turn and resumes it afterwards.
+// Tau: print mode reads the prompt from stdin, prints Pi's JSON events and takes an exact session id, so the bridge mints it on the first turn and resumes it afterwards.
 var tauRecipe = Recipe{
 	Harness: domain.HarnessTau,
-	Format:  FormatJSONLines,
+	Format:  FormatPiEvents,
+	Exists:  tauSessionExists,
 	Build: func(t Turn) (Invocation, error) {
 		args := []string{"--print", "--mode", "json", "--cwd", t.Cwd}
 		id := t.NativeID
@@ -328,6 +381,27 @@ var tauRecipe = Recipe{
 			args = append(args, "--no-approve")
 		}
 		args = appendModel(args, t.Model)
-		return Invocation{Args: append(args, "--", t.Prompt), NativeID: id}, nil
+		return Invocation{Args: args, NativeID: id, Stdin: t.Prompt}, nil
 	},
+}
+
+// tauSessionExists looks the id up in Tau's session indexes: `$TAU_HOME/sessions/index.jsonl` and one per project.
+func tauSessionExists(t Turn, id string) bool {
+	home := strings.TrimSpace(t.Env["TAU_HOME"])
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		home = filepath.Join(userHome, ".tau")
+	}
+	sessions := filepath.Join(home, "sessions")
+	indexes, _ := filepath.Glob(filepath.Join(sessions, "*", "index.jsonl"))
+	needle := []byte(`"` + id + `"`)
+	for _, index := range append([]string{filepath.Join(sessions, "index.jsonl")}, indexes...) {
+		if data, err := os.ReadFile(index); err == nil && bytes.Contains(data, needle) {
+			return true
+		}
+	}
+	return false
 }

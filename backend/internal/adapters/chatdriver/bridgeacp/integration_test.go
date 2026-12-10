@@ -128,6 +128,11 @@ func TestAOChatTransportDrivesTheBridge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	t.Cleanup(func() {
+		if terminator, ok := conv.(ports.ChatProviderTerminator); ok {
+			_ = terminator.Terminate()
+		}
+	})
 	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "first"})
 	if err != nil {
 		t.Fatalf("SendTurn: %v", err)

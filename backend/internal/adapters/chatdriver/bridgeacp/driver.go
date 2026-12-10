@@ -71,6 +71,10 @@ func configure(ctx context.Context, recipe Recipe, plugin nativeacp.Plugin, cfg 
 	if err != nil {
 		return nil, nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
+	if cfg.DisableTools {
+		// Headless CLIs have no verified way to run without their native tools, so text-only background calls are refused.
+		return nil, nil, errors.Errorf("%w: the %s Chat bridge cannot disable native tools", ports.ErrChatCapabilityUnavailable, recipe.Harness)
+	}
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return nil, nil, errors.Errorf("%s Chat bridge requires AO data directory", recipe.Harness)
 	}

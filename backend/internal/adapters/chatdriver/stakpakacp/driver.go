@@ -17,8 +17,10 @@ const bindingName = "stakpak-acp"
 // New launches `stakpak acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:          domain.HarnessStakpak,
-		Configure:        configure,
+		Harness:   domain.HarnessStakpak,
+		Configure: configure,
+		// Stakpak 0.3.88 answers session/load by recording the id only.
+		LoadLosesContext: true,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)
 }

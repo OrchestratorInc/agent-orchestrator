@@ -35,9 +35,10 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 // approvalMode maps AO's permission mode onto Gemini's --approval-mode.
 func approvalMode(mode ports.PermissionMode) string {
 	switch ports.NormalizePermissionMode(mode) {
-	case ports.PermissionModeAcceptEdits:
+	case ports.PermissionModeAcceptEdits, ports.PermissionModeAuto:
+		// Like the TUI, auto keeps Gemini's shell and tool approvals; only bypass is yolo.
 		return "auto_edit"
-	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeBypassPermissions:
 		return "yolo"
 	default:
 		return "default"

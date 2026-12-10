@@ -127,6 +127,9 @@ type Config struct {
 	// copy then looks like a mode that flips under the user whenever the
 	// approval choice moves.
 	SuppressSessionModes bool
+	// LoadLosesContext marks an agent whose session/load accepts the id but not the conversation, so restoring a
+	// session that is no longer running fails with ErrChatResumeFailed instead of continuing without its context.
+	LoadLosesContext bool
 	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
 	// is the whole workspace root through its own process (a shell-executing
 	// agent bound to the session cwd), so multi-repo workspaces' child
@@ -889,6 +892,10 @@ func (d *Driver) resumeSession(
 	if !supportsSessionRestore(init) {
 		conv.discard()
 		return nil, errors.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
+	}
+	if d.cfg.LoadLosesContext {
+		conv.discard()
+		return nil, errors.Errorf("%w: %s does not restore a conversation's context after its process exits", ports.ErrChatResumeFailed, d.cfg.Harness)
 	}
 	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
 	if err != nil {

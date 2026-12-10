@@ -48,8 +48,7 @@ func (r *recordingUpdater) texts() []string {
 	return out
 }
 
-// fakeProvider writes a shell script that records its argv and prints
-// Claude-style stream-json for a fixed thread.
+// fakeProvider writes a shell script that records its argv and stdin, then runs body.
 func fakeProvider(t *testing.T, body string) (string, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -57,7 +56,9 @@ func fakeProvider(t *testing.T, body string) (string, string) {
 	}
 	dir := t.TempDir()
 	argvLog := filepath.Join(dir, "argv.log")
-	script := "#!/bin/sh\n[ -s " + argvLog + " ] && printf '\\n--turn--\\n' >> " + argvLog + "\nprintf '%s' \"$*\" >> " + argvLog + "\n" + body
+	log := "'" + argvLog + "'"
+	script := "#!/bin/sh\n[ -s " + log + " ] && printf '\\n--turn--\\n' >> " + log + "\nprintf '%s' \"$*\" >> " + log +
+		"\nprintf ' <<%s' \"$(cat)\" >> " + log + "\n" + body
 	path := filepath.Join(dir, "provider")
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -124,8 +125,8 @@ func TestBridgeStreamsContinuesAndRestoresAConversation(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(string(argv)), "\n--turn--\n")
 	if len(lines) != 2 ||
-		lines[0] != "--no-notifications --no-ide --stream-json --dangerously-allow-all -x first" ||
-		lines[1] != "threads continue T-thread --no-notifications --no-ide --stream-json --dangerously-allow-all -x second" {
+		lines[0] != "--no-notifications --no-ide --stream-json --dangerously-allow-all -x <<first" ||
+		lines[1] != "threads continue T-thread --no-notifications --no-ide --stream-json --dangerously-allow-all -x <<second" {
 		t.Fatalf("provider argv = %q", lines)
 	}
 
@@ -143,7 +144,7 @@ func TestBridgeStreamsContinuesAndRestoresAConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv, _ = os.ReadFile(argvLog)
-	if !strings.Contains(string(argv), "threads continue T-thread --no-notifications --no-ide --stream-json -x third") {
+	if !strings.Contains(string(argv), "threads continue T-thread --no-notifications --no-ide --stream-json -x <<third") {
 		t.Fatalf("restored turn did not continue the thread in the launch mode: %q", argv)
 	}
 }
@@ -241,5 +242,59 @@ func TestBridgeKeepsAMintedSessionOnlyAfterSuccess(t *testing.T) {
 	if len(turns) != 3 || !strings.Contains(turns[0], "--session-id") || !strings.Contains(turns[1], "--session-id") ||
 		!strings.Contains(turns[2], "--session ") {
 		t.Fatalf("turns = %q; a failed first turn must not pin --session", turns)
+	}
+}
+
+func TestBridgeKeepsAMintedSessionTheProviderCreatedBeforeFailing(t *testing.T) {
+	ctx := context.Background()
+	tauHome := t.TempDir()
+	t.Setenv("TAU_HOME", tauHome)
+	sessions := filepath.Join(tauHome, "sessions")
+	provider, argvLog := fakeProvider(t, "mkdir -p '"+sessions+"'\nfor a; do printf '{\"id\":\"%s\"}\\n' \"$a\"; done >> '"+sessions+"/index.jsonl'\nexit 1\n")
+	recipe, _ := RecipeFor(domain.HarnessTau)
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir()})
+	a.conn = &recordingUpdater{}
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first", "second"} {
+		_, _ = a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt(text)})
+	}
+	argv, _ := os.ReadFile(argvLog)
+	turns := strings.Split(string(argv), "\n--turn--\n")
+	if len(turns) != 2 || !strings.Contains(turns[0], "--session-id") || !strings.Contains(turns[1], "--session ") {
+		t.Fatalf("turns = %q; a session Tau created must be resumed", turns)
+	}
+}
+
+func TestBridgeTakesAidersReplyFromItsHistory(t *testing.T) {
+	ctx := context.Background()
+	state := t.TempDir()
+	provider, argvLog := fakeProvider(t, `while [ $# -gt 0 ]; do
+  case "$1" in --chat-history-file) history="$2";; --message-file) message="$2";; esac
+  shift
+done
+echo "Aider v0.86.2 banner and cost lines"
+{ printf '\n# aider chat started at now\n\n'; sed 's/^/#### /;s/$/  /' "$message"; printf '\n> Repo-map: 12 files  \n\nThe answer.\n\n> Tokens: 1k sent  \n'; } >> "$history"
+`)
+	recipe, _ := RecipeFor(domain.HarnessAider)
+	updates := &recordingUpdater{}
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: state})
+	a.conn = updates
+	created, err := a.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 40<<10)
+	if _, err := a.Prompt(ctx, acpsdk.PromptRequest{SessionId: created.SessionId, Prompt: prompt(long)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := updates.texts(); strings.Join(got, "|") != "agent:The answer." {
+		t.Fatalf("updates = %q", got)
+	}
+	argv, _ := os.ReadFile(argvLog)
+	if strings.Contains(string(argv), long) {
+		t.Fatal("the prompt must not travel on argv")
 	}
 }

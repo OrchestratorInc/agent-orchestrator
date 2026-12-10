@@ -121,9 +121,9 @@ user wrote is left untouched.
 ## Chat
 
 Chat uses `stakpak acp`; see [acp-bindings.md](acp-bindings.md). Stakpak
-0.3.88 answers `session/load` by recording the id only, so after a restart AO
-shows its own transcript but Stakpak itself continues without the earlier
-turns in context. Its ACP model list also omits custom providers, and a profile
+0.3.88 answers `session/load` by recording the id only, so AO refuses to
+restore a Stakpak Chat whose process has exited (`CHAT_RESUME_FAILED`) rather
+than continue it without the earlier turns in context. Its ACP model list also omits custom providers, and a profile
 model without an `anthropic/`, `openai/` or `google/` prefix is routed to the
 Stakpak API.
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,12 @@ func Serve(ctx context.Context, cfg ServeConfig, in io.Reader, out io.Writer) er
 	case <-conn.Done():
 	case <-ctx.Done():
 	}
+	agent.mu.Lock()
+	agent.closing = true
+	agent.mu.Unlock()
 	agent.cancelAll()
+	agent.turns.Wait()
+	agent.closeLive()
 	return nil
 }
 
@@ -66,6 +72,9 @@ type agent struct {
 
 	mu       sync.Mutex
 	sessions map[acpsdk.SessionId]*session
+	// turns lets Serve wait for running turns to save their transcript before it returns; closing refuses new ones.
+	turns   sync.WaitGroup
+	closing bool
 }
 
 type session struct {
@@ -75,6 +84,8 @@ type session struct {
 	mode    ports.PermissionMode
 	cancel  context.CancelFunc
 	running bool
+	// live is the session's provider process for Recipe.Live harnesses.
+	live *liveProcess
 }
 
 // sessionState is the durable record behind session/load.
@@ -193,10 +204,18 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	if cwd == "" {
 		cwd = state.Cwd
 	}
-	s := &session{state: state, cwd: cwd, mode: a.cfg.Mode}
 	a.mu.Lock()
-	a.sessions[params.SessionId] = s
+	s := a.sessions[params.SessionId]
+	if s == nil {
+		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode}
+		a.sessions[params.SessionId] = s
+	}
 	a.mu.Unlock()
+	s.mu.Lock()
+	state = s.state
+	mode := s.mode
+	s.mu.Unlock()
 	for _, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
 		if row.Role == "user" {
@@ -206,7 +225,7 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{Modes: a.modes(s.mode)}, nil
+	return acpsdk.LoadSessionResponse{Modes: a.modes(mode)}, nil
 }
 
 func (a *agent) ResumeSession(context.Context, acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
@@ -224,6 +243,7 @@ func (a *agent) CloseSession(_ context.Context, params acpsdk.CloseSessionReques
 	a.mu.Unlock()
 	if s != nil {
 		s.stop()
+		s.closeLive()
 	}
 	return acpsdk.CloseSessionResponse{}, nil
 }
@@ -263,6 +283,14 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	if strings.TrimSpace(text) == "" {
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
 	}
+	a.mu.Lock()
+	if a.closing {
+		a.mu.Unlock()
+		return acpsdk.PromptResponse{}, acpsdk.NewInternalError(map[string]any{"error": "the Chat bridge is shutting down"})
+	}
+	a.turns.Add(1)
+	a.mu.Unlock()
+	defer a.turns.Done()
 	turnCtx, cancel := context.WithCancel(ctx)
 	s.mu.Lock()
 	if s.running {
@@ -276,6 +304,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		Prompt: text, NativeID: s.state.NativeID, Model: a.cfg.Model, Mode: s.mode,
 		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
 	}
+	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
 	s.mu.Unlock()
 	defer func() {
 		cancel()
@@ -286,7 +315,13 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}()
 
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
-	runErr := a.run(turnCtx, turn, sink)
+	var runErr error
+	if a.cfg.Recipe.Live {
+		runErr = a.runLive(turnCtx, s, turn, sink)
+	} else {
+		runErr = a.run(turnCtx, turn, sink)
+	}
+	succeeded := runErr == nil && sink.failure == ""
 
 	s.mu.Lock()
 	s.state.Transcript = append(s.state.Transcript, transcriptRow{Role: "user", Text: text})
@@ -295,7 +330,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}
 	if sink.nativeID != "" {
 		s.state.NativeID = sink.nativeID
-	} else if runErr == nil && sink.failure == "" && sink.mintedID != "" {
+	} else if sink.mintedID != "" && (succeeded || (a.cfg.Recipe.Exists != nil && a.cfg.Recipe.Exists(turn, sink.mintedID))) {
 		s.state.NativeID = sink.mintedID
 	}
 	saveErr := a.save(s)
@@ -321,17 +356,25 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err := os.MkdirAll(turn.StateDir, 0o700); err != nil {
 		return errors.Errorf("create bridge session directory: %w", err)
 	}
+	if err := os.WriteFile(turn.PromptFile, []byte(turn.Prompt), 0o600); err != nil {
+		return errors.Errorf("write bridge prompt: %w", err)
+	}
+	defer func() { _ = os.Remove(turn.PromptFile) }()
 	invocation, err := a.cfg.Recipe.Build(turn)
 	if err != nil {
 		return err
 	}
 	// A minted id is only adopted after the turn succeeds; a failed first turn may never create it.
 	sink.mintedID = invocation.NativeID
-	cmd := aoprocess.CommandContext(ctx, a.cfg.Provider, invocation.Args...)
+	procCtx, stopProc := context.WithCancel(ctx)
+	defer stopProc()
+	cmd := aoprocess.CommandContext(procCtx, a.cfg.Provider, invocation.Args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = turn.Cwd
 	cmd.Env = mergeEnv(os.Environ(), invocation.Env)
-	cmd.Stdin = nil
+	if invocation.Stdin != "" {
+		cmd.Stdin = strings.NewReader(invocation.Stdin)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 64 << 10}
 	stdout, err := cmd.StdoutPipe()
@@ -345,7 +388,16 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err := cmd.Start(); err != nil {
 		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), err)
 	}
-	parseErr := Parse(stdout, a.cfg.Recipe.Format, sink)
+	var parseErr error
+	var raw bytes.Buffer
+	if a.cfg.Recipe.Reply != nil {
+		_, parseErr = io.Copy(&limitedWriter{w: &raw, n: maxLine}, stdout)
+	} else {
+		parseErr = Parse(stdout, a.cfg.Recipe.Format, sink)
+	}
+	if parseErr != nil {
+		stopProc()
+	}
 	_, _ = io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
@@ -360,6 +412,13 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 			detail = waitErr.Error()
 		}
 		return errors.Errorf("%s exited with an error: %s", filepath.Base(a.cfg.Provider), lastLines(detail, 20))
+	}
+	if a.cfg.Recipe.Reply != nil {
+		reply := a.cfg.Recipe.Reply(turn, before)
+		if reply == "" {
+			reply = strings.TrimSpace(raw.String())
+		}
+		sink.Text(reply)
 	}
 	if sink.nativeID == "" && a.cfg.Recipe.Discover != nil && waitErr == nil {
 		if id := a.cfg.Recipe.Discover(turn, before); id != "" {
@@ -388,6 +447,28 @@ func (a *agent) cancelAll() {
 	a.mu.Unlock()
 	for _, s := range sessions {
 		s.stop()
+	}
+}
+
+func (s *session) closeLive() {
+	s.mu.Lock()
+	p := s.live
+	s.live = nil
+	s.mu.Unlock()
+	if p != nil {
+		p.close()
+	}
+}
+
+func (a *agent) closeLive() {
+	a.mu.Lock()
+	sessions := make([]*session, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		sessions = append(sessions, s)
+	}
+	a.mu.Unlock()
+	for _, s := range sessions {
+		s.closeLive()
 	}
 }
 
@@ -453,7 +534,7 @@ func promptText(blocks []acpsdk.ContentBlock) string {
 		case block.Text != nil:
 			parts = append(parts, block.Text.Text)
 		case block.ResourceLink != nil:
-			parts = append(parts, "@"+strings.TrimPrefix(block.ResourceLink.Uri, "file://"))
+			parts = append(parts, "@"+resourcePath(block.ResourceLink.Uri))
 		case block.Resource != nil && block.Resource.Resource.TextResourceContents != nil:
 			resource := block.Resource.Resource.TextResourceContents
 			parts = append(parts, "<file uri=\""+resource.Uri+"\">\n"+resource.Text+"\n</file>")
@@ -601,4 +682,17 @@ func ptr[T any](v T) *T { return &v }
 // resourceNotFound is ACP's -32002 "Resource not found", which AO's client reads as a missing session.
 func resourceNotFound(id string) *acpsdk.RequestError {
 	return &acpsdk.RequestError{Code: -32002, Message: "Resource not found", Data: map[string]any{"uri": id}}
+}
+
+// resourcePath turns a file:// URI into a local path, decoding escapes such as %20.
+func resourcePath(uri string) string {
+	parsed, err := url.Parse(uri)
+	if err != nil || parsed.Scheme != "file" {
+		return strings.TrimPrefix(uri, "file://")
+	}
+	path := parsed.Path
+	if len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+		path = path[1:] // file:///C:/x on Windows
+	}
+	return filepath.FromSlash(path)
 }
