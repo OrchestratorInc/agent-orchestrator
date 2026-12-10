@@ -1,10 +1,10 @@
 package codex
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 )
 
@@ -42,7 +42,7 @@ func appendEndpointFlags(args *[]string, env map[string]string, dataDir string) 
 	if env == nil {
 		stored, err := harnessendpoint.ForDataDir(dataDir).Env(string(domain.HarnessCodex))
 		if err != nil {
-			return fmt.Errorf("load custom endpoint for codex: %w", err)
+			return errors.Errorf("load custom endpoint for codex: %w", err)
 		}
 		env = stored
 	}

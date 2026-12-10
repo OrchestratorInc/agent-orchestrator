@@ -25,7 +25,7 @@ export type CloudAutomationRun = CloudCpAutomationRun;
 export type CloudAutomation = CloudCpAutomation & { hiddenInFlightRun?: CloudAutomationRun };
 
 /** Harnesses a cloud automation can run: those with a Chat controller, whose opening turn ends the run. */
-export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor", "agy"] as const;
 
 export const cloudAutomationsQueryKey = ["cloud-automations"] as const;
 

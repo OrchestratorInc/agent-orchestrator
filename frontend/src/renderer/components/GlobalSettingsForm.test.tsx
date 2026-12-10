@@ -264,7 +264,7 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false, openOrchestratorOnProjectClick: true });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
@@ -328,21 +328,10 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
-	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
-		useUiStore.setState({ newDesktopUi: true });
-		const user = userEvent.setup();
+	it("has no Interface v2 switch", async () => {
 		renderForm("general");
-		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
-		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
-		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
-		await user.click(interfaceV2);
-		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
-		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
-		await user.click(developerMode);
-		await user.click(developerMode);
-		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Interface v2" })).not.toBeInTheDocument();
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {
@@ -511,6 +500,24 @@ describe("GlobalSettingsForm", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Enter sends; Shift+Enter inserts newline" }));
 		expect(useUiStore.getState().chatSendKeyMode).toBe("enter");
 		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe("enter");
+	});
+
+	it("selects and persists both mid-turn follow-up modes in General settings", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const preference = await screen.findByLabelText("While agent is working");
+		expect(preference).toHaveTextContent("Queue for next turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Steer running turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("steer");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("steer");
+		expect(preference).toHaveTextContent("Steer running turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Queue for next turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("queue");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("queue");
 	});
 
 	it("toggles sound notifications on and persists the change", async () => {

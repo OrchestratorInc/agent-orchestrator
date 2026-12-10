@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -389,4 +390,16 @@ func containsPair(cmd []string, flag, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(SessionHomeDir(dataDir, "stack-test")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SessionHomeDir(dataDir, "stack-test"), []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := PrepareSessionHome(dataDir, "stack-test", "instructions")
+	errorstest.RequireOriginStack(t, err, "adapters/agent/commandcode")
 }

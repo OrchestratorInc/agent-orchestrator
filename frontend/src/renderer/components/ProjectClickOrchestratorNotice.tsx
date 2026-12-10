@@ -364,7 +364,7 @@ function ProjectClickPreview() {
 						{showOrchestrator ? (
 							<div className="flex items-center gap-2">
 								<span className="inline-flex h-8 items-center gap-2 rounded-lg bg-secondary/90 pl-2.5 pr-1.5 text-control font-medium text-foreground">
-									<AgentAvatar className="size-3.5 shrink-0" decorative provider="claude-code" />
+									<AgentAvatar className="size-icon-sm shrink-0" decorative provider="claude-code" />
 									<span>{t("projectClickNotice.previewOrchestrator")}</span>
 									<MoreVertical className="ml-1 size-icon-sm text-passive" />
 								</span>
@@ -577,7 +577,7 @@ export function ProjectClickOrchestratorNotice() {
 	return (
 		<Dialog open={open}>
 			<DialogContent
-				className={cn(settingsDialogContentClass, "bg-popover")}
+				className={settingsDialogContentClass}
 				data-dialog-layout="confirm"
 				data-dialog-size="wide"
 				showCloseButton={false}

@@ -79,6 +79,7 @@ import {
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
 } from "./composerLinks";
+import { ComposerFeatureIcon, FEATURE_CHIP_PREFIX, featureChipId, type ComposerFeature } from "./composerFeatures";
 import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
@@ -236,7 +237,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={cn(MARKDOWN_LINK_CLASS, "cursor-pointer [overflow-wrap:anywhere]")}
+			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
 		>
 			<InlineLinkFavicon href={href} />
 			{href}
@@ -246,7 +247,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 
 type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
 
-export type ComposerTokenValue = string | ComposerMention | ComposerReference;
+export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -385,7 +386,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
-					className="select-none"
+					className="align-middle select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
 					data-value={this.__value}
@@ -395,6 +396,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 			);
 		}
 		const provider = this.__kind === "session" ? sessionChipProvider(this.__value) : undefined;
+		const feature = this.__kind === "skill" ? featureChipId(this.__value) : undefined;
 		const Icon = this.__kind === "skill"
 			? Box
 			: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
@@ -404,7 +406,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				data-value={this.__value}
 				contentEditable={false}
 				className={cn(
-					"mx-0.5 inline-flex items-center gap-1 rounded-md border border-border-strong bg-interactive-hover px-1.5 py-0.5 align-middle text-[0.9em] leading-none select-none",
+					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
 					this.__kind === "skill"
 						? "text-logo-accent-text"
 						: "text-foreground",
@@ -412,11 +414,11 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				)}
 			>
 				{this.__kind === "session"
-					? provider ? <AgentAvatar className="size-icon-xs! shrink-0" decorative provider={provider} /> : null
-					: <Icon aria-hidden="true" className="size-icon-xs shrink-0" />}
-				{this.__kind === "session"
-					? <span className="-my-[0.15em] truncate py-[0.15em]">{this.__display}</span>
-					: this.__display}
+					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
+					: feature
+						? <ComposerFeatureIcon id={feature} className="size-icon-sm shrink-0 self-center" />
+						: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
+				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
 			</span>
 		);
 	}
@@ -461,6 +463,8 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
 	if (value.kind === "session") return $createSessionNode(value);
+	// Reads as the feature's name and sends the agent its instruction.
+	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
 	return $createMentionNode(value);
 }
 
@@ -544,6 +548,12 @@ function $composerTokens(): ComposerSentToken[] {
  * chip, such as AO's `/model`: the typed trigger is removed and nothing inserted.
  */
 export const CONSUME_TRIGGER = Symbol("consume-trigger");
+
+/**
+ * What onComplete returns when the key acted inside the menu, such as opening a
+ * folder or going back a level: the typed trigger stays and nothing is inserted.
+ */
+export const KEEP_TRIGGER = Symbol("keep-trigger");
 
 function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
 	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
@@ -980,7 +990,7 @@ const EditorBridge = forwardRef<
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
@@ -1444,6 +1454,13 @@ const EditorBridge = forwardRef<
 				return true;
 			}
 			const value = onComplete(snapshot, key);
+			if (snapshot.trigger && value === KEEP_TRIGGER) {
+				if (event) {
+					completionHandledEvents.add(event);
+					event.preventDefault();
+				}
+				return true;
+			}
 			if (snapshot.trigger && value === CONSUME_TRIGGER) {
 				if (!$removeComposerTrigger(snapshot.trigger)) return false;
 				if (event) {
@@ -1600,7 +1617,7 @@ export const ComposerEditor = forwardRef<
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
 		compact?: boolean;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 		onCompositionChange: (isComposing: boolean) => void;
 		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
