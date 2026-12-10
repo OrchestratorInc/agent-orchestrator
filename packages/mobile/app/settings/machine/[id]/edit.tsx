@@ -6,6 +6,7 @@ import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
 import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { leaveThroughHold } from "../../../../lib/navigationHold";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
@@ -110,12 +111,17 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		for (const screen of held) screen?.setOptions({ gestureEnabled: false });
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [holding, navigation]);
-	usePreventRemove(holding, ({ data }) => {
-		if (saved) { navigation.dispatch(data.action); return; }
+	//
+	// React Navigation 8 holds a removal re-dispatched from here again, so
+	// Discard re-opened this alert and Save looped; leaveThroughHold lets go
+	// first and leaves two frames later.
+	const letGo = usePreventRemove(holding, ({ data }) => {
+		const leave = () => leaveThroughHold(letGo, () => navigation.dispatch(data.action));
+		if (saved) { leave(); return; }
 		if (saving) return;
 		Alert.alert("Discard changes?", "Your changes to this machine haven't been saved.", [
 			{ text: "Keep editing", style: "cancel" },
-			{ text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+			{ text: "Discard", style: "destructive", onPress: leave },
 		]);
 	});
 	// Leave once the save has landed.
