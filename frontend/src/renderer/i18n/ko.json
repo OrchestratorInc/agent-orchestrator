@@ -173,7 +173,6 @@
 	"chat.connectors.failed": "실패",
 	"chat.connectors.added": "이 채팅에 포함",
 	"chat.connectors.fromOrchestrator": "Orchestrator에서",
-	"chat.connectors.fromAgent": "{{agent}} 자체 설정에서",
 	"chat.connectors.signIn": "{{name}}에 로그인",
 	"chat.connectors.toggle": "이 프로젝트에서 {{name}} 사용",
 	"chat.connectors.toggleFailed": "{{name}}을(를) 변경할 수 없습니다",

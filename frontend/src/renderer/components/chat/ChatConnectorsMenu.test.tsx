@@ -65,7 +65,7 @@ describe("ChatConnectorsMenu", () => {
 		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
 		await userEvent.setup().click(chip);
 		expect(within(screen.getByRole("list", { name: "From Orchestrator" })).getByRole("listitem")).toHaveTextContent("Sentry");
-		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubLoaded");
+		expect(within(screen.getByRole("list", { name: "Claude Code · Your servers" })).getByRole("listitem")).toHaveTextContent("githubConnected");
 	});
 
 	it("lists each connector with its calls and its state, and opens Settings", async () => {
@@ -85,7 +85,7 @@ describe("ChatConnectorsMenu", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "connectors" });
 	});
 
-	it("counts and lists the agent's own servers in a second group", async () => {
+	it("groups the agent's own servers and names them the way Settings does", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: three.data.connectors.slice(0, 2) } } as never);
 		const user = userEvent.setup();
 		renderMenu([
@@ -94,18 +94,22 @@ describe("ChatConnectorsMenu", () => {
 			{ name: "github", status: "ready" },
 			{ name: "claude.ai Notion", status: "needs-auth" },
 			{ name: "plugin:docs:docs", status: "failed", error: "spawn docs ENOENT" },
+			{ name: "claude.ai Gmail", status: "ready" },
 			{ name: "paused", status: "disabled" },
 		]);
-		const chip = await screen.findByRole("button", { name: "5 connectors in this chat" });
-		expect(chip).toHaveTextContent("5");
+		const chip = await screen.findByRole("button", { name: "6 connectors in this chat" });
+		expect(chip).toHaveTextContent("6");
 		await user.click(chip);
 		const ours = within(screen.getByRole("list", { name: "From Orchestrator" })).getAllByRole("listitem");
 		expect(ours.map((row) => row.textContent)).toEqual(["Linear4 calls · create_issueLoaded", "SentryNo calls yetNeeds sign-in"]);
-		const own = within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getAllByRole("listitem");
-		expect(own.map((row) => row.textContent)).toEqual(["githubLoaded", "claude.ai NotionNeeds sign-in", "plugin:docs:docsFailed"]);
+		const own = (group: string) => within(screen.getByRole("list", { name: `Claude Code · ${group}` })).getAllByRole("listitem").map((row) => row.textContent);
+		expect(own("Your servers")).toEqual(["githubConnected"]);
+		expect(own("From plugins")).toEqual(["docsFailed"]);
+		expect(own("From claude.ai")).toEqual(["NotionConnect on claude.ai", "GmailConnected"]);
+		expect(screen.getByTitle("plugin:docs:docs")).toHaveTextContent("docs");
 		expect(screen.getByText("Failed")).toHaveAttribute("title", "spawn docs ENOENT");
 		expect(screen.getByText("From Orchestrator").parentElement).toHaveTextContent("From Orchestrator2");
-		expect(screen.getByText("From Claude Code's own settings").parentElement).toHaveTextContent("From Claude Code's own settings3");
+		expect(screen.getByText("Claude Code · From claude.ai").parentElement).toHaveTextContent("Claude Code · From claude.ai2");
 	});
 
 	it("shows the agent's own servers in a chat with no connector from Orchestrator", async () => {
@@ -114,7 +118,7 @@ describe("ChatConnectorsMenu", () => {
 		renderMenu([{ name: "ao", status: "ready" }, { name: "github", status: "starting" }]);
 		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
 		expect(screen.queryByText("From Orchestrator")).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "From Claude Code's own settings" })).getByRole("listitem")).toHaveTextContent("githubStarting");
+		expect(within(screen.getByRole("list", { name: "Claude Code · Your servers" })).getByRole("listitem")).toHaveTextContent("githubStarting");
 	});
 
 	it("signs in to a connector from the chat, on the machine that runs the chat", async () => {
@@ -164,7 +168,7 @@ describe("ChatConnectorsMenu", () => {
 		const view = render(menu("needs-auth", false));
 		await user.click(await screen.findByRole("button", { name: "2 connectors in this chat" }));
 		expect(screen.queryByRole("button", { name: "Sign in to tracker" })).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["trackerNeeds sign-in", "notesFailed"]);
+		expect(within(screen.getByRole("list", { name: "Codex · Your servers" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["trackerNeeds sign-in", "notesFailed"]);
 		await user.keyboard("{Escape}");
 		expect(screen.getByRole("button", { name: "2 connectors in this chat" }).querySelector("svg")).not.toHaveClass("text-warning");
 		view.rerender(menu("needs-auth", true));
@@ -241,8 +245,9 @@ describe("ChatConnectorsMenu", () => {
 		expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation/mcp/enabled", { params: { path: { sessionId: "mer-1" } }, body: { server: "tracker", enabled: false } });
 	});
 
-	it("leaves a server that signs in elsewhere without a sign-in button", async () => {
+	it("sends a claude.ai connector to claude.ai to sign in", async () => {
 		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
 		const user = userEvent.setup();
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
@@ -253,8 +258,9 @@ describe("ChatConnectorsMenu", () => {
 		const trigger = await screen.findByRole("button", { name: "1 connector in this chat" });
 		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
 		await user.click(trigger);
-		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Sign in to claude.ai Slack" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in to Slack" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Connect on claude.ai" }));
+		expect(open).toHaveBeenCalledWith("https://claude.ai/settings/connectors");
 	});
 
 	it("finishes a sign-in to one of Codex's own servers from a pasted address", async () => {

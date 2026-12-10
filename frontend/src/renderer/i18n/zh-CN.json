@@ -173,7 +173,6 @@
 	"chat.connectors.failed": "失败",
 	"chat.connectors.added": "此聊天可用",
 	"chat.connectors.fromOrchestrator": "来自 Orchestrator",
-	"chat.connectors.fromAgent": "来自 {{agent}} 自己的设置",
 	"chat.connectors.signIn": "登录 {{name}}",
 	"chat.connectors.toggle": "在此项目中使用 {{name}}",
 	"chat.connectors.toggleFailed": "无法更改 {{name}}",

@@ -173,7 +173,6 @@
 	"chat.connectors.failed": "Başarısız",
 	"chat.connectors.added": "Bu sohbette",
 	"chat.connectors.fromOrchestrator": "Orchestrator'dan",
-	"chat.connectors.fromAgent": "{{agent}} kendi ayarlarından",
 	"chat.connectors.signIn": "{{name}} için oturum aç",
 	"chat.connectors.toggle": "{{name}} bu projede kullanılsın",
 	"chat.connectors.toggleFailed": "{{name}} değiştirilemedi",
