@@ -493,9 +493,9 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 
 export const senderOf = (update: WorkerUpdate) => update.sessionId ?? update.name;
 
-export type BackgroundTally = Partial<Record<"notHandled" | "neededYou" | "stuck" | "done" | "started" | "stopped" | "reset" | "v2", number>>;
+export type BackgroundTally = Partial<Record<"notHandled" | "neededYou" | "stuck" | "done" | "started" | "stopped" | "reset", number>>;
 
-const TALLY_ORDER = ["notHandled", "neededYou", "stuck", "done", "started", "stopped", "reset", "v2"] as const;
+const TALLY_ORDER = ["notHandled", "neededYou", "stuck", "done", "started", "stopped", "reset"] as const;
 const STATE_TALLIES = TALLY_ORDER.slice(0, 4);
 
 function pastState(t: TFunction, state: string | undefined): string | undefined {

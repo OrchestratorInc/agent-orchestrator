@@ -70,7 +70,7 @@ vi.mock("./BotSetup", () => ({
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
 
-import { isBotChatItemVisible } from "../../lib/bot-chat";
+import { botChatItems } from "../../lib/bot-chat";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import { BotChatView } from "./BotChatView";
 import { useUiStore } from "../../stores/ui-store";
@@ -129,7 +129,7 @@ describe("BotChatView", () => {
 		expect(screen.getByRole("heading", { name: "Release bot" })).toBeInTheDocument();
 		expect(screen.queryByText("web, api")).not.toBeInTheDocument();
 		expect(screen.getByTestId("chat")).toHaveTextContent("home-1");
-		expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ itemFilter: isBotChatItemVisible }));
+		expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ itemFilter: botChatItems }));
 		expect(screen.queryByTestId("panel")).not.toBeInTheDocument();
 	});
 
