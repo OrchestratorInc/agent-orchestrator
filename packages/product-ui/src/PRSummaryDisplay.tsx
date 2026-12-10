@@ -911,7 +911,7 @@ function SummaryLink({
 				title={link.title}
 			>
 				<span className="truncate">{link.label}</span>
-				<ArrowUpRightIcon className="h-2.5 w-2.5 shrink-0" />
+				<ArrowUpRightIcon className="size-icon-glyph shrink-0" />
 			</ExternalLink>
 		);
 	}

@@ -142,9 +142,21 @@ type ReportRecord struct {
 	AcknowledgedAt     time.Time
 	LastError          string
 	DeliveryBatchID    string
-	// DeliveredTurnID is the orchestrator Chat turn the report was delivered
-	// into, once acknowledged; empty for a terminal orchestrator or an older row.
+	TargetSessionID    SessionID
+	// DeliveredTurnID is the recipient's Chat turn the report was delivered
+	// into, once acknowledged; empty for a terminal recipient or an older row.
 	DeliveredTurnID string
+}
+
+// ReportLane is the queue a report waits in.
+type ReportLane struct {
+	ProjectID ProjectID
+	Target    SessionID
+}
+
+// Lane returns the report's queue.
+func (r ReportRecord) Lane() ReportLane {
+	return ReportLane{ProjectID: r.ProjectID, Target: r.TargetSessionID}
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.

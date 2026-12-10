@@ -179,6 +179,8 @@ import {
 	stepInProgress,
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
+	BubbleLeadReply,
+	BubbleReplies,
 	ChatHostId,
 } from "./ChatTimelineItems";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
@@ -205,6 +207,7 @@ import {
 	terminatedBy,
 	useEndedSpawns,
 	useWorkerUpdateIndex,
+	useWorkingSpawns,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
 	BatchedReportsContext,
@@ -230,6 +233,7 @@ import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type StoredComposerAttachment } from "./ChatComposer";
+import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
@@ -239,7 +243,7 @@ import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, sta
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
-import { isSubagentLaunch, partitionSubagentSteps, readSubagent, type SubagentRef } from "./subagent-team";
+import { isSubagentLaunch, partitionSubagentSteps, readSubagent, withLaunchHarness, withSpawnedSessions, type SubagentRef } from "./subagent-team";
 import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
@@ -291,23 +295,33 @@ import {
 
 const NO_SKILLS: ChatSkill[] = [];
 
+/** A request asked between turns is answerable only while the agent's process is. */
+function providerLive(snapshot: ConversationSnapshot): boolean {
+	return snapshot.controller.state !== "stopped" && snapshot.controller.state !== "hibernated";
+}
+
 /**
  * The newest pending approval or question the live turn is waiting on.
  *
  * A request with no turn id belongs to the session rather than a turn, so a
  * turn-scoped one always wins; between equals the later sequence is the live one.
+ * It still shows when no turn is running, as long as the agent's process is
+ * alive: an agent woken by its own background work (a CI watch, a timer) asks
+ * between AO turns. Once the process is gone the request cannot be answered, and
+ * it stays pending only until the next start closes it.
  */
 function latestPendingInteraction(
 	items: ConversationItem[],
 	activityKind: "approval" | "user_input",
 	turn: ConversationTurn | undefined,
+	live: boolean,
 ): ConversationActivity | undefined {
 	return items.reduce<ConversationActivity | undefined>((latest, item) => {
 		if (
 			item.kind !== "activity" ||
 			item.activityKind !== activityKind ||
 			item.status !== "pending" ||
-			(item.turnId ? item.turnId !== turn?.id : !turn)
+			(item.turnId ? item.turnId !== turn?.id : !turn && !live)
 		) {
 			return latest;
 		}
@@ -578,6 +592,8 @@ export interface ChatWorkspaceProps {
 	) => void | Promise<unknown>;
 	/** People and teams in the composer's @ menu (a shared Cloud session). */
 	composerMentions?: ComposerMentionSource;
+	/** Sessions, pull requests and changed files in the composer's @ menu (a local session). */
+	composerReferences?: ComposerReferenceSource;
 	/** Shown beside the conversation, under the tabs: a shared Cloud chat's open aside. */
 	sidePane?: ReactNode;
 	/**
@@ -1037,6 +1053,7 @@ function ChatWorkspaceContent({
 	settingsLocked = false,
 	onComposerInput,
 	composerMentions,
+	composerReferences,
 	sidePane,
 	focusMessage,
 	onFocusMessageDone,
@@ -2063,13 +2080,14 @@ function ChatWorkspaceContent({
 
 	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
+	const live = providerLive(snapshot);
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn),
-		[snapshot.items, turn],
+		() => latestPendingInteraction(snapshot.items, "approval", turn, live),
+		[snapshot.items, turn, live],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn),
-		[snapshot.items, turn],
+		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
+		[snapshot.items, turn, live],
 	);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
@@ -2896,6 +2914,7 @@ function ChatWorkspaceContent({
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
 										mentions={composerMentions}
+										references={composerReferences}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						fileReferenceDelivery={fileReferenceDelivery}
 						messageByteLimit={messageByteLimit}
@@ -3192,7 +3211,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 			) : null}
 			{error ? (
 				<details className="mt-2">
-					<summary className="cursor-pointer">Error details</summary>
+					<summary>Error details</summary>
 					<p className="mt-1 break-words">{error}</p>
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
 				</details>
@@ -3288,6 +3307,49 @@ function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
 	});
 }
 
+/** A group's own compactions: a subagent child's are its steps, drawn on its subagent. */
+function ownCompactions(group: TimelineGroup): ConversationActivity[] {
+	return group.items.filter(
+		(item): item is ConversationActivity => item.kind === "activity" && isCompaction(item) && !group.subagents?.stepIds.has(item.id),
+	);
+}
+
+type TurnCompactions = {
+	items: ConversationActivity[];
+	/** The running compaction the turn's live row shows, in whichever group is live. */
+	onLiveRow?: string;
+	/** The group whose live row that is. Setup can still take it over when the row draws. */
+	liveRowGroup?: string;
+};
+
+/**
+ * An AO turn draws its compactions as one row. A steer splits a turn into several
+ * groups, so each group of the turn is given every compaction the turn made, and
+ * which one, if any, the turn's live row is showing.
+ */
+function withTurnCompactions(groups: TimelineGroup[]): TimelineGroup[] {
+	const turns = new Map<string, TurnCompactions>();
+	for (const group of groups) {
+		if (!group.turnId) continue;
+		const own = ownCompactions(group);
+		const turn = turns.get(group.turnId) ?? { items: [] };
+		turn.items.push(...own);
+		// The live row shows a running compaction unless setup or a provider retry holds it.
+		const running = group.live && !group.liveStartupLabel && !group.liveProviderFailure
+			? own.findLast((item) => item.status === "running")
+			: undefined;
+		if (running) {
+			turn.onLiveRow = running.id;
+			turn.liveRowGroup = group.key;
+		}
+		turns.set(group.turnId, turn);
+	}
+	return groups.map((group) => {
+		const turnCompactions = group.turnId ? turns.get(group.turnId) : undefined;
+		return turnCompactions?.items.length ? { ...group, turnCompactions } : group;
+	});
+}
+
 function runsOf(items: ConversationItem[]): TimelineRun[] {
 	const runs: TimelineRun[] = [];
 	for (const item of items) {
@@ -3362,10 +3424,14 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	for (const item of snapshot.items) {
 		if (item.turnId && spanningTurns.has(item.turnId)) lastSpanningTurnSequence = Math.max(lastSpanningTurnSequence, item.sequence);
 	}
+	// Keyed by turn, with "" for a question asked between turns: its tool call
+	// carries no turn either. That question docks only while the agent's process
+	// is alive, so once it is gone its tool row stays to keep the question readable.
+	const live = providerLive(snapshot);
 	const pendingQuestionTurns = new Set(
 		snapshot.items
-			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
-			.map((item) => item.turnId),
+			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" && (item.turnId || live))
+			.map((item) => item.turnId || ""),
 	);
 	return snapshot.items.filter((item) => {
 		if (item.kind !== "activity") return true;
@@ -3384,7 +3450,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			item.activityKind === "mcp_tool" &&
 			item.detail?.providerToolName === "AskUserQuestion" &&
 			(item.status === "pending" || item.status === "running") &&
-			item.turnId && pendingQuestionTurns.has(item.turnId)
+			pendingQuestionTurns.has(item.turnId || "")
 		) return false;
 		return true;
 	});
@@ -3497,7 +3563,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
@@ -4706,7 +4772,6 @@ export function Timeline({
 				track.dataset.crowded = String(crowded);
 				track.setAttribute("aria-hidden", String(crowded));
 				track.tabIndex = minimapEnabled && !crowded ? 0 : -1;
-				track.classList.toggle("cursor-pointer", minimapEnabled && !crowded);
 				track.classList.toggle("pointer-events-none", !minimapEnabled || crowded);
 				track.classList.toggle("opacity-100", minimapEnabled && !crowded);
 				track.classList.toggle("opacity-0", !minimapEnabled || crowded);
@@ -5175,6 +5240,8 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(workerUpdates ? snapshot.items : undefined);
 	const endedSpawns = useEndedSpawns(workerUpdates ? snapshot.items : undefined);
+	const childReports = useWorkerUpdateIndex(workerUpdates ? undefined : snapshot.items);
+	const workingChildren = useWorkingSpawns(workerUpdates ? undefined : snapshot.items);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
 	const developerMode = useUiStore((state) => state.developerMode);
 	const grouped = useMemo(() => {
@@ -5185,18 +5252,20 @@ export function Timeline({
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
-		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
+		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
+		const items = withLaunchHarness(childReports ? withSpawnedSessions(carried, workingChildren, childReports.latest) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
 		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
-		const groups = (developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
+		// After the live labels are set, since a label takes the live row a compaction would show on.
+		const groups = withTurnCompactions((developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
-				: group);
+				: group));
 		if (!workerUpdates) return groups;
 		const placed = batchedReports.moved.size > 0 ? groups.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : groups;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
@@ -5218,7 +5287,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return folded;
-	}, [batchedReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, childReports, controllerStopped, developerMode, endedSpawns, find.gapBeforeSequence, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, snapshot, timelineItems, workerUpdateIndex, workerUpdates, workingChildren]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -6803,6 +6872,7 @@ export function Timeline({
 										: undefined}
 									workerUpdates={workerUpdates}
 									startup={turn.key === startupGroupKey ? rowStartup : undefined}
+									setupHoldsLiveRow={Boolean(startupGroupKey) && turn.turnCompactions?.liveRowGroup === startupGroupKey}
 									onSelectAnnotation={selectAnnotation}
 									activityDisclosureOverrides={disclosureOverridesForTurn(turn)}
 									onActivityDisclosureChange={onActivityDisclosureChange}
@@ -6977,7 +7047,7 @@ export function Timeline({
 						minimapSide === "left" ? "left-1" : "right-1",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
-							? "cursor-pointer opacity-100"
+							? "opacity-100"
 							: "pointer-events-none opacity-0",
 						"data-[crowded=true]:pointer-events-none data-[crowded=true]:opacity-0",
 					)}
@@ -7055,7 +7125,7 @@ export function Timeline({
 					onClick={requestGlideToEnd}
 					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
-					<ArrowDown aria-hidden="true" className="size-5" />
+					<ArrowDown aria-hidden="true" className="size-icon-lg" />
 				</Button>
 			) : null}
 		</div>
@@ -7233,6 +7303,7 @@ const TurnGroup = memo(function TurnGroup({
 	queued,
 	newHumanMessageIds,
 	startup,
+	setupHoldsLiveRow = false,
 	onSelectAnnotation,
 	workerUpdates = false,
 }: {
@@ -7281,6 +7352,8 @@ const TurnGroup = memo(function TurnGroup({
 	newHumanMessageIds: ReadonlySet<string>;
 	/** The opening turn of a starting session: its setup checklist. */
 	startup?: ComponentProps<typeof SessionStartup> & { label?: string };
+	/** Setup holds the live row of this turn's live group, so it shows no compaction there. */
+	setupHoldsLiveRow?: boolean;
 	onSelectAnnotation?: (annotation: { text: string; snapshot?: ChatExcerptSnapshot; messageId?: string; revision?: number }) => void;
 	workerUpdates?: boolean;
 }) {
@@ -7288,18 +7361,27 @@ const TurnGroup = memo(function TurnGroup({
 	const batched = useContext(BatchedReportsContext);
 	const updateIndex = useContext(WorkerUpdateIndexContext);
 	const endedSpawns = useContext(EndedSpawnsContext);
+	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
+	const bubbleReplies = useContext(BubbleReplies);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
+	// The turn's own compactions, in every group a steer split it into. Only an AO turn
+	// merges them: a loose group can hold several provider cycles, and each cycle's
+	// compaction keeps its own row.
+	const turnCompactions = group.turnId ? group.turnCompactions?.items ?? ownCompactions(group) : undefined;
+	const firstCompactionId = turnCompactions?.[0]?.id;
 	const runs = useMemo(
-		() =>
-			runsOf(
-				// A worker the turn spawned draws under the turn as its own row, not as a step,
-				// until it has ended without answering and the row is gone.
-				workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group),
-			),
+		() => {
+			// A worker the turn spawned draws under the turn as its own row, not as a step,
+			// until it has ended without answering and the row is gone.
+			const flowItems = workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group);
+			// A turn's later compactions leave its flow before it is cut into runs, so the
+			// steps between them still read as one run.
+			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- turnFlowItems reads only these fields of the group.
-		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, workerUpdates, endedSpawns],
+		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, firstCompactionId, workerUpdates, endedSpawns],
 	);
 	// A review round arrives as one message per comment; it draws as one event, or in
 	// Developer Mode, a PR's comments and failing CI draw as one line.
@@ -7324,14 +7406,15 @@ const TurnGroup = memo(function TurnGroup({
 	// the answer's row (or the tool-only fallback) like a finished one.
 	// A compaction that could not run says why on its own row ("Couldn't compact
 	// conversation · reason"), so the turn does not tell the same failure again.
+	// The turn's one compaction row shows its newest compaction, so only that one can have told it.
+	const lastCompaction = (turnCompactions ?? ownCompactions(group)).at(-1);
 	const compactionToldFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error?.trim()) &&
-		group.items.some((item) =>
-			item.kind === "activity" && isCompaction(item) && item.status === "failed" &&
-			item.detail?.error?.trim() === group.outcome?.error?.trim());
+		lastCompaction?.status === "failed" &&
+		lastCompaction.detail?.error?.trim() === group.outcome?.error?.trim();
 	// So does a stopped /compact ("Couldn't compact conversation · Stopped"), when
 	// compacting was all the turn did.
 	const compactionToldStop = group.outcome?.state === "interrupted" &&
-		group.items.some((item) => item.kind === "activity" && isCompaction(item) && item.status === "cancelled") &&
+		lastCompaction?.status === "cancelled" &&
 		group.items.every((item) => (item.kind === "activity" && isCompaction(item)) || (item.kind === "message" && item.role === "user"));
 	const compactionToldOutcome = compactionToldFailure || compactionToldStop;
 	const endsWithOutcome = Boolean(group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !compactionToldOutcome);
@@ -7381,7 +7464,8 @@ const TurnGroup = memo(function TurnGroup({
 		run.kind === "subagents" &&
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run))
+		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7419,6 +7503,15 @@ const TurnGroup = memo(function TurnGroup({
 	// is done and has had its moment on the live row. While a compaction holds the
 	// live row, the step keeps its own row.
 	const liveStep = useLiveRowStep(group, liveRowTaken || Boolean(liveCompaction));
+	// An agent can compact many times in one long turn. The turn keeps one row for
+	// them, where the first happened, and its figures follow the newest one the live
+	// row is not already showing, so a new compaction changes the numbers in place.
+	// One running after a steer shows on the later group's live row, unless setup or a
+	// retry holds that row.
+	const onTurnLiveRow = setupHoldsLiveRow ? undefined : group.turnCompactions?.onLiveRow;
+	const shownCompaction = turnCompactions
+		? [...turnCompactions].reverse().find((item) => item.id !== liveCompaction?.id && item.id !== onTurnLiveRow)
+		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
@@ -7436,6 +7529,10 @@ const TurnGroup = memo(function TurnGroup({
 					onDisclosureChange={onActivityDisclosureChange}
 				/>
 			);
+		}
+		if (run.kind === "single" && group.turnId && isCompaction(run.items[0]!)) {
+			// Nothing settled yet: the only compaction is on the live row.
+			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
 		if (run.kind !== "activities") return renderSingleRun(run);
@@ -7616,11 +7713,13 @@ const TurnGroup = memo(function TurnGroup({
 	// The tree goes with its last waiting worker, so the reply keeps no empty space for it.
 	const waitingWorkers = waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
 	const spawnTree = waitingWorkers.length > 0 ? <SpawnedAgents key="spawned" spawns={waitingWorkers} /> : null;
+	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
-		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
+		// A bubbles chat leaves it out, unless the turn closed with no reply: its work would have nowhere to show.
+		outcome && !onlyRead && !loginNoteMessageId && (!bubbleReplies || !finalReply) && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -7649,17 +7748,26 @@ const TurnGroup = memo(function TurnGroup({
 	// with no scroll box of their own. They go straight into the turn's flat list, so
 	// a step keeps its element as later ones land under it and an image the reader
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
-	if (!outcome) body.push(...renderWorkerRuns(workedRuns));
+	// A bubbles chat keeps the steps out of it: the live row names the one under way,
+	// and only what is said (replies, steers, questions and errors) shows while it works.
+	if (!outcome) body.push(...renderWorkerRuns(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || isReplyRun(run)) : workedRuns));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
-	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	// A bubbles chat shows one face per response, beside its first bubble. It is picked
+	// from the replies drawn above, so the face always has a bubble to sit beside.
+	const leadReplyId = !bubbleReplies
+		? undefined
+		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
+			.map((run) => run.items[0])
+			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
 	return (
-		// Positioned, so the live row that popLayout lifts out of the flow as the turn
-		// settles fades where it was rather than against some outer ancestor.
+		<BubbleLeadReply.Provider value={leadReplyId}>
+		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
+		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5">
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
@@ -7732,6 +7840,7 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
+		</BubbleLeadReply.Provider>
 	);
 });
 
@@ -8109,6 +8218,10 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
 		sameSubagents(a.subagents, b.subagents) &&
+		a.turnCompactions?.onLiveRow === b.turnCompactions?.onLiveRow &&
+		a.turnCompactions?.liveRowGroup === b.turnCompactions?.liveRowGroup &&
+		a.turnCompactions?.items.length === b.turnCompactions?.items.length &&
+		(a.turnCompactions?.items.every((item, index) => item === b.turnCompactions!.items[index]) ?? true) &&
 		a.items.length === b.items.length &&
 		// The items are already identity-stable by the time a group is compared, so a
 		// reference check here is exact and avoids walking their contents twice.
@@ -8455,6 +8568,8 @@ type TimelineGroup = {
 	accountSwitched?: boolean;
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
+	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
+	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 };
@@ -9451,6 +9566,12 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
+/** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
+function isReplyRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
+}
+
 function isNoticeRun(run: TimelineRun): boolean {
 	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
 	const items: readonly ConversationItem[] = run.items;

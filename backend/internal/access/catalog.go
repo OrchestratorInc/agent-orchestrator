@@ -147,6 +147,8 @@ var catalog = []Action{
 	machine("webhook.test", LevelOperate, http.MethodPost, "/api/v1/webhook/test"),
 	everyProject("webhook.set", LevelManage, http.MethodPut, "/api/v1/webhook"),
 	everyProject("webhook.delete", LevelManage, http.MethodDelete, "/api/v1/webhook"),
+	everyProject("session.owner.set", LevelManage, http.MethodPut, "/api/v1/sessions/{sessionId}/owner"),
+	everyProject("session.owner.delete", LevelManage, http.MethodDelete, "/api/v1/sessions/{sessionId}/owner"),
 }
 
 // Catalog returns every action a grant can reach, in catalog order.

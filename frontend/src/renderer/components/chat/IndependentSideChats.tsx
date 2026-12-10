@@ -349,7 +349,7 @@ export function SideComposer({
 							disabled={running && !canSend ? false : !canSend}
 						>
 							{running && !canSend ? (
-								<Square aria-hidden="true" className="size-2.5 fill-current" />
+								<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 							) : sending ? (
 								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
@@ -2340,9 +2340,9 @@ export function useIndependentSideChats(
 						role="status"
 					>
 						{activeError ? (
-							<MessageSquare aria-hidden="true" className="size-5 text-muted-foreground" />
+							<MessageSquare aria-hidden="true" className="size-icon-lg text-muted-foreground" />
 						) : (
-							<Loader2 aria-hidden="true" className="size-5 animate-spin text-muted-foreground" />
+							<Loader2 aria-hidden="true" className="size-icon-lg animate-spin text-muted-foreground" />
 						)}
 						<p className="text-sm font-medium">
 							{activeError ? t("sideChat.sideChatIsUnavailable") : t("sideChat.openingSideChat")}

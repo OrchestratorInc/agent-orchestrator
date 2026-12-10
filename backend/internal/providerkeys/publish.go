@@ -1,6 +1,6 @@
 package providerkeys
 
-import "errors"
+import "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 // ErrUserValue reports that the OS user environment already holds a value
 // for the variable that AO did not put there. Publish leaves it unchanged.

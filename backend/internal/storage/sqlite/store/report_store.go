@@ -26,6 +26,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			State: string(rec.State), Note: rec.Note, Message: rec.Message,
 			CreatedAt: rec.CreatedAt, AvailableAt: rec.AvailableAt,
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
+			TargetSessionID: string(rec.TargetSessionID),
 		})
 		if err != nil {
 			return err
@@ -112,9 +113,9 @@ func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]d
 	return s.reportsWithOutputs(ctx, rows)
 }
 
-// ListPendingReportsOfDoneProjects returns every pending report of each project
+// ListPendingReportsOfDoneProjects returns every pending report of each lane
 // that has a pending done report, regardless of its settlement deadline, in
-// claim order per project. The coordinator uses it to flush a done batch early
+// claim order per lane. The coordinator uses it to flush a done batch early
 // once the project's other workers have stopped.
 func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.ReportRecord, error) {
 	rows, err := s.qr.ListPendingReportsOfDoneProjects(ctx)
@@ -128,10 +129,10 @@ func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.
 	return out, nil
 }
 
-// ClaimPendingReportBatch atomically claims every pending report for a project.
+// ClaimPendingReportBatch atomically claims every pending report in a lane.
 // A due, attention, or piggyback trigger therefore includes earlier batch work.
-func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportLane, token string, at time.Time) ([]domain.ReportRecord, error) {
+	if lane.ProjectID == "" || token == "" || at.IsZero() {
 		return nil, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -139,7 +140,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 	var rows []gen.Report
 	err := s.inTx(ctx, "claim project report batch", func(q *gen.Queries) error {
 		scheduled, err := q.ListPendingReportsByProjectSchedule(ctx, gen.ListPendingReportsByProjectScheduleParams{
-			ProjectID: string(projectID), Limit: 1,
+			ProjectID: string(lane.ProjectID), TargetSessionID: string(lane.Target), Limit: 1,
 		})
 		if err != nil || len(scheduled) == 0 {
 			return err
@@ -148,13 +149,13 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 		if batchID == "" {
 			batchID = "report-batch:" + scheduled[0].ID
 			if err := q.AssignPendingReportsToBatch(ctx, gen.AssignPendingReportsToBatchParams{
-				DeliveryBatchID: batchID, ProjectID: string(projectID),
+				DeliveryBatchID: batchID, ProjectID: string(lane.ProjectID), TargetSessionID: string(lane.Target),
 			}); err != nil {
 				return err
 			}
 		}
 		rows, err = q.ClaimPendingReportsByBatch(ctx, gen.ClaimPendingReportsByBatchParams{
-			ProjectID: string(projectID), DeliveryBatchID: batchID,
+			ProjectID: string(lane.ProjectID), DeliveryBatchID: batchID,
 			ClaimToken: token, ClaimedAt: nullTime(at),
 		})
 		return err
@@ -404,5 +405,6 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		ClaimToken: r.ClaimToken, ClaimedAt: timeFromNull(r.ClaimedAt), DeliveryAttempts: r.DeliveryAttempts,
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, DeliveredTurnID: r.DeliveredTurnID,
+		TargetSessionID: domain.SessionID(r.TargetSessionID),
 	}
 }

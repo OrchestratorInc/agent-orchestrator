@@ -1248,7 +1248,7 @@ describe("CloudClient", () => {
     ]);
   });
 
-  it("routes cloud automations to the organization's automation resources", async () => {
+  it.each(["codex", "agy"] as const)("routes %s Cloud automations to the organization's automation resources", async (harness) => {
     const automation = { id: "auto 1" };
     const run = { id: "run", automationId: "auto 1", status: "pending" };
     const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input, init) => {
@@ -1261,7 +1261,7 @@ describe("CloudClient", () => {
     await client.listAutomations("org/1", { projectId: "project", limit: 100, cursor: "next" });
     await expect(client.getAutomation("org/1", "auto 1")).resolves.toMatchObject({ automation });
     await client.createAutomation("org/1", {
-      projectId: "project", displayName: "Nightly debt", prompt: "List debt.", harness: "codex",
+      projectId: "project", displayName: "Nightly debt", prompt: "List debt.", harness,
       rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata",
       mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: false, enabled: true,
     });
@@ -1284,7 +1284,7 @@ describe("CloudClient", () => {
       [`${base}/auto%201/subscription`, "PUT"],
       [`${base}/auto%201/subscription`, "DELETE"],
     ]);
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({ harness: "codex", timezone: "Asia/Kolkata" });
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({ harness, timezone: "Asia/Kolkata" });
     expect(fetchMock.mock.calls[3]?.[1]?.body).toBe(JSON.stringify({ enabled: false }));
     expect(new Headers(fetchMock.mock.calls[6]?.[1]?.headers).get("Idempotency-Key")).toBe("run-now-1");
   });

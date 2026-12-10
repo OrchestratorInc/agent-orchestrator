@@ -13,9 +13,10 @@
  */
 
 import { useEffect, useRef } from "react";
-import { CornerDownLeft, Loader2 } from "@/components/app-icons";
+import { CornerDownLeft, GitPullRequest, Loader2 } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
+import { AgentAvatar } from "../AgentAvatar";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -88,7 +89,15 @@ export function ComposerSuggestMenu({
 							? <PersonAvatar name={item.mention.name} size="xs" />
 							: <TeamTile name={item.mention.name} size="xs" />}
 					</span>
-				) : kind === "file" ? <WorkspaceEntryIcon kind="file" name={item.label} /> : null}
+				) : item.reference ? (
+					item.reference.kind === "session"
+						? <AgentAvatar className="size-icon-sm! shrink-0" decorative provider={item.reference.provider} />
+						: <GitPullRequest aria-hidden="true" className="size-icon-sm shrink-0" />
+				) : kind === "file" ? (
+					item.value.endsWith("/")
+						? <WorkspaceEntryIcon kind="dir" name={item.label.slice(0, -1)} />
+						: <WorkspaceEntryIcon kind="file" name={item.label} />
+				) : null}
 				{/* Name first, then its description or folder on the same line,
 				    so a row stays one line tall. In the `/` menu the name is
 				    what the eye scans for, so it reads bright and its
