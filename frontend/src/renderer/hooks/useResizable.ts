@@ -138,6 +138,17 @@ export function useResizable({
 		};
 	}, [apply, cssVar, defaultWidth, restoreMin, storageKey]);
 
+	// Grow the width back toward the preferred one, and up to a `min` that rose
+	// (a measured floor), within `max`. Grow only, as on a window resize.
+	const reclamp = useCallback(() => {
+		// A drag owns the width until it ends.
+		if (activeDragCleanupRef.current) return;
+		const desired = Math.max(minValue(), preferredWidthRef.current);
+		if (desired <= widthRef.current + 0.5) return;
+		const next = Math.min(maxValue(), desired);
+		if (next > widthRef.current + 0.5) apply(next);
+	}, [apply, maxValue, minValue]);
+
 	useEffect(() => {
 		if (!reclampOnWindowResize) return;
 		let frame: number | null = null;
@@ -145,12 +156,7 @@ export function useResizable({
 			if (frame !== null) return;
 			frame = window.requestAnimationFrame(() => {
 				frame = null;
-				// A drag owns the width until it ends.
-				if (activeDragCleanupRef.current) return;
-				const desired = Math.max(minValue(), preferredWidthRef.current);
-				if (desired <= widthRef.current + 0.5) return;
-				const next = Math.min(maxValue(), desired);
-				if (next > widthRef.current + 0.5) apply(next);
+				reclamp();
 			});
 		};
 		window.addEventListener("resize", onResize);
@@ -158,7 +164,7 @@ export function useResizable({
 			window.removeEventListener("resize", onResize);
 			if (frame !== null) window.cancelAnimationFrame(frame);
 		};
-	}, [apply, maxValue, minValue, reclampOnWindowResize]);
+	}, [reclamp, reclampOnWindowResize]);
 
 	const onPointerDown = useCallback(
 		(event: React.PointerEvent<HTMLElement>) => {
@@ -271,5 +277,5 @@ export function useResizable({
 		window.localStorage.setItem(storageKey, String(defaultWidth));
 	}, [apply, defaultWidth, storageKey]);
 
-	return { onPointerDown, onCollapsedPointerDown, onDoubleClick };
+	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, reclamp };
 }

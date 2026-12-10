@@ -954,6 +954,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		onPointerDown: onResizePointerDown,
 		onCollapsedPointerDown: onCollapsedResizePointerDown,
 		onDoubleClick: onResizeDoubleClick,
+		reclamp: reclampSidebarWidth,
 	} = useResizable({
 		cssVar: "--ao-sidebar-w",
 		getCssTargets: getResizeTargets,
@@ -969,21 +970,21 @@ export const SidebarV2 = memo(function SidebarV2({
 	// (Threads turning up, Projects back after a workspace error), or the row
 	// coming back after Settings (which hides it, so it was not measured while
 	// narrowing) or a collapse can leave the row wider than the sidebar: re-clamp
-	// to the measured floor then. The hook re-clamps on a window resize, and its
-	// listener is registered above.
+	// to the measured floor then. The hook's own re-clamp is called directly: a
+	// synthetic window resize would reach every other resize listener too.
 	const footerStripShown = !settingsPage && state === "expanded";
 	useEffect(() => {
 		if (!footerStripShown) return;
 		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
 		if (!strip) return;
 		const recheck = () => {
-			if (strip.scrollWidth > strip.clientWidth + 0.5) window.dispatchEvent(new Event("resize"));
+			if (strip.scrollWidth > strip.clientWidth + 0.5) reclampSidebarWidth();
 		};
 		recheck();
 		const observer = new MutationObserver(recheck);
 		observer.observe(strip, { childList: true });
 		return () => observer.disconnect();
-	}, [footerStripShown]);
+	}, [footerStripShown, reclampSidebarWidth]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);
