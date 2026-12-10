@@ -258,6 +258,46 @@ describe("FooterDevicesMenu", () => {
 		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
 	}, 10_000);
 
+	it("does not take a list read that started before the code went up for its scan", async () => {
+		mocks.devices.mockResolvedValue([]);
+		let releaseCode: (value: unknown) => void = () => {};
+		mocks.code.mockReturnValue(new Promise((resolve) => { releaseCode = resolve; }));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(mocks.code).toHaveBeenCalled());
+		// A poll goes out while the code is still being made, and is held.
+		let releaseList: (value: unknown) => void = () => {};
+		const calls = mocks.devices.mock.calls.length;
+		mocks.devices.mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve; }));
+		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(calls), { timeout: 4000 });
+		// The code goes up, then the held poll answers with a phone that paired
+		// before it: that phone joins the list, and the code stays.
+		await act(async () => releaseCode({ code: "one-time", expiresAt: Date.now() + 600_000 }));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+		mocks.devices.mockResolvedValue([iphone]);
+		await act(async () => releaseList([iphone]));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByText("iPhone 17 Pro was added.")).toBeNull();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+	}, 15_000);
+
+	it("decides Connect from its own status read, not a cache write while it runs", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		const { client, onOpenDevicesPage } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await waitFor(() => expect(mocks.status).toHaveBeenCalled());
+		mocks.status.mockReturnValue(new Promise(() => {}));
+		await user.click(await screen.findByTestId("devices-connect"));
+		// A failed change in Settings restores an older "off" status meanwhile.
+		await act(async () => client.setQueryData(["mobile-status"], { ...onStatus, enabled: false }));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(onOpenDevicesPage).not.toHaveBeenCalled();
+		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
+	});
+
 	it("opens to the list even when the first list read stalled", async () => {
 		// The read made at start never answers; the one the opened menu makes does.
 		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([]);

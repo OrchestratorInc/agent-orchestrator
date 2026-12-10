@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
-import { markExpectedTimeout } from "../lib/reported-errors";
+import { isExpectedTimeout, markExpectedTimeout } from "../lib/reported-errors";
 import { cn } from "../lib/utils";
 import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { NavRowHighlight } from "./NavRowHighlight";
@@ -56,6 +56,7 @@ function withDeadline(signal: AbortSignal): AbortSignal {
 }
 
 type View = "list" | "pair";
+type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
 /**
  * The sidebar footer's Devices button: the phones and tablets that reach this
@@ -73,6 +74,10 @@ type View = "list" | "pair";
  * it. Turning the connection on stays the user's choice there.
  */
 /** The same phone under another id: what a re-keyed registration keeps. */
+function sameKey(key: readonly unknown[], expected: readonly unknown[]): boolean {
+	return key.length === expected.length && key.every((part, i) => part === expected[i]);
+}
+
 function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
 	return a.kind === b.kind && a.deviceName === b.deviceName && a.platform === b.platform;
 }
@@ -102,27 +107,50 @@ export function FooterDevicesMenu({
 	// (this menu, the sidebar's other Devices menu, or Settings). A cancelled one
 	// does not count, nor does a cache write (a revoke patching the list): only a
 	// fetch's own result, read from the query cache's events, so an answer that
-	// leaves the list and its time unchanged still counts.
+	// leaves the list and its time unchanged still counts. A read that hit the
+	// menu's own deadline is no answer either: it keeps the stalled read's Try
+	// again rather than turning it into an error that only offers Settings.
 	const rosterAnswers = useRef(0);
 	const [rosterAnswerTick, setRosterAnswerTick] = useState(0);
+	// The connection's status as reads since Connect returned it; undefined until
+	// the attempt's own read answers. A cache write (a failed change in Settings
+	// restoring an older status) is not a read and does not change it, and a read
+	// started before Connect was cancelled when Connect began.
+	const [readStatus, setReadStatus] = useState<MobileStatus | undefined>(undefined);
+	const statusListening = useRef(false);
 	useEffect(
 		() =>
 			queryClient.getQueryCache().subscribe((event) => {
 				if (event.type !== "updated") return;
-				const action = event.action as { type: string; manual?: boolean; error?: unknown };
-				const answered =
-					(action.type === "success" && !action.manual) || (action.type === "error" && !isCancelledError(action.error));
-				if (!answered) return;
+				const action = event.action as { type: string; manual?: boolean; error?: unknown; data?: unknown };
 				const key = event.query.queryKey;
-				if (key.length !== mobileDevicesQueryKey.length || !key.every((part, i) => part === mobileDevicesQueryKey[i])) return;
+				const fetched = action.type === "success" && !action.manual;
+				if (sameKey(key, mobileStatusQueryKey)) {
+					if (fetched && statusListening.current) setReadStatus(action.data as MobileStatus);
+					return;
+				}
+				if (!sameKey(key, mobileDevicesQueryKey)) return;
+				const failed = action.type === "error" && !isCancelledError(action.error) && !isExpectedTimeout(action.error);
+				if (!fetched && !failed) return;
 				rosterAnswers.current++;
 				setRosterAnswerTick((tick) => tick + 1);
 			}),
 		[queryClient],
 	);
+	// When each list request the menu makes started, and when the one that last
+	// answered did: a read already under way when the first code went up cannot
+	// have seen a scan of it.
+	const rosterStarts = useRef(0);
+	const rosterAnsweredStart = useRef(0);
+	const fetchRoster = async (signal: AbortSignal) => {
+		const started = ++rosterStarts.current;
+		const list = await fetchDevices({ signal: withDeadline(signal) });
+		rosterAnsweredStart.current = started;
+		return list;
+	};
 	const devices = useQuery({
 		queryKey: mobileDevicesQueryKey,
-		queryFn: ({ signal }) => fetchDevices({ signal: withDeadline(signal) }),
+		queryFn: ({ signal }) => fetchRoster(signal),
 		refetchInterval: pairing ? PAIR_POLL_MS : IDLE_POLL_MS,
 		// The poll and the Try again row already retry, so a failure shows at once.
 		retry: false,
@@ -138,19 +166,16 @@ export function FooterDevicesMenu({
 		// kills the code even when no device left the list.
 		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) || PAIR_STATUS_POLL_MS : false),
 	});
-	const enabled = status.data?.enabled === true;
-	// The status's read count when Connect was chosen; null outside pairing.
-	const pairStatusReads = useRef<number | null>(null);
-	// Only a status read after Connect was chosen decides: a cached "off" may be
+	// Only a status read since Connect was chosen decides: a cached "off" may be
 	// stale (the connection turned on elsewhere), and the code would then be
 	// drawn here after all. Open in Settings stays offered while it is read.
-	const statusReads = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
-	const statusFresh = pairStatusReads.current !== null && statusReads > pairStatusReads.current;
+	const statusFresh = readStatus !== undefined;
+	const enabled = readStatus?.enabled === true;
 	// The daemon makes a code whenever the connection is on, and keeps only a
 	// few: one made with no address to put beside it is never shown, and can push
 	// out a code someone is about to scan. So a code is asked for only once a read
 	// since Connect says the connection is on with an address to offer.
-	const canShowCode = enabled && statusFresh && Boolean(status.data?.endpoints?.[0]);
+	const canShowCode = enabled && Boolean(readStatus?.endpoints?.[0]);
 	const code = useQuery({
 		queryKey: mobilePairingCodeQueryKey,
 		queryFn: ({ signal }) => fetchPairingCode({ signal: withDeadline(signal) }),
@@ -206,6 +231,8 @@ export function FooterDevicesMenu({
 	// have scanned, so arrivals join the baseline; after it, one arriving while a
 	// replacement code is made may be the scan of the code just taken down.
 	const qrSeen = useRef(false);
+	// How many list requests had started when the first code went up.
+	const qrBoundary = useRef(0);
 	// The list's failed-read count when Connect was chosen: failures after it are
 	// told apart by count, not by clock time, which can move backwards.
 	const pairErrorCount = useRef(0);
@@ -283,7 +310,7 @@ export function FooterDevicesMenu({
 						readSignal = signal;
 						if (baselineAttempt.current === attempt) baselineRequest.current = signal;
 						try {
-							return (fetched = await fetchDevices({ signal: withDeadline(signal) }));
+							return (fetched = await fetchRoster(signal));
 						} finally {
 							if (baselineRequest.current === signal) baselineRequest.current = null;
 						}
@@ -316,6 +343,9 @@ export function FooterDevicesMenu({
 		if (!pairing) {
 			dropBaseline();
 			qrSeen.current = false;
+			qrBoundary.current = 0;
+			statusListening.current = false;
+			setReadStatus(undefined);
 			known.current = null;
 			setBaselineReady(false);
 			setBaselineFailed(false);
@@ -327,7 +357,7 @@ export function FooterDevicesMenu({
 		const current = new Map(devices.data.map((device) => [device.id, device]));
 		// Until the first code is on screen nothing can have scanned it: a device
 		// that pairs meanwhile (with the shared password, say) joins the baseline.
-		if (!qrSeen.current) {
+		if (!qrSeen.current || rosterAnsweredStart.current <= qrBoundary.current) {
 			known.current = current;
 			return;
 		}
@@ -494,7 +524,7 @@ export function FooterDevicesMenu({
 	// The connection is off (Connect chosen before the status came back), or no
 	// address can reach this computer: the code can never be drawn here, so hand
 	// over to the page, which explains what is missing and offers to turn it on.
-	const data = status.data;
+	const data = readStatus;
 	// A connector being installed reports itself unsupported until it is in: that
 	// is an address being set up, so the menu waits for it like any other.
 	const unreachable =
@@ -522,8 +552,15 @@ export function FooterDevicesMenu({
 		// The status is read again before anything is decided from it. With the
 		// connection off, the handoff above opens the Connect mobile page, which
 		// explains what it needs and offers to turn the connection on.
-		pairStatusReads.current = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
-		void status.refetch();
+		// A status read already under way began before Connect (it may even be
+		// Settings' own, with no deadline): cancel it, then read with the menu's
+		// deadline, so only answers from now on decide.
+		statusListening.current = false;
+		setReadStatus(undefined);
+		void queryClient.cancelQueries({ queryKey: mobileStatusQueryKey }).then(() => {
+			statusListening.current = true;
+			void status.refetch();
+		});
 		// Each attempt gets its own code: one shown before may have been redeemed
 		// since, and the daemon refuses a code twice. The list is read again too,
 		// so the baseline is taken from now.
@@ -563,7 +600,10 @@ export function FooterDevicesMenu({
 			endpoints: data.endpoints ?? [],
 		});
 	})();
-	if (codeValue !== null) qrSeen.current = true;
+	if (codeValue !== null && !qrSeen.current) {
+		qrSeen.current = true;
+		qrBoundary.current = rosterStarts.current;
+	}
 	const label = t("devices.title");
 	// The warning badge is hidden from screen readers; the button says it instead.
 	const triggerDescriptionId = `${menuId}-awake`;
