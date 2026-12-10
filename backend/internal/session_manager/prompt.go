@@ -525,7 +525,7 @@ The explicit task description, provider issue context, or claimed PR/MR is the s
 Before opening, continuing or reviewing a PR/MR, read the `+"`"+`commands/pr.md`+"`"+` guide. Always:
 
 - Work on a feature branch with focused, conventional commits. Do not force-push or rewrite shared history unless explicitly instructed.
-- Keep branches in this session's namespace: `+"`"+`<namespace>/<topic>`+"`"+` when your branch is `+"`"+`<namespace>/root`+"`"+`, else `+"`"+`<current-branch>/<topic>`+"`"+`.
+- Keep branches in this session's namespace: `+"`"+`<namespace>/<topic>`+"`"+` when your branch is `+"`"+`<namespace>/root`+"`"+`; otherwise as the guide says.
 - Right after every `+"`"+`gh pr create`+"`"+` (or other PR/MR creation), run `+"`"+`ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`+"`"+` unless the PR already shows on this session.
 - Before changing an existing PR/MR, attach it with `+"`"+`ao session claim-pr <pr-ref>`+"`"+`, then do only the work it needs. Do not create a replacement unless asked.
 - On a PR/MR you own, if CI fails, fix it and push again; address each review comment, push, and resolve its thread.
