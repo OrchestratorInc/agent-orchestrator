@@ -37,6 +37,7 @@ import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSession
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
+import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -501,19 +502,26 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
  * this computer buttons). Picking the other place opens the move dialog, which
  * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
  * there: the menu itself never opens the browser. Shown only while that move
- * is offered.
+ * is offered. On a project where nobody has tried Cloud yet on this device, a
+ * local session's row wears the blue dot until the menu or a move is opened.
  */
 function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const toCloud = useContinueInCloud(session);
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
+	const cloudTried = useCloudTried(session.workspaceId);
 	const available = session.cloud ? toHere.available : toCloud.available;
 	if (!available) return null;
 	const place = session.cloud ? "cloud" : "local";
 	const Icon = session.cloud ? Cloud : Laptop;
+	const invite = !session.cloud && !cloudTried;
 	return (
-		<DropdownMenu>
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) markCloudTried(session.workspaceId);
+			}}
+		>
 			<DropdownMenuTrigger asChild>
 				<button
 					className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
@@ -525,7 +533,10 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 						<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
 					</span>
-					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
+					<span className="flex shrink-0 items-center gap-1.5">
+						{invite ? <span aria-hidden="true" className="size-1.5 rounded-full bg-status-working" data-cloud-invite-dot="" /> : null}
+						<ChevronsUpDown aria-hidden="true" className="size-icon-xs text-muted-foreground group-hover:text-foreground" />
+					</span>
 				</button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end" className="min-w-48">

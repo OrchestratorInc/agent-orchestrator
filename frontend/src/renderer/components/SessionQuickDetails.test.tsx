@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
 import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
+import { markCloudTried, resetCloudTried, useCloudTriedStore } from "../lib/cloud-tried";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
@@ -133,6 +134,7 @@ beforeEach(() => {
 	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
 	moves.toHere = { available: false, busy: false, start: vi.fn() };
 	window.localStorage.removeItem("ao.quickDetails.open");
+	resetCloudTried();
 	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false, moveSessionTarget: null });
 	resetPRTabs();
 });
@@ -170,6 +172,36 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.getByTestId("quick-details-move-cloud")).toHaveAttribute("aria-checked", "true");
 		fireEvent.click(screen.getByTestId("quick-details-move-local"));
 		expect(useUiStore.getState().moveSessionTarget?.id).toBe(session.id);
+	});
+
+	it("invites a first Cloud try with a blue dot until the menu is opened on that project", () => {
+		moves.toCloud.available = true;
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		const row = screen.getByTestId("quick-details-move-row");
+		expect(row.querySelector("[data-cloud-invite-dot]")).not.toBeNull();
+
+		fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+		expect(row.querySelector("[data-cloud-invite-dot]")).toBeNull();
+		expect(useCloudTriedStore.getState().tried["proj-1"]).toBe(true);
+		expect(JSON.parse(window.localStorage.getItem("ao.cloudTriedProjects") ?? "[]")).toEqual(["proj-1"]);
+	});
+
+	it("shows no blue dot on a Cloud session or once a move was opened on the project", () => {
+		moves.toHere.available = true;
+		const cloud = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
+		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-dot]")).toBeNull();
+		cloud.unmount();
+
+		moves.toCloud.available = true;
+		// A move opened from any surface (here the session menu's path) counts as a try.
+		useUiStore.getState().openMoveSession(makeSession({ id: "sess-2" }));
+		useUiStore.setState({ moveSessionTarget: null });
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		expect(screen.getByTestId("quick-details-move-row").querySelector("[data-cloud-invite-dot]")).toBeNull();
+
+		resetCloudTried();
+		markCloudTried("proj-2");
+		expect(useCloudTriedStore.getState().tried["proj-1"]).toBeUndefined();
 	});
 
 	it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {
