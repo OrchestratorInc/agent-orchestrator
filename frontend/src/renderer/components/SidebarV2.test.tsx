@@ -758,7 +758,8 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", title: "Plan the release" };
 		const workers = ["one", "two", "three", "four"].map((name, index): WorkspaceSession => ({ ...session, id: `proj-1-w${index}`, title: `worker ${name}` }));
-		workers[0] = { ...workers[0], status: "needs_input" };
+		// The newest interaction sorts it first, so the card shows it among its three.
+		workers[0] = { ...workers[0], status: "needs_input", lastInteractionAt: "2026-07-01T00:00:00Z" };
 		const gone: WorkspaceSession = { ...session, id: "proj-1-gone", title: "finished worker", status: "terminated", isTerminated: true };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		resetSessionPreviewWarmth();
