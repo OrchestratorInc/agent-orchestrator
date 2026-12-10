@@ -506,6 +506,8 @@ export function createNotificationsTransport(
 	queryClient: QueryClient,
 	/** The session whose agent terminal is currently on screen, if any. */
 	getVisibleAgentSessionId: () => string | undefined = () => undefined,
+	/** Called once per notification that arrives live, after the OS has been told about it. */
+	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
 ) {
 	return {
 		connect() {
@@ -562,6 +564,7 @@ export function createNotificationsTransport(
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
 					}, () => undefined);
+					onArrived?.(event.notification, event.watched);
 				}
 			};
 
