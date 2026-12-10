@@ -17,10 +17,11 @@ session's branch or lives under the session's namespace.
   `orchestrator/<session-id>-2`, use `<session-branch>-<topic>` in each
   registered repository: Git cannot create a slash child of that branch. Keep the
   full collision suffix.
-- Otherwise, create a child of the session branch: `<current-branch>/<topic>`.
-- To stack a PR, branch from the parent PR's branch and target it. Use
-  `<parent-branch>/<topic>` where Git allows it, or another
-  `<session-branch>-<topic>` in a workspace project.
+- Otherwise, use `<current-branch>-<topic>`: Git cannot create
+  `<current-branch>/<topic>` while `<current-branch>` exists. Orchestrator does
+  not recognize that name by itself, so the claim below is what attaches the PR.
+- To stack a PR, branch from the parent PR's branch, name the new branch by the
+  rules above, and target the parent branch.
 
 Link the provider issue in the body when there is one. Include a concise summary,
 the tests you ran, and known risks or follow-ups.
