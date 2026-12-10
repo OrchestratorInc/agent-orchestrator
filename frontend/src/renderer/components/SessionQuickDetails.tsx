@@ -788,9 +788,10 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const closeConfirm = () => setConfirm(null);
 	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
 	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
-	// The method last picked for the repository in the PR tab, squash until one is.
-	const method = prMergeMethod(pr);
 	const busy = merge.isPending || change.isPending;
+	// Each merge reads the method last picked for the repository in the PR tab
+	// (squash until one is) when it runs, so a pick made while this row stayed
+	// mounted still counts.
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
 	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
@@ -802,7 +803,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const actions: MenuEntry[] = [];
 	if (mergeable) {
 		if (canMerge) {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => merge.mutate({ method: prMergeMethod(pr) }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
 		} else if (canBypass) {
 			// Only for an account GitHub lets bypass the rules, and with no
 			// letter: bypassing them is never one key away.
@@ -831,7 +832,7 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 				destructive
 				error={confirm === "admin" && merge.error instanceof Error ? merge.error.message : null}
 				initialFocus="cancel"
-				onConfirm={() => merge.mutate({ method, admin: true })}
+				onConfirm={() => merge.mutate({ method: prMergeMethod(pr), admin: true })}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); merge.reset(); } }}
 				open={confirm === "admin"}
 				title={t("pr.merge.adminConfirmTitle", { number: pr.number })}
