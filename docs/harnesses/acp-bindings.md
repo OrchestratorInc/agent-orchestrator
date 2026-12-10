@@ -15,7 +15,6 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 | Harness | Launch | Model | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
 | Auggie | `auggie --acp` | `--model` at launch and `session/set_model` | ACP requests; `accept-edits`/`bypass` auto-resolve | session-private `--rules` file |
-| Autohand | `autohand-acp` | session-advertised model options | `AUTOHAND_PERMISSION_MODE=external`; `accept-edits`/`auto`/`bypass` auto-resolve | not injectable |
 | Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env (saved model forwarded) and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
 | Goose | `goose acp` | session-advertised model options | `GOOSE_MODE` env (`approve`/`smart_approve`/`auto`) | not injectable |
 | Kilo Code | `kilocode acp` | `session/set_config_option` (`model`, `effort`) | `KILO_CONFIG_CONTENT` permission map | `KILO_CONFIG_CONTENT` generated primary agent |
@@ -90,7 +89,7 @@ sign-in. It does not treat an empty response as proof that authentication failed
 - Approval changes that a binding fixes at process launch are rejected with
   `ErrACPSetterUnsupported` rather than silently ignored; the UI tells the user
   to restart Chat. Bindings that resolve approvals per ACP request instead
-  (Auggie, Autohand, Kiro, Vibe) apply a mid-session change on the next tool
+  (Auggie, Kiro, Vibe) apply a mid-session change on the next tool
   call and ship no such validator. Goose compares the launched `GOOSE_MODE`
   rather than the AO mode, so switching between `auto` and `bypass` -- which
   launch identically -- does not demand a restart. Cline likewise compares its
@@ -107,7 +106,6 @@ run, which confirms the launch shape without confirming session behavior.
 | Binding | Version | Evidence |
 | --- | --- | --- |
 | Auggie | 0.18.1 | `auggie --acp` handshake: `loadSession: true`. `session/new` returns "Auggie does not currently support authenticating over ACP", so the driver `Probe` is the auth gate. |
-| Autohand | adapter 0.2.1 | `autohand-acp` handshake: `loadSession: true`, session capabilities `list`/`resume`/`fork`. `AUTOHAND_PERMISSION_MODE` is present in the published adapter. `session/new` requires `autohand login`. |
 | Cline | 3.0.62 | `cline --acp` handshake: `loadSession: true`. `--help` confirms `--acp` and `--auto-approve <boolean>`; `CLINE_MODEL` is present in the shipped binary. `session/new` requires login. 3.0.76: `session/new` refuses a bring-your-own-key provider without a sign-in or `CLINE_API_KEY`, and the ACP config uses `CLINE_API_KEY` (else the sign-in token) as the selected provider's key; with `CLINE_API_KEY` set, MiniMax and Moonshot turns, approvals, and `session/load` resume completed. |
 | Kilo Code | 7.7.5 | `kilo acp --help` plus a full `session/new`: the session advertises selects `model`, `effort`, and `mode`, and `KILO_CONFIG_CONTENT` is present in the shipped binary. AO maps `model` and `effort`; `mode` is Kilo's agent mode, not an approval mode. `default_agent` was probed directly and is honored only for a primary agent -- see below. |
 | Kiro | not installed | `kiro-cli acp` is documented with `--agent <name>` only; no launch-time trust or model flag is published for the `acp` subcommand, so permissions stay on ACP requests. |
@@ -147,4 +145,4 @@ depends on it.
 | Kilo Code | ACP | `@kilocode/cli` is a fork of OpenCode with a native `acp` subcommand. | Implemented. |
 | Muse | third-party, unofficial | `@bex-co/muse-code-acp` is an unofficial community adapter for Meta's `muse` CLI; Meta publishes no first-party ACP server. | Not implemented: no first-party protocol and no local binary to validate the community adapter. |
 | Prime Agent | ACP | `prime-agent --mode acp` advertises neither permission requests nor `session/load`; verified against 0.7.2. | Blocked: bypass can waive approvals, but AO's production floor still requires resumability. |
-| Autohand | ACP | Vendor-published `@autohandai/autohand-acp` adapter. | Implemented. |
+| Autohand | ACP | Vendor-published `@autohandai/autohand-acp` adapter (0.2.1). Its `session/new` accepts only an `autohand login` account token and refuses provider API keys, which AO's Autohand sign-in check currently counts as signed in. | Deferred to a follow-up that fixes that check together with the binding. |

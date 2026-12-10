@@ -2813,7 +2813,6 @@ func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {
 		modes []ports.PermissionMode
 	}{
 		{"auggie", []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
-		{"autohand", []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions}},
 		{"kiro", []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions}},
 	} {
 		for _, initial := range binding.modes {
