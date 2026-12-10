@@ -5,8 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // steerDirEnv names the folder where AO's steering extension listens for
@@ -61,7 +60,7 @@ func installSteerExtension(workspacePath string) error {
 			return err
 		}
 		if err == nil && !strings.Contains(string(data), sentinel) {
-			return fmt.Errorf("%s is not Orchestrator's", filepath.Join(dir, name))
+			return errors.Errorf("%s is not Orchestrator's", filepath.Join(dir, name))
 		}
 	}
 	// The ignore file comes first, so git never sees the extension.
@@ -125,7 +124,7 @@ func (c steerChannel) Steer(ctx context.Context, sessionID, text string) (acpdri
 	conn, err := dialer.DialContext(ctx, "unix", steerSocketPath(c.dir))
 	if err != nil {
 		// Nothing was sent, so this is a definite "not delivered".
-		return 0, acpdriver.RefuseSteer(fmt.Errorf("pi steering is not reachable: %w", err))
+		return 0, acpdriver.RefuseSteer(errors.Errorf("pi steering is not reachable: %w", err))
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -133,19 +132,19 @@ func (c steerChannel) Steer(ctx context.Context, sessionID, text string) (acpdri
 	}
 	request, err := json.Marshal(map[string]string{"sessionId": sessionID, "text": text})
 	if err != nil {
-		return 0, fmt.Errorf("encode pi steer: %w", err)
+		return 0, errors.Errorf("encode pi steer: %w", err)
 	}
 	if _, err := conn.Write(append(request, '\n')); err != nil {
-		return 0, fmt.Errorf("send pi steer: %w", err)
+		return 0, errors.Errorf("send pi steer: %w", err)
 	}
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if len(line) == 0 {
 		// The message may have been queued before the answer was lost.
-		return 0, fmt.Errorf("read pi steer answer: %w", err)
+		return 0, errors.Errorf("read pi steer answer: %w", err)
 	}
 	var reply steerReply
 	if err := json.Unmarshal(line, &reply); err != nil {
-		return 0, fmt.Errorf("decode pi steer answer %q: %w", line, err)
+		return 0, errors.Errorf("decode pi steer answer %q: %w", line, err)
 	}
 	switch reply.Outcome {
 	case "injected":
@@ -153,8 +152,8 @@ func (c steerChannel) Steer(ctx context.Context, sessionID, text string) (acpdri
 	case "promptRequired":
 		return acpdriver.SteerNoRunningTurn, nil
 	case "error":
-		return 0, acpdriver.RefuseSteer(fmt.Errorf("pi refused the steer: %s", reply.Reason))
+		return 0, acpdriver.RefuseSteer(errors.Errorf("pi refused the steer: %s", reply.Reason))
 	default:
-		return 0, fmt.Errorf("pi steering returned unknown outcome %q", reply.Outcome)
+		return 0, errors.Errorf("pi steering returned unknown outcome %q", reply.Outcome)
 	}
 }
