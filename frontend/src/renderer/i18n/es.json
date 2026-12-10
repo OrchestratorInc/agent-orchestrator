@@ -7390,6 +7390,8 @@
 	"projectBots.saveFailed": "No se pudo guardar el bot",
 	"projectBots.hostTooOld": "Actualiza {{host}} para usar Orchestrator V2. Hasta entonces, sus proyectos siguen en la lista de proyectos.",
 	"projectBots.hostOffline": "{{host}} está sin conexión. Este bot se abrirá cuando se vuelva a conectar.",
+	"projectBots.switchMarker.label": "Cambiado a bot",
+	"projectBots.switchMarker.named": "Cambiado a bot · {{name}}",
 	"projectBots.chat.switching": "Cambiando el orquestador a Chat…",
 	"projectBots.chat.waiting": "Esperando a que el orquestador termine antes de cambiarlo a Chat…",
 	"projectBots.chat.failed": "El orquestador no pudo cambiar a Chat.",
@@ -7418,8 +7420,6 @@
 	"projectBots.intro.drawing.objective": "Objetivo: lanzar el checkout",
 	"projectBots.intro.drawing.ask": "Divide el checkout entre dos trabajadores",
 	"projectBots.intro.drawing.reply": "Inició \"Checkout tests\"",
-	"projectBots.switchMarker.label": "Cambiado a bot",
-	"projectBots.switchMarker.named": "Cambiado a bot · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Muestra cada proyecto como un bot. Puedes volver a V1 en cualquier momento; no se pierde nada.",
 	"settings.orchestratorModeSaveFailed": "No se pudo cambiar el modo de Orchestrator. Inténtalo de nuevo."

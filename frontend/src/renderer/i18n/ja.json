@@ -7162,6 +7162,8 @@
 	"projectBots.saveFailed": "ボットを保存できませんでした",
 	"projectBots.hostTooOld": "Orchestrator V2 を使うには {{host}} を更新してください。それまではプロジェクトはプロジェクト一覧に残ります。",
 	"projectBots.hostOffline": "{{host}} はオフラインです。再接続するとこのボットが開きます。",
+	"projectBots.switchMarker.label": "ボットに切り替え済み",
+	"projectBots.switchMarker.named": "ボットに切り替え済み · {{name}}",
 	"projectBots.chat.switching": "オーケストレーターをチャットに切り替えています…",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
@@ -7190,8 +7192,6 @@
 	"projectBots.intro.drawing.objective": "目標：チェックアウトを出荷",
 	"projectBots.intro.drawing.ask": "チェックアウトを2つのワーカーに分けて",
 	"projectBots.intro.drawing.reply": "「Checkout tests」を開始",
-	"projectBots.switchMarker.label": "ボットに切り替え済み",
-	"projectBots.switchMarker.named": "ボットに切り替え済み · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをボットとして表示します。いつでも V1 に戻せ、何も失われません。",
 	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"

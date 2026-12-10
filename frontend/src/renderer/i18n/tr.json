@@ -7142,6 +7142,8 @@
 	"projectBots.saveFailed": "Bot kaydedilemedi",
 	"projectBots.hostTooOld": "Orchestrator V2'yi kullanmak için {{host}} ana bilgisayarını güncelleyin. O zamana kadar projeleri proje listesinde kalır.",
 	"projectBots.hostOffline": "{{host}} çevrimdışı. Yeniden bağlandığında bu bot açılır.",
+	"projectBots.switchMarker.label": "Bota geçiş yapıldı",
+	"projectBots.switchMarker.named": "Bota geçiş yapıldı · {{name}}",
 	"projectBots.chat.switching": "Orkestratör Sohbet'e geçiriliyor…",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
@@ -7170,8 +7172,6 @@
 	"projectBots.intro.drawing.objective": "Hedef: ödemeyi yayınla",
 	"projectBots.intro.drawing.ask": "Ödemeyi iki çalışana böl",
 	"projectBots.intro.drawing.reply": "\"Checkout tests\" başlatıldı",
-	"projectBots.switchMarker.label": "Bota geçiş yapıldı",
-	"projectBots.switchMarker.named": "Bota geçiş yapıldı · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir bot olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin."

@@ -7144,6 +7144,8 @@
 	"projectBots.saveFailed": "无法保存机器人",
 	"projectBots.hostTooOld": "更新 {{host}} 以使用 Orchestrator V2。在此之前,其项目仍保留在项目列表中。",
 	"projectBots.hostOffline": "{{host}} 已离线。重新连接后即可打开此机器人。",
+	"projectBots.switchMarker.label": "已切换为机器人",
+	"projectBots.switchMarker.named": "已切换为机器人 · {{name}}",
 	"projectBots.chat.switching": "正在将编排器切换到聊天…",
 	"projectBots.chat.waiting": "正在等待编排器完成后再切换到聊天…",
 	"projectBots.chat.failed": "编排器无法切换到聊天。",
@@ -7172,8 +7174,6 @@
 	"projectBots.intro.drawing.objective": "目标：上线结账",
 	"projectBots.intro.drawing.ask": "把结账拆给两个工作者",
 	"projectBots.intro.drawing.reply": "已启动“Checkout tests”",
-	"projectBots.switchMarker.label": "已切换为机器人",
-	"projectBots.switchMarker.named": "已切换为机器人 · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个机器人。可随时切回 V1,不会丢失任何内容。",
 	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。"

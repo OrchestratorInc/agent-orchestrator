@@ -7390,6 +7390,8 @@
 	"projectBots.saveFailed": "Impossible d'enregistrer le bot",
 	"projectBots.hostTooOld": "Mettez à jour {{host}} pour utiliser Orchestrator V2. D'ici là, ses projets restent dans la liste des projets.",
 	"projectBots.hostOffline": "{{host}} est hors ligne. Ce bot s'ouvrira dès sa reconnexion.",
+	"projectBots.switchMarker.label": "Passé en bot",
+	"projectBots.switchMarker.named": "Passé en bot · {{name}}",
 	"projectBots.chat.switching": "Passage de l'orchestrateur en Chat…",
 	"projectBots.chat.waiting": "En attente de la fin de l'orchestrateur avant de le passer en Chat…",
 	"projectBots.chat.failed": "L'orchestrateur n'a pas pu passer en Chat.",
@@ -7418,8 +7420,6 @@
 	"projectBots.intro.drawing.objective": "Objectif : livrer le paiement",
 	"projectBots.intro.drawing.ask": "Répartis le paiement sur deux workers",
 	"projectBots.intro.drawing.reply": "A lancé « Checkout tests »",
-	"projectBots.switchMarker.label": "Passé en bot",
-	"projectBots.switchMarker.named": "Passé en bot · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Expérimental. Affiche chaque projet comme un bot. Revenez à V1 à tout moment ; rien n'est perdu.",
 	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez."

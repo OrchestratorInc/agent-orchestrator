@@ -7142,6 +7142,8 @@
 	"projectBots.saveFailed": "Couldn't save the bot",
 	"projectBots.hostTooOld": "Update {{host}} to use Orchestrator V2. Until then its projects stay in the project list.",
 	"projectBots.hostOffline": "{{host}} is offline. This bot opens once it reconnects.",
+	"projectBots.switchMarker.label": "Switched to bot",
+	"projectBots.switchMarker.named": "Switched to bot · {{name}}",
 	"projectBots.chat.switching": "Switching the orchestrator to Chat…",
 	"projectBots.chat.waiting": "Waiting for the orchestrator to finish before switching it to Chat…",
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",
@@ -7170,8 +7172,6 @@
 	"projectBots.intro.drawing.objective": "Objective: ship checkout",
 	"projectBots.intro.drawing.ask": "Split checkout across two workers",
 	"projectBots.intro.drawing.reply": "Started \"Checkout tests\"",
-	"projectBots.switchMarker.label": "Switched to bot",
-	"projectBots.switchMarker.named": "Switched to bot · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Shows every project as a bot. Switch back to V1 at any time; nothing is lost.",
 	"settings.orchestratorModeSaveFailed": "Couldn't switch Orchestrator mode. Try again."

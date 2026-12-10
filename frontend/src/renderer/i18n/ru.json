@@ -7610,6 +7610,8 @@
 	"projectBots.saveFailed": "Не удалось сохранить бота",
 	"projectBots.hostTooOld": "Обновите {{host}}, чтобы использовать Orchestrator V2. До этого его проекты остаются в списке проектов.",
 	"projectBots.hostOffline": "{{host}} не в сети. Бот откроется после переподключения.",
+	"projectBots.switchMarker.label": "Переключено на бота",
+	"projectBots.switchMarker.named": "Переключено на бота · {{name}}",
 	"projectBots.chat.switching": "Переключение оркестратора в чат…",
 	"projectBots.chat.waiting": "Ожидание завершения работы оркестратора перед переключением в чат…",
 	"projectBots.chat.failed": "Не удалось переключить оркестратор в чат.",
@@ -7638,8 +7640,6 @@
 	"projectBots.intro.drawing.objective": "Цель: выпустить оформление заказа",
 	"projectBots.intro.drawing.ask": "Раздели оформление заказа на двух исполнителей",
 	"projectBots.intro.drawing.reply": "Запущен «Checkout tests»",
-	"projectBots.switchMarker.label": "Переключено на бота",
-	"projectBots.switchMarker.named": "Переключено на бота · {{name}}",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Экспериментально. Показывает каждый проект как бота. Вернуться к V1 можно в любой момент — ничего не потеряется.",
 	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз."
