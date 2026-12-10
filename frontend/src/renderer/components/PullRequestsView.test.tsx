@@ -83,6 +83,18 @@ describe("PullRequestsList", () => {
 		expect(queries.shared.refetch).toHaveBeenCalled();
 	});
 
+	it("lists every state under All and filters by state", async () => {
+		const merged = { ...openPR, url: "https://github.com/o/r/pull/8", number: 8, state: "merged" as const };
+		queries.workspace = query({ data: [{ ...workspaces[0], sessions: [{ id: "s1", title: "Build it", prs: [openPR] } as WorkspaceSession, { id: "s2", title: "Ship it", prs: [merged] } as WorkspaceSession] }] });
+		render(<PullRequestsList />);
+		expect(screen.getByRole("tab", { name: /^All/ })).toHaveTextContent("2");
+		expect(screen.getByText("Build it")).toBeInTheDocument();
+		expect(screen.getByText("Ship it")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("tab", { name: /Merged/ }));
+		expect(screen.queryByText("Build it")).not.toBeInTheDocument();
+		expect(screen.getByText("Ship it")).toBeInTheDocument();
+	});
+
 	it("shows the error, not a tab's empty message, when a refresh fails", async () => {
 		queries.workspace = query({ data: workspaces, isError: true });
 		render(<PullRequestsList />);
@@ -96,7 +108,7 @@ describe("PullRequestsList", () => {
 		queries.sessions = query({ isLoading: true });
 		render(<PullRequestsList />);
 		expect(screen.getByRole("status")).toHaveTextContent("Loading pull requests");
-		expect(screen.queryByText(/No open pull requests/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/No pull requests yet/)).not.toBeInTheDocument();
 	});
 
 	it("lists only the session's PRs by their own titles, starting on a tab that has some, and opens one", async () => {
@@ -104,7 +116,8 @@ describe("PullRequestsList", () => {
 		const merged = { ...noPRDetails(), url: "https://github.com/o/r/pull/9", htmlUrl: "https://github.com/o/r/pull/9", number: 9, title: "Ship the list", state: "merged", provider: "github", repo: "o/r", author: "", sourceBranch: "", targetBranch: "", headSha: "", additions: 0, deletions: 0, changedFiles: 0, ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "https://github.com/o/r/pull/9", conflictFiles: [] }, updatedAt: "2026-12-02T00:00:00Z" } as SessionPRSummary;
 		const session = { id: "s1", title: "Build it", workspaceId: "p1", workspaceName: "Project", prs: [] } as unknown as WorkspaceSession;
 		render(<SessionPullRequestsList onOpen={onOpen} prs={[merged]} session={session} />);
-		expect(screen.getByRole("tab", { name: /Merged/ })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getAllByRole("tab")[0]).toHaveAccessibleName(/^All/);
+		expect(screen.getByRole("tab", { name: /^All/ })).toHaveAttribute("aria-selected", "true");
 		await userEvent.click(screen.getByText("Ship the list"));
 		expect(onOpen).toHaveBeenCalledWith("https://github.com/o/r/pull/9");
 		expect(screen.queryByText("Build it")).not.toBeInTheDocument();

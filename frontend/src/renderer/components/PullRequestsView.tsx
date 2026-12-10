@@ -16,6 +16,10 @@ import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
+type PullRequestFilter = PRState | "all";
+
+const PULL_REQUEST_FILTERS: readonly PullRequestFilter[] = ["all", ...PULL_REQUEST_STATES];
+
 export function PullRequestsView() {
 	const { t } = useTranslation();
 	return (
@@ -57,19 +61,21 @@ export function SessionPullRequestsList({ session, prs, onOpen }: { session: Wor
 
 function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onOpen }: { rows: readonly PullRequestListRow[]; compact?: boolean; loading?: boolean; onRetry?: () => void; onOpen: (row: PullRequestListRow) => void }) {
 	const { t } = useTranslation();
-	const counts = useMemo(() => countPullRequestsByState(rows), [rows]);
-	const [status, setStatus] = useState<PRState>(() => PULL_REQUEST_STATES.find((state) => counts[state] > 0) ?? "open");
-	const shown = useMemo(() => rows.filter((row) => row.pr.state === status), [rows, status]);
+	const counts = useMemo(() => ({ all: rows.length, ...countPullRequestsByState(rows) }), [rows]);
+	const [status, setStatus] = useState<PullRequestFilter>("all");
+	const shown = useMemo(() => (status === "all" ? rows : rows.filter((row) => row.pr.state === status)), [rows, status]);
 	const tabsId = useId();
-	const tabId = (state: PRState) => `${tabsId}-tab-${state}`;
+	const tabId = (state: PullRequestFilter) => `${tabsId}-tab-${state}`;
 	const panelId = `${tabsId}-panel`;
-	const tabLabels: Record<PRState, string> = {
+	const tabLabels: Record<PullRequestFilter, string> = {
+		all: t("pullRequests.tab.all"),
 		open: t("pullRequests.tab.open"),
 		draft: t("pullRequests.tab.draft"),
 		merged: t("pullRequests.tab.merged"),
 		closed: t("pullRequests.tab.closed"),
 	};
-	const empty: Record<PRState, string> = {
+	const empty: Record<PullRequestFilter, string> = {
+		all: t("pullRequests.empty.all"),
 		open: t("pullRequests.empty.open"),
 		draft: t("pullRequests.empty.draft"),
 		merged: t("pullRequests.empty.merged"),
@@ -79,7 +85,7 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 		<section aria-label={t("pullRequests.list")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-pull-requests-compact={compact || undefined}>
 			<div className={cn("flex min-h-control-md shrink-0 items-center gap-1", compact ? "px-2 pt-2" : "pt-3 pr-4 pl-(--space-4_5)")}>
 				<div aria-label={t("pullRequests.tabs")} className="flex flex-wrap items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
-					{PULL_REQUEST_STATES.map((state) => (
+					{PULL_REQUEST_FILTERS.map((state) => (
 						<Pressable
 							aria-controls={panelId}
 							aria-selected={status === state}
