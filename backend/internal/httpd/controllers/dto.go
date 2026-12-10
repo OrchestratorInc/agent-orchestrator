@@ -1354,6 +1354,21 @@ type BrowserCommandResponse struct {
 	Result    interface{}      `json:"result"`
 }
 
+// PutSessionOwnerRequest is the body of PUT /api/v1/sessions/{sessionId}/owner.
+type PutSessionOwnerRequest struct {
+	ID         string `json:"id" maxLength:"128" description:"Stable id of the bot that owns the session, such as an Orchestrator Cloud API key id."`
+	Name       string `json:"name" maxLength:"200" description:"Name shown for the bot; cut to 60 characters."`
+	WebhookURL string `json:"webhookUrl,omitempty" description:"Where events of the sessions this bot owns are also sent. https over remote access or with a token."`
+	WebhookKey string `json:"webhookKey,omitempty" description:"Sent as a Bearer token with each event. Never returned."`
+}
+
+// SessionOwnerResponse is the body of PUT and DELETE /api/v1/sessions/{sessionId}/owner.
+type SessionOwnerResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	OwnerName string           `json:"ownerName,omitempty"`
+}
+
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.
 type SetSessionMergePolicyRequest struct {
 	TerminateOnPRMerge bool `json:"terminateOnPrMerge"`
