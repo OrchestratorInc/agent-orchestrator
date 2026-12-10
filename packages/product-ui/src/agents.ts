@@ -45,6 +45,7 @@ export const AGENT_OPTIONS = [
 	"memcode",
 	"hermes",
 	"stakpak",
+	"freehand",
 ] as const;
 
 export type AgentId = (typeof AGENT_OPTIONS)[number];
@@ -100,6 +101,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	memcode: "memcode",
 	"hermes": "Hermes Agent",
 	stakpak: "Stakpak",
+	freehand: "Freehand",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(

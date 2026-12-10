@@ -41,6 +41,12 @@ Install fx from Settings → Agents on macOS or Linux (expected at
 ao spawn --name fx-task --agent fx --mode tui
 ```
 
+### Freehand
+
+Install Freehand with `uv tool install freehand-ai` (or `pip install freehand-ai`) on macOS or Linux, then sign in with `freehand login`.
+Freehand reads hooks only from `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`), so Orchestrator adds its `ao hooks freehand` entries there and marks each session's workspace as trusted; your own hooks and settings are kept.
+Freehand has no system-prompt flag, so Orchestrator sends its standing instructions with the first message. Freehand has no sandbox or approval prompt: every permission mode runs without approvals.
+
 ## Chat versus Terminal UI
 
 Unreal Agent and Docker Agent are Chat-only; the other worker adapters provide a terminal interface. See the [shipped agent harnesses](#shipped-agent-harnesses) table for supported modes.

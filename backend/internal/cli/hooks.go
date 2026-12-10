@@ -353,7 +353,7 @@ func normalizeHookPayload(payload []byte) []byte {
 // hookAgentSessionIDForHarness is shared by worker and reviewer hooks. Cline
 // must not inherit generic task/conversation aliases when its parser rejects them.
 func hookAgentSessionIDForHarness(agent string, payload []byte) string {
-	if agent == "cline" {
+	if agent == "cline" || agent == "freehand" {
 		id, _ := activitydispatch.AgentSessionID(agent, payload)
 		return id
 	}
