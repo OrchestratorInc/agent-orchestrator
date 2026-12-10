@@ -297,7 +297,8 @@ export function FooterDevicesMenu({
 		pairedName !== null
 			? "paired"
 			: view === "pair"
-				? `pair:${loadFailed || codeFailed}`
+				? // The code arriving drops Open in Settings, and a failure swaps in a retry row.
+					`pair:${loadFailed || codeFailed}:${codeValue !== null}`
 				: devices.data === undefined
 					? `loading:${devices.isError}`
 					: `list:${roster}`;

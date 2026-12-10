@@ -272,6 +272,20 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for your phone…");
 	}, 10_000);
 
+	it("keeps focus in the menu when the code arrives under a focused Open in Settings", async () => {
+		mocks.devices.mockResolvedValue([]);
+		let resolveCode: (value: unknown) => void = () => {};
+		mocks.code.mockReturnValue(new Promise((resolve) => (resolveCode = resolve)));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		(await screen.findByTestId("devices-open-settings")).focus();
+		resolveCode({ code: "one-time", expiresAt: Date.now() + 600_000 });
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: "Back to devices" })).toHaveFocus());
+	});
+
 	it("offers the Connect mobile page while the code is still being made", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.code.mockReturnValue(new Promise(() => {}));
