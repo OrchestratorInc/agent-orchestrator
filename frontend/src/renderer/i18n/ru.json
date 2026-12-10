@@ -6975,6 +6975,7 @@
 	"move.branch": "Ветка",
 	"move.noCloudProject": "В Orchestrator Cloud нет проекта для этого репозитория.",
 	"move.signedOut": "Войдите в Orchestrator Cloud, чтобы переместить эту сессию.",
+	"move.originAuthOnHost": "Origin отклонил учётные данные Git на {{host}}. Убедитесь, что на {{host}} можно выполнять fetch и push для репозитория, и попробуйте снова.",
 	"move.cloudNeedsUpdate": "Нужна более новая версия Orchestrator Cloud.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud не запускает {{agent}}.",
 	"move.branchInUse": "Сессия Cloud {{session}} уже работает в {{branch}}. Сначала архивируйте её.",

@@ -16,6 +16,8 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	daemon: {
 		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
 		localProjects: [] as { id: string }[], postCalls: [] as { path: string; body: unknown }[], defaultBranch: "main",
+		// The host each daemon client was asked for: undefined or "local" for this computer.
+		hosts: [] as (string | undefined)[],
 		// GitHub's current name and id for a renamed origin (canonicalRepo, canonicalRepoId).
 		canonical: {} as Record<string, unknown>,
 	},
@@ -36,7 +38,9 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: () => ({
+	clientForSessionHost: (host?: string) => {
+		daemon.hosts.push(host);
+		return {
 		GET: vi.fn(async (path: string) =>
 			path === "/api/v1/sessions/{sessionId}/move/preview"
 				? daemon.preview
@@ -50,8 +54,9 @@ vi.mock("../lib/host-clients", () => ({
 			const reply = daemon.posts[path];
 			return typeof reply === "function" ? reply() : reply ?? { error: { code: "UNEXPECTED", message: path } };
 		}),
-	}),
-	labelForHost: () => undefined,
+		};
+	},
+	labelForHost: (host: string) => (host === "box-a" ? "Box A" : undefined),
 }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigate }));
 vi.mock("../hooks/useCloudCp", () => ({
@@ -114,6 +119,7 @@ beforeEach(() => {
 	daemon.agents = [];
 	daemon.localProjects = [];
 	daemon.postCalls = [];
+	daemon.hosts = [];
 	uploadCloudTranscript.mockReset();
 	daemon.transcript = { data: { agentSessionId: "aid-1", transcriptGzip: btoa("gz") } };
 	cloud.signedIn = true;
@@ -123,6 +129,7 @@ beforeEach(() => {
 	daemon.defaultBranch = "main";
 	daemon.canonical = {};
 	useUnsettledMoveStore.getState().set(":app-1", undefined);
+	useUnsettledMoveStore.getState().set("box-a:app-1", undefined);
 	cloud.features = ["session.branch"];
 	cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App" }];
 	cloud.sessions = [];
@@ -161,6 +168,62 @@ it("keeps the session here and offers a retry when the push fails", async () => 
 	expect(screen.getByText("The session continues here, unchanged.")).toBeTruthy();
 	expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 	expect(cloud.createSession).not.toHaveBeenCalled();
+});
+
+describe("a session on a remote host", () => {
+	const remote = { ...session, hostId: "box-a" } as WorkspaceSession;
+	const localAuth = "Origin refused this computer's Git credentials. Check that you can fetch and push the repository here, then try again.";
+	const hostAuth = "Origin refused Box A's Git credentials. Check that you can fetch and push the repository on Box A, then try again.";
+	const exportPath = "/api/v1/sessions/{sessionId}/move/export";
+
+	it("moves through that host's daemon and names the host as the source", async () => {
+		daemon.posts = moveReplies;
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+		renderDialog(remote);
+		const user = userEvent.setup();
+		expect(await screen.findByText("feat/x")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+		// Stop, push and archive all ran on the remote host, in order.
+		expect(daemon.postCalls.map((call) => call.path)).toEqual([
+			"/api/v1/sessions/{sessionId}/exit-agent",
+			exportPath,
+			"/api/v1/sessions/{sessionId}/move/complete",
+		]);
+		expect(daemon.postCalls.find((call) => call.path === exportPath)?.body).toMatchObject({ sourceLabel: "Box A" });
+		expect(daemon.hosts.length).toBeGreaterThan(0);
+		expect(daemon.hosts.every((host) => host === "box-a")).toBe(true);
+		expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ projectId: "cloud-proj", branch: "feat/x" }), expect.anything());
+	});
+
+	it("names the host when its preview finds origin refuses its Git credentials, and moves nothing", async () => {
+		daemon.preview = { error: { code: "MOVE_ORIGIN_AUTH", message: localAuth } };
+		renderDialog(remote);
+		expect(await screen.findByText(hostAuth)).toBeTruthy();
+		expect(screen.queryByText(localAuth)).toBeNull();
+		expect(screen.getByRole("button", { name: "Move to cloud" }).hasAttribute("disabled")).toBe(true);
+		expect(daemon.postCalls).toEqual([]);
+	});
+
+	it("names the host when origin refuses its push mid-move, and the agent resumes there", async () => {
+		daemon.posts = {
+			...moveReplies,
+			[exportPath]: { error: { code: "MOVE_ORIGIN_AUTH", message: localAuth } },
+			"/api/v1/sessions/{sessionId}/resume-agent": { data: {} },
+		};
+		renderDialog(remote);
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		expect(await screen.findByText(hostAuth)).toBeTruthy();
+		expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+		expect(cloud.createSession).not.toHaveBeenCalled();
+	});
+
+	it("keeps the daemon's wording for a session on this computer", async () => {
+		daemon.preview = { error: { code: "MOVE_ORIGIN_AUTH", message: localAuth } };
+		renderDialog();
+		expect(await screen.findByText(localAuth)).toBeTruthy();
+	});
 });
 
 it("keeps the agent here stopped while Cloud does not answer, and Try again finishes the move", async () => {

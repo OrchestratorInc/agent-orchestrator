@@ -6568,6 +6568,7 @@
 	"move.branch": "Dal",
 	"move.noCloudProject": "Orchestrator Cloud'da bu depo için proje yok.",
 	"move.signedOut": "Bu oturumu taşımak için Orchestrator Cloud'a giriş yapın.",
+	"move.originAuthOnHost": "Origin, {{host}} üzerindeki Git kimlik bilgilerini reddetti. Depoyu {{host}} üzerinde fetch ve push edebildiğinizi kontrol edip yeniden deneyin.",
 	"move.cloudNeedsUpdate": "Daha yeni bir Orchestrator Cloud gerekiyor.",
 	"move.cloudAgentUnsupported": "Orchestrator Cloud {{agent}} çalıştırmıyor.",
 	"move.branchInUse": "{{session}} Cloud oturumu zaten {{branch}} üzerinde. Önce onu arşivleyin.",
