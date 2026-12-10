@@ -481,7 +481,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 								</Pressable>
 								<Tooltip>
 									<TooltipTrigger asChild>
-										<Button aria-label={t("artifactComments.local.remove")} className="shrink-0 opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => remove(comment.id)} size="icon-xs" type="button" variant="quiet">
+										<Button aria-label={t("artifactComments.local.remove")} className="shrink-0 pointer-fine:opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => remove(comment.id)} size="icon-xs" type="button" variant="quiet">
 											<X aria-hidden="true" className="size-icon-xs" />
 										</Button>
 									</TooltipTrigger>
