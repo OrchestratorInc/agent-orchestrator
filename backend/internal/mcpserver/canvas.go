@@ -113,6 +113,39 @@ func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
+// dropNewFramePlaces clears x and y on frames not yet on the canvas. The canvas
+// places a new frame itself, where the user already watches it being drawn,
+// so an agent's coordinates only move a frame that exists.
+func (s *server) dropNewFramePlaces(ctx context.Context, base string, frames []CanvasFrameInput) error {
+	placed := false
+	for _, f := range frames {
+		placed = placed || f.X != nil || f.Y != nil
+	}
+	if !placed {
+		return nil
+	}
+	var doc Canvas
+	if err := s.daemon.GetJSON(ctx, base, &doc); err != nil {
+		return err
+	}
+	onCanvas := make(map[string]bool, len(doc.Frames))
+	for _, f := range doc.Frames {
+		onCanvas[f.ID] = true
+	}
+	for i := range frames {
+		id := strings.TrimSpace(frames[i].ID)
+		if id != "" && onCanvas[id] {
+			continue
+		}
+		frames[i].X, frames[i].Y = nil, nil
+		// A later entry in the same call may move the frame this one made.
+		if id != "" {
+			onCanvas[id] = true
+		}
+	}
+	return nil
+}
+
 func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
@@ -146,6 +179,9 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 			return mcpToolError(fmt.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
 		}
 		args.Frames[i].HTML = &inlined
+	}
+	if err := s.dropNewFramePlaces(ctx, base, args.Frames); err != nil {
+		return mcpToolError(err)
 	}
 	var resp struct {
 		Canvas Canvas   `json:"canvas"`
@@ -446,8 +482,8 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Frames are static HTML and CSS: the canvas does not run JavaScript, so scripts, event handlers and iframes are dropped. ` +
 	`CSS animations, transitions, :hover styles, inline SVG, images and web fonts (Google Fonts links or @font-face) all work. ` +
-	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
-	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
+	`The canvas places each new frame itself, where the user is already watching it being drawn, filling gaps first and growing the board into a compact grid that stays in view. ` +
+	`Coordinates are CSS pixels; x grows right and y grows down. x and y only move a frame that already exists (send its id with them); they are ignored on a new frame. ` +
 	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element ` +
 	`(its path from <body>, each tag with its place among same-tag siblings, like body>main:1>h1:1, and its tag and text). ` +
 	`canvas_read lists the open ones. Comments the user sends from the chat arrive as comments on the artifact "Design canvas" (File: canvas), ` +
@@ -463,8 +499,8 @@ var canvasFrameItemSchema = map[string]any{
 			"description": "The frame to update. For a new frame, an id to give it; omit it to name the frame after its title.",
 		},
 		"title":  map[string]any{"type": "string", "minLength": 1, "maxLength": 120, "description": "Name shown above the frame, a few words."},
-		"x":      map[string]any{"type": "integer", "description": "Left edge on the board, in CSS pixels."},
-		"y":      map[string]any{"type": "integer", "description": "Top edge on the board, in CSS pixels."},
+		"x":      map[string]any{"type": "integer", "description": "Left edge on the board, in CSS pixels. Only moves a frame already on the canvas; a new frame is placed by the canvas."},
+		"y":      map[string]any{"type": "integer", "description": "Top edge on the board, in CSS pixels. Only moves a frame already on the canvas; a new frame is placed by the canvas."},
 		"width":  map[string]any{"type": "integer", "minimum": 32, "maximum": 4096},
 		"height": map[string]any{"type": "integer", "minimum": 32, "maximum": 16384},
 		"html": map[string]any{

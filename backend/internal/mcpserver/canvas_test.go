@@ -80,6 +80,40 @@ func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
 	}
 }
 
+func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, hits := canvasDaemon(t, map[string]string{
+		"GET /api/v1/sessions/aa-47/canvas":         `{"revision":1,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":1}]}`,
+		"POST /api/v1/sessions/aa-47/canvas/frames": `{"canvas":{"revision":2,"frames":[{"id":"home","title":"Home","x":40,"y":0,"width":390,"height":844,"revision":2}]},"ids":["home","settings"]}`,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	reply := runMCP(t, mcpCall("canvas_put_frames", map[string]any{"frames": []map[string]any{
+		{"id": "home", "x": 40, "y": 0},
+		{"id": "settings", "title": "Settings", "x": 9000, "y": 0, "width": 390, "height": 844, "html": "<p>s</p>"},
+	}}))[0]
+	if reply.Result.IsError {
+		t.Fatalf("result = %+v", reply.Result)
+	}
+	got := hits()
+	if len(got) < 2 || got[0].method != "GET" || got[1].method != "POST" {
+		t.Fatalf("hits = %+v", got)
+	}
+	var req struct {
+		Frames []CanvasFrameInput `json:"frames"`
+	}
+	if err := json.Unmarshal([]byte(got[1].body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Frames) != 2 || req.Frames[0].X == nil || *req.Frames[0].X != 40 {
+		t.Fatalf("the move of an existing frame was dropped: %s", got[1].body)
+	}
+	if req.Frames[1].X != nil || req.Frames[1].Y != nil {
+		t.Fatalf("a new frame kept the agent's place: %s", got[1].body)
+	}
+}
+
 func TestCanvasEditFramePatchesThePageAndScreenshotsIt(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
