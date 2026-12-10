@@ -267,9 +267,17 @@ export function FooterDevicesMenu({
 	// row coming or going) can unmount the focused row, and the open menu does
 	// not take focus back by itself. Focus that fell out of the menu goes to Back
 	// while the code is up, else to the menu, so the arrow keys keep working.
-	// The first list read swaps the loading row's Connect for the loaded one too.
+	// The first list read swaps the loading row's Connect for the loaded one too,
+	// and a refresh can drop the focused device's row, so the roster is part of it.
+	const roster = listed.map((device) => device.id).join(",");
 	const shown =
-		pairedName !== null ? "paired" : view === "pair" ? `pair:${loadFailed || codeFailed}` : devices.data === undefined ? `loading:${devices.isError}` : "list";
+		pairedName !== null
+			? "paired"
+			: view === "pair"
+				? `pair:${loadFailed || codeFailed}`
+				: devices.data === undefined
+					? `loading:${devices.isError}`
+					: `list:${roster}`;
 	useEffect(() => {
 		const menu = document.querySelector<HTMLElement>(`[data-footer-devices-menu="${menuId}"]`);
 		if (!menu || menu.contains(document.activeElement)) return;

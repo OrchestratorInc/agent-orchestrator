@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
+import { mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
@@ -54,7 +55,7 @@ function renderMenu(onOpenConnectPage = vi.fn(), onOpenDevicesPage = vi.fn(), ra
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
-	return { onOpenConnectPage, onOpenDevicesPage };
+	return { onOpenConnectPage, onOpenDevicesPage, client };
 }
 
 describe("FooterDevicesMenu", () => {
@@ -205,6 +206,23 @@ describe("FooterDevicesMenu", () => {
 		await user.click(trigger);
 		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
 		expect(document.querySelector("[data-footer-devices-menu]")).toHaveAttribute("data-side", "right");
+	});
+
+	it("keeps focus in the menu when a refresh removes the focused device", async () => {
+		mocks.devices.mockResolvedValue([iphone, ipad]);
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices, Connected" }));
+		(await screen.findByRole("menuitem", { name: /iPad Air/ })).focus();
+
+		// The iPad is revoked elsewhere; the next read drops its row while it has focus.
+		mocks.devices.mockResolvedValue([iphone]);
+		await act(() => client.invalidateQueries({ queryKey: mobileDevicesQueryKey }));
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: /iPad Air/ })).toBeNull());
+		await waitFor(() => {
+			const menu = document.querySelector("[data-footer-devices-menu]");
+			expect(menu?.contains(document.activeElement)).toBe(true);
+		});
 	});
 
 	it("keeps focus in the menu when the first list read replaces Connect", async () => {
