@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
@@ -9,6 +9,7 @@ import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove
 export { moveNeedsPlan } from "../hooks/useSessionMove";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
 import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
@@ -104,6 +105,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	// The picture shows the move only while it can happen (or has): not over a reason it can't.
 	const pictured = step !== undefined || loading || signedOut || ready;
 	const agentWorking = session.activity?.state === "active" || session.activity?.state === "blocked";
+	// The picture draws the session's project as the sidebar does: its avatar, or its letter tile.
+	const localProjects = useQuery(workspaceQueryOptions);
+	const workspace = localProjects.data?.find((candidate) => candidate.id === session.workspaceId);
+	const avatarProjects = useMemo(() => (workspace ? [workspace] : []), [workspace]);
+	const avatars = useProjectAvatars(avatarProjects);
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !moving && onClose()}>
@@ -117,8 +123,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 			>
 				{pictured ? (
 					<MoveIllustration
-						branch={branch || undefined}
+						avatarUrl={workspace ? avatars.get(projectAvatarKey(workspace)) : undefined}
 						project={projectName || session.workspaceName}
+						seed={workspace?.path || session.workspaceId}
 						state={result ? "done" : "idle"}
 						title={session.title}
 						working={agentWorking}

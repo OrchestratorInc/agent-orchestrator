@@ -139,14 +139,15 @@ it("shows what moves, then opens the Cloud session and closes on success", async
 	const user = userEvent.setup();
 	expect((await screen.findByTestId("move-summary")).textContent).toBe("This session moves to your app Cloud project with a summary of its conversation. It's archived on this computer.");
 	expect(screen.getByText("2 uncommitted files are committed and pushed with it.")).toBeTruthy();
-	// No branch, size or worktree details in the text: the branch shows only on the pictured card.
-	expect(screen.getAllByText("feat/x").every((node) => node.closest("[data-testid='move-illustration']"))).toBe(true);
+	// No branch, size or worktree details anywhere.
+	expect(screen.queryByText("feat/x")).toBeNull();
 	expect(screen.getByRole("heading", { name: "Move this session to the cloud" })).toBeTruthy();
-	// The picture draws the real session moving into the real Cloud project.
+	// The picture is the sidebar's project row, with the session under it, gaining the Cloud mark.
 	const picture = screen.getByTestId("move-illustration");
 	expect(picture.getAttribute("aria-hidden")).toBe("true");
 	expect(picture.textContent).toContain("Fix login");
 	expect(picture.textContent).toContain("app");
+	expect(picture.querySelector("[data-cloud-mark]")).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	expect(cloud.createSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ projectId: "cloud-proj", branch: "feat/x" }), expect.anything());
