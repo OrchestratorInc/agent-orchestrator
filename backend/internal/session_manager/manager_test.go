@@ -14003,6 +14003,11 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 	if !strings.Contains(pointer, browserPrecedencePrompt) {
 		t.Fatalf("desktop pointer lost the ao browser precedence rule:\n%s", pointer)
 	}
+	// Both browser rules allow a browser the user explicitly names, so neither
+	// contradicts the other.
+	if !strings.Contains(pointer, "Unless the user explicitly names one, do not use a Codex/host in-app browser connector") {
+		t.Fatalf("desktop pointer forbids a browser the user names:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
 	}

@@ -7723,7 +7723,7 @@ const browserPrecedencePrompt = "Use `ao browser` for all browsing here unless t
 func (m *Manager) aoSkillPointer(chat bool) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
-	const ownBrowser = "Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a browser MCP instead: those are separate browsers and cannot see or control it. "
+	const ownBrowser = "Unless the user explicitly names one, do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"To inspect or interact with a page, read `commands/browser.md` and use `ao browser`: it operates the same live page the user sees in this panel. " + ownBrowser
 	if m.agentBrowserURL != "" {
