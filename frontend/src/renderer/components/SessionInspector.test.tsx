@@ -1193,6 +1193,10 @@ describe("SessionInspector PR section", () => {
           { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
         ] }, error: undefined };
       }
+      // A read that succeeds, so a retry can't pass for a fresh read below.
+      if (path === "/api/v1/sessions/{sessionId}/workspace/history") {
+        return { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: current.headSha, baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined };
+      }
       return respond(path, ...rest);
     });
     const historyQueries = () => getMock.mock.calls
@@ -1210,11 +1214,12 @@ describe("SessionInspector PR section", () => {
     expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
 
     // A push to the PR moves its head: its history is read again, still as the PR.
+    // The first read succeeded, so nothing retries it: the second read is the head's.
     const prReads = () => historyQueries().filter((query) => (query as { prNumber?: number } | undefined)?.prNumber === 7).length;
-    const before = prReads();
+    expect(prReads()).toBe(1);
     current = { ...current, headSha: "sha-7-pushed" };
     act(() => seedPRSummaries(queryClient, [current]));
-    await waitFor(() => expect(prReads()).toBeGreaterThan(before));
+    await waitFor(() => expect(prReads()).toBe(2));
     expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
   });
 
