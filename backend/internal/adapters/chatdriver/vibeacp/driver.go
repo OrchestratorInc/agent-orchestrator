@@ -83,13 +83,15 @@ func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]st
 // resolveVibeACPBinary finds the `vibe-acp` executable. Vibe's one-line and uv
 // installers place it beside `vibe`, so the sibling of the plugin-resolved
 // binary is preferred; PATH and common user install locations are the fallback.
+// The adapter does not depend on the CLI resolving: an unresolved `vibe` only
+// skips the sibling preference.
 func resolveVibeACPBinary(ctx context.Context, plugin vibePlugin) (string, error) {
-	vibeBinary, err := plugin.ResolveBinary(ctx)
-	if err != nil {
-		return "", err
-	}
-	if sibling := binaryutil.SiblingBinary(vibeBinary, vibeACPSpec); sibling != "" {
-		return sibling, nil
+	if vibeBinary, err := plugin.ResolveBinary(ctx); err == nil {
+		if sibling := binaryutil.SiblingBinary(vibeBinary, vibeACPSpec); sibling != "" {
+			return sibling, nil
+		}
+	} else if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
 	}
 	return binaryutil.ResolveBinary(ctx, vibeACPSpec)
 }

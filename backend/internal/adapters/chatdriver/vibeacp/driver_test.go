@@ -2,6 +2,7 @@ package vibeacp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,6 +76,31 @@ func TestResolveVibeACPBinaryFallsBackToPATH(t *testing.T) {
 	if got != acp {
 		t.Fatalf("resolved = %q, want %q", got, acp)
 	}
+}
+
+// An installed adapter is found even when the plugin cannot resolve `vibe`.
+func TestResolveVibeACPBinaryDoesNotNeedTheCLI(t *testing.T) {
+	pathDir := t.TempDir()
+	acp := filepath.Join(pathDir, binaryName("vibe-acp"))
+	writeExecutable(t, acp)
+	t.Setenv("PATH", pathDir)
+
+	got, err := resolveVibeACPBinary(context.Background(), missingPlugin{})
+	if err != nil {
+		t.Fatalf("resolveVibeACPBinary: %v", err)
+	}
+	if got != acp {
+		t.Fatalf("resolved = %q, want %q", got, acp)
+	}
+}
+
+type missingPlugin struct{}
+
+func (missingPlugin) ResolveBinary(context.Context) (string, error) {
+	return "", errors.New("vibe: binary not found")
+}
+func (missingPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
+	return ports.AgentAuthStatusUnknown, nil
 }
 
 type fixedPlugin string
