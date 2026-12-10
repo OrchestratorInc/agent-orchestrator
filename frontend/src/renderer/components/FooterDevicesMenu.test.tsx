@@ -147,6 +147,27 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 10_000);
 
+	it("does not call a paired phone that is re-keyed a new pairing", async () => {
+		mocks.devices.mockResolvedValue([ipad]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+
+		// The same phone registers again under a new id.
+		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }]);
+		const reads = mocks.devices.mock.calls.length;
+		await waitFor(() => expect(mocks.devices.mock.calls.length).toBeGreaterThan(reads), { timeout: 4000 });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.queryByText("iPad Air connected")).toBeNull();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+
+		// A phone that really scans still shows up.
+		mocks.devices.mockResolvedValue([{ ...ipad, id: "d2-rekeyed" }, iphone]);
+		expect(await screen.findByText("iPhone 17 Pro connected", {}, { timeout: 4000 })).toBeInTheDocument();
+	}, 15_000);
+
 	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();

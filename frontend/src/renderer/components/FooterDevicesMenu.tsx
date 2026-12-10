@@ -131,17 +131,23 @@ export function FooterDevicesMenu({
 			setBaselineReady(true);
 			return;
 		}
-		const added = devices.data.find((device) => device.kind !== "account" && !knownIds.current?.has(device.id));
-		if (!added) {
-			// A device gone is a revoke, which also drops unused codes: the code on
-			// screen is dead, so a fresh one replaces it. A removal is not a pairing.
-			const ids = new Set(devices.data.map((device) => device.id));
-			if ([...knownIds.current].some((id) => !ids.has(id))) {
+		const ids = new Set(devices.data.map((device) => device.id));
+		const known = knownIds.current;
+		const removed = [...known].filter((id) => !ids.has(id)).length;
+		const arrivals = devices.data.filter((device) => device.kind !== "account" && !known.has(device.id));
+		// An id that leaves as another arrives is a phone already paired being
+		// re-keyed (a legacy phone registering again), not the one scanning now,
+		// so only arrivals beyond the departures count as a pairing.
+		if (arrivals.length <= removed) {
+			if (removed > 0) {
 				knownIds.current = ids;
-				void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+				// Only departures is a revoke, which also drops unused codes: the
+				// code on screen is dead, so a fresh one replaces it.
+				if (arrivals.length === 0) void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 			}
 			return;
 		}
+		const added = arrivals[arrivals.length - 1];
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
