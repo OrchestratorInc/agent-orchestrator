@@ -759,6 +759,12 @@ func Run(buildVersion string) (retErr error) {
 		return errors.Errorf("wire session service: %w", err)
 	}
 	createdPRs.Bind(sessionSvc)
+	// Before anything marks agents exited: a crash writes no quit markers, so
+	// the sessions it cut off mid-turn and the orchestrators it stopped are
+	// read from what the last run recorded.
+	if err := wiredSessMgr.NoteInterruptedWork(ctx); err != nil {
+		log.Warn("recording the work the last run left could not finish", "err", err)
+	}
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
@@ -1869,7 +1875,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
+			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, startupReconcileDone, log)
 		}()
 	})
 

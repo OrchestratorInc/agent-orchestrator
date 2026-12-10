@@ -1052,6 +1052,7 @@ func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool) 
 func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)               {}
 func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
 func (*fakeSessionLifecycle) ResumeAfterQuit(context.Context) error                     { return nil }
+func (*fakeSessionLifecycle) NoteInterruptedWork(context.Context) error                 { return nil }
 func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil

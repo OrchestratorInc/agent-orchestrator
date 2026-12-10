@@ -241,3 +241,148 @@ func TestResumeAfterQuitDoesNotStartAFreshConversation(t *testing.T) {
 		t.Fatalf("created=%d marker=%v; want no fresh launch and the session left to a person", rt.created, resumeMarked(t, m, "mer-1"))
 	}
 }
+
+func startMarked(t *testing.T, m *Manager, id domain.SessionID) bool {
+	t.Helper()
+	_, err := os.Stat(m.startAfterRestartPath(id))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// crashedResumeManager is the 2026-12-09 23:33 restart: macOS rebooted with
+// no desktop quit, so no marker was written, and the session's record still
+// says what it was doing (edit) when the daemon died.
+func crashedResumeManager(t *testing.T, edit func(*domain.SessionRecord)) (*Manager, *fakeStore, *fakeMessenger) {
+	t.Helper()
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	messenger := &fakeMessenger{}
+	m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
+	rec := st.sessions["mer-1"]
+	edit(&rec)
+	st.sessions["mer-1"] = rec
+	return m, st, messenger
+}
+
+// The startup reconcile finds every agent gone and marks it exited.
+func agentsFoundGone(st *fakeStore) {
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityExited
+	st.sessions["mer-1"] = rec
+}
+
+// A worker mid-turn when the machine crashed is resumed at the next start and
+// asked to carry on, as one a quit stopped would be.
+func TestCrashedMidTurnWorkerIsResumedAndAskedToContinue(t *testing.T) {
+	m, st, messenger := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+	})
+	if err := m.NoteInterruptedWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !resumeMarked(t, m, "mer-1") {
+		t.Fatal("the turn the crash cut off was not recorded for resume")
+	}
+	agentsFoundGone(st)
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("agent is %q, want it resumed", got)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(messenger.msgs) != 1 || !strings.Contains(messenger.msgs[0], "Pick up where you left off") {
+		t.Fatalf("msgs = %q, want one ask to continue", messenger.msgs)
+	}
+}
+
+// A turn interrupted longer ago than interruptedFor, and a session a person
+// had stopped (its agent already exited), are left as they were: worker or
+// orchestrator.
+func TestCrashLeavesStaleTurnsAndStoppedSessionsAlone(t *testing.T) {
+	for name, edit := range map[string]func(*domain.SessionRecord){
+		"stale turn": func(rec *domain.SessionRecord) {
+			rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-interruptedFor - time.Hour)}
+		},
+		"stopped worker": func(rec *domain.SessionRecord) {
+			rec.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: time.Now().Add(-time.Hour)}
+		},
+		"stopped orchestrator": func(rec *domain.SessionRecord) {
+			rec.Kind = domain.KindOrchestrator
+			rec.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: time.Now().Add(-time.Hour)}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := crashedResumeManager(t, edit)
+			if err := m.NoteInterruptedWork(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if resumeMarked(t, m, "mer-1") || startMarked(t, m, "mer-1") {
+				t.Fatal("recorded a session that must be left as it was")
+			}
+			agentsFoundGone(st)
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityExited {
+				t.Fatalf("agent is %q, want it left stopped", got)
+			}
+		})
+	}
+}
+
+// An orchestrator that was idle when the daemon stopped is started again,
+// without a message: coordination resumes before any report wakes it.
+func TestIdleOrchestratorIsStartedAfterARestart(t *testing.T) {
+	m, st, messenger := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+		rec.Kind = domain.KindOrchestrator
+		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+	})
+	if err := m.NoteInterruptedWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if resumeMarked(t, m, "mer-1") || !startMarked(t, m, "mer-1") {
+		t.Fatal("an idle orchestrator must be marked to start, not to resume a turn")
+	}
+	agentsFoundGone(st)
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityIdle {
+		t.Fatalf("orchestrator is %q, want it started", got)
+	}
+	if startMarked(t, m, "mer-1") || len(messenger.msgs) != 0 {
+		t.Fatalf("marker kept or messages sent: %q", messenger.msgs)
+	}
+	if err := m.ResumeAfterQuit(ctx); err != nil || len(messenger.msgs) != 0 {
+		t.Fatalf("a later pass acted again: err=%v msgs=%q", err, messenger.msgs)
+	}
+}
+
+// A clean quit records the orchestrators it stops the same way, and not one a
+// person had stopped.
+func TestStopAgentsForQuitMarksRunningOrchestratorsToStart(t *testing.T) {
+	for state, want := range map[domain.ActivityState]bool{domain.ActivityIdle: true, domain.ActivityExited: false} {
+		t.Run(string(state), func(t *testing.T) {
+			manager, store, runtime, _ := newManager()
+			manager.dataDir = t.TempDir()
+			store.sessions["mer-orch"] = domain.SessionRecord{
+				ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
+				Activity: domain.Activity{State: state},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", RuntimeHandleID: "tmux-mer-orch", RuntimeLaunchID: "launch-current"},
+			}
+			runtime.aliveByHandle = map[string]bool{"tmux-mer-orch": true}
+			manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
+			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := startMarked(t, manager, "mer-orch"); got != want {
+				t.Fatalf("recorded to start = %v, want %v", got, want)
+			}
+		})
+	}
+}

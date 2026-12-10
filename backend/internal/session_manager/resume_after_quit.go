@@ -2,14 +2,13 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,10 +57,10 @@ func (m *Manager) noteResumeAfterQuit(id domain.SessionID) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("record resume after quit: %w", err)
+		return errors.Errorf("record resume after quit: %w", err)
 	}
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		return fmt.Errorf("record resume after quit: %w", err)
+		return errors.Errorf("record resume after quit: %w", err)
 	}
 	return nil
 }
@@ -108,6 +107,91 @@ func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
 	}
 }
 
+// interruptedFor bounds how long after its last activity a session that was
+// mid-turn when the daemon last stopped, by a quit or a crash, is still
+// resumed at the next start.
+const interruptedFor = 24 * time.Hour
+
+// startAfterRestartDir holds a marker for each orchestrator that was running,
+// idle or working, when the daemon last stopped: coordination resumes on its
+// own instead of waiting for a report or a person to wake it.
+func (m *Manager) startAfterRestartDir() string {
+	if m.dataDir == "" {
+		return ""
+	}
+	return filepath.Join(m.dataDir, "start-after-restart")
+}
+
+func (m *Manager) startAfterRestartPath(id domain.SessionID) string {
+	name := string(id)
+	dir := m.startAfterRestartDir()
+	if dir == "" || name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
+func (m *Manager) noteStartAfterRestart(id domain.SessionID) error {
+	path := m.startAfterRestartPath(id)
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return errors.Errorf("record start after restart: %w", err)
+	}
+	return os.WriteFile(path, nil, 0o600)
+}
+
+func (m *Manager) clearStartAfterRestart(id domain.SessionID) {
+	path := m.startAfterRestartPath(id)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && m.logger != nil {
+		m.logger.Warn("clear start after restart", "sessionID", id, "error", err)
+	}
+}
+
+func (m *Manager) logResume(msg string, args ...any) {
+	if m.logger != nil {
+		m.logger.Info(msg, args...)
+	}
+}
+
+// NoteInterruptedWork records what the daemon's last run left running, read
+// before anything at this start marks agents exited: a crash or power loss
+// writes none of the markers a desktop quit does. A session mid-turn within
+// interruptedFor is resumed like one a quit stopped, and an orchestrator that
+// was running, idle or working, is started again. A session a person stopped
+// (its agent already exited), or one asleep, is left as it was. Call it once,
+// before the activity observer and the startup reconcile.
+func (m *Manager) NoteInterruptedWork(ctx context.Context) error {
+	recs, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return errors.Errorf("note interrupted work: %w", err)
+	}
+	now := m.clock()
+	var errs []error
+	for _, rec := range recs {
+		if rec.IsTerminated || rec.IsTaskPreparation {
+			continue
+		}
+		if rec.Activity.State == domain.ActivityActive {
+			if since := now.Sub(rec.Activity.LastActivityAt); rec.Activity.LastActivityAt.IsZero() || since > interruptedFor {
+				m.logResume("skipped: interrupted turn too old to resume", "sessionID", rec.ID, "lastActivityAt", rec.Activity.LastActivityAt)
+			} else if _, statErr := os.Stat(m.resumeAfterQuitPath(rec.ID)); errors.Is(statErr, os.ErrNotExist) {
+				errs = append(errs, m.noteResumeAfterQuit(rec.ID))
+				m.logResume("interrupted turn found; resuming it once startup finishes", "sessionID", rec.ID)
+			}
+		}
+		if rec.Kind == domain.KindOrchestrator && rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
+			errs = append(errs, m.noteStartAfterRestart(rec.ID))
+			m.logResume("orchestrator was running; starting it once startup finishes", "sessionID", rec.ID)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ResumeAfterQuit brings back each session the last desktop quit stopped
 // mid-turn: an exited agent is started again, and an agent that is back and
 // idle is asked to continue, once. A session someone already got going, or
@@ -118,28 +202,26 @@ func (m *Manager) ResumeAfterQuit(ctx context.Context) error {
 	if dir == "" {
 		return nil
 	}
+	errs := []error{m.startOrchestratorsAfterRestart(ctx)}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return errors.Join(errs...)
 	}
 	if err != nil {
-		return fmt.Errorf("list sessions to resume after quit: %w", err)
+		return errors.Join(append(errs, errors.Errorf("list sessions to resume after quit: %w", err))...)
 	}
-	var errs []error
 	for _, entry := range entries {
 		id := domain.SessionID(entry.Name())
 		if entry.IsDir() || m.resumeAfterQuitPath(id) == "" {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && m.clock().Sub(info.ModTime()) > resumeAfterQuitFor {
-			if m.logger != nil {
-				m.logger.Warn("not resuming a session stopped by a desktop quit over an hour ago", "sessionID", id)
-			}
+			m.logResume("skipped: not resuming a session stopped over an hour ago", "sessionID", id)
 			m.clearResumeAfterQuit(id)
 			continue
 		}
 		if err := m.resumeAfterQuitSession(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("resume %s after quit: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after quit: %w", id, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -159,6 +241,7 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 		// A move to AO Cloud that is still pending is a person's to finish or
 		// roll back; resuming here would end it.
 		if rec.MoveStarted != "" {
+			m.logResume("skipped: interrupted turn not resumed, its move to AO Cloud is pending", "sessionID", id)
 			m.clearResumeAfterQuit(id)
 			return nil
 		}
@@ -167,12 +250,14 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 		// conversation: without one the agent would start over from its first
 		// prompt, which nobody asked for, so that session is left to a person.
 		if _, err := m.resumeAgentWithMode(ctx, id, true, nil); err != nil {
-			if errors.Is(err, ports.ErrNativeHistoryUnavailable) || errors.Is(err, ErrNotResumable) {
+			if errors.Is(err, ports.ErrNativeHistoryUnavailable) || errors.Is(err, ErrNotResumable) || errors.Is(err, ports.ErrChatUsageLimited) {
+				m.logResume("skipped: interrupted turn not resumed", "sessionID", id, "reason", err)
 				m.clearResumeAfterQuit(id)
 				return nil
 			}
 			return err
 		}
+		m.logResume("resumed interrupted turn", "sessionID", id)
 		return m.noteResumedAfterQuit(id)
 	case domain.ActivityIdle:
 		// Only the launch this sweep started is owed the ask. A person who
@@ -182,6 +267,7 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 			if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil {
 				return err
 			}
+			m.logResume("asked the resumed agent to pick up where it left off", "sessionID", id)
 		}
 		m.clearResumeAfterQuit(id)
 		return nil
@@ -192,4 +278,78 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 		// Not reported since the launch: look again on the next sweep.
 		return nil
 	}
+}
+
+// startOrchestratorsAfterRestart starts each orchestrator the daemon's last
+// run left running and finds stopped now, so coordination resumes on its own.
+// It is not asked anything: it was not mid-turn, or the interrupted-turn
+// marker resumes and asks it. One a person stopped since, one asleep, one
+// moving to AO Cloud, and one a usage limit holds are left alone. One that
+// cannot start yet is tried again on later sweeps, up to resumeAfterQuitFor.
+func (m *Manager) startOrchestratorsAfterRestart(ctx context.Context) error {
+	dir := m.startAfterRestartDir()
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("list orchestrators to start after restart: %w", err)
+	}
+	var errs []error
+	for _, entry := range entries {
+		id := domain.SessionID(entry.Name())
+		if entry.IsDir() || m.startAfterRestartPath(id) == "" {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && m.clock().Sub(info.ModTime()) > resumeAfterQuitFor {
+			m.logResume("skipped: orchestrator did not start within an hour of the restart", "sessionID", id)
+			m.clearStartAfterRestart(id)
+			continue
+		}
+		if err := m.startOrchestratorAfterRestart(ctx, id); err != nil {
+			errs = append(errs, errors.Errorf("start orchestrator %s after restart: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) startOrchestratorAfterRestart(ctx context.Context, id domain.SessionID) error {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !ok || rec.IsTerminated || rec.Kind != domain.KindOrchestrator:
+		m.clearStartAfterRestart(id)
+		return nil
+	case rec.Activity.State != domain.ActivityExited:
+		// Running already, or not reported since the launch: nothing to start.
+		if rec.Activity.State != "" {
+			m.logResume("skipped: orchestrator already running", "sessionID", id)
+			m.clearStartAfterRestart(id)
+		}
+		return nil
+	case rec.MoveStarted != "":
+		m.logResume("skipped: orchestrator not started, its move to AO Cloud is pending", "sessionID", id)
+		m.clearStartAfterRestart(id)
+		return nil
+	case rec.HibernatedAt != nil:
+		m.logResume("skipped: orchestrator asleep; a message wakes it", "sessionID", id)
+		m.clearStartAfterRestart(id)
+		return nil
+	}
+	if _, err := m.resumeAgentWithMode(ctx, id, true, nil); err != nil {
+		if errors.Is(err, ports.ErrNativeHistoryUnavailable) || errors.Is(err, ErrNotResumable) || errors.Is(err, ports.ErrChatUsageLimited) {
+			m.logResume("skipped: orchestrator not started", "sessionID", id, "reason", err)
+			m.clearStartAfterRestart(id)
+			return nil
+		}
+		return err
+	}
+	m.logResume("started orchestrator", "sessionID", id)
+	m.clearStartAfterRestart(id)
+	return nil
 }
