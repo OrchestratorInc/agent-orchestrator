@@ -1876,14 +1876,16 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			}
 			// The open baseline below would overwrite a stored PR's final state.
 			if pr.Merged || pr.Closed {
-				_, stored, err := o.store.GetPR(ctx, known.URL)
+				row, stored, err := o.store.GetPR(ctx, known.URL)
 				if err != nil {
 					o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
 					if markRepoFailed != nil {
 						markRepoFailed(repo)
 					}
 				}
-				if stored || err != nil {
+				// Reopened and merged since the last poll: track it again, as a reopen would.
+				reopened := row.Closed && pr.Merged && row.SessionID == sr.session.ID
+				if err != nil || (stored && !reopened) {
 					continue
 				}
 			}

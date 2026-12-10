@@ -3422,6 +3422,22 @@ func TestPoll_TerminalPRInListingIsStoredSamePoll(t *testing.T) {
 			if provider.listCalls != 2 || len(store.writes) != 0 || len(provider.fetchBatches) != 0 {
 				t.Fatalf("listings=%d writes=%#v fetches=%#v, want the listed %s PR ignored", provider.listCalls, store.writes, provider.fetchBatches, state)
 			}
+
+			if state != domain.PRStateClosed {
+				return
+			}
+			// Reopened and merged between polls.
+			terminal.PR.State, terminal.PR.Merged, terminal.PR.Closed = "merged", true, false
+			provider.openPRs[key] = []ports.SCMPRObservation{terminal.PR}
+			provider.openPRs[key][0].Author = "alice"
+			provider.observations[prKey(testRepo, 1)] = terminal
+			provider.repoGuards[key] = ports.SCMGuardResult{ETag: "repo4"}
+			if err := obs.Poll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(store.writes); n == 0 || !store.writes[n-1].pr.Merged {
+				t.Fatalf("writes=%#v, want the closed PR stored as merged", store.writes)
+			}
 		})
 	}
 }
