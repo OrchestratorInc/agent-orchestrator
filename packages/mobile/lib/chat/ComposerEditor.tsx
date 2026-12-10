@@ -10,10 +10,12 @@ import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
+import { withSteadyTiming } from "../steadyTiming";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { composerDraftFromComposer, hiddenEdges } from "./composerLayout";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS } from "./composerStyles";
 
@@ -36,6 +38,8 @@ export type ComposerEditorOpening = {
 	typing: boolean;
 	initialText: string;
 	placeholder: string;
+	/** What the field is, read out as it takes focus: the composer field's own name. */
+	fieldLabel: string;
 	sendLabel: string;
 	onChange(text: string): void;
 	/** The editor's caret moved, so the draft's caret stays current while it is open. */
@@ -109,6 +113,7 @@ const FOCUS_WAIT_MS = 250;
 export function ComposerEditor({
 	initialText,
 	placeholder,
+	fieldLabel,
 	sendLabel,
 	canSendEmpty,
 	sendBlocked,
@@ -124,6 +129,7 @@ export function ComposerEditor({
 }: {
 	initialText: string;
 	placeholder: string;
+	fieldLabel: string;
 	sendLabel: string;
 	canSendEmpty: boolean;
 	/** The composer cannot send right now (one is going out, the draft is still loading): Send waits, Collapse does not. */
@@ -163,6 +169,9 @@ export function ComposerEditor({
 	// shows it. (Driving the field from `liveText` alone would lag the typing.)
 	const sentText = useRef<string[]>([]);
 	useEffect(() => {
+		// Closing, the card keeps the draft it is folding away: a send clears the
+		// composer's at once, which showed the placeholder as the card shrank.
+		if (closing.current) return;
 		const next = composerDraftFromComposer(sentText.current, liveText);
 		sentText.current = next.sent;
 		if (next.take && liveText !== text) setText(liveText);
@@ -242,34 +251,42 @@ export function ComposerEditor({
 		drawn.value = withDelay(time(CONTENT_DELAY_MS), withTiming(1, { duration: time(CONTENT_IN_MS) }));
 	};
 
-	const close = (send: boolean) => {
+	const close = (send: boolean, back = false) => {
 		if (closing.current || (send && !canSend)) return;
 		closing.current = true;
 		haptics.tap();
-		// Typing carries on in the composer: hand it the keyboard now, so the
-		// keyboard stays up while the card shrinks into the pill. Android's back
+		// Typing carries on in the composer: hand it the keyboard once the card has
+		// landed (at the tap, the handover stalled the shrink's first frames on iOS),
+		// the card's field holding it till then. Android's back
 		// key hides the keyboard but leaves the field focused: that is not typing.
+		// Nor is the back key that collapses the card: it reaches the card once
+		// the keyboard is down, though the keyboard can still read as up when the
+		// press that hid it arrives too (seen once in five on an emulator), and
+		// taking it for typing put the keyboard straight back up.
 		// A send ends the typing, as the composer's own Send does: the keyboard
 		// goes down, and the composer's field, clearing for the send, keeps no caret.
-		const typing = !send && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
+		const typing = !send && !back && (inputRef.current?.isFocused() ?? false) && (Platform.OS !== "android" || KeyboardController.isVisible());
 		if (send) onSend();
-		if (typing) focusComposer(cursor.current);
-		drawn.value = withTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
+		drawn.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CONTENT_OUT_MS });
+		const landed = () => {
+			if (typing) focusComposer(cursor.current);
+			onDismissed();
+		};
 		const shrink = (frame: ComposerFrame | null) => {
 			if (page) holdPill(frame, page);
-			veil.value = withTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS });
-			morph.value = withTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS, easing: MORPH_EASING }, (finished) => {
-				if (finished) scheduleOnRN(onDismissed);
+			veil.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS });
+			morph.value = withSteadyTiming(0, { duration: reduceMotion ? 0 : CLOSE_MS, easing: MORPH_EASING }, (finished) => {
+				"worklet";
+				if (finished) scheduleOnRN(landed);
 			});
 		};
-		// A frame for the composer to take the edited draft, and the keyboard,
-		// before its pill is measured.
+		// A frame for the composer to take the edited draft before its pill is measured.
 		requestAnimationFrame(() => { void measureOrigin().then(shrink, () => shrink(null)); });
 	};
 
 	// Android's back collapses it, the same way.
 	useEffect(() => {
-		const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(false); return true; });
+		const sub = BackHandler.addEventListener("hardwareBackPress", () => { close(false, true); return true; });
 		return () => sub.remove();
 	});
 
@@ -310,7 +327,9 @@ export function ComposerEditor({
 			}}
 		>
 			<Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop, backdrop]} />
-			<Animated.View pointerEvents="none" style={[styles.surface, surface]} />
+			<Animated.View pointerEvents="none" style={[styles.surface, surface]}>
+				{CARD_GLASS ? <ComposerGlass radius={COMPOSER_RADIUS} /> : null}
+			</Animated.View>
 			{/* The draft and its controls stay at the card's full size throughout,
 			    so nothing lays out again while the card grows; they show once it
 			    is nearly there. A tap in the card's margins lands in the draft. */}
@@ -318,7 +337,7 @@ export function ComposerEditor({
 				<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={styles.cardPress}>
 					<TextInput
 						ref={inputRef}
-						accessibilityLabel="Message the agent"
+						accessibilityLabel={fieldLabel}
 						multiline
 						value={text}
 						onChangeText={(value) => { sentText.current.push(value); setText(value); onChange(value); }}
@@ -350,8 +369,8 @@ export function ComposerEditor({
 						style={styles.input}
 						maxLength={40_000}
 					/>
-					<EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />
-					<EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />
+					{CARD_GLASS ? null : <EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />}
+					{CARD_GLASS ? null : <EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />}
 					<Pressable
 						accessibilityRole="button"
 						accessibilityLabel="Collapse editor"
@@ -401,6 +420,7 @@ export function ComposerEditorHost({ editor, sendBlocked, text, canSendEmpty, on
 	return <ComposerEditor
 		initialText={editor.initialText}
 		placeholder={editor.placeholder}
+		fieldLabel={editor.fieldLabel}
 		sendLabel={editor.sendLabel}
 		canSendEmpty={canSendEmpty}
 		sendBlocked={sendBlocked}
@@ -447,9 +467,14 @@ const fadeStyles = StyleSheet.create({
  * The card is the composer it grew from, in the composer's own face. Android's
  * composer is a sheet a step off the page with a hairline rim (see
  * composer-glass.android); grown into a grey card instead, it changed material
- * as it opened. iOS's glass composer grows into the elevated fill.
+ * as it opened. On iOS 26 the composer is Liquid Glass, and so is the card: a
+ * flat fill there turned the glass pill into a near-black slab in dark mode.
+ * Glass has no single colour for the edge fades to blend into, so the draft
+ * is clipped at the card's edge instead, as the glass composer's own field is.
+ * Before iOS 26 the composer, and so the card, is the elevated fill.
  */
 const CARD_RIMMED = Platform.OS === "android";
+const CARD_GLASS = Platform.OS === "ios" && composerGlassSupported;
 const cardFill = (t: Theme) => (CARD_RIMMED ? t.bgSurface : t.bgElevated);
 
 const makeStyles = (t: Theme) => StyleSheet.create({
@@ -460,7 +485,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// so it reads as the same shape getting taller.
 	surface: {
 		position: "absolute",
-		backgroundColor: cardFill(t),
+		backgroundColor: CARD_GLASS ? "transparent" : cardFill(t),
 		borderRadius: COMPOSER_RADIUS,
 		borderCurve: "continuous",
 		...(CARD_RIMMED ? { borderWidth: rowDividerWidth, borderColor: t.borderDefault } : null),

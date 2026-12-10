@@ -2304,7 +2304,8 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("dialog", { name: "Set up project" })).toBeInTheDocument();
 		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith("Choose a project repository");
 		const dialog = screen.getByRole("dialog", { name: "Set up project" });
-		expect(dialog).toHaveClass("left-1/2", "top-1/2", "-translate-x-1/2", "-translate-y-1/2");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
+		expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "translate-x-[-50%]", "translate-y-[-50%]");
 		await user.click(screen.getByRole("button", { name: "Create and start" }));
 
 		await waitFor(() =>
@@ -2684,7 +2685,7 @@ describe("Sidebar", () => {
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Go Back" }));
+		await user.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
 		expect(onCreateProject).not.toHaveBeenCalled();
 	});
@@ -3712,15 +3713,17 @@ describe("Sidebar", () => {
 
 		const workingDot = sessionDot("working task");
 		expect(workingDot).toHaveAttribute("data-session-spinner");
-		expect(workingDot).toHaveClass("animate-spin", "text-status-working");
+		expect(workingDot).toHaveClass("session-spinner", "text-status-working");
+		expect(workingDot).not.toHaveClass("animate-spin");
 
-		// A working agent spins even when its PR has a state to flag.
-		expect(sessionDot("ci failed task")).toHaveAttribute("data-session-spinner");
+		const fixingCiDot = sessionDot("ci failed task");
+		expect(fixingCiDot).toHaveAttribute("data-session-spinner");
+		expect(fixingCiDot).toHaveClass("session-spinner", "text-status-validating");
 		expect(sessionDot("review task")).toHaveAttribute("data-session-marker", "review");
 		expect(sessionDot("review task")).toHaveClass("icon-circle-alert", "text-status-in-review");
 		expect(sessionDot("ready task")).toHaveAttribute("data-session-marker", "ready");
 		expect(sessionDot("merged task")).toHaveAttribute("data-session-marker", "merged");
-		expect(sessionDot("merged task")).not.toHaveClass("animate-spin");
+		expect(sessionDot("merged task")).not.toHaveAttribute("data-session-spinner");
 	});
 
 	it("shows a red alert icon instead of a dot when a session needs input", () => {
@@ -4219,7 +4222,7 @@ describe("Sidebar", () => {
 			.getByLabelText("Open idle task receiving work")
 			.querySelector<HTMLElement>("[data-session-status]");
 		expect(dot).toHaveAttribute("data-session-spinner");
-		expect(dot).toHaveClass("animate-spin");
+		expect(dot).toHaveClass("session-spinner");
 	});
 
 	it("keeps idle sessions quiet and shows a review marker without motion", async () => {

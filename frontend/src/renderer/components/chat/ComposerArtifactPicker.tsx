@@ -436,7 +436,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 			</div>
 			<div className="flex shrink-0 items-center gap-3 border-t border-border px-3 py-2.5">
 				<span role={tooMany ? "alert" : undefined} className={cn("min-w-0 flex-1 truncate text-xs text-muted-foreground", tooMany && "text-destructive")}>{status}</span>
-				<Button type="button" size="sm" variant="quiet" onClick={onClose}>{t("confirm.cancel")}</Button>
+				<Button type="button" size="sm" variant="secondary" onClick={onClose}>{t("confirm.cancel")}</Button>
 				<Button type="button" size="sm" disabled={selected.size === 0 || tooMany} onClick={() => add([...selected.values()])}>
 					{selected.size > 1 ? t("artifactPicker.addCount", { count: selected.size }) : t("artifactPicker.add")}
 				</Button>
@@ -468,7 +468,7 @@ const BrowseRow = memo(function BrowseRow({ id, item, query, active, checked, so
 			onClick={() => onToggle(item)}
 			onDoubleClick={() => onAdd(item)}
 			onPointerMove={onHover}
-			className={cn("flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
+			className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5", active && "bg-interactive-hover")}
 		>
 			<Checkbox checked={checked} tabIndex={-1} aria-hidden="true" onClick={(event) => { event.stopPropagation(); onToggle(item); }} />
 			<Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
