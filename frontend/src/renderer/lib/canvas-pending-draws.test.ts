@@ -1,0 +1,73 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import type { ConversationActivity } from "../types/conversation";
+import { type PlacedCanvasFrame, pendingCanvasDraws } from "./canvas-pending-draws";
+
+const STARTED = "2026-12-10T00:01:00Z";
+const BEFORE = "2026-12-10T00:00:00Z";
+const AFTER = "2026-12-10T00:02:00Z";
+
+/** A Claude Code canvas call over ACP, as the conversation records it. */
+function call(tool: string, input: unknown, overrides: Partial<ConversationActivity> = {}): ConversationActivity {
+	return {
+		kind: "activity",
+		id: "call-1",
+		turnId: "turn-1",
+		sequence: 1,
+		revision: 1,
+		activityKind: "mcp_tool",
+		status: "running",
+		summary: `mcp__ao__${tool}`,
+		detail: { providerToolName: `mcp__ao__${tool}`, input },
+		createdAt: STARTED,
+		...overrides,
+	};
+}
+
+function frame(id: string, x: number, overrides: Partial<PlacedCanvasFrame> = {}): PlacedCanvasFrame {
+	return { id, title: id, x, y: 0, width: 720, height: 520, updatedAt: BEFORE, ...overrides };
+}
+
+const row = [frame("a", 0), frame("b", 800), frame("c", 1600)];
+const running = new Set(["turn-1"]);
+const newFrame = (title: string) => ({ title, x: 9999, y: 0, width: 720, height: 520, html: "<p>x</p>" });
+
+describe("pendingCanvasDraws", () => {
+	it("puts a new frame's skeleton where the canvas will place it, not at the agent's x and y", () => {
+		const { pendingFrames } = pendingCanvasDraws([call("canvas_put_frames", { frames: [newFrame("Next")] })], running, row);
+		expect(pendingFrames).toEqual([{ id: "pending:call-1:0", title: "Next", x: 0, y: 600, width: 720, height: 520 }]);
+	});
+
+	it("places each new frame of one call after the ones before it", () => {
+		const { pendingFrames } = pendingCanvasDraws([call("canvas_put_frames", { frames: [newFrame("One"), newFrame("Two")] })], running, row);
+		expect(pendingFrames.map(({ x, y }) => [x, y])).toEqual([[0, 600], [800, 600]]);
+	});
+
+	it("shows one frame the size of the last before the call's arguments arrive", () => {
+		const last = frame("tall", 2400, { width: 390, height: 844 });
+		const { pendingFrames } = pendingCanvasDraws([call("canvas_put_frames", undefined)], running, [...row, last]);
+		expect(pendingFrames).toHaveLength(1);
+		expect(pendingFrames[0]).toMatchObject({ title: undefined, width: 390, height: 844 });
+	});
+
+	it("drops the skeleton once the call's frame is on the board", () => {
+		const landed = [...row, frame("next", 0, { title: "Next", y: 600, updatedAt: AFTER })];
+		expect(pendingCanvasDraws([call("canvas_put_frames", { frames: [newFrame("Next")] })], running, landed).pendingFrames).toEqual([]);
+		expect(pendingCanvasDraws([call("canvas_put_frames", undefined)], running, landed).pendingFrames).toEqual([]);
+	});
+
+	it("ignores calls whose turn is no longer running", () => {
+		const stuck = call("canvas_put_frames", { frames: [newFrame("Next")] });
+		expect(pendingCanvasDraws([stuck], new Set(), row).pendingFrames).toEqual([]);
+		expect(pendingCanvasDraws([stuck], new Set(["turn-2"]), row).pendingFrames).toEqual([]);
+		expect(pendingCanvasDraws([{ ...stuck, status: "completed" }], running, row).pendingFrames).toEqual([]);
+	});
+
+	it("marks frames being rewritten until the write lands", () => {
+		const edit = call("canvas_edit_frame", { id: "b", edits: [] });
+		const put = call("canvas_put_frames", { frames: [{ id: "c", html: "<p>new</p>" }, { id: "a", x: 40 }] }, { id: "call-2" });
+		expect([...pendingCanvasDraws([edit, put], running, row).editingFrameIds]).toEqual(["b", "c"]);
+		const written = row.map((entry) => ({ ...entry, updatedAt: AFTER }));
+		expect(pendingCanvasDraws([edit, put], running, written).editingFrameIds.size).toBe(0);
+	});
+});

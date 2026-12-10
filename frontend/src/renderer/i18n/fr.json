@@ -1375,6 +1375,7 @@
 	"canvas.aria": "Canevas de design",
 	"canvas.empty.title": "Rien sur le canevas pour l’instant",
 	"canvas.empty.body": "Demandez à l’agent de concevoir quelque chose. Les cadres apparaissent ici à mesure qu’il dessine.",
+	"canvas.pendingFrame": "Dessin du cadre…",
 	"canvas.zoomIn": "Zoom avant",
 	"canvas.zoomOut": "Zoom arrière",
 	"canvas.zoomMenu": "Zoom",
