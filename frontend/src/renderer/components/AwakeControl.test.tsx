@@ -94,6 +94,15 @@ async function showCombinedMobile(bridgeEnabled = false) {
 	await waitFor(() => expect(screen.getByRole("switch", { name: "Keep this Mac awake" })).toBeEnabled());
 }
 
+// Settings, where the toggle was clicked, says the failure on screen; the
+// sidebar's coffee button shares it through its screen-reader alert.
+function expectFailureInSettingsAndSidebar(message: string) {
+	const shown = screen.getAllByText(message);
+	const sidebar = (el: HTMLElement) => el.matches('span.sr-only[role="alert"]');
+	expect(shown.filter((el) => !sidebar(el)).length).toBeGreaterThan(0);
+	expect(shown.filter(sidebar)).toHaveLength(1);
+}
+
 describe("combined mobile wake with the shared hook", () => {
 	it("turns the Settings switch on when the sidebar starts wake on a lid-capable Mac", async () => {
 		await showCombinedMobile();
@@ -199,8 +208,7 @@ describe("combined mobile wake with the shared hook", () => {
 			? { error: "lid registration failed" } : post(path, options));
 		await showCombinedMobile();
 		await userEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake" }));
-		// Every Stay Awake control shares the failure, so each one says it.
-		expect(await screen.findAllByText("lid registration failed")).not.toHaveLength(0);
+		await waitFor(() => expectFailureInSettingsAndSidebar("lid registration failed"));
 		expect(state.sessions).toEqual(before.sessions);
 		expect(state.active).toBe(before.active);
 		expect(state.paused).toBe(before.paused);
@@ -239,8 +247,7 @@ describe("combined mobile wake with the shared hook", () => {
 		await showCombinedMobile();
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		// Every Stay Awake control shares the failure, so each one says it.
-		expect(await screen.findAllByText("desktop start failed")).not.toHaveLength(0);
+		await waitFor(() => expectFailureInSettingsAndSidebar("desktop start failed"));
 		expect(toggle).toBeChecked();
 		expect(toggle).toBeEnabled();
 		expect(mobile.keepAwake.lidClosed).toBe(true);
