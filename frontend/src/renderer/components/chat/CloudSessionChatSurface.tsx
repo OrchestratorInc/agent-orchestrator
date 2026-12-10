@@ -59,7 +59,7 @@ import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
 import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { ChatWorkspace } from "./ChatWorkspace";
+import { ChatWorkspace, type ChatRetryControl } from "./ChatWorkspace";
 import { AdaptiveStreamPacingContext } from "./ChatTimelineItems";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
@@ -109,9 +109,11 @@ type EventPayload = {
 	 * chat.turn_interrupted: why a turn ended before it started (deleted,
 	 * interface_switch, steered), or session_ended for a turn its session's end cut
 	 * off; chat.turn_aborted: author_cannot_write for a message the control plane
-	 * did not run.
+	 * did not run, usage_limit for a turn its agent's own usage limit stopped.
 	 */
 	reason?: unknown;
+	/** chat.turn_aborted of reason usage_limit: when the limit resets, when the provider said. */
+	resetsAt?: unknown;
 	/** chat.turn_interrupted of reason session_ended: who ended the session, when known. */
 	endedBy?: unknown;
 	/** chat.turn_interrupted without a reason: the person whose Stop ended the turn, when known. */
@@ -1154,6 +1156,33 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * them is not the session's first.
  */
 /**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn: its reset, whether it runs again on its own, and why it could not. Only a
+ * held turn is offered Resume and auto-resume (the chat's limit strip); a usage
+ * limit the control plane does not hold shows as a failure only. A reset that
+ * belongs to an account the session left is not shown, so the strip offers Resume.
+ */
+function cloudHeldUsageLimit(
+	session: WorkspaceSession,
+	turns: ReadonlyMap<string, ConversationTurn>,
+	humanMessages: ReadonlyMap<string, ConversationMessage>,
+): ConversationTurn | undefined {
+	const hold = session.cloud?.agentUsageLimit;
+	const turn = hold ? turns.get(hold.turnId) : undefined;
+	if (!hold || turn?.state !== "failed") return undefined;
+	turn.usageLimit = {
+		autoResume: hold.autoResume && !hold.accountChanged,
+		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
+		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
+	};
+	// The control plane runs the same turn again, its prompt as it was.
+	turn.providerTurnId = turn.id;
+	if (humanMessages.has(turn.id)) turn.hasHumanPrompt = true;
+	else turn.hasEventPrompt = true;
+	return turn;
+}
+
+/**
  * Marks the chat's latest turn refused for its login when it failed while the
  * agent has no working Cloud connection, so the chat offers the login once and
  * holds new messages until it takes, as a local chat does. The control plane
@@ -1326,9 +1355,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// so the turn is marked here: it then reads as a usage limit, with the
 			// provider's sentence instead of the transport dump.
 			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
-			if (limit) {
-				turn.errorMessage = limit;
-				turn.usageLimit = { autoResume: false };
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
+			const markedLimit = event.type === "chat.turn_aborted" && eventPayload(event).reason === "usage_limit";
+			const resetsAt = markedLimit ? eventPayload(event).resetsAt : undefined;
+			if (limit || markedLimit) {
+				if (limit) turn.errorMessage = limit;
+				turn.usageLimit = { autoResume: false, ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
 			} else if (turn.state === "failed" && turn.errorMessage) {
 				// Any other failed ACP prompt shows the agent's own words, never the
 				// worker's JSON-RPC envelope or the adapter's stderr.
@@ -1638,7 +1670,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// worker's until chat.turn_started: it cannot be stopped or steered.
 	const facts = cloudSessionFacts(session);
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
-	if (workerComing && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
+	// The turn its agent's usage limit holds keeps the queue behind it: nothing in it is the worker's yet.
+	const heldLimit = cloudHeldUsageLimit(session, turns, humanMessages);
+	if (workerComing && !heldLimit && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
 		const next = orderedTurns.find((turn) => turn.state === "queued");
 		if (next) {
 			next.state = "running";
@@ -2600,6 +2634,41 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
+	// The turn its agent's usage limit holds: Resume runs it again now, and
+	// auto-resume runs it at the reset. Both answer with the hold as it is now,
+	// which the session's next read carries.
+	const refreshHeldLimit = () => {
+		void queryClient.invalidateQueries({ queryKey: cloud?.shared ? sharedCloudWorkspacesQueryKey : cloudSessionsQueryKey });
+		void queryClient.invalidateQueries({ queryKey: ["cloud-session"] });
+		void invalidate();
+	};
+	const resumeHeldLimit = useMutation({
+		mutationFn: async (turnId: string) => {
+			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimitAutoResume = useMutation({
+		mutationFn: async ({ turnId, enabled }: { turnId: string; enabled: boolean }) => {
+			if (!cloud) throw new Error("Cloud session context is unavailable.");
+			return client.setSessionAgentUsageLimitAutoResume(cloud.orgId, session.id, turnId, enabled);
+		},
+		onSettled: refreshHeldLimit,
+	});
+	const heldLimit = session.cloud?.agentUsageLimit;
+	const heldLimitControl: ChatRetryControl | undefined = heldLimit && !readOnly && session.isTerminated !== true ? {
+		retry: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		// The control plane runs the held turn ahead of the messages queued behind it.
+		resumeOnPick: (turnId) => resumeHeldLimit.mutateAsync(turnId),
+		pending: resumeHeldLimit.isPending,
+		error: resumeHeldLimit.error ? apiErrorMessage(resumeHeldLimit.error) : undefined,
+		turnId: resumeHeldLimit.variables,
+		setAutoResume: (turnId, enabled) => heldLimitAutoResume.mutateAsync({ turnId, enabled }),
+		autoResumePending: heldLimitAutoResume.isPending,
+		autoResumeError: heldLimitAutoResume.error ? apiErrorMessage(heldLimitAutoResume.error) : undefined,
+		autoResumeTurnId: heldLimitAutoResume.variables?.turnId,
+	} : undefined;
 	const decide = useMutation({
 		mutationFn: async ({ requestId, decisionId }: { requestId: string; decisionId: string; key: string; leavesPlanFor?: ApprovalMode }) => {
 			if (!cloud) throw new Error("Cloud session context is unavailable.");
@@ -3124,6 +3193,7 @@ export function CloudSessionChatSurface({
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
 			busy={send.isPending}
+			retryControl={heldLimitControl}
 			controllerTransitioning={controllerTransitioning}
 			newWorkDisabled={newWorkDisabled}
 			accountMoving={accountMoving}

@@ -1495,6 +1495,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-usage-limit/auto-resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Turns on or off whether the turn the session's coding agent stopped on at its own usage limit (agentUsageLimit) runs again on its own at the limit's reset. This is the agent's provider login's limit (a Claude Code subscription's five-hour or weekly window, a Codex or other agent's rate limit), not the plan's. Off ("Stop auto-resume"), the turn and the messages queued behind it wait until someone resumes them, or, once the reset has passed, the queued messages run without it. On again, it runs at the reset. A viewer gets 403. 409 AGENT_USAGE_LIMIT_NOT_HELD when the session holds no turn at its agent's usage limit, or holds another one than turnId; 409 AGENT_USAGE_LIMIT_RESET_UNKNOWN when turning it on and the provider did not say when the limit resets, or the session's account changed since (agentUsageLimit.accountChanged): resume it instead. */
+        put: operations["setSessionAgentUsageLimitAutoResume"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-usage-limit/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Runs the turn the session's coding agent stopped on at its usage limit (agentUsageLimit) again now, on the session's current account, ahead of the messages queued behind it, and wakes a paused session within its plan, as a message to it would. The same turn starts again with a new chat.turn_started; if the limit still holds, it stops there again. The session's agent never moves to another login for it. A viewer gets 403; a plan refusal answers as a message to a paused session does. 409 AGENT_USAGE_LIMIT_NOT_HELD when the session holds no turn at its agent's usage limit, or holds another one than turnId. */
+        post: operations["resumeSessionAgentUsageLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/startup-retry": {
         parameters: {
             query?: never;
@@ -7290,6 +7330,7 @@ export interface components {
              * @description When the caller pinned the session; present only while pinned.
              */
             pinnedAt?: string;
+            agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -7999,6 +8040,47 @@ export interface components {
             /** @description The session's new title, trimmed. */
             displayName: string;
         };
+        /** @description The session's coding agent stopped a turn at its own provider usage limit (its login's five-hour or weekly window, or another agent's rate limit), not the plan's: that turn (chat.turn_aborted of reason usage_limit) and the messages queued behind it wait, in order, and the session is not working while they do, so a client shows it as limited, not thinking. Absent when the session holds no such turn, and from a control plane that does not hold one. */
+        SessionAgentUsageLimit: {
+            /**
+             * Format: uuid
+             * @description The turn that stopped at the limit, which runs again when it resumes.
+             */
+            turnId: string;
+            /** Format: date-time */
+            heldAt: string;
+            /**
+             * Format: date-time
+             * @description When the limit resets, as the provider said (its refusal, or the limit headers of the response that refused the login). Absent when it did not say, and while accountChanged: the reset belongs to the account that hit it.
+             */
+            resetsAt?: string;
+            /** @description Whether the turn runs again on its own at resetsAt, or earlier when the account's limits read clear again before it. On by default when the reset is known; false after someone stopped it (setSessionAgentUsageLimitAutoResume) and while accountChanged. */
+            autoResume: boolean;
+            /** @description The session moved to another account or agent since the turn stopped, so nothing resumes it on its own: a client offers Resume (resumeSessionAgentUsageLimit) on the account it is on now. Moving back brings the reset and auto-resume back. */
+            accountChanged?: boolean;
+            /** @description Why the last automatic resume did not run (the plan did not admit waking the session, say). It is tried again later. Absent when nothing went wrong. */
+            resumeError?: string;
+        };
+        SessionAgentUsageLimitAutoResumeInput: {
+            /**
+             * Format: uuid
+             * @description The held turn (agentUsageLimit.turnId) the caller saw.
+             */
+            turnId: string;
+            enabled: boolean;
+        };
+        SessionAgentUsageLimitResumeInput: {
+            /**
+             * Format: uuid
+             * @description The held turn (agentUsageLimit.turnId) the caller saw.
+             */
+            turnId: string;
+        };
+        SessionAgentUsageLimitResponse: {
+            /** Format: uuid */
+            sessionId: string;
+            agentUsageLimit?: components["schemas"]["SessionAgentUsageLimit"];
+        };
         SessionPinResponse: {
             /** Format: uuid */
             sessionId: string;
@@ -8633,10 +8715,15 @@ export interface components {
                 attempt: number;
                 error: string;
                 /**
-                 * @description Set when the control plane did not run the message at all. author_cannot_write: its author could no longer write to the session when the agent came to it, so a client shows the message as not run (error says why). Absent for a turn that failed while it ran and for events written before reasons existed; a client reads a missing or unknown reason as a normal failure.
+                 * @description author_cannot_write: the control plane did not run the message at all, because its author could no longer write to the session when the agent came to it, so a client shows the message as not run (error says why). usage_limit: the coding agent's provider refused the turn at its login's usage limit (error carries the provider's words); the session holds the turn and the messages queued behind it (Session.agentUsageLimit), and when it resumes the same turn starts again with a new chat.turn_started. Absent for any other failure and for events written before reasons existed; a client reads a missing or unknown reason as a normal failure.
                  * @enum {string}
                  */
-                reason?: "author_cannot_write";
+                reason?: "author_cannot_write" | "usage_limit";
+                /**
+                 * Format: date-time
+                 * @description With reason usage_limit, when the limit resets, when the provider said. Session.agentUsageLimit has the current state.
+                 */
+                resetsAt?: string;
             };
             /** Format: date-time */
             createdAt: string;
@@ -12783,6 +12870,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setSessionAgentUsageLimitAutoResume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionAgentUsageLimitAutoResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The session's hold after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentUsageLimitResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeSessionAgentUsageLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionAgentUsageLimitResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The turn is queued to run again, first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentUsageLimitResponse"];
                 };
             };
             default: components["responses"]["Error"];

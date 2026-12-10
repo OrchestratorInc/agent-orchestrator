@@ -314,6 +314,8 @@
 	"scriptRun.announce.timedOut": "{{phase}} işleminin {{step}}. adımı zaman aşımına uğradı",
 	"chat.usageLimit.title": "Kullanım sınırına ulaşıldı",
 	"chat.usageLimit.scheduled": "Otomatik devam planlandı.",
+	"chat.usageLimit.scheduledAt": "{{time}} itibarıyla otomatik devam edecek.",
+	"chat.usageLimit.resetsAt": "{{time}} itibarıyla sıfırlanır.",
 	"chat.usageLimit.waiting": "Otomatik devam, yeniden denemeyi bekliyor.",
 	"chat.usageLimit.resume": "Devam et",
 	"chat.usageLimit.cancelAutoResume": "Otomatik devamı iptal et",

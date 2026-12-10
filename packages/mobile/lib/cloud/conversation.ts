@@ -319,9 +319,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// it, so the turn is marked here: it then reads as a usage limit, with
 			// the provider's sentence instead of the transport dump.
 			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
-			if (limit) {
-				turn.errorMessage = limit;
-				turn.usageLimit = { autoResume: false };
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
+			const marked = event.type === "chat.turn_aborted" && payload.reason === "usage_limit";
+			if (limit || marked) {
+				if (limit) turn.errorMessage = limit;
+				const resetsAt = marked ? str(payload.resetsAt) : undefined;
+				turn.usageLimit = { autoResume: false, ...(resetsAt ? { resetsAt } : {}) };
 			}
 			continue;
 		}
@@ -568,6 +571,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		}
 	}
 	const active = ordered.find((turn) => turn.state === "running");
+	heldUsageLimit(session, turns, items);
 	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
 	// local turn has no reply there, only the usage-limit notice carrying the
 	// sentence, so the echo is dropped and the two read the same.
@@ -597,6 +601,26 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		...(usage ? { usage } : {}),
 		capabilities: active && steerable.has(active.id) ? ["steer"] : [],
 	};
+}
+
+/**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn, so its notice offers Resume and auto-resume as the desktop's does. A
+ * reset that belongs to an account the session left is not shown: Resume then.
+ */
+function heldUsageLimit(session: CloudSession, turns: ReadonlyMap<string, ConversationTurn>, items: readonly ConversationItem[]) {
+	const hold = session.agentUsageLimit;
+	const turn = hold ? turns.get(hold.turnId) : undefined;
+	if (!hold || turn?.state !== "failed") return;
+	turn.usageLimit = {
+		autoResume: hold.autoResume && !hold.accountChanged,
+		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
+		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
+	};
+	turn.providerTurnId = turn.id;
+	const human = items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === turn.id && item.origin === "human");
+	if (human) turn.hasHumanPrompt = true;
+	else turn.hasEventPrompt = true;
 }
 
 /** The running turn a Stop applies to. */

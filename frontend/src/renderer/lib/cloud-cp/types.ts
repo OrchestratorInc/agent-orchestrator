@@ -1128,6 +1128,8 @@ export interface CloudCpSession {
 	 * it resumes on its own once the org is entitled). Absent otherwise.
 	 */
 	pausedReason?: string;
+	/** The turn its coding agent stopped on at its own usage limit, while it is held. */
+	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 	/**
 	 * Why the session's worker has not started yet. Set while AO is retrying
 	 * startup and kept once it gives up (`runtimeState === "terminated"`);
@@ -1189,6 +1191,28 @@ export interface CloudCpSession {
 	pinnedAt?: string;
 	createdAt: string;
 	updatedAt: string;
+}
+
+/**
+ * The turn a Cloud session's coding agent stopped on at its own provider usage
+ * limit (not the plan's), held with the messages queued behind it until it runs
+ * again. Absent from a control plane that does not hold one.
+ */
+export interface CloudCpSessionAgentUsageLimit {
+	turnId: string;
+	heldAt: string;
+	/** Absent when the provider did not say, and while accountChanged. */
+	resetsAt?: string;
+	autoResume: boolean;
+	/** The session moved to another account or agent since: offer Resume, not auto-resume. */
+	accountChanged?: boolean;
+	resumeError?: string;
+}
+
+/** PUT .../agent-usage-limit/auto-resume and POST .../agent-usage-limit/resume */
+export interface CloudCpSessionAgentUsageLimitResponse {
+	sessionId: string;
+	agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 }
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */
