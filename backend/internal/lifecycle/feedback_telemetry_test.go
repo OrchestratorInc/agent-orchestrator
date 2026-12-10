@@ -216,3 +216,31 @@ func TestEverySCMSendGetsAFreshClientID(t *testing.T) {
 		t.Fatalf("want two conflict sends with distinct client ids, got %v", msg.clientIDs)
 	}
 }
+
+// GitHub reports UNKNOWN while it recomputes mergeability; that does not end a
+// conflict, so its hold survives.
+func TestUnknownMergeabilityKeepsTheConflictHold(t *testing.T) {
+	m, st, msg, sink, now := newFeedbackManager(t)
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	conflict := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+
+	if err := m.ApplyPRObservation(ctx, "mer-1", conflict); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Minute)
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeUnknown}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(time.Minute)
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.ApplyPRObservation(ctx, "mer-1", conflict); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.named("ao.pr_feedback.delivered")
+	if len(msg.msgs) != 1 || len(got) != 1 || got[0].Payload["held_ms"] != int64(120000) {
+		t.Fatalf("want one delivery holding 120000ms, got msgs %v events %#v", msg.msgs, got)
+	}
+}

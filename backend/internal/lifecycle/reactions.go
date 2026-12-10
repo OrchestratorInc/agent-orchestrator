@@ -360,7 +360,13 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// condition is gone ended its episode; a later one must start its own. A
 	// failed read leaves the set incomplete, so nothing is pruned then.
 	if buildErr == nil && ciPolicyErr == nil && blockedCheckErr == nil {
-		m.fb.pruneHolds(o.URL, nudges)
+		// A conflict ends only when mergeability definitively clears it, not
+		// while GitHub is still computing it (UNKNOWN).
+		keep := ""
+		if !mergeabilityClearsConflict(o.Mergeability) {
+			keep = mergeConflictKey(o.URL)
+		}
+		m.fb.pruneHolds(o.URL, nudges, keep)
 	}
 	if needsInput {
 		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
