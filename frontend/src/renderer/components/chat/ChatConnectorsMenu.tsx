@@ -11,7 +11,7 @@ import { useUiStore } from "../../stores/ui-store";
 import type { McpServer } from "../../types/conversation";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
-import { Button } from "../ui/button";
+import { Button, buttonVariants } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Switch } from "../ui/switch";
 import { CHAT_MENU_CLASS, TRIGGER_CLASS } from "./TurnSettingsBar";
@@ -184,19 +184,13 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 										<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
 											<span className="min-w-0 flex-1 truncate text-foreground" title={server.name}>{name}</span>
 											{source === "claude.ai" && server.status === "needs-auth" ? (
-												<Button
-													type="button"
-													variant="secondary"
-													size="xs"
-													className="shrink-0"
-													onClick={() => {
-														setOpen(false);
-														void aoBridge.app.openExternal(CLAUDE_CONNECTORS_URL);
-													}}
+												<DropdownMenuItem
+													className={cn(buttonVariants({ variant: "secondary", size: "xs" }), "shrink-0")}
+													onSelect={() => void aoBridge.app.openExternal(CLAUDE_CONNECTORS_URL)}
 												>
 													{t("settings.harness.mcp.connectOnClaude")}
-													<ExternalLink aria-hidden="true" />
-												</Button>
+													<ExternalLink className="ml-auto" aria-hidden="true" />
+												</DropdownMenuItem>
 											) : ownSignIn && canSignInOwn(server) ? (
 												<Button
 													type="button"

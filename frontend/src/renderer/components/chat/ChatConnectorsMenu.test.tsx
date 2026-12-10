@@ -280,7 +280,11 @@ describe("ChatConnectorsMenu", () => {
 		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
 		await user.click(trigger);
 		expect(screen.queryByRole("button", { name: "Sign in to Slack" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Connect on claude.ai" }));
+		await user.keyboard("{Escape}");
+		trigger.focus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("menuitem", { name: "Connect on claude.ai" })).toHaveFocus();
+		await user.keyboard("{Enter}");
 		expect(open).toHaveBeenCalledWith("https://claude.ai/settings/connectors");
 	});
 
