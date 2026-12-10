@@ -94,7 +94,7 @@ type Store interface {
 	UpsertProject(ctx context.Context, row domain.ProjectRecord) error
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
-	GetPR(ctx context.Context, prURL string) (domain.PullRequest, bool, error)
+	FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error)
 	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
 	// PRDetailsUpdatedAt returns the provider updatedAt the PR's stored
 	// details were read at; ok is false when they are due a read.
@@ -1876,7 +1876,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			}
 			// The open baseline below would overwrite a stored PR's final state.
 			if pr.Merged || pr.Closed {
-				row, stored, err := o.store.GetPR(ctx, known.URL)
+				row, stored, err := o.store.FindPR(ctx, known)
 				if err != nil {
 					o.logger.Error("scm observer: read stored PR failed", "pr", known.URL, "err", err)
 					if markRepoFailed != nil {

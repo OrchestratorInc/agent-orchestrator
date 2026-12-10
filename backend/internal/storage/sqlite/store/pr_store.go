@@ -595,6 +595,24 @@ func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool
 	return prRowFromGen(p), true, nil
 }
 
+// FindPR returns the stored row for pr, matched by URL or, after a repository rename, by provider identity.
+func (s *Store) FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullRequest, bool, error) {
+	row, ok, err := s.GetPR(ctx, pr.URL)
+	if ok || err != nil {
+		return row, ok, err
+	}
+	p, err := s.qr.GetPRByProviderIdentity(ctx, gen.GetPRByProviderIdentityParams{
+		Provider: pr.Provider, Host: pr.Host, ProviderID: pr.ProviderID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.PullRequest{}, false, nil
+	}
+	if err != nil {
+		return domain.PullRequest{}, false, errors.Errorf("get pr by provider identity %s: %w", pr.ProviderID, err)
+	}
+	return prRowFromGen(p), true, nil
+}
+
 // GetPRByNumber returns the best matching tracked PR for the /prs/{id} path.
 // Active rows are preferred over terminal rows, then the newest observation
 // wins when the same provider number appears in more than one repository.

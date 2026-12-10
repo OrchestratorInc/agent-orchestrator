@@ -107,12 +107,12 @@ func (s *fakeStore) ListPRsBySession(_ context.Context, id domain.SessionID) ([]
 	return append([]domain.PullRequest(nil), s.prs[id]...), nil
 }
 
-func (s *fakeStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, bool, error) {
+func (s *fakeStore) FindPR(_ context.Context, want domain.PullRequest) (domain.PullRequest, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, prs := range s.prs {
 		for _, pr := range prs {
-			if pr.URL == prURL {
+			if pr.URL == want.URL || (want.ProviderID != "" && pr.ProviderID == want.ProviderID) {
 				return pr, true, nil
 			}
 		}
@@ -3410,8 +3410,11 @@ func TestPoll_TerminalPRInListingIsStoredSamePoll(t *testing.T) {
 			}
 
 			// The stored PR is no longer a subject, but the cursor overlap
-			// keeps listing it. It must not be discovered again.
+			// keeps listing it, here under its repository's new name. It must
+			// not be discovered again.
 			local := knownPR(1)
+			local.ProviderID, provider.openPRs[key][0].ProviderID = "PR_1", "PR_1"
+			provider.openPRs[key][0].URL = "https://github.com/new/r/pull/1"
 			local.Merged, local.Closed = terminal.PR.Merged, terminal.PR.Closed
 			store.prs["p-1"] = []domain.PullRequest{local}
 			store.writes, provider.fetchBatches = nil, nil
