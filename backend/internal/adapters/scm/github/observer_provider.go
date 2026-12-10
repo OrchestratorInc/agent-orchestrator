@@ -323,33 +323,52 @@ func branchCheckSet(runs []restCommitCheckRun) ports.SCMBranchCheckSet {
 	return set
 }
 
-// githubAnnotationsPageSize bounds one check run's annotations read; a test
-// reporter names each failing test in one.
-const githubAnnotationsPageSize = 50
+// githubAnnotationsPageSize is one page of a check run's annotations, and
+// githubAnnotationsMaxPages how many pages are read: a test reporter names
+// each failing test in one, and a failure on a later page must not be missed.
+const (
+	githubAnnotationsPageSize = 100
+	githubAnnotationsMaxPages = 10
+)
 
 // FetchCheckRunFailures reads the failing tests a check run names in its
-// failure annotations; a test reporter titles each with the test's name.
+// failure annotations, every page of them; a test reporter titles each with
+// the test's name. A run with more annotations than it reads is an error, not
+// a partial list.
 func (p *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
 	if strings.TrimSpace(runID) == "" {
 		return nil, nil
 	}
-	q := url.Values{}
-	q.Set("per_page", strconv.Itoa(githubAnnotationsPageSize))
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "check-runs", runID, "annotations"), q, nil)
-	if err != nil {
-		return nil, err
+	var titles []string
+	for page := 1; page <= githubAnnotationsMaxPages; page++ {
+		q := url.Values{}
+		q.Set("per_page", strconv.Itoa(githubAnnotationsPageSize))
+		q.Set("page", strconv.Itoa(page))
+		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "check-runs", runID, "annotations"), q, nil)
+		if err != nil {
+			return nil, err
+		}
+		pageTitles, annotations, err := failingTestTitles(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		titles = append(titles, pageTitles...)
+		if annotations < githubAnnotationsPageSize {
+			return titles, nil
+		}
 	}
-	return failingTestTitles(resp.Body)
+	return nil, fmt.Errorf("github scm: check run %s has more than %d annotations", runID, githubAnnotationsPageSize*githubAnnotationsMaxPages)
 }
 
-// failingTestTitles lists the titles of a check run's failure annotations.
-func failingTestTitles(body []byte) ([]string, error) {
+// failingTestTitles lists the titles of a page of check run annotations that
+// are failures, and how many annotations the page held.
+func failingTestTitles(body []byte) ([]string, int, error) {
 	var annotations []struct {
 		Level string `json:"annotation_level"`
 		Title string `json:"title"`
 	}
 	if err := json.Unmarshal(body, &annotations); err != nil {
-		return nil, fmt.Errorf("github scm: decode check run annotations: %w", err)
+		return nil, 0, fmt.Errorf("github scm: decode check run annotations: %w", err)
 	}
 	var titles []string
 	for _, a := range annotations {
@@ -357,7 +376,7 @@ func failingTestTitles(body []byte) ([]string, error) {
 			titles = append(titles, strings.TrimSpace(a.Title))
 		}
 	}
-	return titles, nil
+	return titles, len(annotations), nil
 }
 
 // CommitChecksGuard checks GitHub's per-commit check-runs guard. It conditions

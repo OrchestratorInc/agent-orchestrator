@@ -313,7 +313,16 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 				}
 			}
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0)
+		// One-time notices not sent yet are open work: a stopped agent started
+		// for one keeps that start counted until it is told.
+		pending := make([]string, 0, len(news)+1)
+		for _, n := range news {
+			pending = append(pending, n.key)
+		}
+		if baseFixed != nil {
+			pending = append(pending, baseFixed.key)
+		}
+		conflict, open, err := m.prOpenWork(ctx, rec, pr, inherited.Check != "" || baseFixed != nil, settling.Number != 0, pending...)
 		if err != nil {
 			return err
 		}
@@ -419,18 +428,21 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	for _, c := range conflicts {
 		told := m.seenSig(c.key) == c.sig
 		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true)
-		if err != nil {
-			errs = append(errs, err)
-		} else if outcome == sendOnceAccounted {
-			if !told {
-				kind, _, _ := strings.Cut(c.key, ":")
-				slog.Default().Info("lifecycle: PR follow-up notice sent", "session", rec.ID, "pr", c.prURL, "kind", kind, "head", c.head)
-			}
-			movePlanOn(plans, later, c.prURL, now, 0)
+		errs = append(errs, err)
+		// Sent now, even when its record then failed to save: what follows
+		// the notice happens with it, or the next pass, finding it sent,
+		// never does it.
+		sent := !told && m.seenSig(c.key) == c.sig
+		if sent {
+			kind, _, _ := strings.Cut(c.key, ":")
+			slog.Default().Info("lifecycle: PR follow-up notice sent", "session", rec.ID, "pr", c.prURL, "kind", kind, "head", c.head)
 			// Told its base passes again: its CI work starts a fresh budget.
 			if c.key == baseFixedKey(c.prURL) {
 				errs = append(errs, m.freshCIBudget(ctx, c.prURL, c.head))
 			}
+		}
+		if err == nil && outcome == sendOnceAccounted || sent {
+			movePlanOn(plans, later, c.prURL, now, 0)
 		}
 	}
 	due = m.withoutResolvedThreads(ctx, due)
@@ -531,7 +543,7 @@ func movePlanOn(plans map[string]domain.FollowUpPlan, later map[string]time.Time
 
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI, skipConflict bool) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, skipCI, skipConflict bool, pendingNotices ...string) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
@@ -547,6 +559,9 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	// being checked again (mergeability recomputing, CI rerunning) is not
 	// gone until the provider says so.
 	open := map[string]bool{}
+	for _, key := range pendingNotices {
+		open[key] = true
+	}
 	if !mergeabilityClearsConflict(pr.Mergeability) {
 		open[mergeConflictKey(pr.URL)] = true
 	}
@@ -591,7 +606,20 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 		open[key] = true
 		if rec.AutoInjectReview && last.AutoInjectReview {
 			sig := reviewCommentsSignature(observed)
-			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), m.seenSig(key) == sig, last.CreatedAt, last.ThreadID)
+			raised := m.seenSig(key) == sig
+			// A thread relayed to a Chat session is settled here first: one the
+			// agent has not taken yet, or a person cancelled, is not followed
+			// up, and one it took counts as raised even before the observer
+			// settles it.
+			switch relay, err := m.chatReviewRelay(ctx, rec, pr.URL, key, sig, raised); {
+			case err != nil:
+				return nil, nil, err
+			case relay == chatRelayQueued || relay == chatRelayCancelled:
+				continue
+			case relay == chatRelayTaken:
+				raised = true
+			}
+			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), raised, last.CreatedAt, last.ThreadID)
 			if err != nil {
 				return nil, nil, err
 			}

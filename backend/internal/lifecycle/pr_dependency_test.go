@@ -181,3 +181,73 @@ func TestDependencyBlockerSaysWhatHoldsIt(t *testing.T) {
 		}
 	}
 }
+
+// A fork PR's head branch lives in the fork: a PR targeting the base
+// repository's branch of the same name is not stacked on it, so an explicit
+// dependency on the fork PR still holds its follow-ups.
+func TestSweepPRFollowUpsKeepsADependencyOnAForkPRWithTheSameBranchName(t *testing.T) {
+	f, store := depFixture(t)
+	dep := f.st.prs["immybot-459"][0]
+	dep.SourceBranch, dep.HeadFromFork = "topic", true
+	f.st.prs["immybot-459"] = []domain.PullRequest{dep}
+	draft := f.st.prs["immybot-467"][0]
+	draft.TargetBranch = "topic"
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want no follow-ups while #11855 is open", f.msg.msgs)
+	}
+	if plan, _ := f.m.FollowUpPlan(draftURL); len(plan.WaitingOn) != 1 {
+		t.Fatalf("plan = %+v, want it waiting on the fork PR", plan)
+	}
+}
+
+// A dependency that merged into another branch than this PR's base does not
+// reach this PR's base: the agent is told where it merged, not to rebase onto
+// that branch or drop its local merge.
+func TestSweepPRFollowUpsDoesNotMoveAPRToTheBranchItsDependencyMergedInto(t *testing.T) {
+	f, store := depFixture(t)
+	dep := f.st.prs["immybot-459"][0]
+	dep.TargetBranch = "release"
+	f.st.prs["immybot-459"] = []domain.PullRequest{dep}
+	draft := f.st.prs["immybot-467"][0]
+	draft.Mergeability = domain.MergeMergeable
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	f.mergeDependency()
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs = %v, want one notice that #11855 merged", f.msg.msgs)
+	}
+	got := f.msg.msgs[0]
+	if strings.Contains(got, "Rebase onto") || !strings.Contains(got, "merged into release, which is not this PR's base (master)") {
+		t.Fatalf("notice = %q, want where it merged and no rebase onto release", got)
+	}
+}
+
+// A stopped agent started to hear that its dependency merged, which exits
+// again before it is told, is not started on every pass: the start stays
+// counted while the notice waits, and the budget ends the starts.
+func TestSweepPRFollowUpsStopsRestartingAnAgentThatNeverHearsItsDependencyMerged(t *testing.T) {
+	f, store := depFixture(t)
+	draft := f.st.prs["immybot-467"][0]
+	draft.Mergeability = domain.MergeMergeable
+	f.st.prs["immybot-467"] = []domain.PullRequest{draft}
+	store.bodies[draftURL] = "Depends on #11855"
+	f.sweep(t)
+	f.mergeDependency()
+	f.st.sessions["immybot-467"] = withActivity(working("immybot-467"), domain.ActivityExited)
+	starts := 0
+	resume := func(context.Context, domain.SessionID) error { starts++; return nil } // it exits again at once
+	for range domain.PRFollowUpLimit + 3 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(followUpAfter)
+	}
+	if starts != domain.PRFollowUpLimit {
+		t.Fatalf("starts = %d, want the budget of %d", starts, domain.PRFollowUpLimit)
+	}
+}

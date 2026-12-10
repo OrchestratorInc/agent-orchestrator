@@ -2,6 +2,8 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,8 @@ type fakeBaseReader struct {
 	history []string
 	commits map[string]ports.SCMBranchCheckSet
 	runs    map[string][]string
+	// unreadable lists runs whose failures cannot be read.
+	unreadable map[string]bool
 }
 
 func (f *fakeBaseReader) BranchHistory(context.Context, ports.SCMObservation, string, int) ([]string, error) {
@@ -37,6 +41,9 @@ func (f *fakeBaseReader) CommitChecks(_ context.Context, _ ports.SCMObservation,
 }
 
 func (f *fakeBaseReader) CheckRunFailures(_ context.Context, _ ports.SCMObservation, runID string) ([]string, error) {
+	if f.unreadable[runID] {
+		return nil, errors.New("annotations unreadable")
+	}
 	return f.runs[runID], nil
 }
 
@@ -121,6 +128,18 @@ func TestSweepPRFollowUpsStillFollowsUpAFailureTheBaseDoesNotHave(t *testing.T) 
 
 // Every rerun or rebase onto a still-broken base used to nudge the agent again
 // (54 times on #11211). A failure the base has too sends nothing.
+// A run whose failing tests cannot be read (say a later annotation page
+// failed) may fail a test the base does not: the failure stays the PR's, and
+// its agent is reminded as usual.
+func TestSweepPRFollowUpsKeepsAFailureWhoseTestsCannotBeRead(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	reader.unreadable = map[string]bool{"run-pr": true}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "CI is failing") {
+		t.Fatalf("msgs = %v, want the CI reminder for a failure not shown to be the base's", f.msg.msgs)
+	}
+}
+
 func TestCIReactionLeavesAFailureTheBaseBranchHasToo(t *testing.T) {
 	f, reader, _ := inheritedFixture(t)
 	observe := func(run string) {
@@ -141,6 +160,28 @@ func TestCIReactionLeavesAFailureTheBaseBranchHasToo(t *testing.T) {
 	observe("https://ci/run/3")
 	if len(f.msg.msgs) != 1 {
 		t.Fatalf("msgs = %v, want the CI nudge once the base passes", f.msg.msgs)
+	}
+}
+
+// The rebase notice was delivered but its record failed to save. Its fresh CI
+// budget still holds: the next pass, which finds the notice sent and saves the
+// record, does not keep the budget the notice should have reset.
+func TestSweepPRFollowUpsResetsTheCIBudgetWhenTheBaseFixedNoticeFailsToSave(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	key := "ci:pr1"
+	f.st.signatures["pr1"] = fmt.Sprintf(`{"seen":{%q:"failing:head-1"},"sentHead":{%q:"head-1"},"followUps":{%q:{"head":"head-1","count":%d,"at":"2026-12-08T14:00:00Z"}}}`,
+		key, key, key, domain.PRFollowUpLimit)
+	reader.land("base-2", "run-base-2", false, true)
+	f.st.signatureWriteErr = errors.New("disk full")
+	resume := func(context.Context, domain.SessionID) error { return nil }
+	_ = f.m.SweepPRFollowUps(ctx, resume)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master") {
+		t.Fatalf("msgs = %v, want the rebase notice", f.msg.msgs)
+	}
+	f.st.signatureWriteErr = nil
+	f.sweep(t)
+	if fu := domain.ParseNudgeLog(f.st.signatures["pr1"]).FollowUps[key]; fu.Count != 0 {
+		t.Fatalf("ci follow-up = %+v, want the budget the notice reset", fu)
 	}
 }
 
