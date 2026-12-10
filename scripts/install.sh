@@ -581,18 +581,6 @@ EOF
 done
 
 
-# --- running daemon ---------------------------------------------------------
-if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
-	# Under `ao service`, a clean `ao stop` stays stopped; reinstalling the service restarts it.
-	restart="ao stop, then ao serve"
-	for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
-		"${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/agent-orchestrator-serve*.service; do
-		[ -f "$f" ] && restart="ao service install (it restarts the service)" && break
-	done
-	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: $restart"
-fi
-
-# --- next steps -------------------------------------------------------------
 # A path as the user would type it: as is when it is plain, else single-quoted.
 sh_quote() {
 	case "$1" in
@@ -600,7 +588,6 @@ sh_quote() {
 		*) printf '%s' "$1" ;;
 	esac
 }
-ao_cmd=ao
 # Compare folders by their resolved path, so `~/.local/bin/` or a linked HOME match.
 real_dir() { (cd -P "$1" 2>/dev/null && pwd -P); }
 bin_real="$(real_dir "$BIN_DIR")"
@@ -612,10 +599,26 @@ done
 IFS="$old_ifs"
 found="$(command -v ao 2>/dev/null || true)"
 [ -z "$found" ] || [ "$(real_dir "$(dirname "$found")")/ao" != "$bin_real/ao" ] || found="$BIN_DIR/ao"
+ao_cmd=ao
+if [ "$link" != "$BIN_DIR/ao" ] || ! "$on_path" || { [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; }; then
+	ao_cmd="$(sh_quote "$link")"
+fi
+
+# --- running daemon ---------------------------------------------------------
+if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
+	# Under `ao service`, a clean `ao stop` stays stopped; reinstalling the service restarts it.
+	restart="$ao_cmd stop, then $ao_cmd serve"
+	for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
+		"${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/agent-orchestrator-serve*.service; do
+		[ -f "$f" ] && restart="$ao_cmd service install (it restarts the service)" && break
+	done
+	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: $restart"
+fi
+
+# --- next steps -------------------------------------------------------------
 if [ "$link" != "$BIN_DIR/ao" ]; then
-	ao_cmd="$link"
+	:
 elif ! "$on_path"; then
-	ao_cmd="$link"
 	shell_name="$(basename "${SHELL:-sh}")"
 	case "$shell_name" in
 		zsh) rc="$HOME/.zshrc" ;;
@@ -631,7 +634,6 @@ elif ! "$on_path"; then
 		printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
 	fi
 elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
-	ao_cmd="$link"
 	warn "another ao comes first on your PATH: $found. Use $link, or put $BIN_DIR earlier on PATH."
 fi
 
@@ -639,7 +641,6 @@ fi
 command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"
-[ "$ao_cmd" = ao ] || ao_cmd="$(sh_quote "$ao_cmd")"
 printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
 printf 'It starts the daemon, picks your coding agent and registers the project.\n'
 printf 'Then hand it work:  %s task start "<what to do>" --wait\n' "$ao_cmd"
