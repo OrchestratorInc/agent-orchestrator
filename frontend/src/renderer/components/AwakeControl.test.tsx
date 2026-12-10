@@ -199,7 +199,8 @@ describe("combined mobile wake with the shared hook", () => {
 			? { error: "lid registration failed" } : post(path, options));
 		await showCombinedMobile();
 		await userEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake" }));
-		await screen.findByText("lid registration failed");
+		// Every Stay Awake control shares the failure, so each one says it.
+		expect(await screen.findAllByText("lid registration failed")).not.toHaveLength(0);
 		expect(state.sessions).toEqual(before.sessions);
 		expect(state.active).toBe(before.active);
 		expect(state.paused).toBe(before.paused);
@@ -238,7 +239,8 @@ describe("combined mobile wake with the shared hook", () => {
 		await showCombinedMobile();
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		await screen.findByText("desktop start failed");
+		// Every Stay Awake control shares the failure, so each one says it.
+		expect(await screen.findAllByText("desktop start failed")).not.toHaveLength(0);
 		expect(toggle).toBeChecked();
 		expect(toggle).toBeEnabled();
 		expect(mobile.keepAwake.lidClosed).toBe(true);
