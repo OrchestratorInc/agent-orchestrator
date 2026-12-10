@@ -31,7 +31,7 @@ const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary =>
 
 const loaded = (overrides: Partial<SessionPRSummary> = {}) => summary({ detailsObservedAt: "2026-10-22T00:00:00Z", ...overrides });
 
-const renderDescription = (pr: SessionPRSummary, cloud = false) => render(<PRDescriptionBody cloud={cloud} pr={pr} />);
+const renderDescription = (pr: SessionPRSummary) => render(<PRDescriptionBody pr={pr} />);
 
 describe("PRDescriptionBody", () => {
   it("renders the body as markdown that never runs raw HTML", () => {
@@ -128,11 +128,6 @@ describe("PRDescriptionBody", () => {
 
   it("does not promise details that only the local GitHub observer fetches", () => {
     renderDescription(summary({ provider: "gitlab" }));
-    expect(screen.getByText("Not available for this pull request yet.")).toBeInTheDocument();
-  });
-
-  it("does not promise details for a Cloud session", () => {
-    renderDescription(summary(), true);
     expect(screen.getByText("Not available for this pull request yet.")).toBeInTheDocument();
   });
 
