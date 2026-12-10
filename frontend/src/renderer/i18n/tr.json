@@ -1346,6 +1346,7 @@
 	"canvas.aria": "Tasarım tuvali",
 	"canvas.empty.title": "Tuvalde henüz bir şey yok",
 	"canvas.empty.body": "Ajandan bir şey tasarlamasını isteyin. Çizdikçe çerçeveler burada görünür.",
+	"canvas.pendingFrame": "Çerçeve çiziliyor…",
 	"canvas.zoomIn": "Yakınlaştır",
 	"canvas.zoomOut": "Uzaklaştır",
 	"canvas.zoomMenu": "Yakınlaştırma",

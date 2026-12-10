@@ -9863,6 +9863,38 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	border-radius: var(--canvas-pane-radius);
 }
 
+@keyframes canvas-skeleton-shimmer {
+	0% {
+		background-position: 200% 0;
+	}
+	100% {
+		background-position: -200% 0;
+	}
+}
+
+.canvas-frame-skeleton {
+	background-color: var(--color-surface);
+	background-image: linear-gradient(
+		105deg,
+		transparent 25%,
+		color-mix(in srgb, var(--color-text-primary) 7%, transparent) 50%,
+		transparent 75%
+	);
+	background-size: 200% 100%;
+	animation: canvas-skeleton-shimmer 1.8s ease-in-out infinite;
+}
+
+.canvas-frame-skeleton--overlay {
+	background-color: color-mix(in srgb, var(--color-surface) 45%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.canvas-frame-skeleton {
+		animation: none;
+		background-image: none;
+	}
+}
+
 /* Pause all animations while the window is hidden/minimized/covered, and pause
  * continuous decorative infinite animations while the window is unfocused so
  * Chromium's GPU compositor and macOS WindowServer stop waking at 60-120 Hz. */
@@ -9885,6 +9917,7 @@ html[data-window-inactive="true"] :is(
 	.ao-startup-logo,
 	.ao-install-progress__bar,
 	.chat-composer-startup-shimmer,
+	.canvas-frame-skeleton,
 	.ultra-text,
 	.animate-pulse,
 	.animate-spin,

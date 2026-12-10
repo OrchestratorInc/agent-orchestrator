@@ -1376,6 +1376,7 @@
 	"canvas.aria": "Lienzo de diseño",
 	"canvas.empty.title": "Aún no hay nada en el lienzo",
 	"canvas.empty.body": "Pide al agente que diseñe algo. Los marcos aparecen aquí mientras dibuja.",
+	"canvas.pendingFrame": "Dibujando marco…",
 	"canvas.zoomIn": "Acercar",
 	"canvas.zoomOut": "Alejar",
 	"canvas.zoomMenu": "Zoom",

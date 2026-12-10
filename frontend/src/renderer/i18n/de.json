@@ -1350,6 +1350,7 @@
 	"canvas.aria": "Design-Canvas",
 	"canvas.empty.title": "Noch nichts auf dem Canvas",
 	"canvas.empty.body": "Bitte den Agenten, etwas zu gestalten. Frames erscheinen hier, während er zeichnet.",
+	"canvas.pendingFrame": "Frame wird gezeichnet…",
 	"canvas.zoomIn": "Vergrößern",
 	"canvas.zoomOut": "Verkleinern",
 	"canvas.zoomMenu": "Zoom",

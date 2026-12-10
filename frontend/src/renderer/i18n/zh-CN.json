@@ -1350,6 +1350,7 @@
 	"canvas.aria": "设计画布",
 	"canvas.empty.title": "画布上还没有内容",
 	"canvas.empty.body": "让智能体设计一些内容，绘制时画框会显示在这里。",
+	"canvas.pendingFrame": "正在绘制画框…",
 	"canvas.zoomIn": "放大",
 	"canvas.zoomOut": "缩小",
 	"canvas.zoomMenu": "缩放",

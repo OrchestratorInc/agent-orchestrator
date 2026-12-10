@@ -1350,6 +1350,7 @@
 	"canvas.aria": "デザインキャンバス",
 	"canvas.empty.title": "キャンバスはまだ空です",
 	"canvas.empty.body": "エージェントに何かデザインを頼んでください。描くとここにフレームが表示されます。",
+	"canvas.pendingFrame": "フレームを描画中…",
 	"canvas.zoomIn": "ズームイン",
 	"canvas.zoomOut": "ズームアウト",
 	"canvas.zoomMenu": "ズーム",

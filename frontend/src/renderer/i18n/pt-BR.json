@@ -1376,6 +1376,7 @@
 	"canvas.aria": "Canvas de design",
 	"canvas.empty.title": "Nada no canvas ainda",
 	"canvas.empty.body": "Peça ao agente para desenhar algo. Os frames aparecem aqui enquanto ele desenha.",
+	"canvas.pendingFrame": "Desenhando frame…",
 	"canvas.zoomIn": "Aumentar zoom",
 	"canvas.zoomOut": "Diminuir zoom",
 	"canvas.zoomMenu": "Zoom",
