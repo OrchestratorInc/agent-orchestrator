@@ -489,4 +489,124 @@ HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1
 [[ ! -d "$oldest" ]] || fail "kept a release nothing runs from any more"
 pass "a release its tmux server still runs from is kept until the server ends"
 
+# 27. Nightly asset probes bound both per-probe header wait and total lookup time,
+# while preserving 404 fallback and successful nightly lookup.
+python3 - "$installer" "$bundle" "$digest" "$root" <<'PY' || fail "nightly probe timeout and fallback checks"
+import http.server
+import json
+import os
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+installer, bundle, digest, root = sys.argv[1:5]
+with open(bundle, "rb") as f:
+    bundle_bytes = f.read()
+
+state = {"tags": [], "modes": {}}
+
+class NightlyHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_HEAD(self):
+        self._handle(head=True)
+    def do_GET(self):
+        self._handle(head=False)
+    def _handle(self, head):
+        if self.path.startswith("/api/releases"):
+            body = json.dumps([{"tag_name": t} for t in state["tags"]]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        if self.path.endswith(".sha256"):
+            body = f"{digest}  asset\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        mode = "404"
+        for tag, m in state["modes"].items():
+            if f"/download/{tag}/" in self.path:
+                mode = m
+                break
+        if mode == "hang":
+            time.sleep(30)
+            return
+        if mode == "200":
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(bundle_bytes)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(bundle_bytes)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+class ReusableServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+srv = ReusableServer(("127.0.0.1", 0), NightlyHandler)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+def run_nightly(name, probe_t, lookup_t):
+    h = os.path.join(root, f"nightly-{name}")
+    os.makedirs(h, exist_ok=True)
+    env = {
+        "HOME": h,
+        "PATH": os.environ["PATH"],
+        "AO_INSTALL_BASE_URL": f"http://127.0.0.1:{port}/rel",
+        "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+        "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": str(probe_t),
+        "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": str(lookup_t),
+    }
+    t0 = time.monotonic()
+    p = subprocess.run(["sh", installer, "--nightly"], env=env, capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr, time.monotonic() - t0
+
+try:
+    # Single hanging probe times out within bounded per-probe wait.
+    state["tags"] = ["v0.1.0-nightly.1"]
+    state["modes"] = {"v0.1.0-nightly.1": "hang"}
+    rc, out, dt = run_nightly("hang1", 1, 5)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
+    assert dt < 4.0, f"single probe took too long: {dt:.2f}s"
+
+    # Multiple hanging candidates respect the shared overall deadline.
+    state["tags"] = [f"v0.1.0-nightly.{i}" for i in range(1, 5)]
+    state["modes"] = {t: "hang" for t in state["tags"]}
+    rc, out, dt = run_nightly("hang4", 2, 3)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
+    assert dt < 5.5, f"multi-candidate lookup exceeded shared deadline: {dt:.2f}s"
+
+    # 404 on first candidate falls back to second candidate.
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("fallback", 2, 10)
+    assert rc == 0 and "v0.1.0-nightly.2" in out, (rc, out)
+
+    # All 404 reports missing nightly release.
+    state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "404"}
+    rc, out, dt = run_nightly("all404", 2, 10)
+    assert rc != 0 and "no nightly release has" in out, (rc, out)
+
+    # Direct successful nightly lookup.
+    state["tags"] = ["v0.1.0-nightly.3"]
+    state["modes"] = {"v0.1.0-nightly.3": "200"}
+    rc, out, dt = run_nightly("ok", 2, 10)
+    assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
+finally:
+    srv.shutdown()
+PY
+pass "nightly asset probes bound per-probe and overall lookup time with 404 fallback"
+
 printf 'install.sh: all checks passed\n'
