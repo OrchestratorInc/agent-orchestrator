@@ -241,6 +241,24 @@ describe("FooterDevicesMenu", () => {
 		});
 	});
 
+	it("keeps focus in the menu when the open read confirms a cached empty list", async () => {
+		let resolveList: (value: unknown[]) => void = () => {};
+		mocks.devices.mockReturnValue(new Promise((resolve) => (resolveList = resolve)));
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		client.setQueryData(mobileDevicesQueryKey, []);
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		// The loading row's Connect, while the cached empty list is read again.
+		await screen.findByText("Loading devices…");
+		screen.getByTestId("devices-connect").focus();
+		await act(async () => resolveList([]));
+		expect(await screen.findByText("Your agents, on your phone")).toBeInTheDocument();
+		await waitFor(() => {
+			const menu = document.querySelector("[data-footer-devices-menu]");
+			expect(menu?.contains(document.activeElement)).toBe(true);
+		});
+	});
+
 	it("takes the code down at its deadline, not at the next 30-second check", async () => {
 		mocks.devices.mockResolvedValue([]);
 		// The clock is controlled, so how long rendering takes cannot expire the code early.

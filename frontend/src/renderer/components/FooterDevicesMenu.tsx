@@ -411,13 +411,15 @@ export function FooterDevicesMenu({
 	// The first list read swaps the loading row's Connect for the loaded one too,
 	// and a refresh can drop the focused device's row, so the roster is part of it.
 	const roster = listed.map((device) => device.id).join(",");
+	// The loading row: no list yet, or a cached empty one the open read has not confirmed.
+	const listLoading = devices.data === undefined || (openReading && listed.length === 0);
 	const shown =
 		pairedName !== null
 			? "paired"
 			: view === "pair"
 				? // The code arriving drops Open in Settings, and a failure swaps in a retry row.
 					`pair:${loadFailed || codeFailed}:${codeValue !== null}`
-				: devices.data === undefined
+				: listLoading
 					? `loading:${devices.isError}`
 					: `list:${roster}:${listReadFailed}`;
 	useEffect(() => {
@@ -577,7 +579,7 @@ export function FooterDevicesMenu({
 						{listErrorRow}
 						<ConnectRow label={t("devices.connect")} onSelect={startPairing} stay={stay} />
 					</>
-				) : devices.data === undefined || (openReading && listed.length === 0) ? (
+				) : listLoading ? (
 					<>
 						<div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground" data-devices-loading="" role="status">
 							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
