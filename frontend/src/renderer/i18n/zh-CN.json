@@ -1506,7 +1506,6 @@
 	"pr.labels": "标签",
 	"pr.checks.more": "还有 {{count}} 项",
 	"pr.checks.failingOnly": "此 PR 仅列出失败的检查。",
-	"pr.checks.showFewer": "收起",
 	"pr.checks.status.failed": "失败",
 	"pr.checks.status.running": "运行中",
 	"pr.checks.status.passed": "通过",

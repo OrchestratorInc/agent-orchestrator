@@ -1507,7 +1507,6 @@
 	"pr.labels": "Labels",
 	"pr.checks.more": "+{{count}} weitere",
 	"pr.checks.failingOnly": "Für diesen PR werden nur fehlgeschlagene Checks aufgeführt.",
-	"pr.checks.showFewer": "Weniger anzeigen",
 	"pr.checks.status.failed": "fehlgeschlagen",
 	"pr.checks.status.running": "läuft",
 	"pr.checks.status.passed": "bestanden",
