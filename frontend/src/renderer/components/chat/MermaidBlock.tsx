@@ -8,9 +8,8 @@
  * rather than hover-revealed like the copy control: a diagram whose source
  * is undiscoverable reads as a picture the reader cannot audit.
  *
- * Loading shows the source as plain text and swaps in the diagram when the
- * engine chunk arrives — the same plain-first pattern as syntax highlighting,
- * so there is no spinner flash and no layout shift on first paint.
+ * A cached diagram is visible on the first render. On a cache miss, show
+ * the source as plain text until the diagram is ready, without a spinner.
  *
  * On any failure (syntax error, oversized block, engine chunk that will not
  * load) the block stays source text with a quiet caption. A missing diagram
@@ -18,11 +17,11 @@
  * is not.
  */
 
-import { memo, useCallback, useEffect, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
-import { isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
+import { getCachedMermaidDiagram, isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 
@@ -73,31 +72,30 @@ export const MermaidBlock = memo(function MermaidBlock({
 	onLinkOpen?: (url: string) => void;
 }) {
 	const theme = useDiagramTheme();
-	const [svg, setSvg] = useState<string | undefined>(undefined);
-	const [failed, setFailed] = useState(false);
+	const cachedSvg = useMemo(() => getCachedMermaidDiagram(code, theme), [code, theme]);
+	const [result, setResult] = useState<{ code: string; theme: DiagramTheme; svg?: string }>();
 	const [showSource, setShowSource] = useState(false);
+	const currentResult = result?.code === code && result.theme === theme ? result : undefined;
+	const svg = cachedSvg ?? currentResult?.svg;
+	const renderable = isRenderableDiagram(code);
+	const failed = svg === undefined && (currentResult !== undefined || (!renderable && code.trim().length > 0));
 
 	useEffect(() => {
-		if (!isRenderableDiagram(code)) {
-			setSvg(undefined);
-			setFailed(code.trim().length > 0);
-			return;
-		}
+		if (!renderable || cachedSvg !== undefined) return;
 		let live = true;
-		setSvg(undefined);
-		setFailed(false);
+		setResult(undefined);
 		void renderMermaidDiagram(code, theme).then(
 			(diagram) => {
-				if (live) setSvg(diagram);
+				if (live) setResult({ code, theme, svg: diagram });
 			},
 			() => {
-				if (live) setFailed(true);
+				if (live) setResult({ code, theme });
 			},
 		);
 		return () => {
 			live = false;
 		};
-	}, [code, theme]);
+	}, [cachedSvg, code, renderable, theme]);
 
 	// A `click A https://…` directive in the source becomes a live anchor in
 	// the SVG. Letting it navigate would drive the whole renderer to that
