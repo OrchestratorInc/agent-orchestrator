@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import type { ConversationActivity } from "../types/conversation";
-import { type PlacedCanvasFrame, pendingCanvasDraws } from "./canvas-pending-draws";
+import type { ConversationActivity, ConversationTurn } from "../types/conversation";
+import { conversationCanvasDraws, type PlacedCanvasFrame, pendingCanvasDraws } from "./canvas-pending-draws";
 
 const STARTED = "2026-12-10T00:01:00Z";
 const BEFORE = "2026-12-10T00:00:00Z";
@@ -94,5 +94,29 @@ describe("pendingCanvasDraws", () => {
 		expect([...pendingCanvasDraws([edit, put], running, row).editingFrameIds]).toEqual(["b", "c"]);
 		const written = row.map((entry) => ({ ...entry, updatedAt: AFTER }));
 		expect(pendingCanvasDraws([edit, put], running, written).editingFrameIds.size).toBe(0);
+	});
+});
+
+describe("conversationCanvasDraws", () => {
+	const turn = (state: string) => ({ id: "turn-1", state }) as ConversationTurn;
+	const draw = call("canvas_put_frames", { frames: [newFrame("Next")] });
+
+	it("draws while the live page holds the turn running", () => {
+		expect(conversationCanvasDraws([{ turns: [turn("running")], items: [draw] }], row).pendingFrames).toHaveLength(1);
+	});
+
+	// An older page can keep a turn the live page has since ended, with its
+	// canvas call still marked running: the newest copy wins.
+	it("stops drawing once the live page ends the turn, whatever an older page holds", () => {
+		const live = { turns: [turn("failed")], items: [] };
+		const older = { turns: [turn("running")], items: [draw] };
+		expect(conversationCanvasDraws([live, older], row).pendingFrames).toEqual([]);
+	});
+
+	it("takes an item's newest copy", () => {
+		const live = { turns: [turn("running")], items: [{ ...draw, status: "completed" as const }] };
+		const older = { turns: [turn("running")], items: [draw] };
+		const { pendingFrames } = conversationCanvasDraws([live, older], row);
+		expect(pendingFrames).toEqual([]);
 	});
 });

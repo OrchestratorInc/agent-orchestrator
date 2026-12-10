@@ -1,17 +1,11 @@
 import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
-import { type PendingCanvasDraws, type PlacedCanvasFrame, pendingCanvasDraws } from "../lib/canvas-pending-draws";
+import { conversationCanvasDraws, type PendingCanvasDraws, type PlacedCanvasFrame } from "../lib/canvas-pending-draws";
 import type { ConversationSnapshot } from "../types/conversation";
 import { conversationQueryKey } from "./useConversation";
 
-const NO_PENDING_DRAWS: PendingCanvasDraws = { pendingFrames: [], editingFrameIds: new Set() };
-
 function drawsIn(data: InfiniteData<ConversationSnapshot> | undefined, frames: readonly PlacedCanvasFrame[]): PendingCanvasDraws {
-	const pages = data?.pages;
-	if (!pages || pages.length === 0) return NO_PENDING_DRAWS;
-	const runningTurnIds = new Set(pages.flatMap((page) => page.turns.filter((turn) => turn.state === "running").map((turn) => turn.id)));
-	if (runningTurnIds.size === 0) return NO_PENDING_DRAWS;
-	return pendingCanvasDraws(pages.flatMap((page) => page.items), runningTurnIds, frames);
+	return conversationCanvasDraws(data?.pages ?? [], frames);
 }
 
 /** The canvas writes the agent has in flight, read from the session's conversation. */

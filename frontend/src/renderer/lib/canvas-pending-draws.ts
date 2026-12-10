@@ -1,4 +1,4 @@
-import type { ConversationItem } from "../types/conversation";
+import type { ConversationItem, ConversationSnapshot } from "../types/conversation";
 import { nextCanvasFramePlace, type Rect } from "./canvas-camera";
 import { mcpToolArguments, mcpToolName } from "./mcp-tool";
 
@@ -119,4 +119,32 @@ export function pendingCanvasDraws(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const NO_PENDING_DRAWS: PendingCanvasDraws = { pendingFrames: EMPTY_PENDING, editingFrameIds: EMPTY_EDITING };
+
+/**
+ * The draws in a loaded conversation, newest page first. A turn or item can sit
+ * on more than one page, and an older page may still hold a turn as running
+ * after the live page (page 0) ended it: as mergePagesList does, the newest
+ * copy wins.
+ */
+export function conversationCanvasDraws(
+	pages: readonly Pick<ConversationSnapshot, "items" | "turns">[],
+	frames: readonly PlacedCanvasFrame[],
+): PendingCanvasDraws {
+	if (pages.length === 0) return NO_PENDING_DRAWS;
+	const turnStates = new Map<string, string>();
+	for (let i = pages.length - 1; i >= 0; i--) {
+		for (const turn of pages[i]!.turns) turnStates.set(turn.id, turn.state);
+	}
+	const runningTurnIds = new Set<string>();
+	for (const [id, state] of turnStates) if (state === "running") runningTurnIds.add(id);
+	if (runningTurnIds.size === 0) return NO_PENDING_DRAWS;
+	if (pages.length === 1) return pendingCanvasDraws(pages[0]!.items, runningTurnIds, frames);
+	const items = new Map<string, ConversationItem>();
+	for (let i = pages.length - 1; i >= 0; i--) {
+		for (const item of pages[i]!.items) items.set(`${item.kind}:${item.id}`, item);
+	}
+	return pendingCanvasDraws([...items.values()].sort((a, b) => a.sequence - b.sequence), runningTurnIds, frames);
 }

@@ -450,8 +450,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
 	const canvasWatchedSince = useRef<{ key: string; at: number } | undefined>(undefined);
 	if (uiKey && canvasWatchedSince.current?.key !== uiKey) canvasWatchedSince.current = { key: uiKey, at: Date.now() };
+	// The session whose first frame already opened Canvas as it started drawing.
+	const canvasRevealedByDraw = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!uiKey || !canvas) return;
+		const revealedByDraw = canvasRevealedByDraw.current === uiKey;
+		if (canvas.frames.length > 0) canvasRevealedByDraw.current = undefined;
 		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
 		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
 		const watching = isInspectorVisible && requestedView === "canvas";
@@ -471,7 +475,9 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		if (canvas.revision <= previous.revision) return;
 		if (watching) return;
-		if (previous.frames === 0 && canvas.frames.length > 0) {
+		// Once its drawing opened Canvas, the first frame landing does not pull
+		// back a reader who moved on: it badges the tab like later frames.
+		if (previous.frames === 0 && canvas.frames.length > 0 && !revealedByDraw) {
 			useUiStore.getState().setInspectorOpen(uiKey, true);
 			setView("canvas");
 			return;
@@ -486,6 +492,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const wasDrawing = drawingSeen.current?.key === uiKey && drawingSeen.current.drawing;
 		drawingSeen.current = { key: uiKey, drawing: canvasDrawing };
 		if (!canvasDrawing || wasDrawing || canvasFrameCount > 0) return;
+		canvasRevealedByDraw.current = uiKey;
 		if (isInspectorVisible && requestedView === "canvas") return;
 		useUiStore.getState().setInspectorOpen(uiKey, true);
 		setView("canvas");
