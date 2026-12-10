@@ -3746,8 +3746,6 @@
 	"settings.canvas": "画布",
 	"settings.canvasHint": "新聊天会话中的代理可以在聊天旁的画布上进行设计，你可以评论和编辑它们绘制的内容。已打开的会话保持开始时的设置。",
 	"settings.canvasSaveFailed": "无法保存，请重试。",
-	"settings.newDesktopUi": "界面 v2",
-	"settings.newDesktopUiHint": "更深的中间面板、扁平的标签页和下拉菜单、带边框的输入框，以及即时的悬停和菜单。",
 	"settings.pointerCursor": "手型光标",
 	"settings.pointerCursorHint": "悬停在按钮、标签页和列表行上时显示手型光标，而非桌面默认箭头。",
 	"settings.prView": "PR 视图",

@@ -2490,8 +2490,6 @@
 	"settings.canvas": "Canvas",
 	"settings.canvasHint": "Agents in new chat sessions can design on a canvas beside the chat, and you can comment on and edit what they draw. Open sessions keep what they started with.",
 	"settings.canvasSaveFailed": "Couldn't save. Try again.",
-	"settings.newDesktopUi": "Interface v2",
-	"settings.newDesktopUiHint": "A darker center pane, flat tabs and dropdowns, a bordered composer, and instant hovers and menus.",
 	"settings.pointerCursor": "Pointer cursor",
 	"settings.pointerCursorHint": "Show a pointing hand over buttons, tabs, and rows instead of the desktop arrow.",
 	"settings.prView": "PR view",

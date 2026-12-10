@@ -3676,8 +3676,6 @@
 	"settings.canvas": "캔버스",
 	"settings.canvasHint": "새 채팅 세션의 에이전트가 채팅 옆 캔버스에서 디자인할 수 있고, 그린 내용에 댓글을 달거나 편집할 수 있습니다. 열려 있는 세션은 시작할 때의 설정을 유지합니다.",
 	"settings.canvasSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
-	"settings.newDesktopUi": "인터페이스 v2",
-	"settings.newDesktopUiHint": "더 어두운 가운데 패널, 평평한 탭과 드롭다운, 테두리가 있는 입력창, 즉시 반응하는 호버와 메뉴.",
 	"settings.pointerCursor": "포인터 커서",
 	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.prView": "PR 보기",

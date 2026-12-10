@@ -3760,8 +3760,6 @@
 	"settings.canvas": "Canvas",
 	"settings.canvasHint": "Os agentes das novas sessões de chat podem criar designs em um canvas ao lado do chat, e você pode comentar e editar o que eles desenham. As sessões abertas mantêm a configuração com que começaram.",
 	"settings.canvasSaveFailed": "Não foi possível salvar. Tente novamente.",
-	"settings.newDesktopUi": "Interface v2",
-	"settings.newDesktopUiHint": "Um painel central mais escuro, abas e menus suspensos planos, um compositor com borda, e hovers e menus instantâneos.",
 	"settings.pointerCursor": "Cursor de ponteiro",
 	"settings.pointerCursorHint": "Mostra uma mão sobre botões, abas e linhas em vez da seta da área de trabalho.",
 	"settings.prView": "Visualização de PR",
