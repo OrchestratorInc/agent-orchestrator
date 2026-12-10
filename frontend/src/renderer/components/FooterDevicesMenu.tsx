@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -51,6 +51,11 @@ type View = "list" | "pair";
  * Turning the connection on makes a new password, which unpairs every device,
  * so with phones paired (or a list not yet read) the menu only shows the page.
  */
+/** How many successful device-list reads the cache has seen. */
+function listDataCount(queryClient: QueryClient): number {
+	return queryClient.getQueryState(mobileDevicesQueryKey)?.dataUpdateCount ?? 0;
+}
+
 /** The same phone under another id: what a re-keyed registration keeps. */
 function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
 	return a.kind === b.kind && a.deviceName === b.deviceName && a.platform === b.platform;
@@ -157,7 +162,7 @@ export function FooterDevicesMenu({
 			setBaselineReady(false);
 			return;
 		}
-		if (!devices.data || devices.dataUpdateCount <= pairStartedAt.current.data) return;
+		if (!devices.data || listDataCount(queryClient) <= pairStartedAt.current.data) return;
 		const current = new Map(devices.data.map((device) => [device.id, device]));
 		const before = known.current;
 		if (before === null) {
@@ -193,7 +198,9 @@ export function FooterDevicesMenu({
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-	}, [devices.data, devices.dataUpdateCount, pairing, queryClient, t]);
+		// isFetching settles after every read, so a read returning the same list
+		// at the same clock time still counts.
+	}, [devices.data, devices.dataUpdatedAt, devices.isFetching, pairing, queryClient, t]);
 
 	// A new connection password drops unused codes too, as on the Connect mobile page.
 	const password = status.data?.password;
@@ -258,7 +265,7 @@ export function FooterDevicesMenu({
 		// since, and the daemon refuses a code twice. The list is read again too,
 		// so the baseline is taken from now.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-		pairStartedAt.current = { data: devices.dataUpdateCount, error: devices.errorUpdateCount };
+		pairStartedAt.current = { data: listDataCount(queryClient), error: devices.errorUpdateCount };
 		// A read already in flight began before now and can miss a device paired
 		// since, and refetch would join it while the list is still empty: cancel
 		// it so the baseline comes from a read that starts now.
