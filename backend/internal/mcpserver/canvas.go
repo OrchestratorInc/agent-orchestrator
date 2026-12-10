@@ -113,42 +113,6 @@ func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{text}}
 }
 
-// dropNewFramePlaces clears x and y on entries that create a frame. The canvas
-// places a new frame itself, where the user already watches it being drawn,
-// so an agent's coordinates only move a frame that exists. Only a new frame
-// needs a title, so an entry without one is a move: of a frame on the canvas,
-// or of one an earlier entry of this call made (whose id the store may have
-// generated from its title).
-func (s *server) dropNewFramePlaces(ctx context.Context, base string, frames []CanvasFrameInput) error {
-	placed := false
-	for _, f := range frames {
-		placed = placed || f.X != nil || f.Y != nil
-	}
-	if !placed {
-		return nil
-	}
-	var doc Canvas
-	if err := s.daemon.GetJSON(ctx, base, &doc); err != nil {
-		return err
-	}
-	onCanvas := make(map[string]bool, len(doc.Frames))
-	for _, f := range doc.Frames {
-		onCanvas[f.ID] = true
-	}
-	for i := range frames {
-		id := strings.TrimSpace(frames[i].ID)
-		if (id != "" && onCanvas[id]) || frames[i].Title == nil {
-			continue
-		}
-		frames[i].X, frames[i].Y = nil, nil
-		// A later entry in the same call may move the frame this one made.
-		if id != "" {
-			onCanvas[id] = true
-		}
-	}
-	return nil
-}
-
 func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
 	base, err := canvasSessionPath()
 	if err != nil {
@@ -183,14 +147,14 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 		}
 		args.Frames[i].HTML = &inlined
 	}
-	if err := s.dropNewFramePlaces(ctx, base, args.Frames); err != nil {
-		return mcpToolError(err)
-	}
 	var resp struct {
 		Canvas Canvas   `json:"canvas"`
 		IDs    []string `json:"ids"`
 	}
-	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": args.Frames}, &resp); err != nil {
+	// The canvas places each new frame itself, where the user already watches
+	// it being drawn, so an agent's x and y only move a frame that exists. The
+	// store decides which frames are new as it writes.
+	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": args.Frames, "placeNew": true}, &resp); err != nil {
 		return mcpToolError(err)
 	}
 	text, err := mcpJSON(resp)

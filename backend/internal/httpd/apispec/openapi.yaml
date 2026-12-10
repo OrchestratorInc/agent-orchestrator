@@ -33058,6 +33058,10 @@ components:
           items:
             $ref: '#/components/schemas/CanvasFrameInput'
           type: array
+        placeNew:
+          description: Ignore x and y on frames this change creates, so the canvas
+            places them. x and y still move frames that already exist.
+          type: boolean
       required:
       - frames
       type: object

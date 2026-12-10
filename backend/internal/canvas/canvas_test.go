@@ -220,6 +220,50 @@ func TestPutRejectsAutoPlacementPastTheBoardEdge(t *testing.T) {
 	}
 }
 
+func TestPutPlaceIfNewPlacesOnlyTheFramesItCreates(t *testing.T) {
+	store := NewStore(t.TempDir())
+	at := func(doc Doc, id string) [2]int {
+		for _, f := range doc.Frames {
+			if f.ID == id {
+				return [2]int{f.X, f.Y}
+			}
+		}
+		t.Fatalf("no frame %q in %+v", id, doc.Frames)
+		return [2]int{}
+	}
+	placed := func(title string) FrameInput {
+		f := newFrame(title, 720, 520, "<p>"+title+"</p>")
+		f.X, f.Y, f.PlaceIfNew = ptr(9000), ptr(9000), true
+		return f
+	}
+	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 720, 520, "<p>a</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := store.Put(session, []FrameInput{placed("B")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := at(doc, "b"); got != [2]int{800, 0} {
+		t.Fatalf("new frame at %v, want the canvas's place (800,0)", got)
+	}
+	// A frame made earlier in the call is moved by a later entry, and a frame
+	// that already exists is moved as asked.
+	doc, _, err = store.Put(session, []FrameInput{
+		placed("C"),
+		{ID: "c", Y: ptr(3000), PlaceIfNew: true},
+		{ID: "a", X: ptr(-2000), PlaceIfNew: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := at(doc, "c"); got != [2]int{0, 3000} {
+		t.Fatalf("frame made and moved in one call at %v, want (0,3000)", got)
+	}
+	if got := at(doc, "a"); got != [2]int{-2000, 0} {
+		t.Fatalf("existing frame at %v, want it moved to (-2000,0)", got)
+	}
+}
+
 func TestFramePagesNeedAListedFrame(t *testing.T) {
 	store := NewStore(t.TempDir())
 	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 100, 100, "<p>a</p>")}); err != nil {

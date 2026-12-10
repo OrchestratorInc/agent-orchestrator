@@ -11548,6 +11548,8 @@ export interface components {
         };
         PutCanvasFramesRequest: {
             frames: components["schemas"]["CanvasFrameInput"][];
+            /** @description Ignore x and y on frames this change creates, so the canvas places them. x and y still move frames that already exist. */
+            placeNew?: boolean;
         };
         PutCanvasFramesResponse: {
             canvas: components["schemas"]["CanvasResponse"];

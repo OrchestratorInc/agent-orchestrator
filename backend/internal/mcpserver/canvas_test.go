@@ -84,7 +84,6 @@ func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
-		"GET /api/v1/sessions/aa-47/canvas":         `{"revision":1,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":1}]}`,
 		"POST /api/v1/sessions/aa-47/canvas/frames": `{"canvas":{"revision":2,"frames":[{"id":"home","title":"Home","x":40,"y":0,"width":390,"height":844,"revision":2}]},"ids":["home","settings"]}`,
 	})
 	writeRunFileFor(t, cfg, srv)
@@ -92,31 +91,25 @@ func TestCanvasPutFramesPlacesNewFramesItself(t *testing.T) {
 	reply := runMCP(t, mcpCall("canvas_put_frames", map[string]any{"frames": []map[string]any{
 		{"id": "home", "x": 40, "y": 0},
 		{"id": "settings", "title": "Settings", "x": 9000, "y": 0, "width": 390, "height": 844, "html": "<p>s</p>"},
-		{"title": "About", "width": 390, "height": 844, "html": "<p>a</p>"},
-		{"id": "about", "x": 100},
 	}}))[0]
 	if reply.Result.IsError {
 		t.Fatalf("result = %+v", reply.Result)
 	}
 	got := hits()
-	if len(got) < 2 || got[0].method != "GET" || got[1].method != "POST" {
-		t.Fatalf("hits = %+v", got)
+	if len(got) < 1 || got[0].method != "POST" {
+		t.Fatalf("hits = %+v, want the write first", got)
 	}
+	// The store, which knows which frames exist as it writes, drops the
+	// coordinates of the ones the call creates.
 	var req struct {
-		Frames []CanvasFrameInput `json:"frames"`
+		Frames   []CanvasFrameInput `json:"frames"`
+		PlaceNew bool               `json:"placeNew"`
 	}
-	if err := json.Unmarshal([]byte(got[1].body), &req); err != nil {
+	if err := json.Unmarshal([]byte(got[0].body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if len(req.Frames) != 4 || req.Frames[0].X == nil || *req.Frames[0].X != 40 {
-		t.Fatalf("the move of an existing frame was dropped: %s", got[1].body)
-	}
-	if req.Frames[1].X != nil || req.Frames[1].Y != nil {
-		t.Fatalf("a new frame kept the agent's place: %s", got[1].body)
-	}
-	// A move of a frame an earlier entry made, under the id the store gives it.
-	if req.Frames[3].X == nil || *req.Frames[3].X != 100 {
-		t.Fatalf("the move of a frame made in the same call was dropped: %s", got[1].body)
+	if !req.PlaceNew || len(req.Frames) != 2 || req.Frames[0].X == nil || *req.Frames[0].X != 40 {
+		t.Fatalf("posted = %s, want placeNew with the move kept", got[0].body)
 	}
 }
 

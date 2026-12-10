@@ -150,6 +150,10 @@ type FrameInput struct {
 	// from: the write is refused with ErrFrameChanged if the frame is gone
 	// or has moved past it.
 	BaseRevision *int
+	// PlaceIfNew ignores X and Y when this input creates the frame, so the
+	// canvas places it. Whether it does is decided here, under the store's
+	// lock, so a frame deleted just before the write is still placed.
+	PlaceIfNew bool
 }
 
 // Store reads and writes canvases under a data directory.
@@ -367,6 +371,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	}
 	if in.BaseRevision != nil && (index < 0 || doc.Frames[index].Revision != *in.BaseRevision) {
 		return Frame{}, nil, errors.Errorf("%w: %q was written again since revision %d; reread it and redo the change", ErrFrameChanged, in.ID, *in.BaseRevision)
+	}
+	if index < 0 && in.PlaceIfNew {
+		in.X, in.Y = nil, nil
 	}
 	var frame Frame
 	if index >= 0 {
