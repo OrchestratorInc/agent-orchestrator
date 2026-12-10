@@ -42,4 +42,26 @@ describe("importChats", () => {
 		await importChats(new QueryClient(), "home_folders", [], ["/repos/two"]);
 		expect(projectBodies()).toEqual([{ path: "/repos/one" }, { path: "/repos/two" }]);
 	});
+
+	it("waits for the project list before an onboarding import finishes, and only then", async () => {
+		const settle: Array<() => void> = [];
+		const deferRefresh = (client: QueryClient) =>
+			vi.spyOn(client, "invalidateQueries").mockImplementation(() => new Promise<void>((resolve) => settle.push(resolve)));
+		const onboarding = new QueryClient();
+		deferRefresh(onboarding);
+		let finished = false;
+		const run = importChats(onboarding, "onboarding", [], ["/repos/one"]).then(() => { finished = true; });
+		await vi.waitFor(() => expect(settle).toHaveLength(1));
+		await Promise.resolve();
+		expect(finished).toBe(false);
+		settle[0]!();
+		await run;
+		expect(finished).toBe(true);
+
+		// Elsewhere the list refreshes on its own time.
+		const home = new QueryClient();
+		deferRefresh(home);
+		await importChats(home, "home_folders", [], ["/repos/two"]);
+		expect(settle).toHaveLength(2);
+	});
 });

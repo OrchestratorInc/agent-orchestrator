@@ -191,6 +191,9 @@ export function FirstRunOnboarding() {
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
 	const [personMoved, setPersonMoved] = useState(false);
+	// The projects there when the earlier-chats import first opened, so the
+	// landing can tell whether it added any (null: never opened).
+	const projectsBeforeImport = useRef<number | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
 	useEffect(() => {
 		setOnboardingOpen(open);
@@ -278,7 +281,10 @@ export function FirstRunOnboarding() {
 		<OnboardingFlow
 			runKind={runKind.current}
 			onPersonMoved={() => setPersonMoved(true)}
-			onFinish={({ skipped = false, imported = false } = {}) => {
+			onImportOpen={() => {
+				projectsBeforeImport.current ??= projectCount;
+			}}
+			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
 				markSeen();
@@ -295,21 +301,23 @@ export function FirstRunOnboarding() {
 					replay: runKind.current === "replay",
 					// Project lookups still loading (a sign-in during setup): not in the test.
 					hasProject: projectCount > 0 || !ready,
-					// The import added projects: no Add Project over them.
-					imported: imported && projectCount > 0,
+					// The import added projects: no Add Project over them. The
+					// import waits for the project list before it closes, so the
+					// count includes them.
+					imported: projectsBeforeImport.current !== null && projectCount > projectsBeforeImport.current,
 				});
 			}}
 		/>
 	);
 }
 
-type FinishOptions = {
-	skipped?: boolean;
-	/** An earlier-chats import ran from the defaults page. */
-	imported?: boolean;
-};
-
-function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: OnboardingRunKind; onFinish: (options?: FinishOptions) => void; onPersonMoved?: () => void }) {
+function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
+	runKind: OnboardingRunKind;
+	onFinish: (options?: { skipped?: boolean }) => void;
+	onPersonMoved?: () => void;
+	/** The earlier-chats import is opening, from the defaults page. */
+	onImportOpen?: () => void;
+}) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
@@ -336,8 +344,8 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 	// the flow: the flow's focus trap lets go while it is open.
 	const [importOpen, setImportOpen] = useState(false);
 	const [importing, setImporting] = useState(false);
-	// Whether an import ran, so the landing doesn't ask for a project after it.
-	const importRan = useRef(false);
+	// Back to the import row, for the keyboard, once the picker closes.
+	const restoreFocusOnImportClose = useRestoreFocusOnClose(importOpen);
 	// The window's width, for the copy column / stage split (stage from 900px).
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [rowWidth, setRowWidth] = useState(0);
@@ -381,7 +389,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 		});
 		for (const candidate of passed) skipOnboardingStep(FUNNEL_STEP[candidate], "already_done");
 		if (next) setStep(next);
-		else onFinish({ imported: importRan.current });
+		else onFinish();
 	};
 	// The nearest earlier page with something to do, if any: Back's target.
 	const previousStep = STEPS.slice(0, index).reverse().find((candidate) => !skips(candidate));
@@ -544,6 +552,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 							{step === "defaults" ? <WorkDefaultsStep onNext={() => goNext()} onImport={() => {
 								// The projects an import adds must not close the flow as set up elsewhere.
 								onPersonMoved?.();
+								onImportOpen?.();
 								setImportOpen(true);
 							}} /> : null}
 						</motion.div>}
@@ -563,7 +572,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 			</div>
 			{importOpen ? (
 				<Dialog open onOpenChange={(open) => !open && !importing && setImportOpen(false)}>
-					<DialogContent className={settingsDialogContentClass} data-testid="onboarding-import-dialog" showCloseButton={false}>
+					<DialogContent className={settingsDialogContentClass} data-testid="onboarding-import-dialog" showCloseButton={false} onCloseAutoFocus={restoreFocusOnImportClose}>
 						<FolderImport
 							header={
 								<div className={settingsDialogHeaderClass}>
@@ -575,10 +584,7 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved }: { runKind: Onboard
 							cancelLabel={t("sessionImport.cancel")}
 							onCancel={() => setImportOpen(false)}
 							onImported={() => setImportOpen(false)}
-							onImporting={(busy) => {
-								setImporting(busy);
-								if (!busy) importRan.current = true;
-							}}
+							onImporting={setImporting}
 						/>
 					</DialogContent>
 				</Dialog>

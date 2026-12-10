@@ -160,6 +160,10 @@ export async function importChats(queryClient: QueryClient, source: ImportSource
 				data && { ...data, candidates: data.candidates.map((c) => (imported.has(c.id) ? { ...c, sessionId: imported.get(c.id) } : c)) },
 			);
 		}
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		const refreshed = queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+		// Onboarding decides where to land, and the first-task funnel takes its
+		// list of known projects, from the project list: it has the new projects
+		// before onboarding's picker closes.
+		if (source === "onboarding") await refreshed;
 	}
 }
