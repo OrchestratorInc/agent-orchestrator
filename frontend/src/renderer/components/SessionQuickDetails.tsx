@@ -790,9 +790,10 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
 	const busy = merge.isPending || change.isPending;
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
-	const blockReason = prSummaryBlockReason(pr);
+	// Read only for a PR the row could merge.
+	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
+	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
 	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
 	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));

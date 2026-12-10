@@ -546,6 +546,8 @@ describe("SessionQuickDetailsPanel", () => {
 			updatedAt: new Date(updatedAt).toISOString(),
 			detailsObservedAt: new Date(now).toISOString(),
 			ci: { state: "unknown", autoInjectCI: false, failingChecks: [], checks: [] },
+			mergeability: { state: "unknown" },
+			review: { decision: "none", hasUnresolvedHumanComments: false, reviews: [] },
 		});
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
 			// #151 was opened seconds ago; #152 has sat long enough that nothing checks it.
@@ -802,7 +804,7 @@ describe("SessionQuickDetailsPanel", () => {
 	});
 
 	it("right-clicking a ready PR's row offers open, Merge, copy and Close, words only", async () => {
-		useUiStore.setState({ newDesktopUi: true });
+		useUiStore.setState({ newDesktopUi: true, developerMode: true, modularSidebar: true });
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });
 		renderWithProviders(
@@ -895,8 +897,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Bypass and merge" }));
 		fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Bypass and merge" }));
-		await act(async () => {});
-		expect(within(screen.getByRole("dialog")).getByText(/not mergeable|Could not merge PR #42/)).toBeInTheDocument();
+		expect(await within(screen.getByRole("dialog")).findByText(/not mergeable|Could not merge PR #42/)).toBeInTheDocument();
 	});
 
 	it("greys out a blocked GitHub PR's Merge with the reason when the account can't bypass its rules", async () => {
@@ -918,14 +919,16 @@ describe("SessionQuickDetailsPanel", () => {
 
 	it("keeps an open menu as it opened when GitHub's answer about bypassing lands, and shows the answer on the next open", async () => {
 		let answer: (value: unknown) => void = () => {};
-		getMock.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		getMock.mockImplementation((path: string) => path === "/api/v1/prs/{id}/merge-access"
+			? new Promise((resolve) => { answer = resolve; })
+			: Promise.reject(new Error(`unexpected GET ${path}`)));
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ ci: { state: "failing", autoInjectCI: false, failingChecks: [], checks: [] } as unknown as SessionPRSummary["ci"] })], linkedPrs: [] });
 		renderWithProviders(
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
-		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything()));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
@@ -950,7 +953,7 @@ describe("SessionQuickDetailsPanel", () => {
 		const menu = await screen.findByRole("menu");
 		expect(within(menu).queryByRole("menuitem", { name: "Bypass and merge" })).toBeNull();
 		expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
-		expect(getMock).not.toHaveBeenCalled();
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything());
 	});
 
 	it("does not ask about bypassing the rules for a PR that can merge", async () => {
@@ -962,7 +965,7 @@ describe("SessionQuickDetailsPanel", () => {
 		);
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		await screen.findByRole("menu");
-		expect(getMock).not.toHaveBeenCalled();
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything());
 	});
 
 	it("greys out a blocked GitLab MR's Merge with the reason, since it has no bypass", async () => {
