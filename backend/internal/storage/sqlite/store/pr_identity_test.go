@@ -76,7 +76,7 @@ func TestWriteSCMObservationReconcilesTransferredPRAndPreservesRelatedRows(t *te
 	}
 
 	for _, url := range []string{currentURL, "https://github.com/newest-owner/repo/pull/7"} {
-		found, ok, err := s.FindPR(ctx, domain.PullRequest{URL: url, Provider: "github", Host: "github.com", ProviderID: "PR_stable_7"})
+		found, ok, err := s.FindPR(ctx, domain.PullRequest{URL: url, Provider: "github", Host: "GitHub.com", ProviderID: "PR_stable_7"})
 		if err != nil || !ok || found.URL != currentURL {
 			t.Fatalf("FindPR(%s) = %q, %v, %v, want %q", url, found.URL, ok, err, currentURL)
 		}

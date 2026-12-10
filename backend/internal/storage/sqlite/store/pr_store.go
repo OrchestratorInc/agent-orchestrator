@@ -601,6 +601,7 @@ func (s *Store) FindPR(ctx context.Context, pr domain.PullRequest) (domain.PullR
 	if ok || err != nil {
 		return row, ok, err
 	}
+	pr = normalizedPRIdentity(pr)
 	p, err := s.qr.GetPRByProviderIdentity(ctx, gen.GetPRByProviderIdentityParams{
 		Provider: pr.Provider, Host: pr.Host, ProviderID: pr.ProviderID,
 	})
