@@ -6757,6 +6757,8 @@
 	"pullRequests.loading": "Chargement des pull requests…",
 	"pullRequests.loadFailed": "Impossible de charger les pull requests.",
 	"pullRequests.retry": "Réessayer",
+	"pullRequests.thisSession": "Cette session",
+	"inspector.allPullRequests": "Toutes les pull requests",
 	"pullRequests.otherSessions_one": "Aussi dans {{count}} autre session",
 	"pullRequests.otherSessions_many": "Aussi dans {{count}} autres sessions",
 	"pullRequests.otherSessions_other": "Aussi dans {{count}} autres sessions",

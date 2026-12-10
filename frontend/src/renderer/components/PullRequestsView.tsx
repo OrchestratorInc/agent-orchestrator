@@ -16,6 +16,16 @@ import { Pressable } from "./ui/pressable";
 
 export function PullRequestsView() {
 	const { t } = useTranslation();
+	return (
+		<div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="pull-requests-view">
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
+			<PullRequestsList />
+		</div>
+	);
+}
+
+export function PullRequestsList({ currentSessionId, compact = false }: { currentSessionId?: string; compact?: boolean }) {
+	const { t } = useTranslation();
 	const [status, setStatus] = useState<PRState>("open");
 	const workspaceQuery = useWorkspaceQuery();
 	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
@@ -38,59 +48,56 @@ export function PullRequestsView() {
 		closed: t("pullRequests.empty.closed"),
 	};
 	return (
-		<div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="pull-requests-view">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
-			<section aria-label={t("pullRequests.list")} className="flex min-h-0 min-w-0 flex-1 flex-col">
-				<div className="flex min-h-control-md shrink-0 items-center gap-1 pt-3 pr-4 pl-(--space-4_5)">
-					<div aria-label={t("pullRequests.tabs")} className="flex items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
-						{PULL_REQUEST_STATES.map((state) => (
-							<Pressable
-								aria-controls={panelId}
-								aria-selected={status === state}
-								className="inline-flex h-control-md items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[active=true]:bg-interactive-active data-[active=true]:text-foreground"
-								data-active={status === state}
-								data-pull-requests-tab={state}
-								id={tabId(state)}
-								key={state}
-								onClick={() => setStatus(state)}
-								role="tab"
-								tabIndex={status === state ? 0 : -1}
-							>
-								{tabLabels[state]}
-								{counts[state] > 0 ? <span className="tabular-nums text-muted-foreground">{counts[state]}</span> : null}
-							</Pressable>
-						))}
+		<section aria-label={t("pullRequests.list")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-pull-requests-compact={compact || undefined}>
+			<div className={cn("flex min-h-control-md shrink-0 items-center gap-1", compact ? "px-2 pt-2" : "pt-3 pr-4 pl-(--space-4_5)")}>
+				<div aria-label={t("pullRequests.tabs")} className="flex flex-wrap items-center gap-1" onKeyDown={handleTabListKeyDown} role="tablist">
+					{PULL_REQUEST_STATES.map((state) => (
+						<Pressable
+							aria-controls={panelId}
+							aria-selected={status === state}
+							className="inline-flex h-control-md items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[active=true]:bg-interactive-active data-[active=true]:text-foreground"
+							data-active={status === state}
+							data-pull-requests-tab={state}
+							id={tabId(state)}
+							key={state}
+							onClick={() => setStatus(state)}
+							role="tab"
+							tabIndex={status === state ? 0 : -1}
+						>
+							{tabLabels[state]}
+							{counts[state] > 0 ? <span className="tabular-nums text-muted-foreground">{counts[state]}</span> : null}
+						</Pressable>
+					))}
+				</div>
+			</div>
+			<div aria-labelledby={tabId(status)} className={cn("min-h-0 flex-1 overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
+				{workspaceQuery.isLoading && rows.length === 0 ? (
+					<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
+						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+						{t("pullRequests.loading")}
+					</p>
+				) : workspaceQuery.isError && rows.length === 0 ? (
+					<div className="flex flex-col items-start gap-2 px-3 py-6">
+						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
+						<Button onClick={() => void workspaceQuery.refetch()} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
 					</div>
-				</div>
-				<div aria-labelledby={tabId(status)} className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-4" id={panelId} role="tabpanel">
-					{workspaceQuery.isLoading && rows.length === 0 ? (
-						<p className="flex items-center gap-2 px-3 py-6 text-xs text-muted-foreground" role="status">
-							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-							{t("pullRequests.loading")}
-						</p>
-					) : workspaceQuery.isError && rows.length === 0 ? (
-						<div className="flex flex-col items-start gap-2 px-3 py-6">
-							<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
-							<Button onClick={() => void workspaceQuery.refetch()} size="sm" type="button" variant="secondary">{t("pullRequests.retry")}</Button>
-						</div>
-					) : shown.length === 0 ? (
-						<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
-					) : (
-						<ul className="flex flex-col gap-0.5" role="list">
-							{shown.map((row) => (
-								<li key={row.key}>
-									<PullRequestRow onOpen={() => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)} row={row} />
-								</li>
-							))}
-						</ul>
-					)}
-				</div>
-			</section>
-		</div>
+				) : shown.length === 0 ? (
+					<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+				) : (
+					<ul className="flex flex-col gap-0.5" role="list">
+						{shown.map((row) => (
+							<li key={row.key}>
+								<PullRequestRow compact={compact} current={row.sessionId === currentSessionId} onOpen={() => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)} row={row} />
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</section>
 	);
 }
 
-function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () => void }) {
+function PullRequestRow({ row, current, compact, onOpen }: { row: PullRequestListRow; current: boolean; compact: boolean; onOpen: () => void }) {
 	const { t } = useTranslation();
 	const { pr } = row;
 	const state = prStateIcon[pr.state];
@@ -106,7 +113,10 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 	const number = t("pr.others.short", { number: pr.number });
 	return (
 		<Pressable
-			className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-lg px-3 py-2.5 transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+			className={cn(
+				"group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-0.5 rounded-lg transition-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+				compact ? "gap-x-2 px-2 py-2" : "gap-x-3 px-3 py-2.5",
+			)}
 			data-pull-request-row={row.key}
 			data-pr-state={pr.state}
 			onClick={onOpen}
@@ -114,7 +124,7 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 			<Icon aria-hidden="true" className={cn("mt-0.5 size-icon-md shrink-0", state.className)} />
 			<span className="flex min-w-0 items-baseline gap-1.5">
 				<span className="truncate text-control text-foreground">{row.sessionTitle}</span>
-				{row.projectName && row.projectName !== row.sessionTitle ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
+				{!compact && row.projectName && row.projectName !== row.sessionTitle ? <span className="shrink-0 truncate text-caption text-muted-foreground" data-pull-request-project="">{row.projectName}</span> : null}
 			</span>
 			<time className="text-caption tabular-nums text-muted-foreground" dateTime={pr.updatedAt}>{formatTimeCompact(pr.updatedAt)}</time>
 			<span className="col-start-2 col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
@@ -122,6 +132,7 @@ function PullRequestRow({ row, onOpen }: { row: PullRequestListRow; onOpen: () =
 				{blockers.map((label) => (
 					<span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-pull-request-blocker="" key={label}>{label}</span>
 				))}
+				{current ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-pull-request-current="">{t("pullRequests.thisSession")}</span> : null}
 				{row.otherSessions > 0 ? <span data-pull-request-others="">{t("pullRequests.otherSessions", { count: row.otherSessions })}</span> : null}
 			</span>
 		</Pressable>

@@ -6757,6 +6757,8 @@
 	"pullRequests.loading": "Cargando pull requests…",
 	"pullRequests.loadFailed": "No se pudieron cargar los pull requests.",
 	"pullRequests.retry": "Reintentar",
+	"pullRequests.thisSession": "Esta sesión",
+	"inspector.allPullRequests": "Todos los pull requests",
 	"pullRequests.otherSessions_one": "También en {{count}} sesión más",
 	"pullRequests.otherSessions_many": "También en {{count}} sesiones más",
 	"pullRequests.otherSessions_other": "También en {{count}} sesiones más",

@@ -6561,6 +6561,8 @@
 	"pullRequests.loading": "풀 리퀘스트 불러오는 중…",
 	"pullRequests.loadFailed": "풀 리퀘스트를 불러오지 못했습니다.",
 	"pullRequests.retry": "다시 시도",
+	"pullRequests.thisSession": "이 세션",
+	"inspector.allPullRequests": "모든 풀 리퀘스트",
 	"pullRequests.otherSessions_one": "다른 세션 {{count}}개에도 있음",
 	"pullRequests.otherSessions_other": "다른 세션 {{count}}개에도 있음",
 	"threads.title": "스레드",
