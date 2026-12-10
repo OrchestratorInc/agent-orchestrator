@@ -146,9 +146,23 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByText(/tap Connect \(or Scan pairing code\) and point the camera at this code/)).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
+		const codes = mocks.code.mock.calls.length;
 		mocks.devices.mockResolvedValue([iphone]);
 		expect(await screen.findByText("iPhone 17 Pro scanned the code. Finish on the phone.", {}, { timeout: 4000 })).toBeInTheDocument();
+		// The spent code is retired without minting another that nothing shows.
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(mocks.code.mock.calls.length).toBe(codes);
 	}, 10_000);
+
+	it("opens to the list even when the first list read stalled", async () => {
+		// The read made at start never answers; the one the opened menu makes does.
+		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await waitFor(() => expect(mocks.devices).toHaveBeenCalledTimes(1));
+		await user.click(screen.getByRole("button", { name: "Devices" }));
+		expect(await screen.findByText("Your agents, on your phone")).toBeInTheDocument();
+	});
 
 	it("swaps the code when a revoke removes devices, without calling it a pairing", async () => {
 		mocks.devices.mockResolvedValue([ipad]);
