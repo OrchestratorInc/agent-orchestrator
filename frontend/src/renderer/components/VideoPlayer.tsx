@@ -49,20 +49,24 @@ export function handleSeekKey(key: string, video: HTMLVideoElement, duration: nu
 
 /**
  * Drawn over the middle of the frame: a play mark while the video is paused,
- * and a spinner while playback waits for data. It is the same box as the
- * buttons drawn on a chat photo or video (Button's `media` variant at
+ * and a spinner while it loads or playback waits for data. It is the same box
+ * as the buttons drawn on a chat photo or video (Button's `media` variant at
  * `icon-sm`), and it appears and goes at once.
- * Decorative: a click goes through to the video, which plays or pauses.
+ * A click goes through to the video, which plays or pauses. The play mark is
+ * decorative; the spinner is announced with `loadingLabel`.
  */
-export function VideoStageStatus({ paused, waiting }: { paused: boolean; waiting: boolean }) {
+export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLabel: string; paused: boolean; waiting: boolean }) {
 	if (!waiting && !paused) return null;
 	return (
-		<div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+		<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
 			<div
+				aria-hidden={waiting ? undefined : true}
+				aria-label={waiting ? loadingLabel : undefined}
 				className="flex size-control-md items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
 				data-video-status={waiting ? "waiting" : "paused"}
+				role={waiting ? "status" : undefined}
 			>
-				{waiting ? <LoaderCircle className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-sm" />}
+				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-sm" />}
 			</div>
 		</div>
 	);
@@ -346,7 +350,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					tabIndex={0}
 				/>
 				{/* A video about to autoplay shows no mark before it starts. */}
-				<VideoStageStatus paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
 			</div>
 			<TooltipProvider>
 				<div className={cn("flex shrink-0 flex-col gap-1 pt-2", controlsClassName)}>

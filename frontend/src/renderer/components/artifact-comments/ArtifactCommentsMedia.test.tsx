@@ -537,4 +537,69 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 			pause.mockRestore();
 		}
 	});
+
+	it("preloads the whole video only while it is shown and autoplays", () => {
+		const view = render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
+		const video = screen.getByLabelText("a.mp4");
+		expect(video).toHaveAttribute("preload", "auto");
+		view.rerender(<ArtifactVideoPlayer active={false} src="https://share.test/a.mp4" title="a.mp4" />);
+		expect(video).toHaveAttribute("preload", "metadata");
+		view.unmount();
+		const props = { kind: "video" as const, onSelect: () => undefined, onSelection: () => undefined, picked: null, selected: null, src: "https://share.test/a.mp4", threads: [], title: "a.mp4" };
+		render(<ArtifactCommentsMedia {...props} />);
+		expect(screen.getByLabelText("a.mp4")).toHaveAttribute("preload", "metadata");
+	});
+
+	it("shows how much has loaded behind the seek bar, and starts over with a new load", () => {
+		stubVideo(200);
+		vi.spyOn(HTMLMediaElement.prototype, "buffered", "get").mockReturnValue({ length: 1, start: () => 0, end: () => 50 });
+		render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
+		const video = screen.getByLabelText("a.mp4");
+		const loaded = () => document.querySelector<HTMLElement>("[data-video-buffered]");
+		expect(loaded()).toBeNull();
+		fireEvent.loadedMetadata(video);
+		fireEvent.progress(video);
+		expect(loaded()).toHaveStyle({ left: "0%", width: "25%" });
+		fireEvent.loadStart(video);
+		expect(loaded()).toBeNull();
+	});
+
+	it("shows the spinner until a pending autoplay starts, and whenever playback waits for data", () => {
+		const state = stubVideo();
+		const ready = vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(0);
+		render(<ArtifactVideoPlayer src="https://share.test/a.mp4" title="a.mp4" />);
+		const video = screen.getByLabelText("a.mp4");
+		// The mark in the middle of the frame is a spinner while it loads.
+		const loading = () => document.querySelector('[data-video-status="waiting"]') !== null;
+		expect(loading()).toBe(true);
+		// The first frame is in, but autoplay is still waiting for more.
+		fireEvent.loadedData(video);
+		fireEvent.canPlay(video);
+		expect(loading()).toBe(true);
+		state.paused = false;
+		for (const done of [fireEvent.playing, fireEvent.canPlay, fireEvent.canPlayThrough, fireEvent.loadedData, fireEvent.error]) {
+			fireEvent.waiting(video);
+			expect(loading()).toBe(true);
+			done(video);
+			expect(loading()).toBe(false);
+		}
+		fireEvent.stalled(video);
+		expect(loading()).toBe(true);
+		ready.mockReturnValue(2);
+		fireEvent.pause(video);
+		expect(loading()).toBe(false);
+		fireEvent.stalled(video);
+		expect(loading()).toBe(false);
+		fireEvent.loadStart(video);
+		expect(loading()).toBe(true);
+	});
+
+	it("clears the spinner at the first frame of a video that doesn't autoplay", () => {
+		render(<ArtifactCommentsMedia kind="video" onSelect={() => undefined} onSelection={() => undefined} picked={null} selected={null} src="https://share.test/a.mp4" threads={[]} title="a.mp4" />);
+		expect(screen.getByRole("status")).toHaveAttribute("data-video-status", "waiting");
+		fireEvent.loadedData(screen.getByLabelText("a.mp4"));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		// Loaded and not playing: the play mark instead.
+		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+	});
 });

@@ -214,7 +214,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				style={{ "--slider-value": trackPercent(value, duration) } as CSSProperties}
 			>
 				{usable ? buffered.map(([start, end]) => (
-					<div className="absolute inset-y-0 rounded-full bg-passive/40" key={start} style={{ left: trackPercent(start, duration), width: trackPercent(end - start, duration) }} />
+					<div className="absolute inset-y-0 rounded-full bg-passive/40" data-video-buffered="" key={start} style={{ left: trackPercent(start, duration), width: trackPercent(end - start, duration) }} />
 				)) : null}
 				{/* Up to the pointer: lighter than what has played, so both read at once. */}
 				<div className="absolute inset-y-0 left-0 w-(--seek-hover) rounded-full bg-foreground/25 opacity-0 group-data-[hovering]/seek:opacity-100" />

@@ -163,7 +163,9 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const [buffered, setBuffered] = useState<readonly BufferedRange[]>([]);
 	const [playing, setPlaying] = useState(false);
 	const [started, setStarted] = useState(false);
-	const [waiting, setWaiting] = useState(false);
+	// Until the first frame shows (for one about to autoplay, until it plays), and
+	// whenever playback waits for data: the mark in the middle is a spinner then.
+	const [loading, setLoading] = useState(kind === "video");
 	const [muted, setMuted] = useState(restored?.muted ?? false);
 	const [fullscreen, setFullscreen] = useState(false);
 	const seekTrackRef = useRef<HTMLDivElement>(null);
@@ -548,6 +550,10 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		const next = bufferedRanges(video);
 		setBuffered((known) => (sameRanges(known, next) ? known : next));
 	};
+	const showWhenReady = (video: HTMLVideoElement) => {
+		// Autoplay waits for more than the first frame: until it starts, the video is still loading.
+		if (!(video.autoplay && video.paused)) setLoading(false);
+	};
 	const timeline = duration > 0
 		? artifactCommentTimelinePoints(groups, duration).map((point) => {
 			const isSelected = !pickedHere && point.groups.some((group) => highlighted.has(group.path));
@@ -588,8 +594,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					autoPlay={mayAutoplay && shownNow}
 					crossOrigin={crossOrigin}
 					className="absolute inset-0 h-full w-full object-contain"
+					onCanPlay={(event) => showWhenReady(event.currentTarget)}
+					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={() => {
+						setLoading(false);
 						// Its view token ran out (or the host refused it): once per URL, a fresh one, back at the same moment.
 						const current = sourceRef.current;
 						if (!current || retriedFor.current === src) {
@@ -600,6 +609,11 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						pendingSeek.current ??= selectedTimeRef.current ?? lastTime.current;
 						current.refresh();
 					}}
+					onLoadStart={() => {
+						setLoading(true);
+						setBuffered([]);
+					}}
+					onLoadedData={(event) => showWhenReady(event.currentTarget)}
 					onLoadedMetadata={(event) => {
 						const video = event.currentTarget;
 						setDuration(Number.isFinite(video.duration) ? video.duration : 0);
@@ -613,7 +627,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					}}
 					onPause={(event) => {
 						setPlaying(false);
-						setWaiting(false);
+						if (event.currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(false);
 						// Paused by the person (not by the view hiding, nor at the end): it stays paused, even across a new file version.
 						if (hidePause.current) hidePause.current = false;
 						else if (shownNow && !event.currentTarget.ended) setMayAutoplay(false);
@@ -624,18 +638,20 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						setPlaying(true);
 						setStarted(true);
 					}}
-					onPlaying={() => setWaiting(false)}
+					onPlaying={() => setLoading(false)}
 					onProgress={(event) => syncBuffered(event.currentTarget)}
-					onSeeked={(event) => {
-						setWaiting(false);
-						noteTime(seekTarget(event.currentTarget));
+					onSeeked={(event) => noteTime(seekTarget(event.currentTarget))}
+					onStalled={(event) => {
+						// A stalled download with frames still in hand keeps showing them.
+						if (event.currentTarget.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) setLoading(true);
 					}}
 					onTimeUpdate={(event) => {
 						noteTime(seekTarget(event.currentTarget));
 						syncBuffered(event.currentTarget);
 					}}
 					onWaiting={(event) => {
-						if (!event.currentTarget.paused) setWaiting(true);
+						// A paused video being scrubbed keeps its play mark.
+						if (!event.currentTarget.paused) setLoading(true);
 					}}
 					loop={loop}
 					onVolumeChange={(event) => {
@@ -643,13 +659,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						setVolume(event.currentTarget.volume);
 					}}
 					playsInline
-					// The file comes from this machine, the daemon or the share host: load it ahead so it plays and seeks without stalling. A hidden view only needs its length.
-					preload={shownNow ? "auto" : "metadata"}
+					// Only a player that starts on its own loads the whole file ahead; the comment workspace reads what it shows.
+					preload={autoPlay && shownNow ? "auto" : "metadata"}
 					ref={videoRef}
 					src={src}
 				/>
-				{/* A video about to autoplay shows no mark before it starts; in comment mode the frame stays clear to draw on. */}
-				<VideoStageStatus paused={!onPick && !playing && (started || !(mayAutoplay && shownNow))} waiting={waiting} />
+				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !(mayAutoplay && shownNow))} waiting={loading} />
 				{overlay}
 			</div>
 			<TooltipProvider>
