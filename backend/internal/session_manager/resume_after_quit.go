@@ -263,7 +263,9 @@ func (m *Manager) resumeAfterQuitSession(ctx context.Context, id domain.SessionI
 		// started the agent, or prompted it since, has taken it over.
 		resumedAt, ok := m.resumedAfterQuitAt(id)
 		if ok && !rec.Metadata.LatestUserPromptAt.After(resumedAt) {
-			if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil {
+			// An unconfirmed delivery was written to the agent: sending it
+			// again would ask twice.
+			if err := m.Send(ctx, id, resumeAfterQuitMessage, nil); err != nil && !errors.Is(err, ErrDeliveryUnconfirmed) {
 				return err
 			}
 			m.logResume("asked the resumed agent to pick up where it left off", "sessionID", id)

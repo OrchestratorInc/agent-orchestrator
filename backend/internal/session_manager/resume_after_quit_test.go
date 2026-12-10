@@ -445,3 +445,27 @@ func TestAPersonsStopAfterARestartIsNotUndone(t *testing.T) {
 		})
 	}
 }
+
+// An ask to continue that was written but not acknowledged reached the agent:
+// a later pass must not send it again.
+func TestResumeAfterQuitDoesNotResendAnUnconfirmedAsk(t *testing.T) {
+	m, st, messenger := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-6 * time.Hour)}
+	})
+	if err := m.NoteInterruptedWork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agentsFoundGone(st)
+	if err := m.ResumeAfterQuit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	messenger.err = ports.ErrDeliveryUnconfirmed
+	for range 2 {
+		if err := m.ResumeAfterQuit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(messenger.msgs) != 1 || resumeMarked(t, m, "mer-1") {
+		t.Fatalf("msgs = %q, marker = %v; want one ask and the marker gone", messenger.msgs, resumeMarked(t, m, "mer-1"))
+	}
+}
