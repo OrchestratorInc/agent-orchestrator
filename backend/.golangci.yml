@@ -142,11 +142,11 @@ linters:
             - "**/internal/sessionartifacts/*.go"
             - "**/internal/sessionguard/*.go"
             - "**/internal/skillassets/*.go"
-            - "**/internal/skillbridge/*.go"
             - "**/internal/tmuxbin/*.go"
             - "**/internal/webhook/*.go"
             - "**/pkg/agentcreds/*.go"
             - "**/pkg/agentruntime/*.go"
+            - "**/pkg/skillbridge/*.go"
             - "!$test"
           deny:
             - pkg: errors

@@ -2,12 +2,22 @@ package skillbridge
 
 import (
 	"context"
+	"errors"
+	"runtime"
+	"strings"
 	"testing"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
+// errorstest.RequireOriginStack only names packages under internal/, so this
+// checks the same thing for a pkg/ package.
 func TestErrorCarriesOriginStack(t *testing.T) {
 	_, err := Sync(context.Background(), Config{Dir: "relative"})
-	errorstest.RequireOriginStack(t, err, "skillbridge")
+	var stacked interface{ StackTrace() []uintptr }
+	if !errors.As(err, &stacked) {
+		t.Fatalf("%T carries no creation stack", err)
+	}
+	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
+	if want := "github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge."; !strings.HasPrefix(frame.Function, want) {
+		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
+	}
 }

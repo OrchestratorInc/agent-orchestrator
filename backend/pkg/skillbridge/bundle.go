@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,6 +15,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // BundleInfo describes a bundle: one skill folder as a gzipped tar of regular
@@ -95,7 +96,7 @@ func ReadBundle(r io.Reader, limits Limits) (BundleInfo, error) {
 // UnpackSkill replaces dest with the bundle's files once all of them are valid.
 func UnpackSkill(r io.Reader, dest string, limits Limits) (BundleInfo, error) {
 	if !filepath.IsAbs(dest) {
-		return BundleInfo{}, fmt.Errorf("skill folder must be absolute, got %q", dest)
+		return BundleInfo{}, errors.Errorf("skill folder must be absolute, got %q", dest)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return BundleInfo{}, err
@@ -138,7 +139,7 @@ func readBundle(r io.Reader, limits Limits, write func(name string, mode fs.File
 		limits = BundleLimits
 	}
 	invalid := func(format string, args ...any) error {
-		return fmt.Errorf("%w: %s", ErrInvalidBundle, fmt.Sprintf(format, args...))
+		return errors.Errorf("%w: %s", ErrInvalidBundle, fmt.Sprintf(format, args...))
 	}
 	zr, err := gzip.NewReader(r)
 	if err != nil {
