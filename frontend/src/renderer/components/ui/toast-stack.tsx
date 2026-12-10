@@ -70,6 +70,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const [expanded, setExpanded] = useState(false);
 	const [heights, setHeights] = useState<Record<string, number>>({});
 	const deckRef = useRef<HTMLElement>(null);
+	const scrollRef = useRef<HTMLDivElement>(null);
 	const pressRef = useRef<{ x: number; y: number } | null>(null);
 	// Newest first.
 	const ordered = items.slice().reverse();
@@ -107,8 +108,8 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	const deckHeight = scrolls ? room : fullHeight;
 	// An open list that scrolls starts at its newest card, at the bottom.
 	useLayoutEffect(() => {
-		const deck = deckRef.current;
-		if (scrolls && deck) deck.scrollTop = deck.scrollHeight;
+		const list = scrollRef.current;
+		if (scrolls && list) list.scrollTop = list.scrollHeight;
 	}, [scrolls]);
 
 	if (ordered.length === 0) return null;
@@ -118,7 +119,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 			style={{ left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top, borderRadius: area.radius }}>
 			<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 				data-browser-native-overlay="true"
-				className={cn("toast-stack pointer-events-auto absolute right-3 bottom-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none", scrolls && "overflow-y-auto overscroll-contain")}
+				className="toast-stack pointer-events-auto absolute right-3 bottom-3 w-[min(360px,calc(100%-24px))] touch-pan-y select-none"
 				style={{ WebkitAppRegion: "no-drag", height: deckHeight } as CSSProperties}
 				onPointerEnter={() => setHovered(true)}
 				onPointerLeave={() => {
@@ -151,20 +152,23 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 						{expandLabel}
 					</button>
 				) : null}
-				{/* Gives an open list that scrolls its full height at once, while the cards are still moving. */}
-				{scrolls ? <div aria-hidden="true" style={{ height: fullHeight }} /> : null}
-				{placed.map(({ item, index, y }) => {
-					const behind = !open && index > 0;
-					const hidden = !open && index > MAX_PEEKING;
-					const scale = behind ? 1 - Math.min(index, MAX_PEEKING) * PEEK_SCALE : 1;
-					// Closed, every card behind takes the front card's height, so the edges peek out evenly.
-					const height = behind ? frontHeight : heights[item.id];
-					return (
-						<ToastSlot key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1}
-							style={{ zIndex: ordered.length - index, transform: `translate3d(0, ${y}px, 0) scale(${scale})` }}
-							onHeight={(height) => setHeights((current) => (current[item.id] === height ? current : { ...current, [item.id]: height }))} />
-					);
-				})}
+				{/* The cards scroll inside the deck, so the control above it is never clipped by the scroll. */}
+				<div ref={scrollRef} className={cn("absolute inset-0", scrolls && "overflow-y-auto overscroll-contain")}>
+					{/* Gives an open list that scrolls its full height at once, while the cards are still moving. */}
+					{scrolls ? <div aria-hidden="true" style={{ height: fullHeight }} /> : null}
+					{placed.map(({ item, index, y }) => {
+						const behind = !open && index > 0;
+						const hidden = !open && index > MAX_PEEKING;
+						const scale = behind ? 1 - Math.min(index, MAX_PEEKING) * PEEK_SCALE : 1;
+						// Closed, every card behind takes the front card's height, so the edges peek out evenly.
+						const height = behind ? frontHeight : heights[item.id];
+						return (
+							<ToastSlot key={item.id} item={item} front={index === 0} behind={behind} hidden={hidden} height={height} swipe={open || ordered.length === 1}
+								style={{ zIndex: ordered.length - index, transform: `translate3d(0, ${y}px, 0) scale(${scale})` }}
+								onHeight={(height) => setHeights((current) => (current[item.id] === height ? current : { ...current, [item.id]: height }))} />
+						);
+					})}
+				</div>
 			</section>
 		</div>
 	);
