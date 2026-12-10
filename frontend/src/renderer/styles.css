@@ -7987,11 +7987,12 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
    Once the pointer is on another row, that row is the lit one, so the row
    whose card is still closing goes dark at once and two rows never read as
    hovered together. */
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] [data-nav-row-highlight-idle] {
+[data-preview-lit] [data-nav-row-highlight-idle] {
 	opacity: 1;
 }
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open],
-[data-slot="sidebar"]:not(:has(.group\/nav-row:hover)) .group\/nav-row[data-preview-open] .group-hover\/session-row\:text-foreground {
+.group\/nav-row[data-preview-lit],
+[data-preview-lit] > .group\/nav-row,
+[data-preview-lit] .group-hover\/session-row\:text-foreground {
 	color: var(--color-foreground);
 }
 

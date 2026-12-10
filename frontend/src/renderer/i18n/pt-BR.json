@@ -1540,7 +1540,6 @@
 	"pr.labels": "Rótulos",
 	"pr.checks.more": "+{{count}} a mais",
 	"pr.checks.failingOnly": "Apenas as verificações com falha são listadas para este PR.",
-	"pr.checks.showFewer": "Mostrar menos",
 	"pr.checks.status.failed": "falhou",
 	"pr.checks.status.running": "em execução",
 	"pr.checks.status.passed": "passou",
