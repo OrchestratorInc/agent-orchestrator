@@ -73,11 +73,14 @@ export function TitlebarNav({
   // label grows to fit it. The label stays mounted while the sidebar is shut,
   // so after its first showing only fullscreen and zoom can move it. A
   // synthetic resize on every sidebar toggle woke every resize listener in the
-  // app at the toggle's start.
+  // app at the toggle's start. A fullscreen or zoom change while the sidebar is
+  // shut is kept for the next opening, so the width never stays at the old fit.
   const brandNudged = useRef(false);
+  const reclampPending = useRef(false);
   useEffect(() => {
-    if (!showBrand || brandNudged.current) return;
+    if (!showBrand || (brandNudged.current && !reclampPending.current)) return;
     brandNudged.current = true;
+    reclampPending.current = false;
     window.dispatchEvent(new Event("resize"));
   }, [showBrand]);
   const chromeKey = `${isFullScreen}:${zoomFactor}`;
@@ -86,6 +89,7 @@ export function TitlebarNav({
     if (lastChromeKey.current === chromeKey) return;
     lastChromeKey.current = chromeKey;
     if (showBrand) window.dispatchEvent(new Event("resize"));
+    else reclampPending.current = true;
     // showBrand is read, not a trigger: a sidebar toggle must not nudge.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chromeKey]);
