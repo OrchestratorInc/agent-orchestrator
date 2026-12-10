@@ -938,6 +938,21 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Bypass and merge" })).toBeInTheDocument();
 	});
 
+	it("never offers a conflicting PR Bypass and merge, since bypassing the rules can't resolve conflicts", async () => {
+		const queryClient = makeQueryClient();
+		seedMergeAccess(queryClient, true);
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary({ mergeability: { state: "conflicting" } as unknown as SessionPRSummary["mergeability"] })], linkedPrs: [] });
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
+			queryClient,
+		);
+		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
+		const menu = await screen.findByRole("menu");
+		expect(within(menu).queryByRole("menuitem", { name: "Bypass and merge" })).toBeNull();
+		expect(within(menu).getByRole("menuitem", { name: "Merge" })).toHaveAttribute("data-disabled");
+		expect(getMock).not.toHaveBeenCalled();
+	});
+
 	it("does not ask about bypassing the rules for a PR that can merge", async () => {
 		const queryClient = makeQueryClient();
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), { prs: [menuSummary()], linkedPrs: [] });

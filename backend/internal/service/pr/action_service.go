@@ -209,7 +209,7 @@ func NewActionService(deps ActionDeps) *ActionService {
 }
 
 // MergeAccess says whether the signed-in account may merge this PR past its
-// branch's rules, so the PR menu offers "Merge anyway" only to people the
+// branch's rules, so the PR menu offers "Bypass and merge" only to people the
 // provider would let do it. A provider that can't tell reads as not allowed.
 func (s *ActionService) MergeAccess(ctx context.Context, prID, prURL string) (MergeAccessResult, error) {
 	prNumber, err := parsePRNumber(prID)

@@ -794,8 +794,10 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
 	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
+	const blockReason = prSummaryBlockReason(pr);
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
-	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && pr.provider === "github" && Boolean(pr.headSha));
+	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
+	const canBypass = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
 	if (mergeable) {
@@ -804,9 +806,9 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 		} else if (canBypass) {
 			// Only for an account GitHub lets bypass the rules, and with no
 			// letter: bypassing them is never one key away.
-			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[prSummaryBlockReason(pr) ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm("admin"); } });
+			actions.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: t(blockedSentence[blockReason ?? "provider"]), disabled: busy, onSelect: () => { merge.reset(); setConfirm("admin"); } });
 		} else {
-			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[prSummaryBlockReason(pr) ?? "provider"]) });
+			actions.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: t(blockedSentence[blockReason ?? "provider"]) });
 		}
 	}
 	if (pr.state === "draft") actions.push({ kind: "item", id: "pr-ready", label: t("pr.state.action.ready"), accelerator: "r", disabled: busy, onSelect: stateChange("ready") });
