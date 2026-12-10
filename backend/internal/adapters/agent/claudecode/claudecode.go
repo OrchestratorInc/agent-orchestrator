@@ -280,7 +280,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if cfg.WorkspacePath == "" {
 		return nil
 	}
-	settingsPath, cfgPath, err := claudeLaunchConfigPaths(cfg.Env)
+	settingsPath, cfgPath, err := claudeLaunchConfigPaths(cfg.Env, cfg.WorkspacePath)
 	if err != nil {
 		return err
 	}
@@ -300,8 +300,10 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 // one set, settings live in that directory and the global config is its
 // .claude.json; without, they are ~/.claude/settings.json and ~/.claude.json.
 // Claude prefers a non-empty legacy .config.json in the config directory over
-// either global config path, so that file is used when present.
-func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigPath string, err error) {
+// either global config path, so that file is used when present. A relative
+// CLAUDE_CONFIG_DIR is resolved against workDir, the directory Claude runs in,
+// as Claude itself resolves it.
+func claudeLaunchConfigPaths(env map[string]string, workDir string) (settingsPath, globalConfigPath string, err error) {
 	configDir, ok := env[claudeConfigDirEnv]
 	if !ok {
 		configDir = os.Getenv(claudeConfigDirEnv)
@@ -309,6 +311,9 @@ func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigP
 	configDir = strings.TrimSpace(configDir)
 	var globalDir string
 	if configDir != "" {
+		if !filepath.IsAbs(configDir) && workDir != "" {
+			configDir = filepath.Join(workDir, configDir)
+		}
 		configDir = filepath.Clean(configDir)
 		globalDir = configDir
 	} else {
@@ -331,13 +336,14 @@ func claudeLaunchConfigPaths(env map[string]string) (settingsPath, globalConfigP
 const claudeInChromeEnv = "CLAUDE_CODE_ENABLE_CFC"
 
 // ClaudeInChromeArgs returns the extra CLI args that apply Claude in Chrome's
-// "Enabled by default" setting, which SDK sessions ignore. A non-blank
-// CLAUDE_CODE_ENABLE_CFC is the user's explicit choice and Claude applies it.
-func ClaudeInChromeArgs(env map[string]string) map[string]any {
+// "Enabled by default" setting, which SDK sessions ignore, for a Claude
+// launched with env in workDir. A non-blank CLAUDE_CODE_ENABLE_CFC is the
+// user's explicit choice and Claude applies it.
+func ClaudeInChromeArgs(env map[string]string, workDir string) map[string]any {
 	if strings.TrimSpace(env[claudeInChromeEnv]) != "" || strings.TrimSpace(os.Getenv(claudeInChromeEnv)) != "" {
 		return nil
 	}
-	_, path, err := claudeLaunchConfigPaths(env)
+	_, path, err := claudeLaunchConfigPaths(env, workDir)
 	if err != nil {
 		return nil
 	}
@@ -369,7 +375,7 @@ func ClaudeInChromeEnabled(env map[string]string) bool {
 			return false
 		}
 	}
-	return ClaudeInChromeArgs(env) != nil
+	return ClaudeInChromeArgs(env, "") != nil
 }
 
 // ApplyClaudeInChrome sets Claude's own Claude in Chrome switch on a launch

@@ -1615,7 +1615,7 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", tt.daemon)
-			settings, global, err := claudeLaunchConfigPaths(tt.env)
+			settings, global, err := claudeLaunchConfigPaths(tt.env, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1624,6 +1624,18 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 			}
 		})
 	}
+	t.Run("relative config dir resolves where Claude runs", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		workDir := t.TempDir()
+		settings, global, err := claudeLaunchConfigPaths(map[string]string{"CLAUDE_CONFIG_DIR": "claude-cfg"}, workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(workDir, "claude-cfg")
+		if settings != filepath.Join(dir, "settings.json") || global != filepath.Join(dir, ".claude.json") {
+			t.Fatalf("paths = %q, %q; want them under %q", settings, global, dir)
+		}
+	})
 }
 
 // With a project CLAUDE_CONFIG_DIR, PreLaunch reads that directory's settings
@@ -1758,11 +1770,24 @@ func TestClaudeInChromeArgsFollowsEnabledByDefault(t *testing.T) {
 				}
 			}
 			env := map[string]string{claudeConfigDirEnv: dir, claudeInChromeEnv: tt.sessionCFC}
-			if got := ClaudeInChromeArgs(env); !reflect.DeepEqual(got, tt.want) {
+			if got := ClaudeInChromeArgs(env, ""); !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, tt.want)
 			}
 		})
 	}
+	t.Run("relative config dir is read in the workspace", func(t *testing.T) {
+		t.Setenv(claudeInChromeEnv, "")
+		workDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(workDir, "claude-cfg"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workDir, "claude-cfg", ".claude.json"), []byte(`{"claudeInChromeDefaultEnabled":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ClaudeInChromeArgs(map[string]string{claudeConfigDirEnv: "claude-cfg"}, workDir); !reflect.DeepEqual(got, chrome) {
+			t.Fatalf("ClaudeInChromeArgs = %#v, want %#v", got, chrome)
+		}
+	})
 }
 
 func TestApplyClaudeInChromeOverridesClaudeUnlessTheProjectChose(t *testing.T) {
