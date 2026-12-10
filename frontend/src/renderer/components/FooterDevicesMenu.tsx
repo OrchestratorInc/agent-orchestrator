@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
@@ -7,9 +7,11 @@ import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { cn } from "../lib/utils";
 import { AwakeMenuIconItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { NavRowHighlight } from "./NavRowHighlight";
 import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, qrIsReady, qrValueFor } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey, type MobileDevice } from "./settings/MobileDevicesSection";
 import { PairingQr } from "./settings/PairingQr";
+import { FOOTER_RAIL_BUTTON_CLASS } from "./SidebarUpdate";
 import { Button } from "./ui/button";
 import {
 	DropdownMenu,
@@ -17,6 +19,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** While the code is on screen, how often to look for the phone that scanned it. */
@@ -50,10 +53,13 @@ export function FooterDevicesMenu({
 	onOpenConnectPage,
 	onOpenDevicesPage,
 	tabIndex,
+	rail = false,
 }: {
 	onOpenConnectPage: () => void;
 	onOpenDevicesPage: () => void;
 	tabIndex?: number;
+	/** The collapsed sidebar's icon rail: a rail button, and the menu opens to its right. */
+	rail?: boolean;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -61,6 +67,7 @@ export function FooterDevicesMenu({
 	const stay = useFooterStayAwake();
 	const attention = awakeNeedsAttention(stay);
 	const [open, setOpen] = useState(false);
+	const menuId = useId();
 	const [view, setView] = useState<View>("list");
 	const [pairedName, setPairedName] = useState<string | null>(null);
 	const pairing = open && view === "pair" && pairedName === null;
@@ -243,19 +250,47 @@ export function FooterDevicesMenu({
 	// row coming or going) can unmount the focused row, and the open menu does
 	// not take focus back by itself. Focus that fell out of the menu goes to Back
 	// while the code is up, else to the menu, so the arrow keys keep working.
-	const shown = pairedName !== null ? "paired" : view === "pair" ? `pair:${loadFailed || codeFailed}` : "list";
+	// The first list read swaps the loading row's Connect for the loaded one too.
+	const shown =
+		pairedName !== null ? "paired" : view === "pair" ? `pair:${loadFailed || codeFailed}` : devices.data === undefined ? `loading:${devices.isError}` : "list";
 	useEffect(() => {
-		const menu = document.querySelector<HTMLElement>("[data-footer-devices-menu]");
+		const menu = document.querySelector<HTMLElement>(`[data-footer-devices-menu="${menuId}"]`);
 		if (!menu || menu.contains(document.activeElement)) return;
 		if (document.activeElement && document.activeElement !== document.body) return;
 		(shown.startsWith("pair:") ? menu.querySelector<HTMLElement>("[data-devices-back]") : menu)?.focus();
-	}, [shown]);
+	}, [shown, menuId]);
 
 	return (
 		<DropdownMenu open={open} onOpenChange={onOpenChange}>
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
+						{rail ? (
+							<Pressable
+								aria-label={anyLive ? `${label}, ${t("devices.connected")}` : label}
+								className={cn(FOOTER_RAIL_BUTTON_CLASS, "relative")}
+								data-ao-target="mobile-pair"
+								data-telemetry-id="sidebar.devices"
+								data-testid="rail-devices-menu"
+								tabIndex={tabIndex}
+								type="button"
+							>
+								<NavRowHighlight active={open} />
+								<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
+									<Smartphone aria-hidden="true" />
+								</span>
+								{attention ? (
+									<TriangleAlert
+										aria-hidden="true"
+										className="absolute right-1 top-1 z-[1] size-icon-glyph! fill-background text-error"
+										data-testid="awake-inactive-indicator"
+										strokeWidth={2.5}
+									/>
+								) : anyLive ? (
+									<span aria-hidden="true" className="absolute right-1.5 top-1.5 z-[1] size-1.5 rounded-full bg-status-ready" data-devices-live="" />
+								) : null}
+							</Pressable>
+						) : (
 						<Button
 							aria-label={anyLive ? `${label}, ${t("devices.connected")}` : label}
 							className="relative [&_svg]:size-icon-md"
@@ -279,12 +314,13 @@ export function FooterDevicesMenu({
 								<span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-ready" data-devices-live="" />
 							) : null}
 						</Button>
+						)}
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side="top">{label}</TooltipContent>
+				<TooltipContent side={rail ? "right" : "top"}>{label}</TooltipContent>
 			</Tooltip>
 			{/* Keeps its icons: the device kinds and the QR mark name these rows faster than words. */}
-			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu="" side="top" sideOffset={8}>
+			<DropdownMenuContent align="end" className="menu-keeps-icons w-64 max-h-(--radix-dropdown-menu-content-available-height)! overflow-y-auto!" collisionPadding={8} data-footer-devices-menu={menuId} side={rail ? "right" : "top"} sideOffset={8}>
 				{pairedName !== null ? (
 					<div className="flex flex-col items-center gap-2 px-2 pb-4 pt-5 text-center" data-devices-paired="" role="status">
 						<span className="grid size-7 place-items-center rounded-full bg-status-ready/15 text-status-ready">

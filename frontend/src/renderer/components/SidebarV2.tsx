@@ -39,7 +39,6 @@ import {
 	Plus,
 	Search,
 	Settings,
-	Smartphone,
 	Trash2,
 	User,
 	ArrowLeft,
@@ -1697,25 +1696,13 @@ projects={workspaceError ? null : (
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
 						</Tooltip>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Pressable
-									data-telemetry-id="sidebar.connect_mobile"
-									data-ao-target="mobile-pair"
-									aria-label={t("settings.connectMobile")}
-									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={() => selection.goConnectMobile()}
-									tabIndex={isCollapsed ? 0 : -1}
-									type="button"
-								>
-									<NavRowHighlight />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-										<Smartphone aria-hidden="true" />
-									</span>
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("settings.connectMobile")}</TooltipContent>
-						</Tooltip>
+						{/* The footer's Devices menu, opening beside the rail. */}
+						<FooterDevicesMenu
+							onOpenConnectPage={selection.goConnectMobile}
+							onOpenDevicesPage={selection.goMobileDevices}
+							rail
+							tabIndex={isCollapsed ? 0 : -1}
+						/>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable

@@ -45,12 +45,12 @@ const onStatus = {
 	endpoints: [{ kind: "lan", host: "192.168.1.2", port: 3001 }],
 };
 
-function renderMenu(onOpenConnectPage = vi.fn(), onOpenDevicesPage = vi.fn()) {
+function renderMenu(onOpenConnectPage = vi.fn(), onOpenDevicesPage = vi.fn(), rail = false) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider delayDuration={0}>
-				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} onOpenDevicesPage={onOpenDevicesPage} />
+				<FooterDevicesMenu onOpenConnectPage={onOpenConnectPage} onOpenDevicesPage={onOpenDevicesPage} rail={rail} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -125,7 +125,7 @@ describe("FooterDevicesMenu", () => {
 		// The status is said to screen readers; on screen the code has how to scan it under it.
 		expect(screen.getByText("Waiting for your phone…")).toHaveClass("sr-only");
 		expect(screen.getByText("Scan with your phone")).toBeInTheDocument();
-		expect(screen.getByText(/tap Scan and point the camera at this code/)).toBeInTheDocument();
+		expect(screen.getByText(/tap Scan pairing code and point the camera at this code/)).toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 
 		mocks.devices.mockResolvedValue([iphone]);
@@ -181,6 +181,33 @@ describe("FooterDevicesMenu", () => {
 		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 8000 });
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 15_000);
+
+	it("opens from the collapsed rail with the same list and badge", async () => {
+		mocks.devices.mockResolvedValue([iphone]);
+		const user = userEvent.setup();
+		renderMenu(vi.fn(), vi.fn(), true);
+		const trigger = await screen.findByRole("button", { name: "Devices, Connected" });
+		expect(trigger).toHaveAttribute("data-testid", "rail-devices-menu");
+		expect(trigger.querySelector("[data-devices-live]")).not.toBeNull();
+		await user.click(trigger);
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(document.querySelector("[data-footer-devices-menu]")).toHaveAttribute("data-side", "right");
+	});
+
+	it("keeps focus in the menu when the first list read replaces Connect", async () => {
+		let resolveList: (value: unknown[]) => void = () => {};
+		mocks.devices.mockReturnValue(new Promise((resolve) => (resolveList = resolve)));
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		(await screen.findByTestId("devices-connect")).focus();
+		resolveList([]);
+		expect(await screen.findByText("Your agents, on your phone")).toBeInTheDocument();
+		await waitFor(() => {
+			const menu = document.querySelector("[data-footer-devices-menu]");
+			expect(menu?.contains(document.activeElement)).toBe(true);
+		});
+	});
 
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
 		mocks.devices.mockResolvedValue([]);

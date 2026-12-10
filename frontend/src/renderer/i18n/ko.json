@@ -1752,7 +1752,7 @@
 	"devices.emptyTitle": "휴대폰에서 만나는 에이전트",
 	"devices.emptyBody": "어디서나 작업을 확인하고, 질문에 답하고, 변경 사항을 승인하세요.",
 	"devices.scanTitle": "휴대폰으로 스캔",
-	"devices.scanBody": "휴대폰에서 Orchestrator를 열고 스캔을 탭한 다음 카메라를 이 코드에 맞추세요.",
+	"devices.scanBody": "휴대폰에서 Orchestrator를 열고 “Scan pairing code”을 탭한 다음 카메라를 이 코드에 맞추세요.",
 	"devices.back": "기기로 돌아가기",
 	"devices.waiting": "휴대폰을 기다리는 중…",
 	"devices.preparing": "준비 중…",
