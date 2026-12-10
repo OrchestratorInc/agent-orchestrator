@@ -8900,19 +8900,82 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tray {
 	background-clip: padding-box;
 }
 
-/* Dark: the strip on the composer's top edge (background work, restore)
- * takes the composer's own fill, so the two read as one surface split by the
- * composer's hairline rather than a darker slab stacked on a lighter one. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-tasks {
-	background: var(--color-bg-secondary);
+/* Dark: every box on top of the composer (background work and restore,
+ * bands, notices, queued messages, questions, the unsent message) is the
+ * tray's mirror. It is set in from the composer's corners by the tray's own
+ * inset, takes the composer's fill and the tray's 8% edge, and strips have no
+ * edge where they meet the composer, so its hairline divides the two. They
+ * float over the transcript, so the fill has to be opaque: in a see-through
+ * window --color-bg-secondary is a 5% tint, and the solid canvas is the
+ * frame's colour, darker than the panel, so the strip read as a black slab.
+ * The panel there is the sidebar tint over the window material, so the
+ * composer's tint over --sidebar lands on the composer's own tone. */
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(
+	.chat-composer-tasks,
+	.chat-composer-band-tray,
+	.chat-composer-floating-stack [data-composer-notice],
+	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
+) {
+	--composer-float-fill: var(--color-bg-secondary);
+	--composer-float-edge: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+	--composer-float-inset: calc(var(--radius-chat-composer) + 5px);
 }
 
-/* A see-through window makes --color-bg-secondary a 5% tint, and the dock's
-   will-change wrapper stops a backdrop blur from reaching the transcript, so
-   transcript text showed through. The solid canvas is opaque and lands on the
-   same tone as the composer's tint over the window. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .chat-composer-tasks {
-	background: var(--solid-bg-primary);
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) :is(
+	.chat-composer-tasks,
+	.chat-composer-band-tray,
+	.chat-composer-floating-stack [data-composer-notice],
+	[data-composer-float-card] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body, .elicitation-dock, [data-testid="unsent-message-strip"])
+) {
+	--composer-float-fill: color-mix(in oklch, var(--foreground) 5%, var(--sidebar));
+}
+
+/* Strips that sit on the composer's top edge. */
+html[data-new-desktop-ui]:not([data-theme="light"]) :is(.chat-composer-tasks, .chat-composer-band-tray, .chat-composer-floating-stack [data-composer-notice]) {
+	margin-inline: var(--composer-float-inset);
+	border: 1px solid var(--composer-float-edge);
+	border-bottom: 0;
+	background: var(--composer-float-fill);
+	background-clip: padding-box;
+}
+
+/* Stacked notices keep one edge between them. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack [data-composer-notice] + [data-composer-notice] {
+	border-top: 0;
+}
+
+/* A notice now sits inside the composer's corners, so the composer keeps them. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
+	border-top-left-radius: var(--radius-chat-composer);
+	border-top-right-radius: var(--radius-chat-composer);
+}
+
+/* Toned notices keep their tint, laid over the same opaque fill, with an edge
+ * in their tone. */
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack :is([data-composer-notice][role="alert"]:not([data-nudge]), [data-nudge="full"]) {
+	--composer-float-edge: color-mix(in srgb, var(--destructive) 30%, transparent);
+	background: color-mix(in srgb, var(--destructive) 10%, var(--composer-float-fill));
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack [data-nudge="warn"] {
+	--composer-float-edge: color-mix(in srgb, var(--color-status-in-review) 30%, transparent);
+	background: color-mix(in srgb, var(--color-status-in-review) 10%, var(--composer-float-fill));
+}
+
+/* Cards that float above it with a gap (queued messages, questions, the
+ * unsent message) line up with the strips and take the same fill and edge. */
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-composer-float-card] {
+	width: calc(100% - 2 * var(--composer-float-inset, calc(var(--radius-chat-composer) + 5px)));
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
+	border-color: var(--composer-float-edge);
+	background-color: var(--composer-float-fill);
+	box-shadow: none;
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > [data-composer-float-card] :is(.queue-dock-toggle, .queue-dock-body) {
+	background-color: var(--composer-float-fill);
 }
 
 /* Controls share the centre panel's corner radius: buttons, inputs, select
