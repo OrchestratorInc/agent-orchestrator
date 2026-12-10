@@ -163,10 +163,12 @@ function ProjectOrchestrator({ workspace, bot, hostId, hostLabel, homeId, noHome
 }) {
 	const ops = useProjectBotOps(workspace, hostId, homeId || undefined);
 	const repos = useProjectRepos(workspace.id, hostId).data ?? [];
+	const view = projectBotView(workspace, bot, repos, homeId || undefined);
 	return (
 		<BotOpsProvider ops={ops}>
 			<BotChatSurface
-				bot={projectBotView(workspace, bot, repos, homeId || undefined)}
+				key={view.id}
+				bot={view}
 				hostId={hostId}
 				headerBadge={hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}

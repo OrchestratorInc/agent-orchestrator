@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { botChatItems } from "../../lib/bot-chat";
 import type { BotChatStyle } from "../../stores/ui-store";
+import type { SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
 import { BubbleReplies, ChatBotIdentity, HideLiveStartup, LiveWorkingMarkOverride, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -20,6 +21,12 @@ export type BotChatReaderProps = {
 	timelineStart?: ReactNode;
 	setupActive: boolean;
 	hideStartup: boolean;
+	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
+	subagentContainer?: HTMLDivElement | null;
+	onRevealSubagents?: () => void;
+	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
+	sideChatContainer?: HTMLDivElement | null;
+	onSideChatsChange?: (state: SideChatsState) => void;
 };
 
 /**
@@ -28,7 +35,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	return (
@@ -49,6 +56,10 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={ops.updating} onChange={(color) => ops.update({ color })} />}
 							welcomePrompts={false}
 							composerTray={<BotRepoTray bot={bot} />}
+							subagentContainer={subagentContainer}
+							onRevealSubagents={onRevealSubagents}
+							sideChatContainer={sideChatContainer}
+							onSideChatsChange={onSideChatsChange}
 							timelineStart={timelineStart}
 							// An open setup question shows even while older messages are still unread.
 							timelineStartWithOlder={setupActive}

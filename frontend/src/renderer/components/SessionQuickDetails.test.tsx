@@ -433,6 +433,47 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenCalledWith("artifacts");
 	});
 
+	it("heads a bot's card with its face and name and counts its sessions in a row that opens Summary", () => {
+		const onOpenInspectorView = vi.fn();
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				heading={{ icon: <span data-testid="bot-face" />, label: "Juno" }}
+				onOpenInspectorView={onOpenInspectorView}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				sessionCount={2}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.getByTestId("bot-face")).toBeInTheDocument();
+		expect(screen.getByText("Juno")).toBeInTheDocument();
+		expect(screen.queryByText("agent-orchestrator")).not.toBeInTheDocument();
+		// No "..." menu: its items act on the bot's home session.
+		expect(screen.queryByTestId("quick-details-actions-trigger")).not.toBeInTheDocument();
+		const row = screen.getByTestId("quick-details-link-sessions");
+		expect(row).toHaveTextContent("Sessions");
+		expect(row).toHaveTextContent("2");
+		fireEvent.click(row);
+		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
+	});
+
+	it("leaves the sessions row out while a bot has started none", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				heading={{ icon: <span />, label: "Juno" }}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				sessionCount={0}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.queryByTestId("quick-details-link-sessions")).not.toBeInTheDocument();
+		expect(screen.getByTestId("quick-details-link-summary")).toBeInTheDocument();
+	});
+
 	it("jumps to the target inspector tab or opens clicked artifact preview without dismissing quick details state", () => {
 		const session = makeSession();
 		const onOpenInspectorView = vi.fn();

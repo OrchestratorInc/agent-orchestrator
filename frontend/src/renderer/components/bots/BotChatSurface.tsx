@@ -10,6 +10,7 @@ import { noDragStyle, PageTopbar } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
 import { BotChatReader } from "./BotChatReader";
+import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
 import { BotSetup, BotSetupGreeting, BotSetupReady, BotSetupRecords } from "./BotSetup";
@@ -78,6 +79,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	useLayoutEffect(() => {
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
+	// With the modular sidebar on, a session page's right side: the inspector, with
+	// the bot's details on top of its Summary, and the overview card.
+	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
@@ -91,6 +95,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 				}
 				actions={
 					<div className="flex items-center gap-1" style={noDragStyle}>
+						{inspector.enabled ? inspector.trigger : null}
 						{/* Hidden, with the composer, while the setup questions are open. */}
 						{setupActive ? null : (
 							<Button
@@ -120,7 +125,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					"--floating-panel-top": "0px",
 				} as CSSProperties}
 			>
-				<div data-panel="" className="relative flex min-w-0 flex-1">
+				<div data-panel="" className="relative flex min-w-0 flex-1" {...(inspector.enabled ? inspector.contentProps : {})}>
 					<div className="relative min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						{!homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
@@ -134,6 +139,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								home={home}
 								hideStartup={hideStartup}
 								setupActive={setupActive}
+								{...(inspector.enabled ? inspector.chat : {})}
 								// The setup is asked in the chat itself, at the top of the thread, as soon
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
@@ -166,13 +172,16 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					sessionKey={bot.id}
 					isOpen={panelOpen}
 					onCloseAnimationComplete={() => setSettledClosed(true)}
+					quickDetails={inspector.enabled ? inspector.quickDetails : undefined}
 					sizing={SIZING}
 					settledClosed={!panelOpen && settledClosed}
 					splitRef={splitRef}
 				>
-					<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
-						<BotPanel bot={bot} />
-					</aside>
+					{inspector.enabled ? inspector.rail : (
+						<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
+							<BotPanel bot={bot} />
+						</aside>
+					)}
 				</SessionInspectorRail>
 			</div>
 		</div>

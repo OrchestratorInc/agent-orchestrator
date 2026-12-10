@@ -49,7 +49,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 function StandaloneBot({ bot, panelOpen, onPanelOpenChange }: { bot: Bot; panelOpen: boolean; onPanelOpenChange: (open: boolean) => void }) {
 	return (
 		<StandaloneBotOpsProvider bot={bot}>
-			<BotChatSurface bot={standaloneBotView(bot)} panelOpen={panelOpen} onPanelOpenChange={onPanelOpenChange} />
+			<BotChatSurface key={bot.id} bot={standaloneBotView(bot)} panelOpen={panelOpen} onPanelOpenChange={onPanelOpenChange} />
 		</StandaloneBotOpsProvider>
 	);
 }

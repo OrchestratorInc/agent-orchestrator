@@ -8677,6 +8677,38 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(
+      <SessionInspector
+        orchestrator
+        session={session([], { kind: "orchestrator" })}
+        summaryTab={{ label: "Juno", icon: <span data-testid="bot-face" />, lead: <div data-testid="bot-details" /> }}
+      />,
+    );
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Juno"]);
+    expect(screen.queryByRole("tab", { name: "Summary" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("bot-face")).toBeInTheDocument();
+    // Its own sections stay, under the bot's details.
+    expect(screen.getByTestId("bot-details")).toBeInTheDocument();
+    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
+    expect(screen.getByTestId("bot-details").compareDocumentPosition(screen.getByTestId("session-account-summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-summary")).toHaveTextContent("Juno");
+    expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
+  });
+
+  it("leaves Archive out of a standalone bot's Summary, where it would end the bot", () => {
+    const home = session([], { kind: undefined, botHome: true, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad", status: "idle" });
+    renderWithQuery(
+      <SessionInspector orchestrator session={home} summaryTab={{ label: "Juno", icon: <span />, lead: <div data-testid="bot-details" /> }} />,
+    );
+    expect(screen.getByTestId("bot-details")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
+  });
+
   it("closes Summary like any tab and brings it back from the + menu", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);

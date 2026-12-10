@@ -1,15 +1,18 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { state, navigate, surface, update, leaveBot } = vi.hoisted(() => ({
+const { state, navigate, surface, update, leaveBot, inspector, overview } = vi.hoisted(() => ({
 	state: {
 		enabled: true,
 		settings: {} as object | undefined,
 		bot: undefined as Bot | undefined,
+		// Other bots and home sessions by id, for switching between them.
+		bots: {} as Record<string, Bot>,
 		error: null as object | null,
 		home: undefined as object | undefined,
+		homes: {} as Record<string, object>,
 		homeLoading: false,
 		last: { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } } as { isSuccess: boolean; isPending?: boolean; data: object | null },
 		sessions: [] as object[],
@@ -18,6 +21,8 @@ const { state, navigate, surface, update, leaveBot } = vi.hoisted(() => ({
 	surface: vi.fn(),
 	update: vi.fn(),
 	leaveBot: vi.fn(),
+	inspector: vi.fn(),
+	overview: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -26,7 +31,7 @@ vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: stat
 vi.mock("../../hooks/useBotReturnPlace", () => ({ useLeaveBot: () => leaveBot }));
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	isBotNotFound: (await importOriginal<typeof import("../../hooks/useBots")>()).isBotNotFound,
-	useBot: (id?: string) => ({ data: id ? state.bot : undefined, isLoading: false, error: state.error }),
+	useBot: (id?: string) => ({ data: id ? state.bots[id] ?? state.bot : undefined, isLoading: false, error: state.error }),
 	useBotSessions: () => ({ data: state.sessions }),
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
 	useReplaceBotRepos: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
@@ -35,7 +40,7 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 vi.mock("../../hooks/useBotLastMessage", () => ({ useBotLastMessage: () => state.last }));
 vi.mock("../../hooks/useWorkspaceQuery", async (importOriginal) => ({
 	toWorkspaceSession: (await importOriginal<typeof import("../../hooks/useWorkspaceQuery")>()).toWorkspaceSession,
-	useWorkspaceSession: () => ({ data: state.home, isLoading: state.homeLoading }),
+	useWorkspaceSession: (id: string) => ({ data: state.homes[id] ?? state.home, isLoading: state.homeLoading }),
 }));
 vi.mock("../chat/SessionChatSurface", async () => {
 	const { useContext } = await import("react");
@@ -54,8 +59,34 @@ vi.mock("../PageTopbar", () => ({
 }));
 vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../SessionInspectorRail")>()),
-	SessionInspectorRail: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="rail">{children}</div> : null),
+	SessionInspectorRail: ({ isOpen, children, quickDetails }: { isOpen: boolean; children: React.ReactNode; quickDetails?: React.ReactNode }) => (
+		<>
+			{quickDetails}
+			{isOpen ? <div data-testid="rail">{children}</div> : null}
+		</>
+	),
 }));
+// The modular sidebar's inspector and overview card, recorded with their props.
+// The inspector draws the Side chat and Subagents boxes it is handed.
+vi.mock("../SessionInspector", () => ({
+	SessionInspector: (props: { summaryTab?: { label: string }; sideChatView?: React.ReactNode; subagentsView?: React.ReactNode }) => {
+		inspector(props);
+		return <div data-testid="inspector"><span>{props.summaryTab?.label}</span>{props.sideChatView}{props.subagentsView}</div>;
+	},
+}));
+vi.mock("../SessionQuickDetails", () => ({
+	QUICK_DETAILS_DOCK_MIN_WIDTH_PX: 940,
+	QUICK_DETAILS_RESERVE_PX: 316,
+	SessionQuickDetailsFloatingPanel: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="overview">{children}</div> : null),
+	SessionQuickDetailsPanel: (props: { onOpenInspectorView: (view: string) => void }) => {
+		overview(props);
+		return <button type="button" onClick={() => props.onOpenInspectorView("browser")}>open Browser</button>;
+	},
+	SessionQuickDetailsTrigger: ({ onToggle }: { onToggle: () => void }) => <button type="button" onClick={onToggle}>overview</button>,
+}));
+vi.mock("../../hooks/useBrowserView", () => ({ useBrowserView: () => ({ navState: { url: "" } }) }));
+vi.mock("../BrowserPanel", () => ({ useBrowserAnnotationQueue: () => ({}) }));
+vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: undefined }) }));
 vi.mock("./BotPanel", () => ({ BotPanel: ({ bot }: { bot: Bot }) => <div data-testid="panel">{bot.name}</div> }));
 vi.mock("./BotSetup", () => ({
 	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
@@ -73,6 +104,7 @@ vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
 import { botChatItems } from "../../lib/bot-chat";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import { BotChatView } from "./BotChatView";
+import { BotPanel } from "./BotPanel";
 import { useUiStore } from "../../stores/ui-store";
 
 const bot: Bot = {
@@ -114,7 +146,9 @@ describe("BotChatView", () => {
 		state.enabled = true;
 		state.settings = {};
 		state.bot = bot;
+		state.bots = {};
 		state.home = { id: "home-1" };
+		state.homes = {};
 		state.homeLoading = false;
 		state.last = { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } };
 		state.sessions = [];
@@ -328,4 +362,141 @@ describe("BotChatView", () => {
 		expect(screen.queryByRole("button", { name: "Bot settings" })).not.toBeInTheDocument();
 	});
 
+	describe("with the modular sidebar on", () => {
+		const worker = (id: string) => ({ id, projectId: "p1", kind: "worker", status: "working", activity: { state: "active", lastActivityAt: "2026-11-01T00:00:00Z" }, isTerminated: false, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" });
+		// A new callback on each render, as the route passes one, so a rerender reaches the page past the compiler's memo.
+		const page = (onPanelOpenChange: (open: boolean) => void, botId: string, panelOpen: boolean) => (
+			<BotChatView botId={botId} panelOpen={panelOpen} onPanelOpenChange={(open) => onPanelOpenChange(open)} />
+		);
+		beforeEach(() => {
+			inspector.mockReset();
+			overview.mockReset();
+			useUiStore.setState({ developerMode: true, modularSidebar: true, inspectorSessions: {}, isQuickDetailsOpen: true });
+		});
+
+		it("opens the home session's inspector, its Summary named after the bot and led by the bot's panel", () => {
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={vi.fn()} />);
+			expect(inspector).toHaveBeenLastCalledWith(expect.objectContaining({
+				orchestrator: true,
+				session: expect.objectContaining({ id: "home-1" }),
+				summaryTab: expect.objectContaining({ label: "Release bot" }),
+			}));
+			// SessionInspector draws the lead on top of Summary (SessionInspector.test).
+			const { lead } = (inspector.mock.lastCall?.[0] as { summaryTab: { lead: React.ReactElement<{ bot: { id: string } }> } }).summaryTab;
+			expect(lead.type).toBe(BotPanel);
+			expect(lead.props.bot.id).toBe("b1");
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.isOpen).toBe(true);
+			// The rail is open, so the overview card is not.
+			expect(screen.queryByTestId("overview")).not.toBeInTheDocument();
+		});
+
+		it("shows the overview card while the panel is closed, headed by the bot, its rows opening the panel on their tab", async () => {
+			state.sessions = [worker("w1"), worker("w2")];
+			const onPanelOpenChange = vi.fn();
+			render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+			expect(overview).toHaveBeenLastCalledWith(expect.objectContaining({
+				heading: expect.objectContaining({ label: "Release bot" }),
+				orchestrator: true,
+				sessionCount: 2,
+				subagentsAvailable: false,
+			}));
+			await userEvent.click(within(screen.getByTestId("overview")).getByRole("button", { name: "open Browser" }));
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.view).toBe("browser");
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+		});
+
+		it("closes the page's panel when the inspector closes itself, as when its last tab closes", () => {
+			const onPanelOpenChange = vi.fn();
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={onPanelOpenChange} />);
+			expect(onPanelOpenChange).not.toHaveBeenCalled();
+			act(() => useUiStore.getState().setInspectorOpen("home-1", false));
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(false);
+		});
+
+		it("hands the chat the rail's Subagents and Side chat tabs, which its subagents and /btw open", () => {
+			state.home = { id: "home-1", mode: "chat" };
+			const onPanelOpenChange = vi.fn();
+			const view = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+			const chat = () => surface.mock.lastCall?.[0] as { subagentContainer?: HTMLDivElement | null; sideChatContainer?: HTMLDivElement | null; onRevealSubagents?: () => void };
+			// No box until a tab draws one.
+			expect(chat().subagentContainer).toBeNull();
+			expect(chat().sideChatContainer).toBeNull();
+			act(() => chat().onRevealSubagents?.());
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.view).toBe("subagents");
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+
+			// /btw opens Side chat through the store, as on a session's page.
+			onPanelOpenChange.mockClear();
+			act(() => {
+				useUiStore.getState().setInspectorView("home-1", "sideChat");
+				useUiStore.getState().setInspectorOpen("home-1", true);
+			});
+			expect(onPanelOpenChange).toHaveBeenLastCalledWith(true);
+			view.rerender(<BotChatView botId="b1" panelOpen onPanelOpenChange={onPanelOpenChange} />);
+			act(() => useUiStore.getState().setSubagentsAvailable("home-1", true));
+			expect(inspector).toHaveBeenLastCalledWith(expect.objectContaining({ view: "sideChat" }));
+			expect(chat().sideChatContainer).toBeInstanceOf(HTMLDivElement);
+			expect(chat().subagentContainer).toBeInstanceOf(HTMLDivElement);
+		});
+
+		it("starts each bot's page afresh, so going back to a bot neither reopens its panel nor repeats an artifact open", () => {
+			state.bots = { b2: { ...bot, id: "b2", name: "Docs bot", homeSessionId: "home-2" } };
+			state.homes = { "home-2": { id: "home-2" } };
+			const onPanelOpenChange = vi.fn();
+			const lastInspector = () => inspector.mock.lastCall?.[0] as { artifactRequest: { key: number; path: string } | null; onOpenArtifact: (target: { path: string }) => void };
+			const view = render(page(onPanelOpenChange, "b1", true));
+			act(() => lastInspector().onOpenArtifact({ path: "notes.md" }));
+			const first = lastInspector().artifactRequest;
+			expect(first?.path).toBe("notes.md");
+			onPanelOpenChange.mockClear();
+
+			// The sidebar opens another bot, then this one again, without ?panel.
+			view.rerender(page(onPanelOpenChange, "b2", false));
+			view.rerender(page(onPanelOpenChange, "b1", false));
+			expect(onPanelOpenChange).not.toHaveBeenCalled();
+			expect(useUiStore.getState().inspectorSessions["home-1"]?.isOpen).toBe(false);
+
+			// The same file opened again is a new request, so the Artifacts view acts on it.
+			act(() => (overview.mock.lastCall?.[0] as { onOpenArtifact: (target: { path: string }) => void }).onOpenArtifact({ path: "notes.md" }));
+			view.rerender(page(onPanelOpenChange, "b1", true));
+			expect(lastInspector().artifactRequest?.key).toBeGreaterThan(first?.key ?? Infinity);
+		});
+
+		it("leaves the panel as the page has it when the home session is read late or replaced, and opens Browser only for a new preview", () => {
+			// Open on the last visit; the page comes back without ?panel.
+			useUiStore.getState().setInspectorOpen("home-1", true);
+			state.home = undefined;
+			state.homeLoading = true;
+			const onPanelOpenChange = vi.fn();
+			const view = render(page(onPanelOpenChange, "b1", false));
+			state.home = { id: "home-1" };
+			state.homeLoading = false;
+			view.rerender(page(onPanelOpenChange, "b1", false));
+			expect(screen.getByTestId("chat")).toHaveTextContent("home-1");
+			expect(onPanelOpenChange).not.toHaveBeenCalled();
+
+			// A new home session, already showing a preview, while the panel is open.
+			view.rerender(page(onPanelOpenChange, "b1", true));
+			state.bot = { ...bot, homeSessionId: "home-3" };
+			state.homes = { "home-3": { id: "home-3", previewUrl: "http://localhost:5173" } };
+			view.rerender(page(onPanelOpenChange, "b1", true));
+			expect(inspector).toHaveBeenLastCalledWith(expect.objectContaining({ session: expect.objectContaining({ id: "home-3" }) }));
+			expect(onPanelOpenChange).not.toHaveBeenCalled();
+			expect(useUiStore.getState().inspectorSessions["home-3"]).toEqual(expect.objectContaining({ isOpen: true, view: "summary" }));
+
+			// A preview that arrives while the page is open brings Browser up.
+			state.homes = { "home-3": { id: "home-3", previewUrl: "http://localhost:5174" } };
+			view.rerender(page(onPanelOpenChange, "b1", true));
+			expect(useUiStore.getState().inspectorSessions["home-3"]?.view).toBe("browser");
+		});
+
+		it("keeps the bot panel alone, with no overview card, while the modular sidebar is off", () => {
+			useUiStore.setState({ modularSidebar: false });
+			render(<BotChatView botId="b1" panelOpen onPanelOpenChange={vi.fn()} />);
+			expect(inspector).not.toHaveBeenCalled();
+			expect(screen.getByRole("complementary", { name: "Bot details" })).toBeInTheDocument();
+			const props = surface.mock.lastCall?.[0] as { onRevealSubagents?: () => void };
+			expect(props.onRevealSubagents).toBeUndefined();
+		});
+	});
 });
