@@ -147,6 +147,20 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
 	}, 10_000);
 
+	it("swaps the code when a revoke rotates the password and no device was paired", async () => {
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+		const fetched = mocks.code.mock.calls.length;
+
+		mocks.status.mockResolvedValue({ ...onStatus, password: "rotated" });
+		await waitFor(() => expect(mocks.code.mock.calls.length).toBeGreaterThan(fetched), { timeout: 8000 });
+		expect(screen.getByRole("menuitem", { name: "Back to devices" })).toBeInTheDocument();
+	}, 15_000);
+
 	it("hands keyboard focus to the next view when Connect or Back swaps it", async () => {
 		mocks.devices.mockResolvedValue([]);
 		const user = userEvent.setup();

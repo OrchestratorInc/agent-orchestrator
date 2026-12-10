@@ -21,6 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** While the code is on screen, how often to look for the phone that scanned it. */
 const PAIR_POLL_MS = 2_000;
+const PAIR_STATUS_POLL_MS = 5_000;
 /** With the menu shut, how often to refresh the trigger's "a device is connected" dot. */
 const IDLE_POLL_MS = 60_000;
 /** How long "iPhone connected" stays before the list comes back. */
@@ -77,8 +78,10 @@ export function FooterDevicesMenu({
 		enabled: open,
 		// A failure shows at once with Try again, as the list and code do.
 		retry: false,
-		// Through the connection's startup only, as on the Connect mobile page.
-		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) : false),
+		// Quickly through the connection's startup, as on the Connect mobile page,
+		// then slower while the code is up: a revoke rotates the password, which
+		// kills the code even when no device left the list.
+		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) || PAIR_STATUS_POLL_MS : false),
 	});
 	const enabled = status.data?.enabled === true;
 	const code = useQuery({
