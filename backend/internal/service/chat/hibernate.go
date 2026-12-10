@@ -23,6 +23,10 @@ const chatHibernateGrace = 30 * time.Second
 // cache and all, before idle hibernation may stop it.
 const IdleBeforeHibernate = 10 * time.Minute
 
+// IdleReviewGrace is how long a reviewer chat must be quiet before it stops
+// along with its hibernated worker.
+const IdleReviewGrace = chatHibernateGrace
+
 type wakeRun struct {
 	done    chan struct{}
 	err     error
@@ -58,6 +62,17 @@ type hibernationTurnReader interface {
 // resume path. It is installed after both services have been constructed.
 func (s *Service) SetWakeCallback(wake func(context.Context, domain.SessionID) error) {
 	s.wakeChat = wake
+}
+
+// SetReviewWakeCallback connects a stopped reviewer chat to the review engine's
+// resume path.
+func (s *Service) SetReviewWakeCallback(wake func(ctx context.Context, reviewID string) error) {
+	s.wakeReview = wake
+}
+
+// SetHibernatedCallback is called after a session's provider hibernates.
+func (s *Service) SetHibernatedCallback(hibernated func(context.Context, domain.SessionID)) {
+	s.onHibernated = hibernated
 }
 
 // SetOtherWriterCheck reports whether another process has a chat open, and
@@ -298,7 +313,15 @@ func (s *Service) RestartForLaunchChange(ctx context.Context, id domain.SessionI
 	return true, err
 }
 
-func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (bool, error) {
+func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (stopped bool, err error) {
+	// Deferred first, so it runs after the controller gate unlocks.
+	defer func() {
+		if stopped && s.onHibernated != nil {
+			hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			s.onHibernated(hookCtx, id)
+		}
+	}()
 	// Skip eligibility and queue reads while the feature is off. Recheck before
 	// stopping the provider in case the setting changes during those reads.
 	if !opts.enabled(s) {
@@ -359,39 +382,8 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	// Send and provider lifecycle projection use the same dispatch lock. Fence
 	// intake only after verifying the durable queue and latest primary turn.
-	if !controller.sendMu.TryLock() {
-		return false, nil
-	}
-	controller.mu.Lock()
-	busy := controller.state != ports.ChatControllerReady ||
-		controller.handoff != controllerHandoffNone ||
-		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
-		controller.compactionPending || controller.operations != 0
-	controller.mu.Unlock()
-	if busy {
-		controller.sendMu.Unlock()
-		return false, nil
-	}
-	if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
-		controller.sendMu.Unlock()
-		return false, nil
-	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		controller.sendMu.Unlock()
-		return false, errors.Errorf("check queued chat turns: %w", err)
-	}
-	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, controller.conversation.ID); err != nil {
-		controller.sendMu.Unlock()
-		return false, errors.Errorf("check running chat turns: %w", err)
-	} else if len(running) != 0 {
-		controller.sendMu.Unlock()
-		return false, nil
-	}
-	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
-		controller.sendMu.Unlock()
-		return false, errors.Errorf("check pending chat interactions: %w", err)
-	} else if pending {
-		controller.sendMu.Unlock()
-		return false, nil
+	if quiet, err := s.lockQuiet(ctx, controller); err != nil || !quiet {
+		return false, err
 	}
 	settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
 	if err != nil {
@@ -440,40 +432,11 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		}
 		return false, err
 	}
-	controller.mu.Lock()
-	controller.handoff = controllerHandoffHibernate
-	controller.suppressStoppedActivity = true
-	controller.mu.Unlock()
-	controller.sendMu.Unlock()
-
-	stopErr := hibernator.Hibernate()
+	if err := s.stopQuietProvider(ctx, controller, hibernator, id); err != nil {
+		return false, err
+	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if stopErr == nil {
-		select {
-		case <-controller.stopped:
-		case <-finishCtx.Done():
-			stopErr = finishCtx.Err()
-		}
-	}
-	if stopErr != nil {
-		// The adapter may have consumed its close-once guard or already sent
-		// shutdown. Complete the same owner's shutdown, preserving queued work
-		// and resume intent instead of reopening intake on a dying provider.
-		if s.stopProviderHost == nil {
-			return false, errors.Errorf("hibernate chat provider: %w", stopErr)
-		}
-		recoveryCtx, recoveryCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer recoveryCancel()
-		if err := s.stopProviderHost(recoveryCtx, id); err != nil {
-			return false, errors.Errorf("confirm hibernated chat shutdown: %w", errors.Join(stopErr, err))
-		}
-		select {
-		case <-controller.stopped:
-		case <-recoveryCtx.Done():
-			return false, errors.Errorf("wait for hibernated chat controller: %w", recoveryCtx.Err())
-		}
-	}
 	if opts.versionRefresh {
 		// The wake that follows starts the installed release; remember which
 		// one, so a failed start keeps the user's queued messages.
@@ -501,6 +464,188 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	s.log.Info("chat session hibernated", "session", id, "harness", fresh.Harness)
 	return true, nil
+}
+
+// lockQuiet takes the controller's send lock and reports true when nothing is
+// running, queued or waiting on the user. Otherwise the lock is released.
+func (s *Service) lockQuiet(ctx context.Context, controller *Controller) (quiet bool, err error) {
+	if !controller.sendMu.TryLock() {
+		return false, nil
+	}
+	defer func() {
+		if !quiet {
+			controller.sendMu.Unlock()
+		}
+	}()
+	controller.mu.Lock()
+	busy := controller.state != ports.ChatControllerReady ||
+		controller.handoff != controllerHandoffNone ||
+		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+		controller.compactionPending || controller.operations != 0
+	controller.mu.Unlock()
+	if busy {
+		return false, nil
+	}
+	if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
+		return false, nil
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, errors.Errorf("check queued chat turns: %w", err)
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, controller.conversation.ID); err != nil {
+		return false, errors.Errorf("check running chat turns: %w", err)
+	} else if len(running) != 0 {
+		return false, nil
+	}
+	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
+		return false, errors.Errorf("check pending chat interactions: %w", err)
+	} else if pending {
+		return false, nil
+	}
+	return true, nil
+}
+
+// stopQuietProvider releases the lock lockQuiet took and stops the provider,
+// leaving its native conversation on disk.
+func (s *Service) stopQuietProvider(ctx context.Context, controller *Controller, hibernator ports.ChatProviderHibernator, hostID domain.SessionID) error {
+	controller.mu.Lock()
+	controller.handoff = controllerHandoffHibernate
+	controller.suppressStoppedActivity = true
+	controller.mu.Unlock()
+	controller.sendMu.Unlock()
+
+	stopErr := hibernator.Hibernate()
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if stopErr == nil {
+		select {
+		case <-controller.stopped:
+		case <-finishCtx.Done():
+			stopErr = finishCtx.Err()
+		}
+	}
+	if stopErr != nil {
+		// The adapter may have consumed its close-once guard or already sent
+		// shutdown. Complete the same owner's shutdown, preserving queued work
+		// and resume intent instead of reopening intake on a dying provider.
+		if s.stopProviderHost == nil {
+			return errors.Errorf("hibernate chat provider: %w", stopErr)
+		}
+		recoveryCtx, recoveryCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer recoveryCancel()
+		if err := s.stopProviderHost(recoveryCtx, hostID); err != nil {
+			return errors.Errorf("confirm hibernated chat shutdown: %w", errors.Join(stopErr, err))
+		}
+		select {
+		case <-controller.stopped:
+		case <-recoveryCtx.Done():
+			return errors.Errorf("wait for hibernated chat controller: %w", recoveryCtx.Err())
+		}
+	}
+	return nil
+}
+
+// StopIdleReview stops a reviewer chat that has been quiet for minIdle. Its
+// conversation stays resumable.
+func (s *Service) StopIdleReview(ctx context.Context, reviewID string, minIdle time.Duration) (bool, error) {
+	owner := domain.ReviewConversationOwner(reviewID)
+	gate := s.controllerGate(owner)
+	if !gate.tryLock() {
+		return false, nil
+	}
+	defer gate.unlock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if idle, err := s.reviewIdle(ctx, reviewID, minIdle); err != nil || !idle {
+		return false, err
+	}
+	hostID := domain.ReviewerChatHostID(reviewID)
+	controller, err := s.ControllerForOwner(owner)
+	if errors.Is(err, ErrNoController) || (err == nil && controller.State() == ports.ChatControllerStopped) {
+		// Nothing here drives the provider, but its host can still be running.
+		if s.stopProviderHost == nil {
+			return true, nil
+		}
+		return true, s.stopProviderHost(ctx, hostID)
+	}
+	if err != nil {
+		return false, err
+	}
+	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+	if !ok || !controller.Capabilities().Has(ports.ChatCapabilityResume) {
+		return false, nil
+	}
+	if ready, err := hibernator.CanHibernate(ctx); err != nil || !ready {
+		return false, err
+	}
+	if quiet, err := s.lockQuiet(ctx, controller); err != nil || !quiet {
+		return false, err
+	}
+	if err := s.stopQuietProvider(ctx, controller, hibernator, hostID); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	if s.ownerControllers[owner] == controller {
+		delete(s.ownerControllers, owner)
+		delete(s.startConfigs, owner)
+	}
+	s.mu.Unlock()
+	s.log.Info("idle reviewer chat stopped", "review", reviewID, "session", controller.sessionID)
+	return true, nil
+}
+
+func (s *Service) reviewIdle(ctx context.Context, reviewID string, minIdle time.Duration) (bool, error) {
+	store, ok := s.store.(reviewerConversationStore)
+	if !ok {
+		return false, errors.New("reviewer conversation store is unavailable")
+	}
+	review, found, err := store.GetReviewByID(ctx, reviewID)
+	if err != nil || !found {
+		return false, err
+	}
+	cutoff := s.now().Add(-minIdle)
+	if review.UpdatedAt.After(cutoff) {
+		return false, nil
+	}
+	conversation, err := store.ConversationForReview(ctx, reviewID)
+	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+		return false, err
+	}
+	return !conversation.UpdatedAt.After(cutoff), nil
+}
+
+// wakingController returns an owner's controller, first resuming a reviewer
+// chat that has stopped.
+func (s *Service) wakingController(ctx context.Context, owner domain.ConversationOwner) (*Controller, error) {
+	controller, err := s.ControllerForOwner(owner)
+	if owner.Kind != domain.ConversationOwnerReview || s.wakeReview == nil {
+		return controller, err
+	}
+	if err == nil {
+		controller.mu.Lock()
+		live := controller.state != ports.ChatControllerStopped && controller.handoff != controllerHandoffHibernate
+		controller.mu.Unlock()
+		if live {
+			return controller, nil
+		}
+	}
+	if err := s.wakeReview(ctx, owner.ID); err != nil {
+		return nil, errors.Errorf("resume reviewer chat: %w", err)
+	}
+	return s.ControllerForOwner(owner)
+}
+
+// idleReviewState is the state of a reviewer chat with no controller:
+// hibernated when the next message resumes it, stopped when it failed.
+func (s *Service) idleReviewState(ctx context.Context, review domain.Review) ports.ChatControllerState {
+	if s.wakeReview == nil || s.sessions == nil || review.IsArchived || review.ProviderConversationID == "" ||
+		review.ControllerError != "" || review.ReviewerActivityState == domain.ActivityExited {
+		return ports.ChatControllerStopped
+	}
+	worker, found, err := s.sessions.GetSession(ctx, review.SessionID)
+	if err != nil || !found || worker.IsTerminated {
+		return ports.ChatControllerStopped
+	}
+	return ports.ChatControllerHibernated
 }
 
 // Explicit controller teardown (kill or interface switch) consumes the cold

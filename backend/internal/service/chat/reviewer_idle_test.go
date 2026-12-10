@@ -1,0 +1,204 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+const idleReviewID = "idle-review"
+
+var idleReviewOwner = domain.ReviewConversationOwner(idleReviewID)
+
+// idleReviewHarness is a hibernatable worker whose reviewer has answered one
+// message. resumed is the provider the reviewer's next start opens.
+func idleReviewHarness(t *testing.T) (h *harness, reviewer, resumed *hibernationConversation) {
+	t.Helper()
+	ctx := context.Background()
+	reviewer = &hibernationConversation{fakeConversation: newFakeConversation()}
+	resumed = &hibernationConversation{fakeConversation: newFakeConversation()}
+	resumed.turnSeq = 100 // provider turn ids are unique within a conversation
+	h, _ = hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) {
+		opts.HibernationEnabled = func() bool { return true }
+		worker := opts.Drivers.(fakeRegistry).driver.(fakeDriver).conv
+		opts.Drivers = fakeRegistry{driver: fakeDriver{
+			start: func(cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+				if cfg.SessionID == testSession {
+					return worker, nil
+				}
+				return reviewer, nil
+			},
+			resume: func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return resumed, nil },
+		}}
+	})
+	t.Cleanup(func() { _ = h.svc.StopForOwner(context.Background(), idleReviewOwner) })
+	if err := h.st.UpsertReview(ctx, domain.Review{ID: idleReviewID, SessionID: testSession, ProjectID: testProject,
+		Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat, CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
+		t.Fatal(err)
+	}
+	startIdleReviewer(t, h, "")
+	sendToIdleReviewer(t, h, reviewer, true)
+	return h, reviewer, resumed
+}
+
+func startIdleReviewer(t *testing.T, h *harness, providerID string) {
+	t.Helper()
+	if _, err := h.svc.Start(context.Background(), chatsvc.StartConfig{Owner: idleReviewOwner, SessionID: testSession, ProjectID: testProject,
+		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: providerID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sendToIdleReviewer(t *testing.T, h *harness, conv *hibernationConversation, finish bool) {
+	t.Helper()
+	ctx := context.Background()
+	turnID := ""
+	conv.onSend = func(id string) {
+		turnID = id
+		conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: id})
+	}
+	if _, err := h.svc.SendForOwner(ctx, idleReviewOwner, ports.ChatUserMessage{Text: "why?", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.TurnStateRunning
+	if finish {
+		want = domain.TurnStateCompleted
+		conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turnID, TurnState: want})
+	}
+	conversation, err := h.st.ConversationForReview(ctx, idleReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitStoreSnapshot(t, h.st, conversation.ID, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].State == want
+	})
+}
+
+// stopIdleReview retries while the projector still holds the send lock it took
+// to record the turn the test just finished.
+func stopIdleReview(t *testing.T, h *harness) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stopped, err := h.svc.StopIdleReview(context.Background(), idleReviewID, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stopped {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle reviewer was not stopped")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestStopIdleReviewLeavesWorkInProgressRunning(t *testing.T) {
+	for name, arrange := range map[string]func(*testing.T, *harness, *hibernationConversation){
+		"used recently": func(*testing.T, *harness, *hibernationConversation) {},
+		"turn running": func(t *testing.T, h *harness, reviewer *hibernationConversation) {
+			sendToIdleReviewer(t, h, reviewer, false)
+			h.advance(time.Hour)
+		},
+		"background work": func(_ *testing.T, h *harness, reviewer *hibernationConversation) {
+			reviewer.backgroundRunning = true
+			h.advance(time.Hour)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, reviewer, _ := idleReviewHarness(t)
+			arrange(t, h, reviewer)
+			stopped, err := h.svc.StopIdleReview(context.Background(), idleReviewID, time.Minute)
+			if err != nil || stopped || reviewer.calls.Load() != 0 || !h.svc.HasLiveControllerForOwner(idleReviewOwner) {
+				t.Fatalf("working reviewer: stopped=%v err=%v calls=%d", stopped, err, reviewer.calls.Load())
+			}
+		})
+	}
+}
+
+func TestStoppedIdleReviewResumesOnTheNextUserMessage(t *testing.T) {
+	ctx := context.Background()
+	h, reviewer, resumed := idleReviewHarness(t)
+	wakes := 0
+	h.svc.SetReviewWakeCallback(func(_ context.Context, id string) error {
+		wakes++
+		review, _, err := h.st.GetReviewByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		startIdleReviewer(t, h, review.ProviderConversationID)
+		return nil
+	})
+	h.advance(time.Hour)
+	stopIdleReview(t, h)
+	if reviewer.calls.Load() != 1 || h.svc.HasLiveControllerForOwner(idleReviewOwner) || !h.svc.HasLiveChatController(testSession) {
+		t.Fatalf("stop: calls=%d, want only the reviewer stopped", reviewer.calls.Load())
+	}
+	review, _, err := h.st.GetReviewByID(ctx, idleReviewID)
+	if err != nil || review.ProviderConversationID != reviewer.ProviderConversationID() {
+		t.Fatalf("stopped reviewer lost its conversation: %+v, %v", review, err)
+	}
+	snapshot, err := h.svc.SnapshotForReview(ctx, idleReviewID)
+	if err != nil || snapshot.Controller != ports.ChatControllerHibernated || len(snapshot.Turns) != 1 {
+		t.Fatalf("stopped reviewer snapshot = %q with %d turns, %v", snapshot.Controller, len(snapshot.Turns), err)
+	}
+	// The review engine sends while holding the lock a wake needs.
+	if _, err := h.svc.SendForOwner(ctx, idleReviewOwner, ports.ChatUserMessage{Text: "review", Origin: domain.MessageOriginDaemon}); !errors.Is(err, chatsvc.ErrNoController) || wakes != 0 {
+		t.Fatalf("daemon send = %v after %d wakes, want ErrNoController", err, wakes)
+	}
+	sendToIdleReviewer(t, h, resumed, true)
+	if wakes != 1 || len(resumed.sentTexts()) != 1 {
+		t.Fatalf("user message: wakes=%d sent=%v", wakes, resumed.sentTexts())
+	}
+}
+
+func TestFailedReviewReadsAsStopped(t *testing.T) {
+	ctx := context.Background()
+	h, _, _ := idleReviewHarness(t)
+	h.svc.SetReviewWakeCallback(func(context.Context, string) error { return nil })
+	h.advance(time.Hour)
+	stopIdleReview(t, h)
+	if _, err := h.st.RecordReviewChatControllerError(ctx, idleReviewID, "login expired", h.now()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.svc.SnapshotForReview(ctx, idleReviewID)
+	if err != nil || snapshot.Controller != ports.ChatControllerStopped {
+		t.Fatalf("failed reviewer snapshot = %q, %v", snapshot.Controller, err)
+	}
+}
+
+func TestHibernatingWorkerStopsItsIdleReviewer(t *testing.T) {
+	for name, running := range map[string]bool{"idle reviewer": false, "working reviewer": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			h, reviewer, _ := idleReviewHarness(t)
+			if running {
+				sendToIdleReviewer(t, h, reviewer, false)
+			}
+			h.advance(time.Hour)
+			var hibernated []domain.SessionID
+			h.svc.SetHibernatedCallback(func(ctx context.Context, id domain.SessionID) {
+				hibernated = append(hibernated, id)
+				if _, err := h.svc.StopIdleReview(ctx, idleReviewID, chatsvc.IdleReviewGrace); err != nil {
+					t.Error(err)
+				}
+			})
+			if stopped, err := h.svc.HibernateChat(ctx, testSession); err != nil || !stopped {
+				t.Fatalf("hibernate worker = %v, %v", stopped, err)
+			}
+			if len(hibernated) != 1 || hibernated[0] != testSession {
+				t.Fatalf("hibernated callbacks = %v", hibernated)
+			}
+			if live := h.svc.HasLiveControllerForOwner(idleReviewOwner); live != running {
+				t.Fatalf("reviewer live = %v, want %v", live, running)
+			}
+		})
+	}
+}

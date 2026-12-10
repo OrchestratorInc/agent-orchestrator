@@ -101,6 +101,58 @@ func TestRestoreReviewLaunchStateRecoversIdentifiersClearedForModeSwitch(t *test
 	}
 }
 
+func TestReviewChatBusyWhilePassOrTurnIsInProgress(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "review-busy")
+	session, err := s.CreateSession(ctx, sampleRecord("review-busy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	review := domain.Review{ID: "review-busy", SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex,
+		InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "provider-1", ControllerGeneration: "generation-1", CreatedAt: now, UpdatedAt: now}
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	wantBusy := func(want bool, when string) {
+		t.Helper()
+		if busy, err := s.ReviewChatBusy(ctx, review.ID); err != nil || busy != want {
+			t.Fatalf("%s: busy = %v, %v; want %v", when, busy, err, want)
+		}
+	}
+	wantBusy(false, "no work")
+
+	run := domain.ReviewRun{ID: "run", ReviewID: review.ID, SessionID: session.ID, Harness: review.Harness,
+		PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunQueued, CreatedAt: now}
+	if err := s.InsertReviewRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	status := run.Status
+	for _, next := range []domain.ReviewRunStatus{domain.ReviewRunLaunching, domain.ReviewRunRunning, domain.ReviewRunCancelling, domain.ReviewRunCancelled} {
+		wantBusy(true, string(status))
+		if moved, err := s.TransitionReviewRun(ctx, run.ID, []domain.ReviewRunStatus{status}, next, domain.ReviewRunPatch{}); err != nil || !moved {
+			t.Fatalf("move run to %s: %v %v", next, moved, err)
+		}
+		status = next
+	}
+	wantBusy(false, "cancelled run")
+
+	conversation, err := s.CreateReviewConversation(ctx, "busy-conversation", review.ID, session.ProjectID, session.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created, err := s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, review.ID, "generation-1",
+		domain.ConversationMessage{ID: "question", Text: "Why?", Origin: domain.MessageOriginHuman}, "turn", now); err != nil || !created {
+		t.Fatalf("append message: %v %v", created, err)
+	}
+	wantBusy(true, "unanswered message")
+	if err := s.SettleReviewChatWork(ctx, review.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	wantBusy(false, "settled turn")
+}
+
 func TestCreateAndActivateReviewConversationBranchClaimsReview(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

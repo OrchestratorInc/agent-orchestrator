@@ -92,6 +92,8 @@ type Service struct {
 	sides              *sideManager
 	wakeChat           func(context.Context, domain.SessionID) error
 	resumeAgent        func(context.Context, domain.SessionID) error
+	wakeReview         func(context.Context, string) error
+	onHibernated       func(context.Context, domain.SessionID)
 	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
 	// versionRefresh reports whether open sessions move to a newly installed
@@ -369,7 +371,7 @@ func conversationOwner(cfg StartConfig) domain.ConversationOwner {
 
 func providerHostID(cfg StartConfig) domain.SessionID {
 	if owner := conversationOwner(cfg); owner.Kind == domain.ConversationOwnerReview {
-		return domain.SessionID("review-" + owner.ID)
+		return domain.ReviewerChatHostID(owner.ID)
 	}
 	return cfg.SessionID
 }
@@ -1843,7 +1845,12 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 			return domain.ConversationTurn{}, errors.Errorf("%w: file annotations require the main chat", ErrExcerptInvalid)
 		}
 	}
+	// The daemon's own sends come from the review engine, which holds the worker
+	// lock a wake needs.
 	controller, err := s.ControllerForOwner(owner)
+	if msg.Origin == domain.MessageOriginHuman {
+		controller, err = s.wakingController(ctx, owner)
+	}
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -2572,11 +2579,11 @@ func (s *Service) SnapshotForReview(ctx context.Context, reviewID string) (Snaps
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.snapshotForReviewRows(review, rows), nil
+	return s.snapshotForReviewRows(ctx, review, rows), nil
 }
 
-func (s *Service) snapshotForReviewRows(review domain.Review, rows ConversationRows) Snapshot {
-	state := ports.ChatControllerStopped
+func (s *Service) snapshotForReviewRows(ctx context.Context, review domain.Review, rows ConversationRows) Snapshot {
+	state := s.idleReviewState(ctx, review)
 	var caps ports.ChatCapabilities
 	var dispatching []string
 	if controller, err := s.ControllerForOwner(domain.ReviewConversationOwner(review.ID)); err == nil {
@@ -2697,7 +2704,7 @@ func (s *Service) SnapshotPageForReview(ctx context.Context, reviewID string, be
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.snapshotForReviewRows(review, rows), nil
+	return s.snapshotForReviewRows(ctx, review, rows), nil
 }
 
 // SnapshotReaderFunc adapts a plain function to SnapshotReader. The daemon wiring
@@ -3364,7 +3371,7 @@ var ErrReviewerPermissionsFixed = errors.New("reviewer approval permissions are 
 
 // SetTurnSettingsForOwner records choices without changing another owner's settings.
 func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	controller, err := s.ControllerForOwner(owner)
+	controller, err := s.wakingController(ctx, owner)
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}

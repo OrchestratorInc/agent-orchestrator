@@ -771,6 +771,12 @@ func Run(buildVersion string) (retErr error) {
 	// pass (ReconcileRuntime, after Chat reviewer recovery) settles runs a
 	// previous daemon left in progress.
 	lcStack.runtimeReaper.BindReviewers(reviewSvc.ReviewerObserver())
+	chatSvc.SetReviewWakeCallback(reviewSvc.ResumeChatReviewer)
+	chatSvc.SetHibernatedCallback(func(ctx context.Context, id domain.SessionID) {
+		if err := reviewSvc.StopIdleChatReviewers(ctx, id, chatsvc.IdleReviewGrace); err != nil {
+			log.Warn("stopping a hibernated worker's reviewer Chats failed", "session", id, "err", err)
+		}
+	})
 	sessionSvc.SetMoveNoter(chatSvc)
 	if usage != nil {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
@@ -1816,6 +1822,9 @@ func Run(buildVersion string) (retErr error) {
 					}
 					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)
+					}
+					if err := reviewSvc.StopIdleChatReviewers(ctx, "", chatsvc.IdleBeforeHibernate); err != nil && ctx.Err() == nil {
+						log.Warn("stopping idle reviewer Chats failed", "err", err)
 					}
 				}
 			}

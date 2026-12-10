@@ -1,12 +1,15 @@
 package daemon
 
 import (
+	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func TestPersistentChatHostKeepSetUsesDurableOwnership(t *testing.T) {
@@ -30,6 +33,57 @@ func TestPersistentChatHostKeepSetUsesDurableOwnership(t *testing.T) {
 	}
 	if _, ok := keep["review-recoverable-review"]; !ok {
 		t.Fatalf("keep = %v, missing recoverable reviewer host", keep)
+	}
+}
+
+type keepSetStore struct {
+	records []domain.SessionRecord
+	reviews []domain.Review
+	busy    map[string]bool
+	busyErr error
+}
+
+func (s keepSetStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+	return s.records, nil
+}
+
+func (s keepSetStore) ListRecoverableChatReviews(context.Context) ([]domain.Review, error) {
+	return s.reviews, nil
+}
+
+func (s keepSetStore) ReviewChatBusy(_ context.Context, id string) (bool, error) {
+	return s.busy[id], s.busyErr
+}
+
+func TestPersistentChatHostKeepSetKeepsOnlyWorkingReviewers(t *testing.T) {
+	now := time.Now().UTC()
+	store := keepSetStore{
+		records: []domain.SessionRecord{
+			{ID: "awake", Mode: domain.SessionModeChat},
+			{ID: "hibernated", Mode: domain.SessionModeChat, HibernatedAt: &now},
+			{ID: "terminated", Mode: domain.SessionModeChat, IsTerminated: true},
+		},
+		reviews: []domain.Review{
+			{ID: "awake-idle", SessionID: "awake"},
+			{ID: "awake-running", SessionID: "awake"},
+			{ID: "hibernated-idle", SessionID: "hibernated"},
+			{ID: "hibernated-running", SessionID: "hibernated"},
+			{ID: "terminated-running", SessionID: "terminated"},
+		},
+		busy: map[string]bool{"awake-running": true, "hibernated-running": true, "terminated-running": true},
+	}
+	keep, err := persistentChatHosts(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{}{"awake": {}, "review-awake-running": {}, "review-hibernated-running": {}}
+	if !maps.Equal(keep, want) {
+		t.Fatalf("keep = %v, want %v", keep, want)
+	}
+
+	store.busyErr = errors.New("database unavailable")
+	if err := reconcilePersistentChatHosts(context.Background(), t.TempDir(), store); !errors.Is(err, store.busyErr) {
+		t.Fatalf("reconcile with unreadable review work = %v, want %v", err, store.busyErr)
 	}
 }
 

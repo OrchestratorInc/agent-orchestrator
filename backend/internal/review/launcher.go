@@ -153,9 +153,10 @@ type ReviewerChatController interface {
 	ReviewChatAlive(string) bool
 	InterruptReviewChat(context.Context, string) error
 	StopReviewChat(context.Context, string) error
+	StopIdleReviewChat(ctx context.Context, reviewID string, minIdle time.Duration) (bool, error)
 }
 
-const reviewerChatHandlePrefix = "review-chat:"
+const reviewerChatHandlePrefix = domain.ReviewerChatHandlePrefix
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
 // inject a message into a running pane, and probe liveness. The tmux runtime
@@ -1460,6 +1461,14 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 	}
 	l.pending.drop(handleID)
 	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})
+}
+
+// StopIdleChat stops a chat reviewer that has been quiet for minIdle.
+func (l *agentLauncher) StopIdleChat(ctx context.Context, reviewID string, minIdle time.Duration) (bool, error) {
+	if l.chat == nil {
+		return false, nil
+	}
+	return l.chat.StopIdleReviewChat(ctx, reviewID, minIdle)
 }
 
 func reviewerChatID(handleID string) (string, bool) {

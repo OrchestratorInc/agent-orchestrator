@@ -83,6 +83,9 @@ type Store interface {
 	ListActiveReviewRunsBySession(ctx stdctx.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	ListActiveReviewRuns(ctx stdctx.Context) ([]domain.ReviewRun, error)
 	ListRecoverableChatReviews(ctx stdctx.Context) ([]domain.Review, error)
+	// ReviewChatBusy reports whether a reviewer chat has a review pass or a
+	// Chat turn in progress.
+	ReviewChatBusy(ctx stdctx.Context, reviewID string) (bool, error)
 	RecordReviewChatControllerError(ctx stdctx.Context, id, message string, now time.Time) (bool, error)
 }
 
@@ -1250,8 +1253,8 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config)
 }
 
-// RecoverChatReviewers restores each durable chat reviewer by its persisted
-// review row. It must not re-resolve the worker's current reviewer preference:
+// RecoverChatReviewers restores each chat reviewer with work in progress by its
+// persisted review row; an idle one resumes when it is next used. It must not re-resolve the worker's current reviewer preference:
 // that preference may have changed since this particular reviewer started.
 func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	reviews, err := e.store.ListRecoverableChatReviews(ctx)
@@ -1260,6 +1263,17 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	}
 	var recoveryErrors []error
 	for _, review := range reviews {
+		busy, err := e.store.ReviewChatBusy(ctx, review.ID)
+		if err != nil {
+			recoveryErrors = append(recoveryErrors, err)
+			continue
+		}
+		if !busy {
+			if err := e.recordChatReviewerStopped(ctx, review); err != nil {
+				recoveryErrors = append(recoveryErrors, errors.Errorf("record idle reviewer %s: %w", review.ID, err))
+			}
+			continue
+		}
 		if _, restoreErr := e.restoreRecoverableChatReviewer(ctx, review); restoreErr != nil {
 			if _, recordErr := e.store.RecordReviewChatControllerError(ctx, review.ID, restoreErr.Error(), e.clock()); recordErr != nil {
 				recoveryErrors = append(recoveryErrors, errors.Errorf("record reviewer %s recovery error: %w", review.ID, recordErr))
@@ -1268,6 +1282,77 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 		}
 	}
 	return errors.Join(recoveryErrors...)
+}
+
+// recordChatReviewerStopped clears what marks an idle chat reviewer as
+// running. Its conversation ids stay, so it can resume.
+func (e *Engine) recordChatReviewerStopped(ctx stdctx.Context, review domain.Review) error {
+	if review.ControllerGeneration == "" && review.ReviewerHandleID == "" {
+		return nil
+	}
+	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+		return err
+	}
+	return e.store.ClearReviewerHandleByHarness(ctx, review.SessionID, review.Harness)
+}
+
+// ResumeChatReviewer restarts a stopped chat reviewer on its saved conversation.
+func (e *Engine) ResumeChatReviewer(ctx stdctx.Context, review domain.Review) error {
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	_, err := e.restoreRecoverableChatReviewer(ctx, review)
+	return err
+}
+
+// idleChatStopper is implemented by launchers that can stop a chat reviewer
+// only when nothing is in progress in it.
+type idleChatStopper interface {
+	StopIdleChat(ctx stdctx.Context, reviewID string, minIdle time.Duration) (bool, error)
+}
+
+// StopIdleChatReviewers stops chat reviewers that have no work in progress and
+// have been quiet for minIdle. An empty workerID covers every worker.
+func (e *Engine) StopIdleChatReviewers(ctx stdctx.Context, workerID domain.SessionID, minIdle time.Duration) error {
+	stopper, ok := e.launcher.(idleChatStopper)
+	if !ok {
+		return nil
+	}
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	reviews, err := e.store.ListRecoverableChatReviews(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, review := range reviews {
+		if review.ControllerGeneration == "" || (workerID != "" && review.SessionID != workerID) {
+			continue
+		}
+		if err := e.stopIdleChatReviewer(ctx, stopper, review, minIdle); err != nil {
+			errs = append(errs, errors.Errorf("stop idle reviewer %s: %w", review.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) stopIdleChatReviewer(ctx stdctx.Context, stopper idleChatStopper, review domain.Review, minIdle time.Duration) error {
+	// A trigger or restore holding the lock is about to use the reviewer.
+	unlock, ok := e.tryLockWorker(review.SessionID)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	busy, err := e.store.ReviewChatBusy(ctx, review.ID)
+	if err != nil || busy {
+		return err
+	}
+	stopped, err := stopper.StopIdleChat(ctx, review.ID, minIdle)
+	if err != nil || !stopped {
+		return err
+	}
+	return e.recordChatReviewerStopped(ctx, review)
 }
 
 func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domain.Review) (RestoreReviewerResult, error) {
