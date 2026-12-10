@@ -4242,12 +4242,12 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 }
 
 // WakeChatAutomatically is WakeHibernatedChat for a resume AO scheduled: it
-// joins a resume already in progress the same way, but resumes only the
-// agent's own conversation and never moves the session to another account.
+// joins a resume already in progress the same way, then resumes through
+// ResumeAgentAutomatically, which leaves a pending move to AO Cloud alone,
+// resumes only the agent's own conversation, and never moves the session to
+// another account.
 func (m *Manager) WakeChatAutomatically(ctx context.Context, id domain.SessionID) error {
-	return m.wakeChat(ctx, id, func(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
-		return m.resumeAgentWithMode(ctx, id, true, nil)
-	})
+	return m.wakeChat(ctx, id, m.ResumeAgentAutomatically)
 }
 
 func (m *Manager) wakeChat(ctx context.Context, id domain.SessionID, resume func(context.Context, domain.SessionID) (RestoreResult, error)) error {

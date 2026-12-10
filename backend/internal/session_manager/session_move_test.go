@@ -109,6 +109,30 @@ func TestResumeAgentAutomaticallyLeavesAPendingMove(t *testing.T) {
 	}
 }
 
+// A usage-limited prompt's scheduled resume wakes the agent the same way: it
+// leaves a pending move, where a person's wake ends it.
+func TestWakeChatAutomaticallyLeavesAPendingMove(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, st, _ := newExitedResumeManager(t, runtime, agent)
+	rec := st.sessions["mer-1"]
+	rec.MoveStarted = "m-1"
+	st.sessions["mer-1"] = rec
+
+	if err := m.WakeChatAutomatically(ctx, "mer-1"); !errors.Is(err, ErrMovePending) {
+		t.Fatalf("err = %v, want ErrMovePending", err)
+	}
+	if got := st.sessions["mer-1"].MoveStarted; got != "m-1" || runtime.created != 0 {
+		t.Fatalf("MoveStarted = %q, created = %d; want the move left and nothing started", got, runtime.created)
+	}
+	if err := m.WakeHibernatedChat(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.sessions["mer-1"].MoveStarted; got != "" {
+		t.Fatalf("a person's wake left MoveStarted = %q", got)
+	}
+}
+
 // AO's own sweeps resume only from the agent's own conversation: without one,
 // the automatic resume fails instead of starting the task over.
 func TestResumeAgentAutomaticallyNeverStartsAFreshConversation(t *testing.T) {
