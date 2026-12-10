@@ -152,6 +152,16 @@ it("says nothing for a Retry that connected, even if the host dropped again befo
 	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
 });
 
+it("says nothing for a Retry whose host left the list and came back before its feedback ended", async () => {
+	vi.useFakeTimers();
+	const { rerenderHosts } = renderHosts([dead]);
+	await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry Orchestrator" })); });
+	rerenderHosts([]);
+	rerenderHosts([dead]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(RETRY_FEEDBACK_MS); });
+	expect(screen.queryByTestId("remote-host-failure")).toBeNull();
+});
+
 it("says why when a Retry outlasts its feedback and the host settles offline after it", async () => {
 	vi.useFakeTimers();
 	let finish!: () => void;

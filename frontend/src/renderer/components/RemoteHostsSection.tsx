@@ -37,10 +37,15 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 	// left must not leave a failure line behind for a later offline state.
 	const latestHosts = useRef(hosts);
 	latestHosts.current = hosts;
-	// Hosts that connected while their Retry's feedback showed: that Retry worked,
-	// even if the host dropped again before the feedback ended.
-	const connectedDuringRetry = useRef(new Set<string>());
-	for (const host of hosts) if (host.status === "connected") connectedDuringRetry.current.add(host.hostId);
+	// Hosts whose Retry is in flight, and those among them that connected or left
+	// the list before it ended: that Retry says nothing, even if the host dropped
+	// again or came back under the same ID before its feedback ended.
+	const pendingRetries = useRef(new Set<string>());
+	const settledDuringRetry = useRef(new Set<string>());
+	for (const hostId of pendingRetries.current) {
+		const current = hosts.find((host) => host.hostId === hostId);
+		if (!current || current.status === "connected") settledDuringRetry.current.add(hostId);
+	}
 
 	// A host that connected, or left the list, drops its stale failure line. One
 	// still connecting keeps it: a newer refresh may have taken over the Retry,
@@ -54,7 +59,8 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 
 	const retry = async (host: RemoteHost) => {
 		if (retrying.has(host.hostId)) return;
-		connectedDuringRetry.current.delete(host.hostId);
+		pendingRetries.current.add(host.hostId);
+		settledDuringRetry.current.delete(host.hostId);
 		setRetrying((previous) => new Set(previous).add(host.hostId));
 		setRetried((previous) => {
 			const next = new Set(previous);
@@ -64,6 +70,8 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 		try {
 			await retryWithFeedback(onRetry);
 		} finally {
+			pendingRetries.current.delete(host.hostId);
+			const settled = settledDuringRetry.current.delete(host.hostId);
 			if (mounted.current) {
 				setRetrying((previous) => {
 					const next = new Set(previous);
@@ -71,7 +79,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 					return next;
 				});
 				const now = latestHosts.current.find((entry) => entry.hostId === host.hostId);
-				if (now && now.status !== "connected" && !connectedDuringRetry.current.has(host.hostId)) setRetried((previous) => new Set(previous).add(host.hostId));
+				if (now && now.status !== "connected" && !settled) setRetried((previous) => new Set(previous).add(host.hostId));
 			}
 		}
 	};
