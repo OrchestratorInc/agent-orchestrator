@@ -3272,7 +3272,7 @@ export function CloudSessionChatSurface({
 			} : undefined}
 			rememberedPermissionMode={rememberedMode.key === projectKey ? rememberedMode.mode : readRememberedApprovalMode(projectKey)}
 			onResolveInput={readOnly ? undefined : async (requestId, action, content) => {
-				if (!cloud) throw new Error("Cloud session context is unavailable.");
+				if (!cloud) throw new AoError("CLOUD_CHAT_INPUT_NO_SESSION", "Cloud session context is unavailable.");
 				try {
 					await client.resolveChatInput(cloud.orgId, session.id, requestId, { action, ...(content ? { content } : {}) });
 				} finally {

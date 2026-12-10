@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
@@ -185,7 +186,7 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 				try {
 					await cloudWrites.changeState(action);
 				} catch (error) {
-					throw new Error(error instanceof Error && error.message ? error.message : t(`pr.state.failed.${action}`, { number: pr.number }));
+					throw new AoError("CLOUD_PR_STATE_FAILED", error instanceof Error && error.message ? error.message : t(`pr.state.failed.${action}`, { number: pr.number }));
 				}
 				return { state: stateAfter[action], stateChangedAt: new Date().toISOString() };
 			}
@@ -258,7 +259,7 @@ export function PRActionButton({ canMerge, cloud, git, hostId, pr, sessionId }: 
 				try {
 					await cloudWrites.merge(method);
 				} catch (error) {
-					throw new Error(error instanceof Error && error.message ? error.message : t("pr.merge.failed", { number: pr.number }));
+					throw new AoError("CLOUD_PR_MERGE_FAILED", error instanceof Error && error.message ? error.message : t("pr.merge.failed", { number: pr.number }));
 				}
 				// The control plane records the merge when GitHub reports it.
 				return undefined;

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { readAsBase64 } from "../components/PRCommentComposer";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -30,11 +31,11 @@ export function usePRCommentWrites(pr: SessionPRSummary, session: WorkspaceSessi
 		postComment: async ({ body, threadId, files = [] }: { body: string; threadId?: string; files?: File[] }) => {
 			if (cloud) {
 				// The control plane posts as the person on GitHub, which keeps no files of a comment.
-				if (files.length > 0) throw new Error(t("pr.comments.postFailed"));
+				if (files.length > 0) throw new AoError("CLOUD_PR_COMMENT_ATTACHMENTS_UNSUPPORTED", t("pr.comments.postFailed"));
 				try {
 					await client.postPullRequestComment(cloud.orgId, session.id, pr.number, { prUrl: pr.url, body, ...(threadId ? { threadId } : {}) });
 				} catch (error) {
-					throw new Error(error instanceof Error && error.message ? error.message : t("pr.comments.postFailed"));
+					throw new AoError("CLOUD_PR_COMMENT_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.postFailed"));
 				}
 				return;
 			}
@@ -54,11 +55,11 @@ export function usePRCommentWrites(pr: SessionPRSummary, session: WorkspaceSessi
 		resolveThread: async (commentUrl: string) => {
 			if (cloud) {
 				const thread = pr.threads?.find((candidate) => candidate.comments.some((comment) => comment.url === commentUrl));
-				if (!thread) throw new Error(t("pr.comments.resolveFailed"));
+				if (!thread) throw new AoError("CLOUD_PR_THREAD_NOT_FOUND", t("pr.comments.resolveFailed"));
 				try {
 					await client.resolvePullRequestThread(cloud.orgId, session.id, pr.number, thread.id, pr.url);
 				} catch (error) {
-					throw new Error(error instanceof Error && error.message ? error.message : t("pr.comments.resolveFailed"));
+					throw new AoError("CLOUD_PR_THREAD_RESOLVE_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.resolveFailed"));
 				}
 				return;
 			}
