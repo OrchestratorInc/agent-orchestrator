@@ -64,4 +64,13 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 	awaits(false)
 	seedTurn(t, s, "conv-sub", sub.ID, "turn-2", "look again", histClock.Add(time.Minute))
 	awaits(true)
+	// One stopped along with its parent wakes nobody.
+	report.ID, report.DeliveryState = "subagent:turn-2", domain.ReportAbandoned
+	if _, err := s.CreateReport(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := s.ClaimPendingReportBatch(ctx, lane, "token-2", histClock); err != nil || len(claimed) != 0 {
+		t.Fatalf("claimed = %+v, %v, want a quiet report", claimed, err)
+	}
+	awaits(false)
 }

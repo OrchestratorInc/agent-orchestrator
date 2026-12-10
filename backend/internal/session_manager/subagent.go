@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -72,6 +74,9 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	project, err := m.loadProject(ctx, parent.ProjectID)
 	if err != nil {
 		return fail(err)
+	}
+	if cfg.IsolateSubagent && (parent.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo) {
+		return fail(errors.Errorf("%w: only a session in a single-repository project can give it a worktree; start it in the shared folder", ErrSubagentInvalid))
 	}
 	cfg.ProjectID, cfg.RequestedMode = parent.ProjectID, domain.SessionModeChat
 	settings, err := m.parentSettings(ctx, parent)
@@ -158,7 +163,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			return rollback(ErrSpawnAgentAccount, err)
 		}
 	}
-	systemPrompt, err := m.buildSystemPrompt(ctx, domain.KindSubagent, cfg.ProjectID, id, "", true)
+	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, cfg.IsolateSubagent)
 	if err != nil {
 		return rollback(ErrSpawnPrompt, err)
 	}
@@ -310,6 +315,14 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	if err != nil {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
+	if in.cfg.IsolateSubagent {
+		if ws, err = m.createSubagentWorktree(ctx, in, ws.Path); err != nil {
+			return err
+		}
+		if in.record, err = m.getRecord(ctx, id); err != nil {
+			return err
+		}
+	}
 	releaseCodex, err := m.acquireCodexControllerAdmission(ctx, in.cfg.Harness)
 	if err != nil {
 		return wrapSpawnStage(id, ErrChatController, err)
@@ -325,7 +338,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
-		if err := m.prepareBorrowedWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {
+		if err := m.prepareSubagentWorkspace(ctx, agent, in, ws.Path, systemPromptFile, env); err != nil {
 			return wrapSpawnStage(id, ErrSpawnPrepare, err)
 		}
 	}
@@ -391,8 +404,45 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	return err
 }
 
-// prepareBorrowedWorkspace installs the agent's hooks in a folder another session owns, so a failure removes nothing.
-func (m *Manager) prepareBorrowedWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
+// prepareSubagentWorkspace installs the agent's hooks in a folder another session owns, so a failure removes nothing.
+// createSubagentWorktree gives a subagent its own worktree and branch at source's last commit.
+func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch, source string) (ports.WorkspaceInfo, error) {
+	id := in.record.ID
+	head, err := forkseed.Capture(ctx, source, "")
+	if err != nil {
+		return ports.WorkspaceInfo{}, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	defer m.acquireWorkspaceGate(in.record.ProjectID)()
+	ws, _, err := m.createForkWorkspace(ctx, &ports.SpawnFork{StartPoint: head}, ports.WorkspaceConfig{
+		ProjectID: in.record.ProjectID, SessionID: id, Kind: domain.KindWorker, SessionPrefix: sessionPrefix(in.project),
+		Branch: DefaultSpawnBranch(id, domain.KindWorker, sessionPrefix(in.project), domain.ProjectKindSingleRepo, m.dataDir),
+	})
+	if err != nil {
+		if ws.Path != "" {
+			m.cleanupAsyncChatWorkspace(ctx, id, ws, nil)
+		}
+		return ports.WorkspaceInfo{}, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	if _, err := cloneForkDependencies(ctx, source, ws.Path); err != nil && !errors.Is(err, dirseed.ErrCloneUnsupported) {
+		m.logger.Warn("subagent: clone dependencies; setup will install them", "workspace", ws.Path, "err", err)
+	}
+	m.markForkWorkspace(ws.Path)
+	if err := m.provisionWorkspace(ctx, in.project, id, ws.Path); err != nil {
+		m.cleanupAsyncChatWorkspace(ctx, id, ws, nil)
+		return ports.WorkspaceInfo{}, wrapSpawnStage(id, ErrWorkspaceProvision, err)
+	}
+	updated, err := m.store.SetSessionProvisionedWorkspace(ctx, id, ws.Branch, ws.Path, ws.RepoPath, m.clock())
+	if err == nil && !updated {
+		err = ErrNotFound
+	}
+	if err != nil {
+		m.cleanupAsyncChatWorkspace(ctx, id, ws, nil)
+		return ports.WorkspaceInfo{}, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	return ws, nil
+}
+
+func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
 	hooks := ports.WorkspaceHookConfig{
 		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
 	}
@@ -427,7 +477,9 @@ func (m *Manager) resumeSubagent(ctx context.Context, operation string, rec doma
 	if err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
-	ws.Branch = ""
+	if rec.BorrowsWorkspace() {
+		ws.Branch = ""
+	}
 	return m.resumeChatController(ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly,
 		generation, domain.SessionInterfaceTransitionHistoryStrict, awake...)
 }
@@ -567,12 +619,12 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 	return "", errors.Errorf("%w: %s has no permission mode as strict as %q", ErrSpawnPermissionExceedsPolicy, harness, ceiling)
 }
 
-func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID) (string, error) {
+func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
 	canStart, err := m.canStartSubagents(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	sections := []string{subagentPrompt(canStart), "## Git\n\n" + worktreeRule}
+	sections := []string{subagentPrompt(canStart, isolated), "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",

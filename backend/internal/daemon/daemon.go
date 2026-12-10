@@ -2034,17 +2034,23 @@ func (s sessionConversationService) InterruptTurn(ctx context.Context, id domain
 	return s.withSubagents(ctx, id, s.Service.InterruptTurn(ctx, id, turnID))
 }
 
-func (s sessionConversationService) withSubagents(ctx context.Context, id domain.SessionID, stopped error) error {
-	if stopped == nil && s.subagents != nil {
-		return s.subagents.StopTree(ctx, id)
+// withSubagents stops the subagents of a chat whose own turn was stopped, or had already ended.
+func (s sessionConversationService) withSubagents(ctx context.Context, id domain.SessionID, err error) error {
+	idle := errors.Is(err, chatsvc.ErrNoActiveTurn) || errors.Is(err, sessionmanager.ErrNoActiveTurn)
+	if s.subagents == nil || (err != nil && !idle) {
+		return err
 	}
-	return stopped
+	running, stopErr := s.subagents.StopTree(ctx, id)
+	if idle && !running {
+		return err
+	}
+	return stopErr
 }
 
 func (s sessionConversationService) StopTurn(ctx context.Context, id domain.SessionID) error {
 	err := s.Interrupt(ctx, id)
 	if errors.Is(err, chatsvc.ErrNotChatMode) {
-		err = s.sessions.StopTUITurn(ctx, id)
+		err = s.withSubagents(ctx, id, s.sessions.StopTUITurn(ctx, id))
 		switch {
 		case errors.Is(err, sessionmanager.ErrNotFound):
 			return apierr.NotFound("SESSION_NOT_FOUND", "session not found")

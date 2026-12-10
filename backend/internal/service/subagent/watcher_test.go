@@ -195,7 +195,7 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	f.add("unrelated", "other", domain.KindSubagent, domain.ActivityActive)
 	f.running = map[domain.SessionID]bool{"sub": true, "nested": true, "unrelated": true}
 	w := f.watcher()
-	if err := w.StopTree(context.Background(), "parent"); err != nil {
+	if _, err := w.StopTree(context.Background(), "parent"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.interrupted, []domain.SessionID{"nested", "sub"}) {

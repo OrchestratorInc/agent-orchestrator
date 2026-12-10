@@ -11,11 +11,13 @@ import type { ArtifactKind } from "../../types/workspace";
 import type { ChatSkill } from "../../types/conversation";
 import type { ComposerFeatureEntry } from "./composerFeatures";
 import {
+	agentRow,
 	MAX_SUGGESTIONS,
 	rankSkills,
 	skillDetail,
 	skillLabel,
 	skillNamespace,
+	type ComposerAgentCandidate,
 	type ComposerPullRequestCandidate,
 	type ComposerSessionCandidate,
 	type MenuLevel,
@@ -29,6 +31,7 @@ const openValue = (level: MenuLevel) => `\u0000open:${level.join("\u0000")}`;
 
 export const SKILLS_GROUP = "skills";
 export const FILES_GROUP = "files";
+export const AGENTS_GROUP = "agents";
 export const SESSIONS_GROUP = "sessions";
 export const PULL_REQUESTS_GROUP = "pullRequests";
 export const ARTIFACTS_GROUP = "artifacts";
@@ -179,6 +182,7 @@ export type MentionTreeLabels = {
 	files: string;
 	/** Said beside Files, and on each folder's back row, when the worktree's file list was capped. */
 	filesDetail?: string;
+	agents: string;
 	sessions: string;
 	pullRequests: string;
 	artifacts: string;
@@ -189,6 +193,7 @@ export type MentionTreeLabels = {
 
 export type MentionTreeSource = {
 	filePaths: readonly string[];
+	agents: readonly ComposerAgentCandidate[];
 	sessions: readonly ComposerSessionCandidate[];
 	pullRequests: readonly ComposerPullRequestCandidate[];
 	artifacts: readonly ComposerArtifactCandidate[];
@@ -203,6 +208,7 @@ export type MentionTreeSource = {
 export function mentionTree(source: MentionTreeSource, level: MenuLevel, labels: MentionTreeLabels): Suggestion[] {
 	const [group, folder] = level;
 	if (group === FILES_GROUP) return fileLevel(source.filePaths, folder ?? "", labels.files, labels.filesDetail);
+	if (group === AGENTS_GROUP) return [backRow(labels.agents, []), ...source.agents.map(agentRow)];
 	if (group === SESSIONS_GROUP) {
 		return [backRow(labels.sessions, []), ...source.sessions.map((session): Suggestion => ({
 			value: session.href,
@@ -229,6 +235,7 @@ export function mentionTree(source: MentionTreeSource, level: MenuLevel, labels:
 		rows.push({ value: openValue([id]), label, detail, opens: [id], icon: { kind: "group", group: groupIcon } });
 	if (source.people.length > 0) top(PEOPLE_GROUP, labels.people, "people");
 	if (source.filePaths.length > 0) top(FILES_GROUP, labels.files, "files", labels.filesDetail);
+	if (source.agents.length > 0) top(AGENTS_GROUP, labels.agents, "agents");
 	if (source.sessions.length > 0) top(SESSIONS_GROUP, labels.sessions, "sessions", labels.sessionCount(source.sessions.length));
 	if (source.pullRequests.length > 0) top(PULL_REQUESTS_GROUP, labels.pullRequests, "pullRequests");
 	if (source.artifacts.length > 0) top(ARTIFACTS_GROUP, labels.artifacts, "artifacts", labels.artifactCount(source.artifacts.length));

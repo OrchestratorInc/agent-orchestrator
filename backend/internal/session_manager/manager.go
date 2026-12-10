@@ -7644,7 +7644,11 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		return "", err
 	}
 	if kind == domain.KindSubagent {
-		return m.subagentSystemPrompt(ctx, project, projectID, sessionID)
+		rec, err := m.getRecord(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
 	}
 	// The first-run chat's agent answers questions and may add a first
 	// project; it gets the onboarding guide instead of the worker role and none

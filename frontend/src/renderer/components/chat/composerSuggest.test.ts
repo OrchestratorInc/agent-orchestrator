@@ -300,7 +300,7 @@ describe("withReferences", () => {
 		sessions: [{ href: "ao://sessions/p/s1", title: "Top bar fix", provider: "codex", detail: "In review" }],
 		pullRequests: [{ url: "https://github.com/o/r/pull/7", number: 7, detail: "Top bar fix" }],
 	};
-	const sections = { files: "Files", sessions: "Sessions", pullRequests: "Pull requests" };
+	const sections = { files: "Files", agents: "Agents", sessions: "Sessions", pullRequests: "Pull requests" };
 
 	it("keeps files first, then sessions and pull requests, each under its heading", () => {
 		const rows = withReferences(rankFiles(["topbar.ts"], "top"), source, "top", sections);
@@ -313,7 +313,14 @@ describe("withReferences", () => {
 		expect(rows[2]?.reference).toEqual({ kind: "link", href: "https://github.com/o/r/pull/7" });
 	});
 
-	it("returns the files as they came when no session or pull request matches", () => {
+	it("offers the agents a subagent can run on after the files", () => {
+		const agents = [{ provider: "codex", title: "Codex" }, { provider: "agy", title: "AGY" }];
+		const rows = withReferences(rankFiles(["codec.ts"], "code"), { ...source, agents }, "code", sections);
+		expect(rows.map((row) => [row.section, row.label])).toEqual([["Files", "codec.ts"], ["Agents", "Codex"]]);
+		expect(rows[1]?.reference).toEqual({ kind: "agent", provider: "codex", title: "Codex" });
+	});
+
+	it("returns the files as they came when nothing else matches", () => {
 		const files = rankFiles(["notes.md"], "notes");
 		expect(withReferences(files, source, "notes", sections)).toBe(files);
 	});

@@ -645,12 +645,17 @@ func subagentsPrompt(chat bool) string {
 		"For work that needs its own branch and pull request, start a session with " + session + "."
 }
 
-func subagentPrompt(canStart bool) string {
-	prompt := "## Subagent\n\n" +
-		"You are a subagent. Another agent's session started you to do one task in its folder. " +
-		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
-		"Other agents may be editing this folder: change only what the task needs. " +
+func subagentPrompt(canStart, isolated bool) string {
+	folder := "Other agents may be editing this folder: change only what the task needs. " +
 		"Do not commit, push or open pull requests unless the task says to."
+	if isolated {
+		folder = "You have your own worktree and branch, cut from that session's last commit. Commit your work. " +
+			"Do not push or open pull requests unless the task says to."
+	}
+	prompt := "## Subagent\n\n" +
+		"You are a subagent. Another agent's session started you to do one task. " +
+		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
+		folder
 	if canStart {
 		prompt += " Start subagents of your own only when the task says to."
 	}

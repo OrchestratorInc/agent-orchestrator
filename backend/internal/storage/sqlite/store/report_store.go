@@ -11,7 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-// CreateReport atomically persists one validated pending report and all outputs.
+// CreateReport atomically persists one validated report and all outputs.
 func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (domain.ReportRecord, error) {
 	if err := rec.Validate(); err != nil {
 		return domain.ReportRecord{}, err
@@ -27,6 +27,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			CreatedAt: rec.CreatedAt, AvailableAt: rec.AvailableAt,
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 			TargetSessionID: string(rec.TargetSessionID),
+			DeliveryState:   string(rec.DeliveryState),
 		})
 		if err != nil {
 			return err

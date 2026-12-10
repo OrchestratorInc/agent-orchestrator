@@ -450,6 +450,11 @@ function $createSessionNode({ href, title, provider }: Extract<ComposerReference
 	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
 }
 
+/** An agent's chip reads as its name; the message asks for a subagent on it. */
+function $createAgentNode({ title, provider }: Extract<ComposerReference, { kind: "agent" }>): ComposerTokenNode {
+	return new ComposerTokenNode("session", JSON.stringify({ provider }), title, `${/^[aeiou]/i.test(title) ? "an" : "a"} ${title} subagent`);
+}
+
 function sessionChipProvider(value: string): string | undefined {
 	try {
 		const provider = (JSON.parse(value) as { provider?: unknown }).provider;
@@ -463,6 +468,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 	if (typeof value === "string") return $createComposerTokenNode(kind, value);
 	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
 	if (value.kind === "session") return $createSessionNode(value);
+	if (value.kind === "agent") return $createAgentNode(value);
 	// Reads as the feature's name and sends the agent its instruction.
 	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
 	return $createMentionNode(value);

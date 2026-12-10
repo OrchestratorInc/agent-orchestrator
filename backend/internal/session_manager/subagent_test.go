@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -66,6 +68,47 @@ func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {
 	}
 	if ws.createCount != 0 || ws.destroyed != 0 {
 		t.Fatalf("created = %d destroyed = %d, want the parent's folder left alone", ws.createCount, ws.destroyed)
+	}
+}
+
+func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	deferred := deferredBackground(m)
+	ws := m.workspace.(*fakeWorkspace)
+	parent := subagentParent(t, st, ports.PermissionModeAuto)
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = parent.Metadata.WorkspacePath
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	head, err := forkseed.Capture(context.Background(), parent.Metadata.WorkspacePath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := subagentConfig(parent.ID)
+	cfg.IsolateSubagent = true
+	rec, _, _, err := m.Spawn(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	for _, work := range *deferred {
+		work()
+	}
+	got := st.sessions[rec.ID]
+	if got.ProvisionState != domain.SessionProvisionReady || got.BorrowsWorkspace() || got.Metadata.Branch == "" || got.Metadata.WorkspacePath == parent.Metadata.WorkspacePath {
+		t.Fatalf("subagent row = %+v, want a folder and branch of its own", got)
+	}
+	if !ws.lastCfg.FreshBranch || ws.lastCfg.StartPoint != head {
+		t.Fatalf("worktree = %+v, want a new branch at %s", ws.lastCfg, head)
+	}
+	if launcher.started[0].WorkspacePath != got.Metadata.WorkspacePath {
+		t.Fatalf("chat started in %s", launcher.started[0].WorkspacePath)
+	}
+	if _, err := m.Kill(context.Background(), rec.ID); err != nil || ws.destroyed != 1 {
+		t.Fatalf("kill: %v, destroyed = %d", err, ws.destroyed)
 	}
 }
 

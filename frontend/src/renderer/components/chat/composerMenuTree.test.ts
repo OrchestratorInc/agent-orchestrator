@@ -18,6 +18,7 @@ const slash = (level: readonly string[], query = "") =>
 
 const MENTION_LABELS: MentionTreeLabels = {
 	files: "Files",
+	agents: "Agents",
 	sessions: "Sessions",
 	pullRequests: "Pull requests",
 	artifacts: "Artifacts",
@@ -31,7 +32,7 @@ const ARTIFACTS: ComposerArtifactCandidate[] = [
 	{ key: "a2", name: "Pricing table", artifact: { kind: "markdown", path: "pricing.md" } },
 ];
 const mention = (level: readonly string[], overrides: Partial<Parameters<typeof mentionTree>[0]> = {}) =>
-	mentionTree({ filePaths: FILES, sessions: [], pullRequests: [], artifacts: [], people: [], ...overrides }, level, MENTION_LABELS);
+	mentionTree({ filePaths: FILES, agents: [], sessions: [], pullRequests: [], artifacts: [], people: [], ...overrides }, level, MENTION_LABELS);
 
 describe("the / tree", () => {
 	it("opens on Skills, then Orchestrator's features, then its own commands", () => {
@@ -100,7 +101,7 @@ describe("the @ tree", () => {
 	});
 
 	it("says on each Files level when the worktree's list was capped", () => {
-		const capped = mentionTree({ filePaths: FILES, sessions: [], pullRequests: [], artifacts: [], people: [] }, ["files", "src/"], { ...MENTION_LABELS, filesDetail: "Part of a large worktree" });
+		const capped = mentionTree({ filePaths: FILES, agents: [], sessions: [], pullRequests: [], artifacts: [], people: [] }, ["files", "src/"], { ...MENTION_LABELS, filesDetail: "Part of a large worktree" });
 		expect(capped[0]).toMatchObject({ back: ["files"], detail: "Part of a large worktree" });
 		expect(mention(["files", "src/"])[0]?.detail).toBeUndefined();
 	});

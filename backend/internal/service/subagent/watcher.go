@@ -252,6 +252,9 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 		}
 	}
 	state, note := result(rec.ID, outcome)
+	if !rec.BorrowsWorkspace() {
+		note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
+	}
 	return 0, w.file(ctx, rec, outcome.TurnID, state, note)
 }
 
@@ -305,11 +308,12 @@ func clip(note string, id domain.SessionID) string {
 }
 
 // StopTree stops the turns of every subagent below id, deepest first. A
-// session stopped this way is not woken by them afterwards.
-func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) error {
+// session stopped this way is not woken by them afterwards. It reports whether
+// any was running.
+func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) (bool, error) {
 	sessions, err := w.store.ListAllSessions(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	children := map[domain.SessionID][]domain.SessionID{}
 	for _, session := range sessions {
@@ -320,18 +324,22 @@ func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) error {
 	return w.stopBelow(ctx, id, children)
 }
 
-func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children map[domain.SessionID][]domain.SessionID) error {
+func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children map[domain.SessionID][]domain.SessionID) (bool, error) {
 	var errs []error
+	running := false
 	for _, child := range children[id] {
-		errs = append(errs, w.stopBelow(ctx, child, children))
+		below, err := w.stopBelow(ctx, child, children)
+		errs = append(errs, err)
 		w.mu.Lock()
 		w.stopped[child] = true
 		w.mu.Unlock()
-		if err := w.chat.Interrupt(ctx, child); err != nil {
+		err = w.chat.Interrupt(ctx, child)
+		if err != nil {
 			w.mu.Lock()
 			delete(w.stopped, child)
 			w.mu.Unlock()
 		}
+		running = running || below || err == nil
 	}
-	return errors.Join(append(errs, w.store.AbandonSubagentReports(ctx, id))...)
+	return running, errors.Join(append(errs, w.store.AbandonSubagentReports(ctx, id))...)
 }

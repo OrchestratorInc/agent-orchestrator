@@ -298,9 +298,9 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (Repor
 const createReport = `-- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id
+    settlement_deadline, repeat_count, target_session_id, delivery_state
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id
 `
 
@@ -316,6 +316,7 @@ type CreateReportParams struct {
 	SettlementDeadline sql.NullTime
 	RepeatCount        int64
 	TargetSessionID    string
+	DeliveryState      string
 }
 
 func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Report, error) {
@@ -331,6 +332,7 @@ func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Rep
 		arg.SettlementDeadline,
 		arg.RepeatCount,
 		arg.TargetSessionID,
+		arg.DeliveryState,
 	)
 	var i Report
 	err := row.Scan(

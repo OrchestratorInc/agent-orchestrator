@@ -167,15 +167,16 @@ export type MenuLevel = readonly string[];
 
 export type SuggestionIcon =
 	| { kind: "feature"; id: ComposerFeatureId }
-	| { kind: "group"; group: "skills" | "plugin" | "files" | "sessions" | "pullRequests" | "artifacts" | "people" }
+	| { kind: "group"; group: "skills" | "plugin" | "files" | "agents" | "sessions" | "pullRequests" | "artifacts" | "people" }
 	| { kind: "skill" }
 	| { kind: "compact" }
 	| { kind: "agent"; provider: string }
 	| { kind: "artifact"; artifact: { kind: ArtifactKind; path: string } };
 
-/** What a picked session or pull request puts in the message. */
+/** What a picked session, pull request or agent puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
+	| { kind: "agent"; title: string; provider: string }
 	| { kind: "session"; href: string; title: string; provider: string };
 
 export interface ComposerSessionCandidate {
@@ -194,11 +195,18 @@ export interface ComposerPullRequestCandidate {
 	badge?: string;
 }
 
-/** Sessions, pull requests and changed files for the `@` menu, beside files. */
+export interface ComposerAgentCandidate {
+	provider: string;
+	title: string;
+}
+
+/** Agents, sessions, pull requests and changed files for the `@` menu, beside files. */
 export interface ComposerReferenceSource {
 	/** Told when `@` is typed, so the changed files are read only once it is used. */
 	onQuery?: () => void;
 	changedPaths?: ReadonlySet<string>;
+	/** The agents a subagent can run on. */
+	agents?: readonly ComposerAgentCandidate[];
 	sessions: readonly ComposerSessionCandidate[];
 	pullRequests: readonly ComposerPullRequestCandidate[];
 	/** This session's own agent, for the `/model` row's logo. */
@@ -470,6 +478,10 @@ function rankSessions(sessions: readonly ComposerSessionCandidate[], query: stri
 	);
 }
 
+export function agentRow({ provider, title }: ComposerAgentCandidate): Suggestion {
+	return { value: `\u0000agent:${provider}`, label: title, reference: { kind: "agent", provider, title }, icon: { kind: "agent", provider } };
+}
+
 /** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
 function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
 	const needle = query.trim().toLowerCase();
@@ -494,27 +506,30 @@ function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[],
 
 /** Rows of each kind shown for a bare `@`, then for a typed query. */
 const REFERENCE_ROWS = {
-	bare: { files: 2, sessions: 2, pullRequests: 1 },
-	typed: { files: 5, sessions: 3, pullRequests: 3 },
+	bare: { files: 2, agents: 2, sessions: 2, pullRequests: 1 },
+	typed: { files: 5, agents: 3, sessions: 3, pullRequests: 3 },
 } as const;
 
 /**
- * The `@` menu with sessions and pull requests beside files: the top few of each
- * kind under its own heading, files first so the row Enter takes stays a file.
- * With no session or pull request to offer the files are returned as they came.
+ * The `@` menu with agents, sessions and pull requests beside files: the top few of
+ * each kind under its own heading, files first so the row Enter takes stays a file.
+ * With nothing else to offer the files are returned as they came.
  */
 export function withReferences(
 	files: Suggestion[],
 	source: ComposerReferenceSource,
 	query: string,
-	sections: { files: string; sessions: string; pullRequests: string },
+	sections: { files: string; agents: string; sessions: string; pullRequests: string },
 ): Suggestion[] {
+	const needle = query.trim().toLowerCase();
+	const agents = rankCandidates(source.agents ?? [], (agent) => best(looseScore(agent.title, needle, 0), looseScore(agent.provider, needle, 10)), agentRow);
 	const sessions = rankSessions(source.sessions, query);
 	const pullRequests = rankPullRequests(source.pullRequests, query);
-	if (sessions.length === 0 && pullRequests.length === 0) return files;
+	if (agents.length === 0 && sessions.length === 0 && pullRequests.length === 0) return files;
 	const rows = query.trim() === "" ? REFERENCE_ROWS.bare : REFERENCE_ROWS.typed;
 	return [
 		...files.slice(0, rows.files).map((row) => ({ ...row, section: sections.files })),
+		...agents.slice(0, rows.agents).map((row) => ({ ...row, section: sections.agents })),
 		...sessions.slice(0, rows.sessions).map((row) => ({ ...row, section: sections.sessions })),
 		...pullRequests.slice(0, rows.pullRequests).map((row) => ({ ...row, section: sections.pullRequests })),
 	];

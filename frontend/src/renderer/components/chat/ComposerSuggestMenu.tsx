@@ -18,7 +18,7 @@
  */
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Box, Chat, ChevronLeft, ChevronRight, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
+import { Bot, Box, Chat, ChevronLeft, ChevronRight, Folder, GitPullRequest, Loader2, Minimize2, Package, Users } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
@@ -205,6 +205,8 @@ function iconFor(icon: SuggestionIcon): ReactNode {
 				case "plugin":
 				case "files":
 					return <Folder className={ICON} />;
+				case "agents":
+					return <Bot className={ICON} strokeWidth={GRID_24_STROKE} />;
 				case "sessions":
 					return <Chat className={ICON} />;
 				case "pullRequests":

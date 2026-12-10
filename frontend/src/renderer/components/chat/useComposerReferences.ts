@@ -7,7 +7,10 @@ import {
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../../hooks/useSessionWorkspaceFiles";
+import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { agentLabel } from "../../lib/agent-options";
+import { isLaunchableAgent } from "../../lib/agent-select-options";
 import { sessionLink } from "../../lib/session-links";
 import { getSessionStatusView } from "../../lib/session-presentation";
 import {
@@ -72,9 +75,9 @@ function projectReferences(projects: WorkspaceSummary[], session: Pick<Workspace
 }
 
 /**
- * What a local session's `@` menu offers beside files: the project's other
- * sessions, its pull requests, and which files this session changed. The
- * changed files are read only once `@` has been typed.
+ * What a local session's `@` menu offers beside files: the agents a subagent can
+ * run on, the project's other sessions, its pull requests, and which files this
+ * session changed. Agents and changed files are read only once `@` has been typed.
  */
 export function useComposerReferences(session: WorkspaceSession, hostId: string | undefined, enabled: boolean): ComposerReferenceSource | undefined {
 	const { t } = useTranslation();
@@ -100,8 +103,16 @@ export function useComposerReferences(session: WorkspaceSession, hostId: string 
 		select,
 	});
 
+	const readiness = useAgentReadinessQuery(enabled && asked, hostId).data;
+	const agents = useMemo(
+		() => readiness?.agents
+			.filter((agent) => agent.installation.state === "installed" && isLaunchableAgent(agent))
+			.map((agent) => ({ provider: agent.id, title: agentLabel(agent.id) })),
+		[readiness],
+	);
+
 	return useMemo(
-		() => (enabled ? { onQuery, changedPaths, sessions: project.sessions, pullRequests: project.pullRequests, provider: session.provider } : undefined),
-		[changedPaths, enabled, onQuery, project, session.provider],
+		() => (enabled ? { onQuery, changedPaths, agents, sessions: project.sessions, pullRequests: project.pullRequests, provider: session.provider } : undefined),
+		[agents, changedPaths, enabled, onQuery, project, session.provider],
 	);
 }
