@@ -9540,6 +9540,47 @@ paths:
       summary: Merge a pull request (squash, merge commit, or rebase)
       tags:
       - prs
+  /api/v1/prs/{id}/merge-access:
+    get:
+      operationId: getPRMergeAccess
+      parameters:
+      - description: PR number.
+        in: path
+        name: id
+        required: true
+        schema:
+          description: PR number.
+          type: string
+      - description: The pull request's URL.
+        in: query
+        name: prUrl
+        required: true
+        schema:
+          description: The pull request's URL.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PRMergeAccessResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Whether the signed-in account may merge a pull request past its branch's
+        rules
+      tags:
+      - prs
   /api/v1/prs/{id}/resolve-comments:
     post:
       operationId: resolveComments
@@ -31787,6 +31828,8 @@ components:
       type: object
     MergePRRequest:
       properties:
+        admin:
+          type: boolean
         allowNoChecks:
           type: boolean
         expectedHeadSha:
@@ -32422,6 +32465,13 @@ components:
       - name
       - contentType
       - data
+      type: object
+    PRMergeAccessResponse:
+      properties:
+        canMergeAsAdmin:
+          type: boolean
+      required:
+      - canMergeAsAdmin
       type: object
     PRPreviewResponse:
       properties:
