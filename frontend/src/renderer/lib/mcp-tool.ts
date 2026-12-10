@@ -108,20 +108,22 @@ interface Copy {
 	failed: string;
 }
 
+function aoToolState(activity: ConversationActivity): AOToolState {
+	const detail = activity.detail;
+	if (activity.status === "failed" || detail?.success === false || detail?.error) return "failed";
+	if (activity.status === "running" || activity.status === "pending") return "running";
+	if (activity.status === "completed") return "completed";
+	return "unknown";
+}
+
 export function aoToolView(activity: ConversationActivity): AOToolView | undefined {
 	if (activity.activityKind !== "mcp_tool") return undefined;
 	const { tool, server } = mcpToolName(activity);
 	if (server !== "ao") return undefined;
 	const args = asRecord(mcpToolArguments(activity));
 	const texts = mcpResultTexts(activity);
-	const detail = activity.detail;
-
-	let state: AOToolState;
-	if (activity.status === "failed" || detail?.success === false || detail?.error) state = "failed";
-	else if (activity.status === "running" || activity.status === "pending") state = "running";
-	else if (activity.status === "completed") state = "completed";
-	else state = "unknown";
-	const error = readableError(detail?.error || texts.join("\n"));
+	const state = aoToolState(activity);
+	const error = readableError(activity.detail?.error || texts.join("\n"));
 
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
@@ -614,9 +616,10 @@ export function isCanvasActivity(activity: ConversationActivity): boolean {
 export function summarizeCanvasRun(activities: ConversationActivity[]): string | undefined {
 	const calls = activities.filter((activity) => !isAOToolLoad(activity));
 	if (calls.length === 0 || !calls.every(isCanvasCall)) return undefined;
+	const completed = calls.filter((activity) => aoToolState(activity) === "completed");
 	// A frame drawn in one call and checked in the next is named the same in both.
-	const titles = canvasTitles(calls.flatMap(mcpResultTexts));
-	const actions = calls.flatMap((activity) => {
+	const titles = canvasTitles(completed.flatMap(mcpResultTexts));
+	const actions = completed.flatMap((activity) => {
 		const { tool } = mcpToolName(activity);
 		const action = canvasAction(tool, asRecord(mcpToolArguments(activity)), mcpResultTexts(activity), titles);
 		return action ? [action] : [];
