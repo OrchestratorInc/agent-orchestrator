@@ -60,6 +60,14 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: {}, ready: false, baseUrl: "" }),
 }));
 
+// The move row's own hooks reach Cloud; each test says what they offer.
+const moves = vi.hoisted(() => ({
+	toCloud: { available: false, signingIn: false, busy: false, start: vi.fn() },
+	toHere: { available: false, busy: false, start: vi.fn() },
+}));
+vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ useContinueInCloud: () => moves.toCloud }));
+vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ useContinueHere: () => moves.toHere }));
+
 function makeSession(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return {
 		id: "sess-1",
@@ -122,12 +130,55 @@ function renderWithProviders(ui: ReactNode, queryClient = makeQueryClient()) {
 
 beforeEach(() => {
 	openExternalMock.mockClear();
+	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
+	moves.toHere = { available: false, busy: false, start: vi.fn() };
 	window.localStorage.removeItem("ao.quickDetails.open");
 	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false });
 	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
+	it("says a local session runs on this computer and offers the move to Cloud", () => {
+		moves.toCloud.available = true;
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		const row = screen.getByTestId("quick-details-move-row");
+		expect(within(row).getByText("This computer")).toBeInTheDocument();
+		expect(within(row).getByText("Move to cloud")).toBeInTheDocument();
+		fireEvent.click(row);
+		expect(moves.toCloud.start).toHaveBeenCalledTimes(1);
+		expect(moves.toHere.start).not.toHaveBeenCalled();
+	});
+
+	it("says a Cloud session runs in Cloud and offers the move to this computer", () => {
+		moves.toHere.available = true;
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ cloud: { orgId: "org-1" } })} subagentsAvailable />);
+		const row = screen.getByTestId("quick-details-move-row");
+		expect(within(row).getByText("Cloud")).toBeInTheDocument();
+		expect(within(row).getByText("Move to this computer")).toBeInTheDocument();
+		fireEvent.click(row);
+		expect(moves.toHere.start).toHaveBeenCalledTimes(1);
+	});
+
+	it("holds the move row while that session's move is open", () => {
+		moves.toCloud = { ...moves.toCloud, available: true, busy: true };
+		renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		expect(screen.getByTestId("quick-details-move-row")).toBeDisabled();
+	});
+
+	it("shows no move row when no move is offered, for an orchestrator, or on a remote host", () => {
+		const { unmount } = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+		unmount();
+
+		moves.toCloud.available = true;
+		const orchestrator = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+		expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+		orchestrator.unmount();
+
+		renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+		expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+	});
+
 	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();

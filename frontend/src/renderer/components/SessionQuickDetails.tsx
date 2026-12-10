@@ -7,6 +7,7 @@ import {
 	CheckWaves,
 	CircleCheck,
 	CircleX,
+	Cloud,
 	FileDiff,
 	Frame,
 	GitBranch,
@@ -14,6 +15,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 	List,
 	MoreHorizontal,
 	Package,
@@ -51,6 +53,8 @@ import {
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { useContinueHere } from "./cloud-suggestions/ContinueHereButton";
+import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -353,6 +357,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</button>
 			) : null}
 
+			{/* Where it runs, and the move to the other place */}
+			{!orchestrator && !hostId ? <QuickMoveRow session={session} /> : null}
+
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
 				<>
@@ -485,6 +492,41 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		</div>
 	);
 });
+
+/**
+ * Where the session runs, This computer or Cloud, with the move to the other
+ * place on the right. With the modular sidebar on, this row is the move's only
+ * one-click home (the top bar drops its Continue in cloud and Continue on this
+ * computer buttons). A move stops the agent and pushes the branch, so the row
+ * only opens the same move dialog, which says what moves first. Shown only
+ * while that move is offered.
+ */
+function QuickMoveRow({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const toCloud = useContinueInCloud(session);
+	const toHere = useContinueHere(session);
+	const move = session.cloud ? toHere : toCloud;
+	if (!move.available) return null;
+	const Icon = session.cloud ? Cloud : Laptop;
+	return (
+		<button
+			className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50"
+			data-quick-details-row=""
+			data-testid="quick-details-move-row"
+			disabled={move.busy}
+			onClick={move.start}
+			type="button"
+		>
+			<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
+				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+				<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+			</span>
+			<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
+				{session.cloud ? t("moveHere.submit") : t("move.submit")}
+			</span>
+		</button>
+	);
+}
 
 function QuickArtifactPreviewTile({
 	artifact,
