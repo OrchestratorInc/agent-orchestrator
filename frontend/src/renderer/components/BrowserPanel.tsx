@@ -1375,7 +1375,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				{browserTabBar}
 				<div className="browser-panel__toolbar" data-testid="browser-toolbar">
 							{lentTo ? (
-								<span className="min-w-0 truncate text-2xs text-muted-foreground" data-testid="browser-lent-label">
+								<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
 									{t("browser.lentTo", { name: lentTo })}
 								</span>
 							) : null}
