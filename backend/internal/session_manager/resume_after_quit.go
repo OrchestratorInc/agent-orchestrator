@@ -97,12 +97,25 @@ func (m *Manager) resumedAfterQuitAt(id domain.SessionID) (time.Time, bool) {
 	return at, err == nil
 }
 
-func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
-	path := m.resumeAfterQuitPath(id)
+// removeMarker deletes a resume or start marker; one already gone is fine.
+func removeMarker(path string) error {
 	if path == "" {
-		return
+		return nil
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && m.logger != nil {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// cancelRestart drops both markers, so the sweep neither resumes nor starts
+// the session.
+func (m *Manager) cancelRestart(id domain.SessionID) error {
+	return errors.Join(removeMarker(m.resumeAfterQuitPath(id)), removeMarker(m.startAfterRestartPath(id)))
+}
+
+func (m *Manager) clearResumeAfterQuit(id domain.SessionID) {
+	if err := removeMarker(m.resumeAfterQuitPath(id)); err != nil && m.logger != nil {
 		m.logger.Warn("clear resume after quit", "sessionID", id, "error", err)
 	}
 }
@@ -143,11 +156,7 @@ func (m *Manager) noteStartAfterRestart(id domain.SessionID) error {
 }
 
 func (m *Manager) clearStartAfterRestart(id domain.SessionID) {
-	path := m.startAfterRestartPath(id)
-	if path == "" {
-		return
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && m.logger != nil {
+	if err := removeMarker(m.startAfterRestartPath(id)); err != nil && m.logger != nil {
 		m.logger.Warn("clear start after restart", "sessionID", id, "error", err)
 	}
 }

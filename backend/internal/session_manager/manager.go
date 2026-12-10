@@ -4095,8 +4095,9 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	}
 	// Stopped on purpose: the restart sweep must not start it again. A quit
 	// records its markers after this exit.
-	m.clearResumeAfterQuit(id)
-	m.clearStartAfterRestart(id)
+	if err := m.cancelRestart(id); err != nil {
+		return exited, errors.Errorf("exit agent %s: cancel restart: %w", id, err)
+	}
 	return exited, nil
 }
 
