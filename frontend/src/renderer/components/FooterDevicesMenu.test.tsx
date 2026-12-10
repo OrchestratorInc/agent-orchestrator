@@ -278,6 +278,25 @@ describe("FooterDevicesMenu", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for your phone…");
 	}, 10_000);
 
+	it("says a failed list read after the code is up even when the clock stands still", async () => {
+		// Every read lands at the same clock time, so only the query's own state can
+		// tell the failure is the latest read.
+		const frozen = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+		try {
+			mocks.devices.mockResolvedValue([]);
+			const user = userEvent.setup();
+			renderMenu();
+			await user.click(await screen.findByRole("button", { name: "Devices" }));
+			await user.click(await screen.findByTestId("devices-connect"));
+			expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+			mocks.devices.mockRejectedValue(new Error("boom"));
+			expect(await screen.findByTestId("devices-list-retry", {}, { timeout: 4000 })).toBeInTheDocument();
+			expect(screen.getByRole("status")).toHaveTextContent("Couldn't load your devices");
+		} finally {
+			frozen.mockRestore();
+		}
+	}, 10_000);
+
 	it("keeps focus in the menu when the code arrives under a focused Open in Settings", async () => {
 		mocks.devices.mockResolvedValue([]);
 		let resolveCode: (value: unknown) => void = () => {};

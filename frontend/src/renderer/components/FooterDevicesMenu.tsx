@@ -147,7 +147,9 @@ export function FooterDevicesMenu({
 	// can miss a device paired elsewhere in the last minute), and the code stays
 	// hidden until they are known, so nothing can be scanned before the baseline exists.
 	const known = useRef<Map<string, MobileDevice> | null>(null);
-	const pairStartedAt = useRef(0);
+	// The list's read counts when Connect was chosen: reads finished after it
+	// are told apart by count, not by clock time, which can move backwards.
+	const pairStartedAt = useRef({ data: 0, error: 0 });
 	const [baselineReady, setBaselineReady] = useState(false);
 	useEffect(() => {
 		if (!pairing) {
@@ -155,7 +157,7 @@ export function FooterDevicesMenu({
 			setBaselineReady(false);
 			return;
 		}
-		if (!devices.data || devices.dataUpdatedAt < pairStartedAt.current) return;
+		if (!devices.data || devices.dataUpdateCount <= pairStartedAt.current.data) return;
 		const current = new Map(devices.data.map((device) => [device.id, device]));
 		const before = known.current;
 		if (before === null) {
@@ -191,7 +193,7 @@ export function FooterDevicesMenu({
 		setPairedName(added.deviceName || t("mobile.devices.unnamed"));
 		// That code is spent: the next pairing fetches a fresh one.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-	}, [devices.data, devices.dataUpdatedAt, pairing, queryClient, t]);
+	}, [devices.data, devices.dataUpdateCount, pairing, queryClient, t]);
 
 	// A new connection password drops unused codes too, as on the Connect mobile page.
 	const password = status.data?.password;
@@ -256,7 +258,7 @@ export function FooterDevicesMenu({
 		// since, and the daemon refuses a code twice. The list is read again too,
 		// so the baseline is taken from now.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-		pairStartedAt.current = Date.now();
+		pairStartedAt.current = { data: devices.dataUpdateCount, error: devices.errorUpdateCount };
 		// A read already in flight began before now and can miss a device paired
 		// since, and refetch would join it while the list is still empty: cancel
 		// it so the baseline comes from a read that starts now.
@@ -271,16 +273,13 @@ export function FooterDevicesMenu({
 	// After the baseline, a failing read means a scan cannot be noticed: the
 	// code stays up, but the same message and Try again are shown until a read
 	// succeeds.
-	const listFailed =
-		pairing &&
-		devices.isError &&
-		devices.errorUpdatedAt >= pairStartedAt.current &&
-		(!baselineReady || devices.errorUpdatedAt > devices.dataUpdatedAt);
+	// isError holds only while the latest finished read failed; a successful one
+	// clears it.
+	const listFailed = pairing && devices.isError && devices.errorUpdateCount > pairStartedAt.current.error;
 	// Without the connection's status the code is never asked for, so a failed
 	// status read is offered again the same way.
 	// The latest read failed, with or without an older status still cached.
-	const statusFailed =
-		pairing && status.isError && (status.data === undefined || status.errorUpdatedAt > status.dataUpdatedAt);
+	const statusFailed = pairing && status.isError;
 	const loadFailed = listFailed || statusFailed;
 	const codeValue = (() => {
 		const pairingCode = code.data && !codeExpired ? code.data.code : "";
@@ -295,7 +294,7 @@ export function FooterDevicesMenu({
 	})();
 	const label = t("devices.title");
 	// The latest read failed, whether or not an older list is still cached.
-	const listReadFailed = devices.isError && (devices.data === undefined || devices.errorUpdatedAt > devices.dataUpdatedAt);
+	const listReadFailed = devices.isError;
 	const listError =
 		(devices.error as { code?: string } | null)?.code === "DEVICE_REGISTRY_UNAVAILABLE" ? t("mobile.devices.registryUnavailable") : t("devices.loadFailed");
 	// The row is not live, and focus may sit on Connect when a read fails, so the
