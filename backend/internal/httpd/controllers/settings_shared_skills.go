@@ -15,6 +15,11 @@ import (
 
 const sharedSkillHashHeader = "X-AO-Skill-SHA256"
 
+func (c *SettingsController) registerSharedSkills(r chi.Router) {
+	r.Get("/settings/skill-sharing/skills", c.sharedSkills)
+	r.Get("/settings/skill-sharing/skills/{folder}/bundle", c.sharedSkillBundle)
+}
+
 func (c *SettingsController) sharedSkills(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/settings/skill-sharing/skills")

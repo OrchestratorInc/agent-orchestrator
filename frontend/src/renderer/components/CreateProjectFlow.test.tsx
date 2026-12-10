@@ -1291,7 +1291,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Importing a workspace requires at least one direct child Git repository that already has a commit and an origin remote. You can import this folder as a project instead.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Go Back" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 		expect(useUiStore.getState().globalToast).toBeNull();
 		expect(screen.getByRole("dialog", { name: "Import workspace" })).not.toHaveClass("modal-shake");
 	});

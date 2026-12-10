@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { shouldPoll } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
+import { isCloudAgent } from "./agents";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
-import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
+import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
@@ -33,14 +34,14 @@ export const SETTINGS_SHARE_RETRY_MS = 5_000;
 type ShownCatalog = { catalog: CloudChatModels; source: "session" | "agent"; harness: string };
 
 /** Agents whose worker lists chat models. */
-function listsModels(harness: string | undefined): harness is "claude-code" | "codex" {
-	return harness === "claude-code" || harness === "codex";
+function listsModels(harness: string | undefined): harness is "claude-code" | "codex" | "agy" {
+	return harness === "claude-code" || harness === "codex" || harness === "agy";
 }
 
-/** What the picker can show before asking anyone: this worker's last answer, else the agent's catalog. */
+/** What the picker can show before asking anyone: this worker's last answer, else the agent's catalog, which every Cloud agent has. */
 function knownCatalog(orgId: string | undefined, sessionId: string, session: CloudSession | null | undefined): ShownCatalog | undefined {
-	if (!orgId || !session || !listsModels(session.harness)) return undefined;
-	const worker = cachedSessionCatalog(sessionCatalogKey(orgId, sessionId, session.workerEpoch, session.harness));
+	if (!orgId || !session || !isCloudAgent(session.harness)) return undefined;
+	const worker = listsModels(session.harness) ? cachedSessionCatalog(sessionCatalogKey(orgId, sessionId, session.workerEpoch, session.harness)) : undefined;
 	if (worker) return { catalog: worker, source: "session", harness: session.harness };
 	const agent = session.isTerminated ? undefined : cachedAgentCatalog(orgId, session.harness);
 	return agent ? { catalog: agent, source: "agent", harness: session.harness } : undefined;
@@ -588,8 +589,8 @@ export function useCloudConversation(input: {
 	const shownSource = useRef(shown?.source);
 	shownSource.current = shown?.source;
 	useEffect(() => {
-		if (!orgId || !catalogKey || !listsModels(harness)) return;
-		const worker = cachedSessionCatalog(catalogKey);
+		if (!orgId || !harness || !isCloudAgent(harness)) return;
+		const worker = catalogKey ? cachedSessionCatalog(catalogKey) : undefined;
 		if (worker) { setShown({ catalog: worker, source: "session", harness }); return; }
 		// A new worker's catalog is asked again; until then, the agent's.
 		if (shownSource.current === "session") setShown(undefined);
@@ -615,6 +616,7 @@ export function useCloudConversation(input: {
 		}, controller.signal).then((answer) => {
 			if (!answer || controller.signal.aborted) return;
 			rememberSessionCatalog(catalogKey, answer.catalog, answer.account);
+			if (answer.catalog.accountListed) invalidateAgentCatalog(orgId, harness, answer.account);
 			setShown({ catalog: answer.catalog, source: "session", harness });
 		}).finally(() => { if (!controller.signal.aborted) setModelsLoading(false); });
 		return () => {

@@ -298,7 +298,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
-		webhook:       &controllers.WebhookController{Svc: deps.Webhook},
+		webhook:       &controllers.WebhookController{Svc: deps.Webhook, Owners: sessionOwners(deps.Sessions)},
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
@@ -698,4 +698,9 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 		return nil
 	}
 	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
+}
+
+func sessionOwners(sessions controllers.SessionService) controllers.SessionOwners {
+	owners, _ := sessions.(controllers.SessionOwners)
+	return owners
 }

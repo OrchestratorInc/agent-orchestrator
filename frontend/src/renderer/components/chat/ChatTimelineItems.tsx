@@ -992,7 +992,7 @@ export function TurnOutcome({
 					<Button type="button" variant="primary" size="sm" onClick={onConfigure} className="ml-[22px] w-fit">Set up DeepSeek</Button>
 					{error ? (
 						<details className="pl-[22px] text-sm text-muted-foreground">
-							<summary className="cursor-pointer">Technical details</summary>
+							<summary>Technical details</summary>
 							<div className="whitespace-pre-wrap wrap-anywhere pt-1">{linkifiedProviderErrorText(error)}</div>
 						</details>
 					) : null}
@@ -1006,7 +1006,7 @@ export function TurnOutcome({
 					) : null}
 					{technicalDetails ? (
 						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
 								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 								<span>Technical details</span>
 							</summary>
@@ -4051,9 +4051,10 @@ function ToolContent({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
-	// plainly and not offered for copying, as JsonPayload does.
-	const capped = text ? undefined : truncationNote(value);
-	const json = text || capped ? undefined : formatJson(value);
+	// plainly, with only the fields it kept shown and offered for copying, as
+	// JsonPayload does.
+	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
+	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
@@ -4061,15 +4062,18 @@ function ToolContent({ value }: { value: unknown }) {
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 					: <ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
-				copyText={capped ? undefined : text || json}
+				copyText={body}
 				copyLabel="Copy output"
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p className={cn("px-3 pt-1 text-xs leading-relaxed text-muted-foreground", body === undefined ? "pb-3" : "pb-1")}>
+					{note}
+				</p>
+			) : null}
+			{body === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-64 overflow-auto whitespace-pre px-3 pt-1 pb-3">
 					<code className={cn("block whitespace-pre font-mono text-xs leading-normal", text ? "text-muted-foreground" : "text-foreground")}>
-						{text || json}
+						{body}
 					</code>
 				</pre>
 			)}
@@ -4152,22 +4156,32 @@ function toolContentText(value: unknown): string {
  * A payload the daemon could not store arrives as a stand-in object rather than as
  * the real thing, and printing that stand-in as if it were the tool's answer would
  * be a small lie with a confusing shape. It is recognized and said plainly instead.
+ * An object past the cap may keep its short fields: those are shown, under a
+ * note that its long text was left out.
  */
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
-	const capped = truncationNote(value);
-	const text = useMemo(() => (capped ? "" : formatJson(value)), [capped, value]);
+	const { note, kept } = useMemo(() => payloadCap(value), [value]);
+	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
 		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
-				copyText={capped ? undefined : text}
+				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
-			{capped ? (
-				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
-			) : (
+			{note ? (
+				<p
+					className={cn(
+						"px-3 pt-1 text-xs leading-relaxed text-muted-foreground",
+						kept === undefined ? "pb-3" : "pb-1",
+					)}
+				>
+					{note}
+				</p>
+			) : null}
+			{kept === undefined ? null : (
 				<pre data-no-swipe-nav="" className="scrollbar-none max-h-56 overflow-auto px-3 pt-1 pb-3">
 					<code className="font-mono text-xs leading-normal text-foreground">
 						<HighlightedCode code={text} language="json" />
@@ -4178,13 +4192,22 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	);
 }
 
-/** The daemon's stand-in for a payload past its cap, or nothing. */
-function truncationNote(value: unknown): string | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const record = value as { truncated?: unknown; bytes?: unknown; note?: unknown };
-	if (record.truncated !== true) return undefined;
+const PAYLOAD_CAP_KEYS = new Set(["truncated", "bytes", "note"]);
+
+/**
+ * What to show of a payload: the payload, the daemon's stand-in for one past its
+ * cap as a note, or the short fields an over-cap object kept with a note.
+ */
+function payloadCap(value: unknown): { note?: string; kept?: unknown } {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return { kept: value };
+	const record = value as Record<string, unknown>;
+	if (record.truncated !== true) return { kept: value };
 	const bytes = typeof record.bytes === "number" ? ` (${formatBytes(record.bytes)})` : "";
-	return `This payload${bytes} was larger than Orchestrator stores, so it was not kept.`;
+	const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !PAYLOAD_CAP_KEYS.has(key)));
+	if (Object.keys(rest).length === 0) {
+		return { note: `This payload${bytes} was larger than Orchestrator stores, so it was not kept.` };
+	}
+	return { note: `This payload${bytes} was larger than Orchestrator stores, so its long text was left out.`, kept: rest };
 }
 
 function formatBytes(bytes: number): string {

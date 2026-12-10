@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -21,7 +21,7 @@ var sessionIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{1,64}$`)
 // it: {"info": {...}, "messages": [...]}.
 func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[string]string) ([]byte, error) {
 	if !sessionIDPattern.MatchString(id) {
-		return nil, fmt.Errorf("opencode-v2: invalid session id %q", id)
+		return nil, errors.Errorf("opencode-v2: invalid session id %q", id)
 	}
 	out, err := p.run(ctx, "", env, "session", "export", id, "--standalone")
 	if err != nil {
@@ -32,7 +32,7 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 		return nil, err
 	}
 	if got != id {
-		return nil, fmt.Errorf("opencode-v2: export of %s returned session %s", id, got)
+		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
 	}
 	return out, nil
 }
@@ -60,7 +60,7 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 	switch {
 	case err == nil:
 		if got, idErr := ExportedSessionID(previous); idErr != nil || got != id {
-			return "", fmt.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: its export is not session %s", id)
+			return "", errors.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: its export is not session %s", id)
 		}
 		if _, err := p.run(ctx, cwd, env, "session", "delete", id, "--standalone"); err != nil {
 			// The delete may have removed it before it failed.
@@ -70,7 +70,7 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 		// No copy here: nothing to back up or delete.
 		previous = nil
 	default:
-		return "", fmt.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: %w", err)
+		return "", errors.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: %w", err)
 	}
 	if _, err := p.run(ctx, cwd, env, "session", "import", moved, "--directory", cwd, "--standalone"); err != nil {
 		if previous != nil {
@@ -96,13 +96,13 @@ func (p *Plugin) putBack(ctx context.Context, id string, backup []byte, cwd stri
 		return cause
 	case err == nil:
 		if _, err := p.run(ctx, cwd, env, "session", "delete", id, "--standalone"); err != nil {
-			return fmt.Errorf("%w; the copy from before could not be put back: %w", cause, err)
+			return errors.Errorf("%w; the copy from before could not be put back: %w", cause, err)
 		}
 	case !sessionNotFound(err, id):
-		return fmt.Errorf("%w; could not tell whether the copy from before is still here: %w", cause, err)
+		return errors.Errorf("%w; could not tell whether the copy from before is still here: %w", cause, err)
 	}
 	if err := p.restoreConversation(ctx, backup, env); err != nil {
-		return fmt.Errorf("%w; the copy from before could not be put back: %w", cause, err)
+		return errors.Errorf("%w; the copy from before could not be put back: %w", cause, err)
 	}
 	return cause
 }
@@ -154,7 +154,7 @@ func ExportedSessionID(data []byte) (string, error) {
 		} `json:"info"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil || !sessionIDPattern.MatchString(doc.Info.ID) {
-		return "", fmt.Errorf("opencode-v2: not a session export document")
+		return "", errors.Errorf("opencode-v2: not a session export document")
 	}
 	return doc.Info.ID, nil
 }

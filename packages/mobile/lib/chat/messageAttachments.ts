@@ -4,6 +4,7 @@
 // Mirrors frontend/src/renderer/components/chat/messageAttachments.ts.
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)|Attached files are available in the worktree):\n((?:- [^\n]+(?:\n|$))+)$/;
+const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
@@ -17,13 +18,19 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
  * changes only the body; `withEditedBody` puts the same files back.
  */
 export function editableMessageText(text: string): { body: string; attachments: string[] } {
-	const match = ATTACHMENT_REFERENCE_BLOCK.exec(text);
-	if (!match?.[1]) return { body: text, attachments: [] };
-	const attachments = match[1].trimEnd().split("\n").map((line) => line.slice(2));
-	// Only reinterpret paths AO itself stages: prose quoting the same wording about
-	// docs/screenshot.png must stay readable text.
-	if (attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) return { body: text, attachments: [] };
-	return { body: text.slice(0, match.index), attachments };
+	let body = text;
+	let attachments: string[] = [];
+	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
+		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
+		if (!match?.[1]) break;
+		const paths = match[1].trimEnd().split("\n").map((line) => line.slice(2));
+		// Only reinterpret paths AO itself stages: prose quoting the same wording about
+		// docs/screenshot.png must stay readable text.
+		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
+		attachments = [...paths, ...attachments];
+		body = body.slice(0, match.index);
+	}
+	return { body, attachments };
 }
 
 export function withEditedBody(body: string, attachments: string[]): string {
