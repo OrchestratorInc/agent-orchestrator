@@ -42,7 +42,7 @@ type SettingsController struct {
 }
 
 // Register mounts the settings routes.
-func (c *SettingsController) Register(r chi.Router) {
+func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/settings", c.get)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
