@@ -35,6 +35,7 @@ vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		daemon: { onStatus: () => () => {} },
 		notifications: { setBadge, show, onClick: () => () => {} },
+		remotes: { list: async () => [], onLendChanged: () => () => undefined },
 	},
 }));
 
