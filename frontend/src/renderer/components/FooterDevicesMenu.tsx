@@ -236,9 +236,10 @@ export function FooterDevicesMenu({
 	const handOff = view === "pair" && pairedName === null && data !== undefined && (!enabled || unreachable);
 	// Turning the connection on unpairs every device, so with any paired, or a
 	// list not read yet, the page opens without turning it on: that stays the
-	// user's choice there, beside what it costs.
+	// user's choice there, beside what it costs. A cached "on" is no guard, since
+	// the connection may have been turned off since it was read.
 	const mayUnpair = devices.data === undefined || listed.length > 0;
-	const openConnectPage = !enabled && mayUnpair ? onOpenDevicesPage : onOpenConnectPage;
+	const openConnectPage = mayUnpair ? onOpenDevicesPage : onOpenConnectPage;
 	useEffect(() => {
 		if (!handOff) return;
 		setOpen(false);
