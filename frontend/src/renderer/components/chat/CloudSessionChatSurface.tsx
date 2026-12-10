@@ -1061,7 +1061,10 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessi
 const EXCERPT_PAIRED_TEXT_MAX = 16 * 1024;
 
 function excerptContext(text: string): string {
-	return text.length <= EXCERPT_PAIRED_TEXT_MAX ? text : `${text.slice(0, EXCERPT_PAIRED_TEXT_MAX)}\n[truncated]`;
+	if (text.length <= EXCERPT_PAIRED_TEXT_MAX) return text;
+	let end = EXCERPT_PAIRED_TEXT_MAX;
+	if ((text.codePointAt(end - 1) ?? 0) > 0xffff) end--;
+	return `${text.slice(0, end)}\n[truncated]`;
 }
 
 /**
