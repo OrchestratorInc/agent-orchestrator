@@ -7870,7 +7870,10 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 .ruto-illustration .ruto-ps { fill: var(--ruto-p-side); }
 .ruto-illustration .ruto-ph { fill: var(--ruto-p-hi); }
 .ruto-illustration .ruto-pd { fill: var(--ruto-ink); }
-.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-linejoin: round; stroke-linecap: round; }
+/* Only outlines without their own width: a stylesheet width beats the attribute, and the
+   wide 4.2 outlines under light strokes (wand, clock legs, easel) need theirs. */
+.ruto-illustration .ruto-ol:not([stroke-width]) { stroke-width: 1.3; }
 .ruto-illustration .ruto-ln { fill: none; stroke: var(--ruto-line); stroke-linecap: round; stroke-linejoin: round; }
 .ruto-illustration .ruto-lf { fill: var(--ruto-line); }
 .ruto-illustration .ruto-eye { fill: var(--ruto-ink); }

@@ -345,7 +345,8 @@ export function AutomationsView() {
 					) : null}
 					{!query.isLoading && !query.error && !hasAutomations ? (
 						<div className="mt-6 flex flex-col items-center gap-3 border-t border-border pt-12 pb-8 text-center">
-							<RutoIllustration scene="automations" />
+							{/* A failed cloud list keeps its error above; no drawing in a failed state. */}
+							{cloud.error ? null : <RutoIllustration scene="automations" />}
 							<p className="text-control text-muted-foreground">{t("automations.empty.title")}</p>
 							<Button type="button" size="sm" variant="secondary" onClick={() => openCreate()}>{t("automations.new")}</Button>
 						</div>

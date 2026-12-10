@@ -97,6 +97,19 @@ describe("PullRequestsList", () => {
 		expect(screen.getByText("Ship it")).toBeInTheDocument();
 	});
 
+	it("draws Ruto only when there are no pull requests at all, not for an empty filter", async () => {
+		const merged = { ...openPR, state: "merged" as const };
+		queries.workspace = query({ data: [{ ...workspaces[0], sessions: [{ id: "s1", title: "Build it", prs: [merged] } as WorkspaceSession] }] });
+		const { container, unmount } = render(<PullRequestsList />);
+		await userEvent.click(screen.getByRole("tab", { name: /Open/ }));
+		expect(container.querySelector("[data-pull-requests-empty]")).toBeInTheDocument();
+		expect(container.querySelector("[data-ruto-scene]")).toBeNull();
+		unmount();
+		queries.workspace = query({ data: [] });
+		const empty = render(<PullRequestsList />);
+		expect(empty.container.querySelector('[data-ruto-scene="pullRequests"]')).not.toBeNull();
+	});
+
 	it("shows the error, not a tab's empty message, when a refresh fails", async () => {
 		queries.workspace = query({ data: workspaces, isError: true });
 		render(<PullRequestsList />);

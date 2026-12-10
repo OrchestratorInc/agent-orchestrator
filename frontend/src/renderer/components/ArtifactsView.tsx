@@ -729,7 +729,8 @@ export function ArtifactsView() {
 							) : workspaceQuery.error ? (
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
 							) : !hasArtifacts && !showRecent ? (
-								<EmptyArtifacts workspaces={workspaces ?? []} />
+								// A failed source keeps its error above; the drawing is for a truly empty list.
+								<EmptyArtifacts illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
 								<>
 									<ArtifactsSection
@@ -1056,7 +1057,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[] }) {
+function EmptyArtifacts({ workspaces, illustration = true }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
@@ -1076,7 +1077,7 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	}
 	return (
 		<div className="flex flex-col items-center gap-1 py-24 text-center">
-			<RutoIllustration className="mb-3" scene="artifacts" />
+			{illustration ? <RutoIllustration className="mb-3" scene="artifacts" /> : null}
 			<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.empty.title")}</h2>
 			<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.empty.description")}</p>
 			<CreateArtifactMenu

@@ -118,8 +118,8 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 						{t("pullRequests.loading")}
 					</p>
 				) : shown.length === 0 ? (
-					onRetry ? null : status === "all" || status === "open" ? (
-						// Nothing at all yet gets Ruto; an empty filter keeps the plain line.
+					onRetry ? null : rows.length === 0 && (status === "all" || status === "open") ? (
+						// No pull requests at all gets Ruto; a filter that hides some keeps the plain line.
 						<div className="mt-12 flex flex-col items-center gap-3 text-center" data-pull-requests-empty="">
 							<RutoIllustration scene="pullRequests" size={compact ? "panel" : "page"} />
 							<p className="max-w-72 text-xs text-muted-foreground">{empty[status]}</p>
