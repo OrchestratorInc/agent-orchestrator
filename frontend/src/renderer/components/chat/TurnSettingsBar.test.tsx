@@ -564,7 +564,7 @@ describe("ACP session config options", () => {
 		},
 	);
 
-	it("shows Copilot's Agent and Plan as Plan Mode and keeps AO's approval control", async () => {
+	it("toggles Copilot between Agent and Plan and keeps AO's approval control", async () => {
 		// The daemon removes Autopilot and allow_all from Copilot's catalog.
 		const uri = "https://agentclientprotocol.com/protocol/session-modes#";
 		const copilotModes: ChatConfigOption = {
@@ -574,10 +574,21 @@ describe("ACP session config options", () => {
 		expect(hasProviderPermissionMode([copilotModes])).toBe(false);
 		const user = userEvent.setup();
 		const onChange = vi.fn();
-		render(<TurnSettingsBar models={[]} settings={{}} onChangeConfigOption={onChange} configOptions={[copilotModes]} />);
+		const view = (currentValue: string) => (
+			<TurnSettingsBar models={[]} settings={{}} onChangeConfigOption={onChange}
+				configOptions={[{ ...copilotModes, currentValue }]} />
+		);
+		const { rerender } = render(view(`${uri}agent`));
 		await user.click(screen.getByRole("button", { name: "Model mode for the next turn" }));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).not.toBeChecked();
 		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
 		expect(onChange).toHaveBeenLastCalledWith("mode", { value: `${uri}plan` });
+		rerender(view(`${uri}plan`));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).toBeChecked();
+		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
+		expect(onChange).toHaveBeenLastCalledWith("mode", { value: `${uri}agent` });
+		rerender(view(`${uri}agent`));
+		expect(screen.getByRole("switch", { name: "Plan Mode" })).not.toBeChecked();
 	});
 
 	it("toggles a menu row from the keyboard with Enter and keeps the menu open", async () => {

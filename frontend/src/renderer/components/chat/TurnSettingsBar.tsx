@@ -1847,7 +1847,8 @@ function executionModeLabel(option: ChatConfigOption): string {
 }
 
 function isPlanMode(option: ChatConfigOption | undefined): boolean {
-	return Boolean(option?.currentValue && isPlanChoice({ value: option.currentValue, name: option.currentValue }));
+	const currentChoice = option?.choices.find((choice) => choice.value === option.currentValue);
+	return currentChoice !== undefined && isPlanChoice(currentChoice);
 }
 
 function isPlanChoice(choice: Pick<ChatConfigOption["choices"][number], "name" | "value">): boolean {
