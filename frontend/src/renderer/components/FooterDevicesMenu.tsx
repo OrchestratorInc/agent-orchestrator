@@ -139,10 +139,22 @@ export function FooterDevicesMenu({
 		refetchInterval: (q) => (pairing ? mobileStatusRefetchInterval(q.state.data) || PAIR_STATUS_POLL_MS : false),
 	});
 	const enabled = status.data?.enabled === true;
+	// The status's read count when Connect was chosen; null outside pairing.
+	const pairStatusReads = useRef<number | null>(null);
+	// Only a status read after Connect was chosen decides: a cached "off" may be
+	// stale (the connection turned on elsewhere), and the code would then be
+	// drawn here after all. Open in Settings stays offered while it is read.
+	const statusReads = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
+	const statusFresh = pairStatusReads.current !== null && statusReads > pairStatusReads.current;
+	// The daemon makes a code whenever the connection is on, and keeps only a
+	// few: one made with no address to put beside it is never shown, and can push
+	// out a code someone is about to scan. So a code is asked for only once a read
+	// since Connect says the connection is on with an address to offer.
+	const canShowCode = enabled && statusFresh && Boolean(status.data?.endpoints?.[0]);
 	const code = useQuery({
 		queryKey: mobilePairingCodeQueryKey,
 		queryFn: ({ signal }) => fetchPairingCode({ signal: withDeadline(signal) }),
-		enabled: pairing && enabled,
+		enabled: pairing && canShowCode,
 		refetchInterval: PAIRING_CODE_REFRESH_MS,
 		// A hidden window still swaps the code before it expires.
 		refetchIntervalInBackground: true,
@@ -197,8 +209,6 @@ export function FooterDevicesMenu({
 	// The list's failed-read count when Connect was chosen: failures after it are
 	// told apart by count, not by clock time, which can move backwards.
 	const pairErrorCount = useRef(0);
-	// The status's read count when Connect was chosen; null outside pairing.
-	const pairStatusReads = useRef<number | null>(null);
 	// The read an opened menu starts, so a cached empty list waits for it.
 	const openRead = useRef(0);
 	const [openReading, setOpenReading] = useState(false);
@@ -493,11 +503,6 @@ export function FooterDevicesMenu({
 		(data?.noPublicTunnel === true ||
 			(data?.tunnel?.supported === false && data?.tunnel?.installing !== true) ||
 			Boolean(data?.tunnel?.lastError));
-	// Only a status read after Connect was chosen decides: a cached "off" may be
-	// stale (the connection turned on elsewhere), and the code would then be
-	// drawn here after all. Open in Settings stays offered while it is read.
-	const statusReads = queryClient.getQueryState(mobileStatusQueryKey)?.dataUpdateCount ?? 0;
-	const statusFresh = pairStatusReads.current !== null && statusReads > pairStatusReads.current;
 	const handOff = view === "pair" && pairedName === null && data !== undefined && statusFresh && (!enabled || unreachable);
 	useEffect(() => {
 		if (!handOff) return;

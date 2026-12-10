@@ -248,7 +248,15 @@ describe("FooterDevicesMenu", () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(onOpenDevicesPage).not.toHaveBeenCalled();
 		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
-	});
+		// No address to put beside a code yet, so none is made: an unused code
+		// could push out one someone is about to scan.
+		expect(mocks.code).not.toHaveBeenCalled();
+
+		// Once a read says there is an address, the code is asked for and shown.
+		mocks.status.mockResolvedValue(onStatus);
+		await waitFor(() => expect(mocks.code).toHaveBeenCalled(), { timeout: 4000 });
+		await waitFor(() => expect(screen.getByTestId("pairing-qr").getAttribute("data-qr-value")).toMatch(/^aomobile:\/\/pair/));
+	}, 10_000);
 
 	it("opens to the list even when the first list read stalled", async () => {
 		// The read made at start never answers; the one the opened menu makes does.
