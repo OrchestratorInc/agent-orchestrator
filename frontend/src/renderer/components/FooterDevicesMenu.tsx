@@ -152,8 +152,10 @@ export function FooterDevicesMenu({
 	// can miss a device paired elsewhere in the last minute), and the code stays
 	// hidden until they are known, so nothing can be scanned before the baseline exists.
 	const known = useRef<Map<string, MobileDevice> | null>(null);
-	// The code is on screen, as of the latest render; before that no scan is claimed.
-	const qrShown = useRef(false);
+	// A code has been on screen in this attempt. Before the first one, nothing can
+	// have scanned, so arrivals join the baseline; after it, one arriving while a
+	// replacement code is made may be the scan of the code just taken down.
+	const qrSeen = useRef(false);
 	// The list's failed-read count when Connect was chosen: failures after it are
 	// told apart by count, not by clock time, which can move backwards.
 	const pairErrorCount = useRef(0);
@@ -195,6 +197,7 @@ export function FooterDevicesMenu({
 	const takeBaseline = () => {
 		const attempt = ++baselineAttempt.current;
 		known.current = null;
+		qrSeen.current = false;
 		setBaselineReady(false);
 		// A retry keeps the failure (and Try again, which starts it over if this
 		// read stalls) until the read succeeds.
@@ -264,6 +267,7 @@ export function FooterDevicesMenu({
 	useEffect(() => {
 		if (!pairing) {
 			dropBaseline();
+			qrSeen.current = false;
 			known.current = null;
 			setBaselineReady(false);
 			setBaselineFailed(false);
@@ -273,9 +277,9 @@ export function FooterDevicesMenu({
 		const before = known.current;
 		if (!devices.data || before === null) return;
 		const current = new Map(devices.data.map((device) => [device.id, device]));
-		// Until the code is on screen nothing can have scanned it: a device that
-		// pairs meanwhile (with the shared password, say) joins the baseline.
-		if (!qrShown.current) {
+		// Until the first code is on screen nothing can have scanned it: a device
+		// that pairs meanwhile (with the shared password, say) joins the baseline.
+		if (!qrSeen.current) {
 			known.current = current;
 			return;
 		}
@@ -429,7 +433,7 @@ export function FooterDevicesMenu({
 			endpoints: data.endpoints ?? [],
 		});
 	})();
-	qrShown.current = codeValue !== null;
+	if (codeValue !== null) qrSeen.current = true;
 	const label = t("devices.title");
 	// The latest read failed, whether or not an older list is still cached.
 	const listReadFailed = devices.isError;
@@ -580,7 +584,9 @@ export function FooterDevicesMenu({
 								data-testid={loadFailed ? "devices-list-retry" : "devices-code-retry"}
 								onSelect={(event) => {
 									event.preventDefault();
-									if (!loadFailed) return void code.refetch();
+									// Both can fail at once and recover apart: retry each that failed.
+									if (codeFailed) void code.refetch();
+									if (!loadFailed) return;
 									if (statusFailed) void status.refetch();
 									// Without a baseline the read must be one started for it.
 									if (listFailed) void (baselineReady ? devices.refetch() : takeBaseline());

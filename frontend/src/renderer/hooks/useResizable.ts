@@ -74,6 +74,8 @@ export function useResizable({
 	const pendingWidthRef = useRef<number | null>(null);
 	const appliedTargetsRef = useRef(new Set<HTMLElement>());
 	const activeDragCleanupRef = useRef<(() => void) | null>(null);
+	// A re-clamp asked for during a drag, run when the drag ends.
+	const reclampAfterDragRef = useRef(false);
 	const minValue = useCallback(() => (typeof min === "function" ? min() : min), [min]);
 	const maxValue = useCallback(() => (typeof max === "function" ? max() : max), [max]);
 	const cssTargets = useCallback(
@@ -141,8 +143,12 @@ export function useResizable({
 	// Grow the width back toward the preferred one, and up to a `min` that rose
 	// (a measured floor), within `max`. Grow only, as on a window resize.
 	const reclamp = useCallback(() => {
-		// A drag owns the width until it ends.
-		if (activeDragCleanupRef.current) return;
+		// A drag owns the width until it ends; the check runs then.
+		if (activeDragCleanupRef.current) {
+			reclampAfterDragRef.current = true;
+			return;
+		}
+		reclampAfterDragRef.current = false;
 		const desired = Math.max(minValue(), preferredWidthRef.current);
 		if (desired <= widthRef.current + 0.5) return;
 		const next = Math.min(maxValue(), desired);
@@ -201,6 +207,7 @@ export function useResizable({
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
 				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
+				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
 				if (e.pointerId === pointerId) finish();
@@ -220,7 +227,7 @@ export function useResizable({
 			window.addEventListener("blur", finish);
 			activeDragCleanupRef.current = finish;
 		},
-		[apply, applyOnFrame, cssTargets, edge, flushPending, maxValue, minValue, storageKey],
+		[apply, applyOnFrame, cssTargets, edge, flushPending, maxValue, minValue, reclamp, storageKey],
 	);
 
 	const onCollapsedPointerDown = useCallback(
@@ -247,6 +254,7 @@ export function useResizable({
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
 				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
+				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
 				if (e.pointerId === pointerId) finish();
@@ -267,7 +275,7 @@ export function useResizable({
 			window.addEventListener("blur", finish);
 			activeDragCleanupRef.current = finish;
 		},
-		[applyOnFrame, edge, expandDragThreshold, flushPending, minValue, onExpand, storageKey],
+		[applyOnFrame, edge, expandDragThreshold, flushPending, minValue, onExpand, reclamp, storageKey],
 	);
 
 	/** Double-click the handle to reset to the default width. */
