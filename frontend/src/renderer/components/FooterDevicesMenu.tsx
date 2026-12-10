@@ -1,4 +1,4 @@
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -51,11 +51,6 @@ type View = "list" | "pair";
  * device, and a phone can pair between any check here and the page acting on
  * it. Turning the connection on stays the user's choice there.
  */
-/** How many successful device-list reads the cache has seen. */
-function listDataCount(queryClient: QueryClient): number {
-	return queryClient.getQueryState(mobileDevicesQueryKey)?.dataUpdateCount ?? 0;
-}
-
 /** The same phone under another id: what a re-keyed registration keeps. */
 function sameDevice(a: MobileDevice, b: MobileDevice): boolean {
 	return a.kind === b.kind && a.deviceName === b.deviceName && a.platform === b.platform;
@@ -150,24 +145,46 @@ export function FooterDevicesMenu({
 	// can miss a device paired elsewhere in the last minute), and the code stays
 	// hidden until they are known, so nothing can be scanned before the baseline exists.
 	const known = useRef<Map<string, MobileDevice> | null>(null);
-	// The list's read counts when Connect was chosen: reads finished after it
-	// are told apart by count, not by clock time, which can move backwards.
-	const pairStartedAt = useRef({ data: 0, error: 0 });
+	// The list's failed-read count when Connect was chosen: failures after it are
+	// told apart by count, not by clock time, which can move backwards.
+	const pairErrorCount = useRef(0);
+	// Each attempt's baseline read; a newer attempt or leaving the code drops it.
+	const baselineAttempt = useRef(0);
 	const [baselineReady, setBaselineReady] = useState(false);
+	// The baseline is the list a read started for this attempt returns, not
+	// whatever the cache holds next: a revoke elsewhere patches the cached list
+	// and cancels the read, and a phone paired before Connect would then arrive
+	// with the replacement read looking like the scan. A cancelled read waits
+	// for the read that replaced it; a failed one is offered again.
+	const takeBaseline = () => {
+		const attempt = ++baselineAttempt.current;
+		known.current = null;
+		setBaselineReady(false);
+		const read = async (): Promise<void> => {
+			try {
+				const list = await queryClient.fetchQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, staleTime: 0 });
+				if (baselineAttempt.current !== attempt) return;
+				known.current = new Map(list.map((device) => [device.id, device]));
+				setBaselineReady(true);
+			} catch (error) {
+				if (baselineAttempt.current === attempt && isCancelledError(error)) return read();
+			}
+		};
+		// A read already in flight began before now and can miss a device paired
+		// since, and fetchQuery would join it: cancel it so the baseline comes
+		// from a read that starts now.
+		void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey }).then(read);
+	};
 	useEffect(() => {
 		if (!pairing) {
+			baselineAttempt.current++;
 			known.current = null;
 			setBaselineReady(false);
 			return;
 		}
-		if (!devices.data || listDataCount(queryClient) <= pairStartedAt.current.data) return;
-		const current = new Map(devices.data.map((device) => [device.id, device]));
 		const before = known.current;
-		if (before === null) {
-			known.current = current;
-			setBaselineReady(true);
-			return;
-		}
+		if (!devices.data || before === null) return;
+		const current = new Map(devices.data.map((device) => [device.id, device]));
 		// A phone already paired can be re-keyed (a legacy phone registering
 		// again): its old id leaves as a new one arrives for the same phone. An
 		// arrival that matches a departed device is that, not the scan; any other
@@ -198,7 +215,7 @@ export function FooterDevicesMenu({
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
 		// isFetching settles after every read, so a read returning the same list
 		// at the same clock time still counts.
-	}, [devices.data, devices.dataUpdatedAt, devices.isFetching, pairing, queryClient, t]);
+	}, [baselineReady, devices.data, devices.dataUpdatedAt, devices.isFetching, pairing, queryClient, t]);
 
 	// A new connection password drops unused codes too, as on the Connect mobile page.
 	const password = status.data?.password;
@@ -256,11 +273,8 @@ export function FooterDevicesMenu({
 		// since, and the daemon refuses a code twice. The list is read again too,
 		// so the baseline is taken from now.
 		void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-		pairStartedAt.current = { data: listDataCount(queryClient), error: devices.errorUpdateCount };
-		// A read already in flight began before now and can miss a device paired
-		// since, and refetch would join it while the list is still empty: cancel
-		// it so the baseline comes from a read that starts now.
-		void queryClient.cancelQueries({ queryKey: mobileDevicesQueryKey }).then(() => devices.refetch());
+		pairErrorCount.current = devices.errorUpdateCount;
+		takeBaseline();
 		setView("pair");
 	};
 
@@ -273,7 +287,7 @@ export function FooterDevicesMenu({
 	// succeeds.
 	// isError holds only while the latest finished read failed; a successful one
 	// clears it.
-	const listFailed = pairing && devices.isError && devices.errorUpdateCount > pairStartedAt.current.error;
+	const listFailed = pairing && devices.isError && devices.errorUpdateCount > pairErrorCount.current;
 	// Without the connection's status the code is never asked for, so a failed
 	// status read is offered again the same way.
 	// The latest read failed, with or without an older status still cached.
@@ -422,6 +436,8 @@ export function FooterDevicesMenu({
 						    state's do, so the words don't jump when Connect opens this. */}
 						{loadFailed ? (
 							<MenuCopy data-devices-scan-copy="" title={t("devices.loadFailed")} />
+						) : codeFailed ? (
+							<MenuCopy data-devices-scan-copy="" title={t("devices.codeFailed")} />
 						) : (
 							<MenuCopy body={t("devices.scanBody")} data-devices-scan-copy="" title={t("devices.scanTitle")} />
 						)}
@@ -434,16 +450,18 @@ export function FooterDevicesMenu({
 									event.preventDefault();
 									if (!loadFailed) return void code.refetch();
 									if (statusFailed) void status.refetch();
-									if (listFailed) void devices.refetch();
+									// Without a baseline the read must be one started for it.
+									if (listFailed) void (baselineReady ? devices.refetch() : takeBaseline());
 								}}
 							>
 								<RotateCw aria-hidden="true" />
 								{loadFailed ? t("devices.retry") : t("mobile.generate")}
 							</DropdownMenuItem>
-						) : !codeValue ? (
+						) : null}
+						{!codeValue ? (
 							// Getting a code ready can stall (a tunnel that never registers
-							// reports no error), so while it is not up the Connect mobile page,
-							// which says what is missing, is one row away.
+							// reports no error) or keep failing, so while it is not up the
+							// Connect mobile page, which says what is missing, is one row away.
 							<DropdownMenuItem
 								data-testid="devices-open-settings"
 								onSelect={() => {

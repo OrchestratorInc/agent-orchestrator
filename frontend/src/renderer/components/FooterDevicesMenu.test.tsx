@@ -530,6 +530,28 @@ describe("FooterDevicesMenu", () => {
 		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
 	});
 
+	it("takes the baseline from a read started for Connect, not a cache write while it runs", async () => {
+		// The iPhone paired before Connect but the cached list is empty. A revoke
+		// elsewhere cancels the baseline read and patches the cache; the read that
+		// replaces it returns the iPhone, which must not be taken for the scan.
+		mocks.devices.mockResolvedValue([]);
+		const user = userEvent.setup();
+		const { client } = renderMenu();
+		await user.click(await screen.findByRole("button", { name: "Devices" }));
+		await screen.findByText("Your agents, on your phone");
+		mocks.devices.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue([iphone]);
+		await user.click(await screen.findByTestId("devices-connect"));
+		await waitFor(() => expect(client.isFetching({ queryKey: mobileDevicesQueryKey })).toBe(1));
+		await act(async () => {
+			await client.cancelQueries({ queryKey: mobileDevicesQueryKey });
+			client.setQueryData(mobileDevicesQueryKey, []);
+		});
+		expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+		await waitFor(() => expect(client.getQueryData(mobileDevicesQueryKey)).toEqual([iphone]));
+		expect(document.querySelector("[data-devices-paired]")).toBeNull();
+		expect(screen.getByTestId("pairing-qr")).toBeInTheDocument();
+	});
+
 	it("offers the code again when it could not be made", async () => {
 		mocks.devices.mockResolvedValue([]);
 		mocks.code.mockRejectedValue(new Error("no code"));
@@ -539,8 +561,13 @@ describe("FooterDevicesMenu", () => {
 		await user.click(await screen.findByTestId("devices-connect"));
 		const retry = await screen.findByTestId("devices-code-retry");
 		expect(retry).toHaveAttribute("role", "menuitem");
-		// Screen readers hear the failure, not "Preparing…".
-		expect(screen.getByText("Couldn't create a pairing code")).toHaveClass("sr-only");
+		// Screen readers hear the failure, not "Preparing…", and the copy under the
+		// warning says it too instead of asking for a scan.
+		expect(screen.getByRole("status")).toHaveTextContent("Couldn't create a pairing code");
+		expect(document.querySelector("[data-devices-scan-copy]")).toHaveTextContent("Couldn't create a pairing code");
+		expect(screen.queryByText(/point the camera at this code/)).toBeNull();
+		// If Generate keeps failing, the Connect mobile page is still one row away.
+		expect(screen.getByTestId("devices-open-settings")).toBeInTheDocument();
 		mocks.code.mockResolvedValue({ code: "one-time", expiresAt: Date.now() + 600_000 });
 		retry.focus();
 		await user.keyboard("{Enter}");
