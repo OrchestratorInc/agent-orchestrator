@@ -283,3 +283,34 @@ func TestSetEndpointSavesAKeyWithoutModelListAccess(t *testing.T) {
 		t.Fatalf("explicit style save = %+v, %v; want it saved without asking the listing to agree", status, err)
 	}
 }
+
+// An endpoint that lists no models defaults to the first model ID the user
+// added for it, and keeps the added list.
+func TestSetEndpointDefaultsToTheFirstAddedModelWhenTheEndpointListsNone(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	svc, _ := newEndpointService(t)
+	svc.endpointProbeClient = server.Client()
+
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-test", Models: []string{"added-1", "added-2"}})
+	if err != nil {
+		t.Fatalf("SetEndpoint: %v", err)
+	}
+	if status.Model != "added-1" || len(status.Models) != 2 || status.Models[1] != "added-2" {
+		t.Fatalf("status = %+v, want the first added model as the default and the list kept", status)
+	}
+
+	// A blank entry is dropped from the list, so it never becomes the default.
+	svc, _ = newEndpointService(t)
+	svc.endpointProbeClient = server.Client()
+	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-test", Models: []string{" ", "added-2"}})
+	if err != nil {
+		t.Fatalf("SetEndpoint with a blank entry: %v", err)
+	}
+	if status.Model != "added-2" {
+		t.Fatalf("status = %+v, want the first non-blank added model as the default", status)
+	}
+}

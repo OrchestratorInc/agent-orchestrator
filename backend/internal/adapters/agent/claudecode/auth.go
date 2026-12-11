@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -691,10 +692,15 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		if result.State == agentcreds.StateInvalid {
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: message}
 		}
+		// A gateway without a models endpoint still serves requests; the
+		// catalog can fall back to the model configured for it.
+		if result.HTTPStatus == http.StatusNotFound || result.HTTPStatus == http.StatusMethodNotAllowed {
+			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: message}
+		}
 		return nil, errors.New(message)
 	}
 	if len(result.Models) == 0 {
-		return nil, errors.New("provider reported no Claude models")
+		return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryNoListing, message: "provider reported no Claude models"}
 	}
 
 	models := make([]ports.AgentModelInfo, 0, len(result.Models))

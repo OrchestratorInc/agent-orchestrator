@@ -44,12 +44,10 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 			prompt := f.chat.started[len(f.chat.started)-1].SystemPrompt
 			// The project worker's sections, from the same text.
 			for _, want := range []string{
-				"## Worker Role", "## Task Source and PR/MR Behavior", "## Session Lifecycle",
-				"- For implementation work, if CI fails, fix the failures and push again.",
-				"- For implementation work, if review comments arrive, address each one, push fixes, and report progress.",
-				"## Review, CI, and Task Planning", "mark every thread you fixed as resolved",
+				"## Worker Role", "## Task Source",
+				"if CI fails, fix it and push again; address each review comment, push, and resolve its thread",
 				"## Background Work and Monitoring", "always end your turn with the result for the bot",
-				"## Git and PR/MR Rules", "configured bot rules require it",
+				"## Git and PRs/MRs", "configured bot rules require it",
 				"## Native Review", "`ao review trigger`",
 				"`ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover`",
 			} {
@@ -58,7 +56,7 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 				}
 			}
 			// No project reports or project session links: neither reaches a bot yet.
-			for _, unwanted := range []string{"## Worker Reports", "ao report --done", "## In-App Session Links", "ao://sessions", "## Local Git Rules", "ask the orchestrator to spawn"} {
+			for _, unwanted := range []string{"## Worker Reports", "ao report --done", "## In-App Session Links", "ao://sessions", "No remote repository is configured", "ask the orchestrator to spawn"} {
 				if strings.Contains(prompt, unwanted) {
 					t.Errorf("worker prompt has %q", unwanted)
 				}
@@ -74,7 +72,7 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 // A scratch worker has no git, so no PR or review sections.
 func TestBotScratchWorkerPromptHasNoPRSections(t *testing.T) {
 	prompt := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: domain.Bot{Name: "Ship"}, Scratch: true}, "", nil)
-	for _, unwanted := range []string{"## Worker Role", "## Git and PR/MR Rules", "## Native Review", "claim-pr"} {
+	for _, unwanted := range []string{"## Worker Role", "## Git and PRs/MRs", "## Native Review", "claim-pr"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("scratch worker prompt has %q", unwanted)
 		}

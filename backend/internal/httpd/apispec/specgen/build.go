@@ -848,6 +848,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPostPRCommentResponse":      "PostPRCommentResponse",
 	"ControllersPRCommentAttachment":        "PRCommentAttachment",
 	"ControllersPRAttachmentAccessResponse": "PRAttachmentAccessResponse",
+	"ControllersPRMergeAccessResponse":      "PRMergeAccessResponse",
 	// httpd/controllers — review wire envelopes
 	"ControllersListReviewsResponse":   "ListReviewsResponse",
 	"ControllersReviewRunResponse":     "ReviewRunResponse",
@@ -5975,6 +5976,16 @@ func prOperations() []operation {
 			resps: []respUnit{
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusOK, controllers.PRAttachmentAccessResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/prs/{id}/merge-access", id: "getPRMergeAccess", tag: "prs",
+			summary:    "Whether the signed-in account may merge a pull request past its branch's rules",
+			pathParams: []any{controllers.PRIDParam{}, controllers.PRMergeAccessQuery{}},
+			resps: []respUnit{
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusOK, controllers.PRMergeAccessResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 			},
 		},

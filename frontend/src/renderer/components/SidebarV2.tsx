@@ -40,9 +40,7 @@ import {
 	Plus,
 	Search,
 	Settings,
-	Smartphone,
 	Trash2,
-	TriangleAlert,
 	User,
 	ArrowLeft,
 	MessagesSquare,
@@ -175,13 +173,12 @@ import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
-import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
+import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -392,12 +389,13 @@ function useGrabbingCursor(active: boolean) {
 	}, [active]);
 }
 
-/** How the sidebar collapses. Only the "icon" mode shows a rail where every list
- *  must be fully open; "offcanvas" slides the whole sidebar away, and its lists
- *  must keep their open/closed and Show more state while it is hidden. */
-// Asserted rather than annotated: an annotation narrows to "offcanvas" inside
-// the memoized Sidebar, and the "icon" branches would no longer typecheck.
-const SIDEBAR_COLLAPSIBLE = "offcanvas" as "offcanvas" | "icon";
+/** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
+ *  the lists fade away. Only the unused "icon" mode shows a rail where every
+ *  list must be fully open; "offcanvas" slides the whole sidebar away, and its
+ *  lists must keep their open/closed and Show more state while it is hidden. */
+// Asserted rather than annotated: an annotation narrows to "rail" inside the
+// memoized Sidebar, and the other branches would no longer typecheck.
+const SIDEBAR_COLLAPSIBLE = "rail" as "offcanvas" | "icon" | "rail";
 const SIDEBAR_DEFAULT_WIDTH = 240;
 /** Floor/ceiling for sidebar resize — pass the same values to useResizable. */
 const SIDEBAR_MIN_WIDTH = 200;
@@ -412,7 +410,8 @@ function sidebarMinWidth(): number {
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) return SIDEBAR_MIN_WIDTH;
+	const footer = footerStripFit();
+	if (!brand) return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, footer));
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
 	// shrink the floor to whatever the sidebar already is. Without a separate
@@ -423,7 +422,26 @@ function sidebarMinWidth(): number {
 	const fit = label
 		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
 		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
-	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit, footer));
+}
+
+/** The sidebar width the footer's bottom row needs to show every control: its
+ *  buttons grow with Threads, Pull requests and Devices, and the footer clips
+ *  what does not fit. 0 when the row is not on screen. */
+function footerStripFit(): number {
+	const strip = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-nav-strip]")).find(
+		(el) => el.getBoundingClientRect().width > 0,
+	);
+	const container = strip?.closest<HTMLElement>('[data-slot="sidebar-container"]');
+	if (!strip || !container) return 0;
+	const children = Array.from(strip.children).filter((el): el is HTMLElement => el instanceof HTMLElement);
+	const gap = Number.parseFloat(getComputedStyle(strip).columnGap) || 0;
+	// The flex-1 spacer collapses to nothing at the floor; its gaps stay.
+	const content = children.reduce((sum, el) => sum + (el.classList.contains("flex-1") ? 0 : el.getBoundingClientRect().width), 0)
+		+ gap * Math.max(0, children.length - 1);
+	const box = container.getBoundingClientRect();
+	const row = strip.getBoundingClientRect();
+	return Math.ceil(row.left - box.left + content + (box.right - row.right) + 1);
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
  *  Collapsed icon rail always shows the full list so projects stay reachable. */
@@ -543,7 +561,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -580,8 +598,8 @@ function useSelection() {
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
-	// Asking to connect a phone is the consent to turn Connect Mobile on, so the code starts preparing at once.
-	const goConnectMobile = useCallback(() => openGlobalSettings("mobile", { startPairing: true }), [openGlobalSettings]);
+	// Only shows the page: looking at a paired device turns nothing on.
+	const goMobileDevices = useCallback(() => openGlobalSettings("mobile"), [openGlobalSettings]);
 	const goSettings = useCallback((projectId: string, cloudOrgId?: string) => openProjectSettings(projectId, { cloudOrgId }), [openProjectSettings]);
 	const goProject = useCallback(
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
@@ -622,11 +640,11 @@ function useSelection() {
 		// Settings is a modal — open it in place so the current page (session
 		// terminal, board, etc.) stays underneath.
 		goGlobalSettings,
-		goConnectMobile,
+		goMobileDevices,
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -744,13 +762,11 @@ export const SidebarV2 = memo(function SidebarV2({
 	const selection = useSelection();
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
-	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
+	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
-	// The collapsed rail of the new desktop UI: the bottom row fades out with the
+	// The collapsed rail: the bottom row fades out with the
 	// labels, so its destinations move to icons at the top, as in the icon rail.
 	const isCollapsedRail = isCollapsed && collapsible === "rail";
 	useTelemetrySurface("sidebar", !isCollapsed || isIconRail);
@@ -936,6 +952,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		onPointerDown: onResizePointerDown,
 		onCollapsedPointerDown: onCollapsedResizePointerDown,
 		onDoubleClick: onResizeDoubleClick,
+		reclamp: reclampSidebarWidth,
 	} = useResizable({
 		cssVar: "--ao-sidebar-w",
 		getCssTargets: getResizeTargets,
@@ -947,6 +964,25 @@ export const SidebarV2 = memo(function SidebarV2({
 		reclampOnWindowResize: true,
 		onExpand: () => setOpen(true),
 	});
+	// A width saved before the footer row grew, a control joining the row
+	// (Threads turning up, Projects back after a workspace error), or the row
+	// coming back after Settings (which hides it, so it was not measured while
+	// narrowing) or a collapse can leave the row wider than the sidebar: re-clamp
+	// to the measured floor then. The hook's own re-clamp is called directly: a
+	// synthetic window resize would reach every other resize listener too.
+	const footerStripShown = !settingsPage && state === "expanded";
+	useEffect(() => {
+		if (!footerStripShown) return;
+		const strip = resizeScopeRef.current?.querySelector<HTMLElement>("[data-sidebar-nav-strip]");
+		if (!strip) return;
+		const recheck = () => {
+			if (strip.scrollWidth > strip.clientWidth + 0.5) reclampSidebarWidth();
+		};
+		recheck();
+		const observer = new MutationObserver(recheck);
+		observer.observe(strip, { childList: true });
+		return () => observer.disconnect();
+	}, [footerStripShown, reclampSidebarWidth]);
 
 	const projectOrder = useSidebarOrderStore((state) => state.projectOrder);
 	const pendingCreatedProjectIds = useSidebarOrderStore((state) => state.pendingCreatedProjectIds);
@@ -1667,9 +1703,9 @@ projects={workspaceError ? null : (
 							)}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
+							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
 							leading={
 								<FooterAppMenu
-									onConnectMobile={() => selection.goConnectMobile()}
 									onOpenSettings={() => selection.goGlobalSettings()}
 									onOpenUsage={selection.goUsage}
 									tabIndex={isCollapsed ? -1 : 0}
@@ -1715,25 +1751,12 @@ projects={workspaceError ? null : (
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
 						</Tooltip>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Pressable
-									data-telemetry-id="sidebar.connect_mobile"
-									data-ao-target="mobile-pair"
-									aria-label={t("settings.connectMobile")}
-									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={() => selection.goConnectMobile()}
-									tabIndex={isCollapsed ? 0 : -1}
-									type="button"
-								>
-									<NavRowHighlight />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-										<Smartphone aria-hidden="true" />
-									</span>
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("settings.connectMobile")}</TooltipContent>
-						</Tooltip>
+						{/* The footer's Devices menu, opening beside the rail. */}
+						<FooterDevicesMenu
+							onOpenDevicesPage={selection.goMobileDevices}
+							rail
+							tabIndex={isCollapsed ? 0 : -1}
+						/>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -2733,8 +2756,9 @@ function OrchestratorStarterRow({
 						aria-label={label}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-							detailed && DETAILED_ROW_REACH_CLASS,
+							"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-2 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
+							detailed ? "pl-2.5" : "pl-1.5",
 						)}
 						data-telemetry-id="sidebar.orchestrator_starter"
 						onClick={onCreate}
@@ -3003,7 +3027,7 @@ function SidebarGroupHeader({
 						// Label-sized buttons: 20px, 14px icons.
 						"[&_button]:size-5! [&_svg]:size-icon-sm!",
 						// Shown only while the row is hovered, focused or has its menu open.
-						"*:opacity-0 group-hover/group-header:*:opacity-100 focus-within:*:opacity-100 has-[[data-state=open]]:*:opacity-100",
+						"opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
 						actionsDisabled && "pointer-events-none",
 					)}
 					data-project-actions=""
@@ -3154,7 +3178,7 @@ function OrchestratorListRow({
 					className={cn(
 						NAV_ROW_HIGHLIGHT_HOST_CLASS,
 						"group/orch-row flex items-center rounded-lg",
-						detailed ? cn("h-12", DETAILED_ROW_REACH_CLASS) : "h-8",
+						detailed ? "h-12" : "h-8",
 						active ? "text-foreground" : "text-muted-foreground",
 					)}
 					data-orchestrator-density={detailed ? "detailed" : "compact"}
@@ -3167,7 +3191,11 @@ function OrchestratorListRow({
 					<Pressable
 						aria-current={active ? "page" : undefined}
 						aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
-						className="relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+						// Detailed: the 28px avatar sits 10px in on every side of its 48px row.
+						className={cn(
+							"relative z-[1] flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+							detailed ? "pl-2.5" : "pl-1.5",
+						)}
 						data-orchestrator-open=""
 						data-telemetry-id="sidebar.orchestrator_row"
 						onClick={() => {
@@ -3624,6 +3652,7 @@ function SidebarNavStrip({
 	pullRequestsActive,
 	onOpenPullRequests,
 	projects,
+	devices,
 	leading,
 }: {
 	/** Absent while the command palette is off. */
@@ -3640,7 +3669,9 @@ function SidebarNavStrip({
 	onOpenPullRequests: () => void;
 	/** The Projects menu, absent while the projects failed to load. */
 	projects: ReactNode;
-	/** The app menu (account, Settings, Usage, Mobile) at the row's start. */
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before Projects. */
+	devices?: ReactNode;
+	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -3679,6 +3710,7 @@ function SidebarNavStrip({
 			<SidebarStripButton active={pullRequestsActive} label={t("pullRequests.title")} onClick={onOpenPullRequests}>
 				<GitPullRequest aria-hidden="true" />
 			</SidebarStripButton>
+			{devices}
 			{projects}
 		</div>
 	);
@@ -5152,13 +5184,11 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
  * the warning is not hidden inside the menu.
  */
 function FooterAppMenu({
-	onConnectMobile,
 	onOpenSettings,
 	onOpenUsage,
 	tabIndex,
 	usageActive,
 }: {
-	onConnectMobile: () => void;
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
 	tabIndex: number;
@@ -5170,16 +5200,12 @@ function FooterAppMenu({
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	// Held here, not in the menu row, so a failed toggle outlives the menu.
-	const stay = useFooterStayAwake();
-	const attention = awakeNeedsAttention(stay);
 	const signedIn = configured && status === "authenticated";
 	const canSignIn = configured && status === "unauthenticated";
 	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : t("shell.settings");
 
 	return (
-		// Sign in and Connect mobile both live in this menu, so `ao app highlight`
-		// outlines the button for either: the wrapper answers to cloud-sign-in.
+		// Sign in lives in this menu, so `ao app highlight cloud-sign-in` outlines it.
 		<span className="inline-flex" data-ao-target="cloud-sign-in">
 		<DropdownMenu>
 			<Tooltip>
@@ -5189,7 +5215,6 @@ function FooterAppMenu({
 							aria-label={label}
 							className="relative [&_svg]:size-icon-md"
 							data-active={usageActive ? "true" : undefined}
-							data-ao-target="mobile-pair"
 							data-testid="footer-app-menu"
 							size="icon-sm"
 							tabIndex={tabIndex}
@@ -5197,14 +5222,6 @@ function FooterAppMenu({
 							variant="quiet"
 						>
 							{signedIn ? <AccountAvatar size="sm" user={session?.user} /> : <User aria-hidden="true" />}
-							{attention ? (
-								<TriangleAlert
-									aria-hidden="true"
-									className="absolute -right-0.5 -top-0.5 size-icon-glyph! fill-background text-error"
-									data-testid="awake-inactive-indicator"
-									strokeWidth={2.5}
-								/>
-							) : null}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
@@ -5225,11 +5242,6 @@ function FooterAppMenu({
 					<Gauge aria-hidden="true" />
 					{t("usage.title")}
 				</DropdownMenuItem>
-				<DropdownMenuItem data-telemetry-id="sidebar.connect_mobile" onSelect={onConnectMobile}>
-					<Smartphone aria-hidden="true" />
-					{t("settings.connectMobile")}
-				</DropdownMenuItem>
-				{isMac ? <AwakeMenuItem stay={stay} /> : null}
 				{signedIn || canSignIn ? <DropdownMenuSeparator /> : null}
 				{signedIn ? (
 					<DropdownMenuItem onSelect={requestSignOut} variant="destructive">
