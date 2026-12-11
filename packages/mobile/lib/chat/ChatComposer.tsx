@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
+import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -21,7 +22,7 @@ import { useReducedMotion } from "../useReducedMotion";
 import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { DictationField } from "../voice/DictationField";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { activeTurn, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
+import { activeTurn, sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
 import {
 	findComposerSuggestion,
 	rankComposerCatalog,
@@ -30,17 +31,21 @@ import {
 	type ComposerSuggestion,
 } from "./composerSuggestions";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
-import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
+import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./useComposerEditor";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
-import { EffortSliderOverlay } from "../effort-slider";
+import { EffortSliderHost } from "../effort-slider-host";
+import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
 import { usePullRequestPickerOpen } from "../usePullRequestPicker";
 import { useChatEffort } from "./useChatEffort";
+import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
 import { HardwareReturn } from "./HardwareReturn";
@@ -61,11 +66,7 @@ import { useImagePaste } from "./useImagePaste";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
-/**
- * The pill's corner controls (attach, and the round button with the mic beside
- * it while a turn runs) are this wide with the gap that sets them off the field.
- */
-const CORNER_CONTROL = touchTarget + space.xxs;
+const CORNER_CONTROL = COMPOSER_CORNER_COLUMN;
 /**
  * The pill opening and closing: one spring that grows the controls row under the
  * field and lets the field out from between the corner controls. Settles quickly
@@ -77,6 +78,10 @@ const FIELD_WATCH_MS = 500;
 /** The collapsed composer's chips are this tall; their slop makes up the rest of a touch target. */
 const CHIP_HEIGHT = space.xxxl;
 const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;
+/** The people chip's circles: this much of the capsule is left around them. */
+const CHIP_PEOPLE_INSET = space.xxs;
+/** The circles' faces, so a ring around each still fits the capsule's height. */
+export const CHIP_PERSON_SIZE = CHIP_HEIGHT - 2 * CHIP_PEOPLE_INSET - 4;
 /** The chips and the card's controls fade as the composer opens and closes. */
 const COMPOSER_FADE_MS = 160;
 /** How far above the dock the conversation starts fading out behind it. */
@@ -95,10 +100,28 @@ const queued = { ios: "arrow.turn.down.right", android: "subdirectory_arrow_righ
 const approvalGlyph = { ios: "shield", android: "shield" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
-/** The field's text inset once the pill has opened: just clear of the card's rounded corner. */
-const OPEN_FIELD_INSET = space.xs;
+const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
 // The waveform's inset from the pill's leading edge while the mic is open.
 const DICTATION_INSET = space.md;
+
+/**
+ * Plain sends in flight, by draft key: the text each emptied from its field.
+ * A composer opened on the same conversation while one is in flight (the
+ * person left and came back) must not load that text as a draft, nor save
+ * its own empty field over the stored copy; if the send fails, the text goes
+ * back into whichever composer is open.
+ */
+const sendsInFlight = new Map<string, string>();
+const failedSendListeners = new Map<string, Set<(text: string) => void>>();
+/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+const SEND_AGAIN_COPY = "Send again to retry.";
+
+function deliveryUncertain(cause: unknown): boolean {
+	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
+}
+function sendFailed(draftKey: string, text: string) {
+	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text);
+}
 
 /** The chat's composer, sharing the screen's keyboard handler when there is one (see KeyboardMotionScope). */
 export function ChatComposer(props: ComponentProps<typeof Composer>) {
@@ -128,10 +151,20 @@ function Composer({
 	steerUnavailable,
 	pending,
 	interrupting,
-	disabled,
+	disabled: disabledProp,
+	lockedPlaceholder,
+	settingsLocked,
+	notice,
+	presence,
+	onDraftChange,
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
+	discardedSend,
+	heldSendId,
+	heldSendError,
+	onDiscardHeldSend,
+	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
 	onCancelQueuedTurn,
@@ -142,6 +175,7 @@ function Composer({
 	restingInset,
 	dockRiseOverride,
 	openDeficit,
+	openDeficitMeasured,
 	fieldGrowth,
 	onOpenUsage,
 	request,
@@ -153,6 +187,9 @@ function Composer({
 	onRestoreRequest,
 	openingTurnId,
 	startingAgentName,
+	idlePlaceholder,
+	starting,
+	queuePlaceholder,
 	fileUploads,
 	attachmentsUnavailable,
 }: {
@@ -186,15 +223,58 @@ function Composer({
 	pending?: boolean;
 	interrupting?: boolean;
 	disabled?: boolean;
+	/**
+	 * Locks the composer and says why in its place (a session shared with this
+	 * person only to watch), as the desktop's composerLockedPlaceholder does.
+	 * Empty locks it without words, where an attached notice already says why.
+	 */
+	lockedPlaceholder?: string;
+	/**
+	 * Its model and settings are someone else's to set (the owner of a shared
+	 * session): they show, read-only, as the desktop's settingsLocked does.
+	 */
+	settingsLocked?: boolean;
+	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
+	notice?: ReactNode;
+	/**
+	 * Who else has the session open, as a chip of their circles in the row over
+	 * the composer (a shared Cloud session's); a tap lists them.
+	 */
+	presence?: { accessibilityLabel: string; onPress(): void; content: ReactNode };
+	/** The draft and caret as they change, for a shared session's composer lease. */
+	onDraftChange?(text: string, caret: number | undefined): void;
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
+	/**
+	 * A send whose delivery was uncertain, discarded from its banner: its text
+	 * comes back to the field (see `deliveryUncertain`).
+	 */
+	discardedSend?: { id: string; text: string };
+	/**
+	 * A failed send this composer still holds, text and files (failedSendBanner):
+	 * its error line carries Discard, so the record can always be dropped, even
+	 * when the machine can't say whether it arrived and Send stays refused.
+	 */
+	heldSendId?: string;
+	heldSendError?: string;
+	onDiscardHeldSend?(id: string): void;
+	/**
+	 * Told just before a send or steer goes out whether it closes the keyboard
+	 * (the send button does; Return on a hardware keyboard keeps it), so the
+	 * timeline lays the message out for the keyboard's resting state.
+	 */
+	onSendStart?(closesKeyboard: boolean): void;
 	onSteer(text: string): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which hides the action. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
 	onCancelQueuedTurn?(turnId: string): Promise<void>;
-	onInterrupt(): void;
+	/**
+	 * Stops the turn under way. Left out while the host has no turn it can stop
+	 * (a Cloud message no worker has taken yet), which hides Stop.
+	 */
+	onInterrupt?(): void;
 	onSettings(settings: TurnSettings): Promise<void>;
 	onConfigOption(id: string, value: { value: string } | { enabled: boolean }): Promise<ChatConfigOption[]>;
 	/** The model menu's other agents; choosing one's model switches the session's agent. */
@@ -213,6 +293,8 @@ function Composer({
 	dockRiseOverride?: number;
 	/** How much shorter the pill is than open, so a screen can always pad for it open. */
 	openDeficit?: SharedValue<number>;
+	/** Turns true once `openDeficit` is worked out: the field row has laid out, or a request card stands in for the pill. */
+	openDeficitMeasured?: SharedValue<boolean>;
 	/** How much taller the field row is than one empty line, on the UI thread. */
 	fieldGrowth?: SharedValue<number>;
 	/** Opens the context & usage sheet, from the quota chip. */
@@ -230,6 +312,16 @@ function Composer({
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
 	startingAgentName?: string;
+	/** The idle placeholder, when not the default "Message this worker…" (an orchestrator's). */
+	idlePlaceholder?: string;
+	/**
+	 * The agent is on its way (a Cloud session waking or starting): the pill
+	 * shimmers, as the desktop's composer does, and a message sent now waits
+	 * for it.
+	 */
+	starting?: boolean;
+	/** What the empty field says meanwhile ("Queued until Claude Code is ready"). */
+	queuePlaceholder?: string;
 	/**
 	 * Files of any type go with the message as uploads, up to this size each,
 	 * instead of being embedded as text: an Orchestrator Cloud session takes
@@ -240,9 +332,11 @@ function Composer({
 	/** Nothing can be attached here (an organization whose plan takes no files): attach stays in place, dimmed. */
 	attachmentsUnavailable?: boolean;
 }) {
+	const locked = lockedPlaceholder !== undefined;
+	const disabled = disabledProp || locked;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const fieldSize = useComposerFieldSize();
+	const fieldSize = useComposerFieldSize({ followWindow: true });
 	const iconFeedback = usePressFeedback("icon");
 	const buttonFeedback = usePressFeedback("button");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
@@ -261,12 +355,23 @@ function Composer({
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
 	const inputRef = useRef<TextInput>(null);
+	const pillRef = useRef<View>(null);
+	const chatFocused = useIsFocused();
+	// A blocking request takes the pill's place (requestCard), and the editor
+	// would sit over it: it closes, its edits already the composer's. So does a
+	// page opened over the chat (a notification's session, say).
+	const requestShown = Boolean(request && !requestDismissed);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	// Every change to the draft or its caret (typing, dictation, a mention, the
+	// clear after a send) reaches a shared session's composer lease.
+	const draftChange = useRef(onDraftChange);
+	draftChange.current = onDraftChange;
+	useEffect(() => { draftChange.current?.(text, cursor); }, [text, cursor]);
 	// Not component state: an Android pick can resolve after this composer has
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
@@ -277,19 +382,17 @@ function Composer({
 	const [localError, setLocalError] = useState<string>();
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
-	// The pill's height, for the effort slider floating over it. A percentage
-	// `bottom` resolves against the pill's content box, which leaves out its
-	// padding, and sat the slider that far down over the pill's top edge.
-	// State only while the slider is open: the height changes every frame the
-	// pill animates, and each change re-rendered the composer.
-	const [pillHeight, setPillHeight] = useState(0);
-	const latestPillHeight = useRef(0);
+	// Three lines or more: the pill offers the full-screen editor.
+	const [draftLong, onFieldLayout] = useComposerDraftLong(fieldSize.field.minHeight);
+	const editor = useComposerEditor({ inputRef, pillRef, allowed: chatFocused && !requestShown, onCursor: setCursor });
 	// Return on a hardware keyboard: typing carries on in the field after the send.
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const [promotingQueuedTurnId, setPromotingQueuedTurnId] = useState<string>();
 	const [cancellingQueuedTurnId, setCancellingQueuedTurnId] = useState<string>();
 	const [hiddenQueuedTurnIds, setHiddenQueuedTurnIds] = useState<Set<string>>(() => new Set());
 	const active = Boolean(activeTurn(snapshot));
+	// A send now would wait in the queue: nothing shows it until the daemon has it.
+	const sendWaits = sendWaitsInQueue(snapshot);
 	const queuedMessages = useMemo(() => queuedConversationMessages(snapshot, openingTurnId), [openingTurnId, snapshot]);
 	const visibleQueuedMessages = useMemo(() => queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedMessages]);
 	// Absent below 70%: a permanent token gauge is chrome nobody reads.
@@ -354,9 +457,9 @@ function Composer({
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
-	const primaryAction = composerPrimaryAction({ active, hasDraft, hasAttachments: attachments.length > 0 });
+	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0 });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0, idlePlaceholder });
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -393,17 +496,43 @@ function Composer({
 			.then((value) => {
 				if (!mounted) return;
 				const draft = decodeResponseDraft(value);
+				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
+				const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) setCursor(undefined);
-				setText((current) => current || draft.text);
+				setText((current) => current || text);
 				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
 			})
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
 	}, [draftKey]);
+	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
+		if (!draftKey) return;
+		const restore = (sent: string) => {
+			if (latestText.current) return;
+			latestText.current = sent;
+			setText(sent);
+		};
+		const listeners = failedSendListeners.get(draftKey) ?? new Set();
+		failedSendListeners.set(draftKey, listeners);
+		listeners.add(restore);
+		return () => {
+			listeners.delete(restore);
+			if (!listeners.size) failedSendListeners.delete(draftKey);
+		};
+	}, [draftKey]);
+	// Whether the field has held anything since a send emptied it (or since it opened).
+	const heldSinceSend = useRef(false);
+	useEffect(() => {
+		if (text || quotes.length) heldSinceSend.current = true;
 		if (!draftKey || !draftLoaded) return;
+		// The field emptied by a send in flight is not a draft: saving it would
+		// drop the stored message, and a send that then fails with the
+		// conversation closed would leave nothing to restore. The send removes it
+		// once it lands. A draft typed since and cleared again is saved as cleared.
+		if (sendsInFlight.has(draftKey) && !text && quotes.length === 0 && !heldSinceSend.current) return;
 		draftTimer.current = setTimeout(() => {
 			const value = encodeResponseDraft(text, quotes);
 			void afterDraftWrites(draftKey, () => value ? AsyncStorage.setItem(draftKey, value) : AsyncStorage.removeItem(draftKey)).catch(() => {});
@@ -430,6 +559,16 @@ function Composer({
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
 	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+	// Discarding an uncertain send from its banner gives its text back to edit,
+	// unless something was typed since.
+	const restoredDiscard = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!discardedSend || restoredDiscard.current === discardedSend.id) return;
+		restoredDiscard.current = discardedSend.id;
+		if (latestText.current || latestQuotes.current.length) return;
+		latestText.current = discardedSend.text;
+		setText(discardedSend.text);
+	}, [discardedSend]);
 
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
@@ -450,10 +589,24 @@ function Composer({
 		// straight after, as at a desk.
 		if (from === "keyboard") keyboardSend.begin();
 		else Keyboard.dismiss();
+		onSendStart?.(from !== "keyboard");
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
+		const route = composerDeliveryRoute(intent, steerEligible);
+		// A plain message leaves the field the moment it is sent, as the
+		// conversation shows it at once (ChatTimeline's optimistic message); a send
+		// that fails puts it back. One with files or quotes stays until it lands,
+		// and so does one that waits in the queue, which nothing shows until then.
+		const clearedAtSend = attachments.length === 0 && quotes.length === 0 && (route === "steer" || !sendWaits);
+		if (clearedAtSend) {
+			if (draftKey) sendsInFlight.set(draftKey, text);
+			heldSinceSend.current = false;
+			latestText.current = "";
+			setText("");
+			setCursor(undefined);
+		}
 		try {
 			// Submission cancels the debounce; persist before a preflight can reject.
 			if (draftKey) {
@@ -462,18 +615,22 @@ function Composer({
 			const excerpts = responseExcerpts(quotes);
 			const images = attachments.filter((item): item is Extract<Attachment, { kind: "image" }> => item.kind === "image").map((item) => item.image);
 			const resources = attachments.filter((item): item is Extract<Attachment, { kind: "resource" }> => item.kind === "resource").map((item) => item.resource);
-			const route = composerDeliveryRoute(intent, steerEligible);
 			const id = route === "steer"
 				? await onSteer(trimmed)
 				: await onSend(trimmed, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined);
 			if (draftKey) {
 				const current = latestText.current;
 				const currentQuotes = latestQuotes.current;
-				const unchanged = current === text && currentQuotes === quotes;
-				await afterDraftWrites(draftKey, () => unchanged ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes)));
+				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
+				const sentDraft = encodeResponseDraft(text, quotes);
+				await afterDraftWrites(draftKey, async () => {
+					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));
+					// Only the sent copy: a composer opened since may have saved a new draft.
+					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+				});
 			}
 			await onAcknowledgeSend(id);
-			if (latestText.current === text && latestQuotes.current === quotes) {
+			if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {
 				latestText.current = "";
 				setText("");
 				latestQuotes.current = [];
@@ -482,10 +639,41 @@ function Composer({
 			forgetComposerAttachments(sentKey, sent);
 			haptics.success();
 		} catch (cause) {
-			setLocalError(userFacingError(cause));
+			// A send the daemon may have taken stays with its banner, whose Retry
+			// resends it under the same key and whose Discard gives the text back.
+			// Restoring it here as well offered a second way to send it, and one
+			// sent from the field after a Discard could arrive twice.
+			if (clearedAtSend && deliveryUncertain(cause)) {
+				if (draftKey) {
+					const sentDraft = encodeResponseDraft(text, quotes);
+					await afterDraftWrites(draftKey, async () => {
+						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					}).catch(() => {});
+				}
+			} else if (clearedAtSend && draftKey) {
+				// Unless something new was typed meanwhile; a composer opened since gets it instead.
+				// Only this send's entry: a composer opened since may have one in flight.
+				if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
+				sendFailed(draftKey, text);
+			} else if (clearedAtSend && latestText.current === "") {
+				latestText.current = text;
+				setText(text);
+			}
+			// A send that left the field is held by its banner, with Retry and
+			// Discard: saying it here too showed the same error twice. One with
+			// files is still here, and Send goes again (failedSendBanner).
+			if (!deliveryUncertain(cause)) setLocalError(userFacingError(cause));
+			else if (!clearedAtSend) setLocalError(`${userFacingError(cause)} ${SEND_AGAIN_COPY}`);
 			haptics.error();
-		} finally { setSubmitting(false); }
-	}, [text, quotes, attachments, steerEligible, onSteer, onSend, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
+		} finally {
+			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
+			setSubmitting(false);
+		}
+	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
+	// The full-screen editor sends long after it opened: it calls the send that
+	// matches the draft as it is then, not as it was when the editor opened.
+	const latestSubmit = useRef(submit);
+	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
 	const pasteLayout = useImagePaste(stopped || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
@@ -618,24 +806,35 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
-	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || stopped || pending || submitting, onSettings, onOption: onConfigOption };
+	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings, onOption: onConfigOption };
 	const effort = useChatEffort(settingsProps);
-	// The PR list floats where the effort slider does; one closes the other.
+	const permissions = useChatPermissions(settingsProps);
+	// The PR list floats where the effort slider and the permission picker do;
+	// each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
-	useEffect(() => { if (effort.open || prList.open) setPillHeight(latestPillHeight.current); }, [effort.open, prList.open]);
-	// Typing is a tap outside the slider that the keyboard, not the app, hears.
+	// The pill's height for the PR list, read when it opens and as the pill
+	// changes while it is up (the slider and the picker read it from their switches).
+	const latestPillHeight = useRef(0);
+	const [pillHeight, setPillHeight] = useState<number>();
+	useEffect(() => { if (prList.open) setPillHeight(latestPillHeight.current); }, [prList.open]);
+	// Typing is a tap outside the slider, the picker and the list that the
+	// keyboard, not the app, hears.
 	const closeEffort = effort.close;
+	const closePermissions = permissions.close;
 	const closePRList = prList.close;
-	useEffect(() => { closeEffort(); }, [text, closeEffort]);
+	useEffect(() => { closeEffort(); closePermissions(); }, [text, closeEffort, closePermissions]);
 	useEffect(() => { closePRList(); }, [text, closePRList]);
 	const { show: showPRList } = prList;
-	const toggleEffort = () => { closePRList(); effort.toggle(); };
+	// The slider and the picker open through their switches: the PR list goes as either does.
+	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
+	useEffect(() => permissions.slider.subscribe(() => { if (permissions.slider.isOpen()) closePRList(); }), [permissions.slider, closePRList]);
 	const openPullRequests = () => {
 		if (!pullRequests || !onOpenPullRequest) return;
 		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
 		// The keyboard closing is not a tap outside: the list stays up as it goes.
 		Keyboard.dismiss();
 		closeEffort();
+		closePermissions();
 		showPRList();
 	};
 	// The screen's ⋯ menu asks for the list by bumping the request; the value it
@@ -646,9 +845,10 @@ function Composer({
 		if (pullRequestListRequest === undefined || pullRequestListRequest === handledListRequest.current) return;
 		handledListRequest.current = pullRequestListRequest;
 		closeEffort();
+		closePermissions();
 		showPRList();
-	}, [pullRequestListRequest, closeEffort, showPRList]);
-	const placeholder = stopped ? "Agent is stopped" : startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder;
+	}, [pullRequestListRequest, closeEffort, closePermissions, showPRList]);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
@@ -665,7 +865,25 @@ function Composer({
 	>
 		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
 	</Pressable> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	// A long draft opens full screen from the pill's top corner, over the field's
+	// first line, where the eye already is; the field keeps that column clear.
+	// The expand column is cleared from the first word, so the button showing rewraps nothing.
+	const expandColumn = Boolean(text.trim()) && !dictating;
+	const showExpand = draftLong && expandColumn;
+	const expandAction = showExpand ? <ComposerExpandButton
+		disabled={locked || stopped || submitting}
+		onPress={() => {
+			void editor.openEditor({
+				initialText: latestText.current,
+				placeholder,
+				fieldLabel: "Message the agent",
+				sendLabel: active || starting ? "Queue message" : "Send message",
+				onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
+				onSend: () => { void latestSubmit.current("send"); },
+			});
+		}}
+	/> : null;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -676,18 +894,21 @@ function Composer({
 	// Dictation here is hands-free (tap, speak, tap again), and it drops the
 	// keyboard: the card stays open while the mic is.
 	const primary = listening ? "stopDictation" : transcribing ? "transcribing" : primaryAction === "stop" ? "stopTurn" : nothingToSend && canDictate ? "dictate" : "send";
+	// A lock that lands mid-dictation still lets the mic be stopped, so what was
+	// said is kept in the draft; it only keeps a new dictation from starting.
+	const micBlocked = (locked && primary !== "stopDictation") || stopped || submitting;
 	const roundButton = primary === "stopTurn"
-		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={active ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => void submit("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => void submit("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
-				accessibilityState={{ disabled: stopped || submitting || transcribing, busy: transcribing }}
-				disabled={stopped || submitting || transcribing}
+				accessibilityState={{ disabled: micBlocked || transcribing, busy: transcribing }}
+				disabled={micBlocked || transcribing}
 				android_ripple={sendFeedback.android_ripple}
 				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
-				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (stopped || submitting) && styles.inactive]}
+				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, micBlocked && styles.inactive]}
 			>
 				<View style={[styles.roundDisc, primary === "stopDictation" ? styles.dictating : styles.roundAccent]}>
 					{transcribing ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name={primary === "stopDictation" ? "stop" : micDenied ? "micOff" : dictateGlyph} size={iconSize.sm} weight="bold" color={primary === "stopDictation" ? t.onDestructive : t.onAccent} />}
@@ -696,11 +917,13 @@ function Composer({
 	// The corner controls stay where they are; the pill grows up around them. The
 	// field starts between them and is let out to the pill's full width, and the
 	// controls row opens under it, its settings rising into place.
+	const expandColumnKept = useSharedValue(0);
+	useEffect(() => { expandColumnKept.value = expandColumn ? 1 : 0; }, [expandColumnKept, expandColumn]);
 	const fieldInsets = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
 			paddingLeft: interpolate(micOpen.value, [0, 1], [interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]), DICTATION_INSET]),
-			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, OPEN_FIELD_INSET]),
+			paddingRight: interpolate(open, [0, 1], [CORNER_CONTROL, interpolate(expandColumnKept.value, [0, 1], [OPEN_FIELD_INSET, CORNER_CONTROL])]),
 		};
 	});
 	const controlsHeight = (open: number) => {
@@ -765,7 +988,10 @@ function Composer({
 	}, (deficit) => {
 		const next = pillShown ? deficit : 0;
 		if (openDeficit && openDeficit.value !== next) openDeficit.value = next;
-	}, [openDeficit, pillShown, rideKeyboard, dockRiseOverride]);
+		// Before the field row lays out the deficit reads 0 for want of it, not
+		// because the pill is open. Raised after the deficit is written.
+		if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;
+	}, [openDeficit, openDeficitMeasured, pillShown, rideKeyboard, dockRiseOverride]);
 	const controlsOpening = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
@@ -777,16 +1003,21 @@ function Composer({
 	// The session's state as chips over the composer, open or not: the account's
 	// quota once that matters, its PR, what it changed, the device it holds, and
 	// how full the context is once that matters.
-	const chips = prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
+	const chips = presence || prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
-			{/* First: the row scrolls with no indicator, and this is the only quota
-			    warning, so it must not start off screen behind the PR and changes chips. */}
+			{/* First: who else is in a shared session, a pair of circles. */}
+			{presence ? <ComposerChip accessibilityLabel={presence.accessibilityLabel} accessibilityHint="Lists who has this session open" onPress={presence.onPress} compact>
+				{presence.content}
+			</ComposerChip> : null}
+			{/* Next, right after the small people chip: the row scrolls with no
+			    indicator, and this is the only quota warning, so it must not start
+			    off screen behind the PR and changes chips. */}
 			{quotaChip ? <ComposerChip accessibilityLabel={quotaChip.accessibilityLabel} accessibilityHint="Opens context and usage" onPress={onOpenUsage}>
 				<AppSymbol name="warning" size={iconSize.xs} color={quotaChip.severity === "critical" ? t.red : t.amber} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.contextText, styles.tabular, { color: quotaChip.severity === "critical" ? t.red : t.amber }]}>{quotaChip.label}</Text>
 			</ComposerChip> : null}
-			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
-				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />
+			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge, prChip.leadMerging)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
+				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} merging={prChip.leadMerging} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />
 			</ComposerChip> : null}
 			{changes ? <ComposerChip accessibilityLabel={changesAccessibilityLabel(changes)} accessibilityHint="Opens the changed files" onPress={changes.onOpen}>
 				<AppSymbol name="diff" size={iconSize.xs} color={t.textSecondary} />
@@ -818,7 +1049,19 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{heldSendId ? <View style={styles.errorRow}>
+				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
+				<Pressable
+					accessibilityRole="button"
+					accessibilityLabel="Discard the failed message"
+					android_ripple={buttonFeedback.android_ripple}
+					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
+				>
+					<Text style={styles.errorActionText}>Discard</Text>
+				</Pressable>
+			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;
@@ -900,11 +1143,22 @@ function Composer({
 			/> : null}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
-			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} onLayout={(event) => {
-				latestPillHeight.current = event.nativeEvent.layout.height;
-				if (effort.open || prList.open) setPillHeight(latestPillHeight.current);
+			{/* The pill's height goes to the effort slider and the permission picker
+			    floating over it, through their switches, so a change re-renders
+			    them, not the composer. A
+			    percentage `bottom` resolves against the pill's content box, which
+			    leaves out its padding, and sat the slider that far down over the
+			    pill's top edge. The PR list reads it too, while it is up. */}
+			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} ref={pillRef} onLayout={(event) => {
+				const height = event.nativeEvent.layout.height;
+				effort.slider.setBottom(height);
+				permissions.slider.setBottom(height);
+				latestPillHeight.current = height;
+				if (prList.open) setPillHeight(height);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
+				{starting && !stopped ? <ComposerStartingShimmer /> : null}
+				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
 						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
@@ -929,14 +1183,23 @@ function Composer({
 					{/* Return on a hardware keyboard (iPad); the wrapper holds the field's
 					    place in the row, so it hides with the field while dictating. */}
 					<HardwareReturn style={[styles.inputSlot, dictating && styles.hiddenField]} enabled={!sendBlocked} onReturn={(modifiers) => { void submit(hardwareReturnIntent(modifiers), "keyboard"); }}>
+						{/* iOS scrolls a field's padding with its text, so a scrolled draft
+						    showed a line cut through along the field's top. There the padding
+						    is this frame's instead, and the field, whole lines tall at its
+						    cap, scrolls inside its own edges. A tap on the frame still lands
+						    in the field, as a tap on its padding did. */}
+						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
 						<TextInput
 							ref={inputRef}
-							onLayout={pasteLayout}
+							onLayout={(event) => {
+								pasteLayout(event);
+								onFieldLayout(event);
+							}}
 							accessibilityLabel="Message the agent"
-							editable={!stopped && !submitting}
+							editable={!stopped && !submitting && !locked}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => setCursor(event.nativeEvent.selection.start)}
+							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => setFocused(false)}
 							placeholder={placeholder}
@@ -947,17 +1210,19 @@ function Composer({
 							// between the rule's min and max and then scrolls. Setting the
 							// height from the content-size event lagged a line behind, so
 							// each new line first scrolled the field and cut off its top line.
-							style={[styles.input, fieldSize.field, dictating && styles.hiddenField]}
+							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
 							maxLength={40_000}
 						/>
+						</Pressable>
 					</HardwareReturn>
+					{expandAction}
 				</Animated.View>
 				{/* Mounted closed too, at no height, so the settings are already
 				    drawn when the row opens rather than appearing partway through. */}
 				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
 					<View style={styles.settingsSlot}>
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, open: effort.open, onToggle: toggleEffort }} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -969,10 +1234,13 @@ function Composer({
 					{roundButton}
 				</View>
 				{/* The effort slider floats just above the pill, over the conversation. */}
-				{effort.open && pillHeight ? <EffortSliderOverlay choices={effort.choices} onChoose={effort.choose} onRelease={effort.release} bottom={pillHeight} /> : null}
+				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} />
+				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} />
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
+				</ComposerMenuAnchor>
 			</View>}
+			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
 		</Animated.View>
 	);
 }
@@ -1015,7 +1283,7 @@ const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, rig
  * One of the collapsed composer's chips: a compact glass capsule (an elevated
  * one on Android and before iOS 26) that opens what it names.
  */
-function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; children: ReactNode }) {
+function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; compact?: boolean; children: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
 	return <Pressable
@@ -1027,7 +1295,8 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, children
 		android_ripple={feedback.android_ripple}
 		disabled={!onPress}
 		onPress={onPress}
-		style={({ pressed }) => [styles.chip, pressed && feedback.pressed]}
+		// Compact: circles fill it nearly edge to edge, so one person's reads as a round chip.
+		style={({ pressed }) => [styles.chip, compact && styles.compactChip, pressed && feedback.pressed]}
 	>
 		<ComposerGlass radius={CHIP_HEIGHT / 2} />
 		{children}
@@ -1041,6 +1310,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
+	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+	errorText: { flex: 1, minWidth: 0 },
+	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
+	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
@@ -1056,6 +1329,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	chips: { gap: space.xs, paddingVertical: CHIP_SLOP },
 	// A capsule; the glass fills it on iOS 26, so the fill drops out there.
 	chip: { height: CHIP_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated, borderWidth: composerGlassSupported ? 0 : rowDividerWidth, borderColor: t.borderDefault },
+	compactChip: { paddingHorizontal: CHIP_PEOPLE_INSET },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },

@@ -10,7 +10,8 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate } = vi.hoisted(() => ({
+const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
+	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
 	postMock: vi.fn(),
@@ -24,6 +25,8 @@ const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalS
 	commitAttributionGate: { enabled: false },
 	modelVisibilityGate: { disabledModels: [] as string[] },
 }));
+
+vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useAgentReadinessQuery")>();
@@ -118,9 +121,7 @@ function renderSettings(projectId = "proj-1", workspaces?: WorkspaceSummary[], s
 			mutations: { retry: false },
 		},
 	});
-	if (workspaces) {
-		queryClient.setQueryData(workspaceQueryKey, workspaces);
-	}
+	queryClient.setQueryData(workspaceQueryKey, workspaces ?? []);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TestProjectSettings projectId={projectId} section={section} />
@@ -145,11 +146,6 @@ function submitSettings() {
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 }
 
-async function expectReplacementWithoutNavigation() {
-	await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-	expect(navigateMock).not.toHaveBeenCalled();
-	expect(closeSettingsMock).not.toHaveBeenCalled();
-}
 
 const agentCatalogResponse = {
 	data: {
@@ -197,6 +193,7 @@ function mockProject(project: Record<string, unknown>, agentResponse = agentCata
 
 beforeEach(() => {
 	getMock.mockReset();
+	applySelectionMock.mockReset().mockImplementation(async (_session, selection) => selection.model);
 	putMock.mockReset();
 	postMock.mockReset();
 	navigateMock.mockReset();
@@ -279,7 +276,7 @@ describe("ProjectSettingsForm", () => {
 		await userEvent.click(screen.getByRole("menuitem", { name: "Manage agents…" }));
 		await waitFor(() => expect(openGlobalSettingsMock).toHaveBeenCalled());
 
-		expect(openGlobalSettingsMock).toHaveBeenCalledWith("harness", { focusAgentId: selectedAgent, preserveProject: true });
+		expect(openGlobalSettingsMock).toHaveBeenCalledWith("harness", { focusAgentId: selectedAgent, harnessView: "local", preserveProject: true });
 		expect(trigger).toHaveTextContent(selectedLabel);
 	});
 
@@ -1005,6 +1002,17 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.getByRole("menuitem", { name: /Reasoning effort/ })).toBeInTheDocument();
 	});
 
+
+	it("displays an explicit orchestrator provider default without inheriting the shared model", async () => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { agentConfig: { model: "legacy-shared-model" }, worker: { agent: "codex" }, orchestrator: { agent: "claude-code", agentConfig: { model: "" } } },
+		});
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("legacy-shared-model");
+		expect(screen.getByRole("button", { name: "Orchestrator model" })).not.toHaveTextContent("legacy-shared-model");
+	});
+
 	it("loads agents fields and saves without dropping hidden workflow config", async () => {
 		mockProject({
 			id: "proj-1",
@@ -1081,7 +1089,7 @@ describe("ProjectSettingsForm", () => {
 				}),
 			},
 		});
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+		expect(postMock).not.toHaveBeenCalled();
 		expect(await screen.findByText("Saved")).toBeInTheDocument();
 	}, 20_000);
 
@@ -1158,6 +1166,60 @@ describe("ProjectSettingsForm", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		const request = putMock.mock.calls[0]?.[1];
 		expect(request?.body.config.autoReview).toBe(false);
+	});
+
+	it("loads and saves whether sessions always use a temporary browser profile", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+			},
+		});
+
+		renderSettings("proj-1", undefined, "general");
+
+		const startIn = await screen.findByRole("button", { name: "Sessions start in" });
+		expect(startIn).toHaveTextContent("Default profile");
+		await chooseOption(startIn, "Temporary browser");
+		expect(startIn).toHaveTextContent("Temporary browser");
+		submitSettings();
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.browserTemporary).toBe(true);
+	});
+
+	it("autosaves the sessions-start-in choice through PUT /api/v1/projects/{id} without a submit, even while the window is hidden", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+			},
+		});
+		const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+		const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		try {
+			renderSettings("proj-1", undefined, "general");
+			await chooseOption(await screen.findByRole("button", { name: "Sessions start in" }), "Temporary browser");
+
+			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+			expect(putMock.mock.calls[0]?.[0]).toBe("/api/v1/projects/{id}");
+			expect(putMock.mock.calls[0]?.[1]?.body.config.browserTemporary).toBe(true);
+		} finally {
+			visibility.mockRestore();
+			focus.mockRestore();
+		}
 	});
 
 	it("loads and saves whether workers request an AO review", async () => {
@@ -2086,39 +2148,19 @@ describe("ProjectSettingsForm", () => {
 		);
 	});
 
-	it("persists reviewer approval selected from the inherited reviewer after reload", async () => {
-		let savedConfig: Record<string, unknown> = {
-			worker: { agent: "codex" },
-			orchestrator: { agent: "claude-code" },
-		};
+	it("does not offer a reviewer approval for local projects", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") return agentCatalogResponse;
 			if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "codex", selectionMode: "text", models: [] } };
 			return { data: { status: "ok", project: {
 				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
-				repo: "", config: savedConfig,
+				repo: "", config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, reviewers: [{ harness: "agy" }] },
 			} } };
 		});
-		putMock.mockImplementation(async (_path: string, request: { body: { config: Record<string, unknown> } }) => {
-			savedConfig = request.body.config;
-			return { data: { project: {} }, error: undefined };
-		});
 
-		const first = render(
-			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-				<TestProjectSettings projectId="proj-1" section="agents" />
-			</QueryClientProvider>,
-		);
-		const approval = await screen.findByRole("button", { name: "Reviewer approval" });
-		expect(approval).toHaveTextContent("Auto");
-		await chooseOption(approval, "Accept edits");
-		submitSettings();
-		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		expect(savedConfig.reviewers).toEqual([{ harness: "codex", agentConfig: { permissions: "accept-edits" } }]);
-
-		first.unmount();
 		renderSettings("proj-1", undefined, "agents");
-		expect(await screen.findByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Accept edits");
+		expect(await screen.findByRole("button", { name: "Worker approval" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Reviewer approval" })).not.toBeInTheDocument();
 	});
 
 	it("hides the Copilot reviewer when its binary is missing", async () => {
@@ -2343,6 +2385,12 @@ describe("ProjectSettingsForm", () => {
 		);
 		await userEvent.click(await screen.findByRole("button", { name: "Add assignee" }));
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.click(screen.getByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		fireEvent.keyDown(screen.getByLabelText("Label"), { key: "Enter", isComposing: true });
+		expect(screen.getByRole("textbox", { name: "Label" })).toBeInTheDocument();
+		await userEvent.keyboard("{Enter}");
+		expect(screen.queryByRole("textbox", { name: "Label" })).not.toBeInTheDocument();
 
 		submitSettings();
 
@@ -2351,6 +2399,43 @@ describe("ProjectSettingsForm", () => {
 		expect(body.config.trackerIntake).toEqual({
 			enabled: true,
 			assignee: "octocat",
+			label: "self-merge-candidate",
+		});
+	});
+
+	it("saves an intake label only when editing finishes, and Escape discards the edit", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+				trackerIntake: { enabled: true, assignee: "*", label: "ready" },
+			},
+		});
+
+		renderSettings("proj-1", undefined, "general");
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect(putMock).not.toHaveBeenCalled();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByText("ready")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit Label" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Label" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "Label" }), "self-merge-candidate{Enter}");
+
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+		expect(putMock.mock.calls[0]?.[1]?.body.config.trackerIntake).toEqual({
+			enabled: true,
+			assignee: "*",
+			label: "self-merge-candidate",
 		});
 	});
 
@@ -2541,80 +2626,114 @@ describe("ProjectSettingsForm", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("navigates to the replacement orchestrator after changing the default agent", async () => {
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: {
-				worker: { agent: "codex" },
-				orchestrator: { agent: "claude-code" },
-			},
-		});
 
+	it("saves future defaults without spawning when there is no running orchestrator", async () => {
+		mockProject(projectForSync());
 		renderSettings("proj-1", undefined, "agents");
-
-		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "Goose");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
 		submitSettings();
-
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		await expectReplacementWithoutNavigation();
-		expect(setOrchestratorReplacementErrorMock).not.toHaveBeenCalled();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps the config save successful when orchestrator replacement fails", async () => {
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: {
-				worker: { agent: "codex" },
-				orchestrator: { agent: "claude-code" },
-			},
-		});
-		postMock.mockResolvedValue({
-			data: undefined,
-			error: {
-				code: "ORCHESTRATOR_SPAWN_FAILED",
-				message: "missing goose binary",
-				requestId: "request-42",
-			},
-			response: { status: 500 },
-		});
 
-		const queryClient = renderSettings("proj-1", undefined, "agents");
-		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-
-		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "goose");
+	it.each(["agent", "model"] as const)("saves a future orchestrator %s default while its terminal session keeps running", async (field) => {
+		mockProject(projectForSync());
+		const workspaces = runningWorkspace();
+		workspaces[0].sessions[0].mode = "tui";
+		renderSettings("proj-1", workspaces, "agents");
+		const picker = await screen.findByRole("button", { name: "Orchestrator agent" });
+		if (field === "agent") await chooseOption(picker, "Goose");
+		else await chooseCustomModel("Orchestrator model", "future-model");
 		submitSettings();
-
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(await screen.findByText("Saved")).toBeInTheDocument();
-		expect(await screen.findByText("Orchestrator restart failed: missing goose binary")).toBeInTheDocument();
-		expect(screen.queryByText("Save failed")).not.toBeInTheDocument();
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
-		expect(closeSettingsMock).not.toHaveBeenCalled();
-		expect(setOrchestratorReplacementErrorMock).toHaveBeenCalledWith("proj-1", {
-			message: "missing goose binary",
-			code: "ORCHESTRATOR_SPAWN_FAILED",
-			requestId: "request-42",
-		});
-		expect(captureOrchestratorReplacementFailureMock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				code: "ORCHESTRATOR_SPAWN_FAILED",
-				requestId: "request-42",
-			}),
-			"proj-1",
-		);
+		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.orchestrator.agent).toBe(field === "agent" ? "goose" : "claude-code");
+		if (field === "model") expect(config.orchestrator.agentConfig.model).toBe("future-model");
+		expect(config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(applySelectionMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("waits for the existing orchestrator handoff before saving project settings", async () => {
+		mockProject(projectForSync());
+		let finish!: (model: string) => void;
+		applySelectionMock.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await waitFor(() => expect(applySelectionMock).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "goose", model: "" }, undefined));
+		expect(putMock).not.toHaveBeenCalled();
+		finish("actual-target-model");
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.orchestrator).toMatchObject({ agent: "goose", agentConfig: { model: "actual-target-model" } });
+		expect(config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+
+	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockResolvedValue("target-model");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, runningWorkspace());
+		vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
+			<TestProjectSettings projectId="proj-1" section={section} />
+		</QueryClientProvider>;
+		const view = render(page("agents"));
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await screen.findByText("Saved");
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock).toHaveBeenCalledTimes(1);
+		view.rerender(<TooltipProvider>{page("general")}</TooltipProvider>);
+		const name = await beginEdit("Project name");
+		fireEvent.change(name, { target: { value: "Renamed after switch" } });
+		await userEvent.keyboard("{Enter}");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[1][1].body).toMatchObject({ displayName: "Renamed after switch", config: { orchestrator: { agent: "goose", agentConfig: { model: "target-model" } } } });
+	});
+
+	it("applies a model-only choice to the running Chat without changing worker defaults", async () => {
+		mockProject(projectForSync());
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await screen.findByRole("button", { name: "Orchestrator agent" });
+		await chooseCustomModel("Orchestrator model", "picked-model");
+		submitSettings();
+		await waitFor(() => expect(applySelectionMock).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "claude-code", model: "picked-model" }, undefined));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps a failed switch visible and does not save requested defaults", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValue(new Error("target failed to start"));
+		const queryClient = renderSettings("proj-1", runningWorkspace(), "agents");
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		expect((await screen.findAllByText(/target failed to start/)).length).toBeGreaterThan(0);
+		expect(putMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 	});
 });
+
+function projectForSync() {
+	return { id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+		config: { worker: { agent: "codex", agentConfig: { model: "worker-model" } }, orchestrator: { agent: "claude-code" } } };
+}
+
+function runningWorkspace(): WorkspaceSummary[] {
+	return [{ id: "proj-1", name: "Project One", path: "/repo/project-one", sessions: [{
+		id: "proj-1-orchestrator", workspaceId: "proj-1", workspaceName: "Project One", title: "Orchestrator", provider: "claude-code", kind: "orchestrator", mode: "chat", branch: "ao/proj-1-orchestrator", status: "working", createdAt: "2026-07-03T00:00:00Z", updatedAt: "2026-07-03T00:00:00Z", prs: [],
+	}] }];
+}

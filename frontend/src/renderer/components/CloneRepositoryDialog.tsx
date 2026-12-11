@@ -1,5 +1,5 @@
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
-import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, Folder, Link2, LoaderCircle } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type CloneRepositoryDetails = {
 	remoteUrl: string;
@@ -37,6 +38,7 @@ export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
 export default function CloneRepositoryDialog({
 	firstRun = false,
+	backdrop = false,
 	onOpenLocalFolder,
 	onStartStandaloneAgent,
 	onChatsImported,
@@ -61,6 +63,8 @@ export default function CloneRepositoryDialog({
 	value,
 }: {
 	firstRun?: boolean;
+	/** Dims and blurs the page behind, as the app's other pop-ups do (a bot's repo question). */
+	backdrop?: boolean;
 	onOpenLocalFolder?: () => void;
 	onStartStandaloneAgent?: () => void;
 	/** Set when first run may offer the import step; runs once the import finished. */
@@ -274,236 +278,234 @@ export default function CloneRepositoryDialog({
 
 	useTelemetrySurface("onboarding", open && firstRun);
 	return (
-		<Dialog.Root open={open} onOpenChange={(next) => !next && !disabled && !firstRun && onClose()}>
-			<Dialog.Portal>
-				<Dialog.Content data-telemetry-surface={firstRun ? "onboarding" : undefined} onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
-					{(() => {
-						const render = (gh: GitHubState) => {
-						const showRepoPicker = firstRun && gh.hasGitHub;
-						// Setup is offered only once the user reaches something git-related.
-						const gate = (run: () => void) => {
-							if (gh.needsSetup) setFirstRunStep("github");
-							else run();
-						};
-						const stepContent = (<>
-					{firstRun && firstRunStep === "welcome" ? (
-						onChatsImported ? (
-							<WithImportOffer>
-								{(offer) => (
-									<FirstRunWelcome
-										disabled={disabled}
-										onNext={() => {
-											setImportOffered(offer);
-											setFirstRunStep(offer ? "import" : "sources");
-										}}
-									/>
-								)}
-							</WithImportOffer>
-						) : (
-							<FirstRunWelcome disabled={disabled} onNext={() => setFirstRunStep("sources")} />
-						)
-					) : null}
-					{firstRun && firstRunStep === "import" && onChatsImported ? (
-						<FirstRunImport
-							onBack={() => setFirstRunStep("welcome")}
-							onClose={onClose}
-							onSkip={() => setFirstRunStep("sources")}
-							onNothingToImport={() => {
-								setImportOffered(false);
-								setFirstRunStep("sources");
-							}}
-							onImported={onChatsImported}
-						/>
-					) : null}
-					{firstRun && firstRunStep === "github" ? <FirstRunGitHubStep
-						onBack={() => setFirstRunStep("sources")}
+		<Dialog open={open} onOpenChange={(next) => !next && !disabled && !firstRun && onClose()}>
+			<DialogContent showCloseButton={false} overlay={backdrop ? undefined : false} data-telemetry-surface={firstRun ? "onboarding" : undefined} onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] flex-col overflow-hidden p-0 gap-0 max-w-none ${shake || externalShake ? "modal-shake" : ""}`}>
+				{(() => {
+					const render = (gh: GitHubState) => {
+					const showRepoPicker = firstRun && gh.hasGitHub;
+					// Setup is offered only once the user reaches something git-related.
+					const gate = (run: () => void) => {
+						if (gh.needsSetup) setFirstRunStep("github");
+						else run();
+					};
+					const stepContent = (<>
+				{firstRun && firstRunStep === "welcome" ? (
+					onChatsImported ? (
+						<WithImportOffer>
+							{(offer) => (
+								<FirstRunWelcome
+									disabled={disabled}
+									onNext={() => {
+										setImportOffered(offer);
+										setFirstRunStep(offer ? "import" : "sources");
+									}}
+								/>
+							)}
+						</WithImportOffer>
+					) : (
+						<FirstRunWelcome disabled={disabled} onNext={() => setFirstRunStep("sources")} />
+					)
+				) : null}
+				{firstRun && firstRunStep === "import" && onChatsImported ? (
+					<FirstRunImport
+						onBack={() => setFirstRunStep("welcome")}
 						onClose={onClose}
-						onDone={() => setFirstRunStep("clone")}
-					/> : null}
-					{firstRun && firstRunStep === "sources" ? (
-						<FirstRunSources
-							disabled={disabled}
-							gh={gh}
-							onBack={() => setFirstRunStep(importOffered ? "import" : "welcome")}
-							onClose={onClose}
-							onPickRepo={(remoteUrl) => {
-								onChange({ ...value, remoteUrl });
-								setFirstRunStep("clone");
-							}}
-							onSubmitUrl={(remoteUrl) => {
-								onChange({ ...value, remoteUrl });
-								gate(() => setFirstRunStep("clone"));
-							}}
-							onOpenLocalFolder={onOpenLocalFolder}
-							onStartStandaloneAgent={onStartStandaloneAgent}
-						/>
-					) : null}
-					{!firstRun || firstRunStep === "clone" ? <>
-					<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
-						<Button
-							type="button"
-							variant="secondary"
-							size="icon"
-							aria-label={t("createProject.cloneBack")}
-							disabled={disabled || choosingDestination}
-							onClick={firstRun ? () => setFirstRunStep("sources") : onBack}
-						>
-							<ChevronLeft className="size-4" aria-hidden="true" />
-						</Button>
-						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-[18px] text-balance font-semibold text-[var(--color-text-import-title)]">
-								{firstRun ? t("firstRun.startProject") : t("createProject.cloneTitle")}
-							</Dialog.Title>
-							<Dialog.Description className={firstRun ? "mt-1 text-[13px] leading-5 text-muted-foreground" : "sr-only"}>
-								{firstRun ? t("firstRun.description") : t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
-							</Dialog.Description>
-						</div>
-						<CloseButton
-							aria-label={t("createProject.cloneClose")}
-							disabled={disabled || choosingDestination}
-							onClick={onClose}
-						/>
+						onSkip={() => setFirstRunStep("sources")}
+						onNothingToImport={() => {
+							setImportOffered(false);
+							setFirstRunStep("sources");
+						}}
+						onImported={onChatsImported}
+					/>
+				) : null}
+				{firstRun && firstRunStep === "github" ? <FirstRunGitHubStep
+					onBack={() => setFirstRunStep("sources")}
+					onClose={onClose}
+					onDone={() => setFirstRunStep("clone")}
+				/> : null}
+				{firstRun && firstRunStep === "sources" ? (
+					<FirstRunSources
+						disabled={disabled}
+						gh={gh}
+						onBack={() => setFirstRunStep(importOffered ? "import" : "welcome")}
+						onClose={onClose}
+						onPickRepo={(remoteUrl) => {
+							onChange({ ...value, remoteUrl });
+							setFirstRunStep("clone");
+						}}
+						onSubmitUrl={(remoteUrl) => {
+							onChange({ ...value, remoteUrl });
+							gate(() => setFirstRunStep("clone"));
+						}}
+						onOpenLocalFolder={onOpenLocalFolder}
+						onStartStandaloneAgent={onStartStandaloneAgent}
+					/>
+				) : null}
+				{!firstRun || firstRunStep === "clone" ? <>
+				<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
+					<Button
+						type="button"
+						variant="secondary"
+						size="icon"
+						aria-label={t("createProject.cloneBack")}
+						disabled={disabled || choosingDestination}
+						onClick={firstRun ? () => setFirstRunStep("sources") : onBack}
+					>
+						<ChevronLeft className="size-icon-md" aria-hidden="true" />
+					</Button>
+					<div className="min-w-0 flex-1 pr-8">
+						<DialogTitle className="text-dialog-title text-balance font-semibold text-[var(--color-text-import-title)]">
+							{firstRun ? t("firstRun.startProject") : t("createProject.cloneTitle")}
+						</DialogTitle>
+						<DialogDescription className={firstRun ? "mt-1 text-control leading-5 text-muted-foreground" : "sr-only"}>
+							{firstRun ? t("firstRun.description") : t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
+						</DialogDescription>
 					</div>
+					<CloseButton
+						aria-label={t("createProject.cloneClose")}
+						disabled={disabled || choosingDestination}
+						onClick={onClose}
+					/>
+				</div>
 
-					<form className="min-h-0 overflow-y-auto" onSubmit={submit}>
-						<div className="space-y-4 px-4 pb-1 pt-4">
-							{parentError || destinationPickerError ? (
-								<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-[12px] leading-5 text-destructive" role="alert">
-									{destinationPickerError ?? parentError}
-								</div>
-							) : null}
+				<form className="min-h-0 overflow-y-auto" onSubmit={submit}>
+					<div className="space-y-4 px-4 pb-1 pt-4">
+						{parentError || destinationPickerError ? (
+							<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-label leading-5 text-destructive" role="alert">
+								{destinationPickerError ?? parentError}
+							</div>
+						) : null}
 
-							<div className="space-y-2">
-								<div className="relative">
-									<Label htmlFor="cloneRepositoryUrl" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-										{showRepoPicker ? t("firstRun.pickRepo") : t("createProject.cloneRepositoryUrl")}
-									</Label>
-									<AnimatePresence initial={false}>
-										{inlineRepositoryError ? (
-											<motion.p
-												id="cloneRepositoryUrlError"
-												key={urlError ? "repository-url-error" : "duplicate-project-error"}
-												initial={{ opacity: 0, filter: "blur(2px)" }}
-												animate={{ opacity: 1, filter: "blur(0px)" }}
-												exit={{ opacity: 0, filter: "blur(2px)" }}
-												transition={{ duration: 0.15, ease: "easeOut" }}
-												className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-[12px] leading-5 text-destructive"
-												role="alert"
-											>
-												{inlineRepositoryError}
-											</motion.p>
-										) : null}
-									</AnimatePresence>
-								</div>
-								{showRepoPicker ? (
-									<GitHubRepoPicker disabled={disabled} value={value.remoteUrl} onChange={(remoteUrl) => onChange({ ...value, remoteUrl })} />
-								) : <div className="relative">
+						<div className="space-y-2">
+							<div className="relative">
+								<Label htmlFor="cloneRepositoryUrl" className="text-control font-semibold text-[var(--color-text-import-title)]">
+									{showRepoPicker ? t("firstRun.pickRepo") : t("createProject.cloneRepositoryUrl")}
+								</Label>
+								<AnimatePresence initial={false}>
+									{inlineRepositoryError ? (
+										<motion.p
+											id="cloneRepositoryUrlError"
+											key={urlError ? "repository-url-error" : "duplicate-project-error"}
+											initial={{ opacity: 0, filter: "blur(2px)" }}
+											animate={{ opacity: 1, filter: "blur(0px)" }}
+											exit={{ opacity: 0, filter: "blur(2px)" }}
+											transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
+											className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-label leading-5 text-destructive"
+											role="alert"
+										>
+											{inlineRepositoryError}
+										</motion.p>
+									) : null}
+								</AnimatePresence>
+							</div>
+							{showRepoPicker ? (
+								<GitHubRepoPicker disabled={disabled} value={value.remoteUrl} onChange={(remoteUrl) => onChange({ ...value, remoteUrl })} />
+							) : <div className="relative">
+								<Input
+									id="cloneRepositoryUrl"
+									autoFocus
+									autoCapitalize="none"
+									autoComplete="off"
+									aria-describedby={`cloneRepositoryUrlHelp${inlineRepositoryError ? " cloneRepositoryUrlError" : ""}`}
+									aria-invalid={urlError || duplicateError ? true : undefined}
+									className={`bg-[var(--color-bg-import-card)] pl-10 pr-10 text-control ${firstRun ? "" : "font-mono"}`}
+									disabled={disabled}
+									placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
+									spellCheck={false}
+									value={value.remoteUrl}
+									onChange={(event) => onChange({ ...value, remoteUrl: event.target.value })}
+									onBlur={() => setRepositoryFieldTouched(true)}
+								/>
+								{currentCheck?.kind === "checking" ? (
+									<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-icon-md -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
+								) : null}
+								<RepositoryOwnerIcon owner={repositoryAvatar?.owner ?? null} avatarUrl={repositoryAvatar?.url ?? null} />
+							</div>}
+							<span id="cloneRepositoryUrlHelp" className="sr-only">
+								{t("createProject.cloneRepositoryUrlHelp")}
+							</span>
+						</div>
+
+						<div className="space-y-2">
+							<Label htmlFor="cloneDestination" className="text-control font-semibold text-[var(--color-text-import-title)]">
+								{t("createProject.cloneDestination")}
+							</Label>
+							<div data-field="field" className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-control text-foreground">
+								<div className="relative min-w-0 flex-1">
+									<Folder className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 									<Input
-										id="cloneRepositoryUrl"
-										autoFocus
+										id="cloneDestination"
+										data-field="none"
+										className={`border-transparent bg-transparent pl-10 text-control ${firstRun ? "" : "font-mono"}`}
+										aria-describedby={`cloneDestinationHelp${destinationError ? " cloneDestinationError" : ""}`}
+										aria-invalid={Boolean(destinationError)}
+										disabled={disabled || choosingDestination}
 										autoCapitalize="none"
 										autoComplete="off"
-										aria-describedby={`cloneRepositoryUrlHelp${inlineRepositoryError ? " cloneRepositoryUrlError" : ""}`}
-										aria-invalid={urlError || duplicateError ? true : undefined}
-										className={`bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
-										disabled={disabled}
-										placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
 										spellCheck={false}
-										value={value.remoteUrl}
-										onChange={(event) => onChange({ ...value, remoteUrl: event.target.value })}
-										onBlur={() => setRepositoryFieldTouched(true)}
+										placeholder={t("createProject.cloneDestinationPlaceholder")}
+										value={value.destinationParent}
+										onChange={(event) => onChange({ ...value, destinationParent: event.target.value })}
 									/>
-									{currentCheck?.kind === "checking" ? (
-										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
-									) : null}
-									<RepositoryOwnerIcon owner={repositoryAvatar?.owner ?? null} avatarUrl={repositoryAvatar?.url ?? null} />
-								</div>}
-								<span id="cloneRepositoryUrlHelp" className="sr-only">
-									{t("createProject.cloneRepositoryUrlHelp")}
-								</span>
-							</div>
-
-							<div className="space-y-2">
-								<Label htmlFor="cloneDestination" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-									{t("createProject.cloneDestination")}
-								</Label>
-								<div data-field="field" className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-[13px] text-foreground">
-									<div className="relative min-w-0 flex-1">
-										<Folder className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
-										<Input
-											id="cloneDestination"
-											data-field="none"
-											className={`border-transparent bg-transparent pl-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
-											aria-describedby={`cloneDestinationHelp${destinationError ? " cloneDestinationError" : ""}`}
-											aria-invalid={Boolean(destinationError)}
-											disabled={disabled || choosingDestination}
-											autoCapitalize="none"
-											autoComplete="off"
-											spellCheck={false}
-											placeholder={t("createProject.cloneDestinationPlaceholder")}
-											value={value.destinationParent}
-											onChange={(event) => onChange({ ...value, destinationParent: event.target.value })}
-										/>
-									</div>
-									<Button
-										aria-label={t("createProject.cloneChooseDestination")}
-										variant="ghost"
-										size="none"
-										className="h-full rounded-none border-0 border-l border-border/60 px-4"
-										disabled={disabled || choosingDestination}
-										type="button"
-										onClick={() => void chooseDestination()}
-									>
-										{t("createProject.cloneChoose")}
-									</Button>
 								</div>
-								<p id="cloneDestinationHelp" className="text-pretty text-[12px] leading-5 text-[var(--color-text-import-muted)]">
-									{cloning && targetPath
-										? t("createProject.cloneDestinationInProgress", { path: targetPath })
-										: targetPath
-											? t("createProject.cloneDestinationTarget", { path: targetPath })
-											: t("createProject.cloneDestinationHelp")}
-								</p>
-								{currentCheck?.kind === "error" ? (
-									<div role="alert" className="space-y-2 text-[12px] text-destructive">
-										<p>{currentCheck.message}</p>
-										<Button type="button" variant="secondary" disabled={disabled} onClick={() => setCheckAttempt((attempt) => attempt + 1)}>{t("createProject.retry")}</Button>
-									</div>
-								) : null}
-								{destination?.exists ? (
-									<div className="space-y-2 text-[12px]" role="status">
-										<p>{t("createProject.cloneDestinationConflict", { path: destination.path })}</p>
-										{destination.canUseExisting ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => onUseExisting(destination.path)}>{t("createProject.cloneUseExisting")}</Button> : null}
-									</div>
-								) : null}
-								{destinationError ? (
-									<p id="cloneDestinationError" className="text-pretty text-[12px] leading-5 text-destructive" role="alert">
-										{destinationError}
-									</p>
-								) : null}
-							</div>
-
-						</div>
-
-						{activity ? <CloneActivityRow activity={activity} elapsed={elapsed} progress={progress} /> : null}
-						<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
-							<div className="flex items-center justify-end gap-3">
-								{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
-								<Button type="submit" variant="primary" disabled={!canContinue}>
-									{cloning && !activity ? <><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+								<Button
+									aria-label={t("createProject.cloneChooseDestination")}
+									variant="ghost"
+									size="none"
+									className="h-full rounded-none border-0 border-l border-border/60 px-4"
+									disabled={disabled || choosingDestination}
+									type="button"
+									onClick={() => void chooseDestination()}
+								>
+									{t("createProject.cloneChoose")}
 								</Button>
 							</div>
+							<p id="cloneDestinationHelp" className="text-pretty text-label leading-5 text-[var(--color-text-import-muted)]">
+								{cloning && targetPath
+									? t("createProject.cloneDestinationInProgress", { path: targetPath })
+									: targetPath
+										? t("createProject.cloneDestinationTarget", { path: targetPath })
+										: t("createProject.cloneDestinationHelp")}
+							</p>
+							{currentCheck?.kind === "error" ? (
+								<div role="alert" className="space-y-2 text-label text-destructive">
+									<p>{currentCheck.message}</p>
+									<Button type="button" variant="secondary" disabled={disabled} onClick={() => setCheckAttempt((attempt) => attempt + 1)}>{t("createProject.retry")}</Button>
+								</div>
+							) : null}
+							{destination?.exists ? (
+								<div className="space-y-2 text-label" role="status">
+									<p>{t("createProject.cloneDestinationConflict", { path: destination.path })}</p>
+									{destination.canUseExisting ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => onUseExisting(destination.path)}>{t("createProject.cloneUseExisting")}</Button> : null}
+								</div>
+							) : null}
+							{destinationError ? (
+								<p id="cloneDestinationError" className="text-pretty text-label leading-5 text-destructive" role="alert">
+									{destinationError}
+								</p>
+							) : null}
 						</div>
-					</form>
-					</> : null}
-						</>);
-						return firstRun ? <AnimatedStepBody>{stepContent}</AnimatedStepBody> : stepContent;
-						};
-						return firstRun ? <WithGitHubState>{render}</WithGitHubState> : render(NO_GITHUB_STATE);
-					})()}
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+
+					</div>
+
+					{activity ? <CloneActivityRow activity={activity} elapsed={elapsed} progress={progress} /> : null}
+					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
+						<div className="flex items-center justify-end gap-3">
+							{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
+							<Button type="submit" variant="primary" disabled={!canContinue}>
+								{cloning && !activity ? <><LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+							</Button>
+						</div>
+					</div>
+				</form>
+				</> : null}
+					</>);
+					return firstRun ? <AnimatedStepBody>{stepContent}</AnimatedStepBody> : stepContent;
+					};
+					return firstRun ? <WithGitHubState>{render}</WithGitHubState> : render(NO_GITHUB_STATE);
+				})()}
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -545,16 +547,16 @@ function CloneActivityRow({
 				? t("createProject.cloneStep", { step: t(clonePhaseKeys[phase]), seconds: elapsed })
 				: t("createProject.cloneStepPercent", { step: t(clonePhaseKeys[phase]), percent, seconds: elapsed });
 	return (
-		<div className="flex items-center gap-2 px-4 pt-3 text-[12px] leading-5 text-muted-foreground" role="status" aria-live="polite">
-			<LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+		<div className="flex items-center gap-2 px-4 pt-3 text-label leading-5 text-muted-foreground" role="status" aria-live="polite">
+			<LoaderCircle className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />
 			<span className="relative block h-5 min-w-0 flex-1 overflow-hidden">
 				<AnimatePresence initial={false}>
 					<motion.span
 						key={step}
 						className="chat-working-shimmer absolute inset-x-0 top-0 truncate tabular-nums"
 						initial={reducedMotion ? false : { opacity: 0, y: "100%" }}
-						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : 0.24, ease: "easeOut" } }}
-						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: 0.2, ease: "easeIn" } }}
+						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT } }}
+						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: MOTION_S.moderate, ease: EASE_OUT } }}
 					>
 						{label}
 					</motion.span>
@@ -586,7 +588,7 @@ function RepositoryOwnerIcon({
 	return (
 		<span className="pointer-events-none absolute left-3 top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center text-[var(--color-text-import-muted)]" aria-hidden="true">
 			<span className="relative block size-4">
-				{!visible ? <Link2 className="absolute inset-0 size-4" /> : null}
+				{!visible ? <Link2 className="absolute inset-0 size-icon-md" /> : null}
 				{avatarUrl ? (
 					<img
 						alt=""
@@ -600,7 +602,7 @@ function RepositoryOwnerIcon({
 					/>
 				) : null}
 				{showSkeleton ? <span className="absolute inset-0 size-4 animate-pulse rounded-full bg-muted-foreground/40" /> : null}
-				{showFallback ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-[9px] font-semibold leading-4 text-muted-foreground">{ownerInitials(owner)}</span> : null}
+				{showFallback ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-glyph font-semibold leading-4 text-muted-foreground">{ownerInitials(owner)}</span> : null}
 			</span>
 		</span>
 	);

@@ -80,7 +80,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search [query]",
 		Short: "Search past sessions by title, message, tool output, and touched files",
-		Long: "Search every past AO session — live, hibernated, and terminated — for a word, a phrase, or a PR URL.\n\n" +
+		Long: "Search every past Orchestrator session — live, hibernated, and terminated — for a word, a phrase, or a PR URL.\n\n" +
 			"Each session is listed once, at its best-matching message, with how many of its messages matched (--per-message lists\n" +
 			"every matching message). Ranking is BM25: words may be asked as a question (\"how did we fix the flaky\n" +
 			"login test\"); word forms match (\"failing\" finds \"failed\"). One score per session blends its name and\n" +
@@ -191,7 +191,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 			return writeSessionSearchTable(cmd, response)
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "Only results from this project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Only results from this project id")
 	cmd.Flags().StringVar(&harness, "harness", "", "Only results from this harness, such as claude-code or codex")
 	cmd.Flags().StringVar(&status, "status", "", "Only sessions in this state: killed, live, or hibernated")
 	cmd.Flags().StringVar(&path, "path", "", "Only sessions that touched a path containing this text")

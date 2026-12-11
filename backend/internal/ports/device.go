@@ -2,7 +2,9 @@ package ports
 
 import (
 	"context"
-	"errors"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DevicePlatform names the mobile OS a simulator or emulator runs.
@@ -27,8 +29,17 @@ type DeviceInfo struct {
 	// device passes over for a phone.
 	Tablet bool
 	// BootID changes each time the device boots (a simulator's simctl
-	// lastUsedAt); empty when the provider cannot tell.
+	// lastUsedAt, an emulator's process id and start time); empty when the
+	// provider cannot tell.
 	BootID string
+}
+
+// DeviceUseChecker is implemented by providers that can tell whether a tool
+// outside AO is working on a device right now: a build, a test run, an install
+// or a log stream started against its id. The device service does not put
+// such a device to sleep or shut it down to make room.
+type DeviceUseChecker interface {
+	DeviceInUse(ctx context.Context, device DeviceInfo) bool
 }
 
 // DeviceBootWatcher is implemented by providers whose stream helpers can
@@ -85,10 +96,14 @@ type DeviceProvider interface {
 	Launch(ctx context.Context, device DeviceInfo, appID string) error
 	Screenshot(ctx context.Context, device DeviceInfo) ([]byte, error)
 	Hub(ctx context.Context) (DeviceHubEndpoint, error)
+	// AgentControl binds the agent's command for the session's device of
+	// device.Platform: a session holds at most one device per platform, each
+	// with its own command.
 	AgentControl(device DeviceInfo, sessionID string) (DeviceAgentControl, error)
 	// ReleaseControl drops the agent driver's hold on a device for every AO
-	// session except keepSessionID (empty releases all), so a device AO hands
-	// to a new session is not still claimed by an ended one.
+	// session except keepSessionID's lease of that device's platform (empty
+	// releases all), so a device AO hands to a new session is not still
+	// claimed by an ended one.
 	ReleaseControl(ctx context.Context, device DeviceInfo, keepSessionID string) error
 	Close() error
 }
@@ -126,9 +141,41 @@ type DevicePlatformLister interface {
 
 // DeviceControlRevoker is implemented by a provider whose agent command
 // outlives the lease it was bound for: a session that no longer holds a device
-// must not keep driving it, so RevokeControl turns that command off.
+// must not keep driving it, so RevokeControl turns the command for the
+// session's device of that platform off.
 type DeviceControlRevoker interface {
-	RevokeControl(sessionID string) error
+	RevokeControl(sessionID string, platform DevicePlatform) error
+}
+
+// DeviceSessionCommand is implemented by a provider whose agent commands live
+// on disk: besides one command per platform, it keeps a session-wide command
+// that runs the session's only device's command, and refuses (naming each
+// platform's command) while the session holds two, or none.
+type DeviceSessionCommand interface {
+	BindSessionCommand(sessionID string, commands map[DevicePlatform]string) error
+}
+
+// DeviceAgentActivity is implemented by a provider whose agent command drives
+// the device without going through the daemon. The device service reads when
+// the agent last used it, to leave a device in use running, and marks the
+// command asleep while the device is shut down for being idle, so the agent's
+// next command starts it again first.
+type DeviceAgentActivity interface {
+	// AgentLastUsed is when the session's agent last ran the command of its
+	// device of that platform, or the zero time when it never did.
+	AgentLastUsed(sessionID string, platform DevicePlatform) time.Time
+	// SetAgentAsleep marks the session's device of that platform asleep (shut
+	// down while its lease holds) or awake again.
+	SetAgentAsleep(sessionID string, platform DevicePlatform, asleep bool) error
+}
+
+// DeviceStreamRestorer is implemented by a provider whose stream comes back
+// from a boot at its helper's default quality. The device service sets it
+// again after each boot, beside the viewer's first connection rather than
+// before the boot returns: on an emulator the hub takes over a second to
+// answer, which every wake would wait out.
+type DeviceStreamRestorer interface {
+	RestoreStreamQuality(ctx context.Context, device DeviceInfo)
 }
 
 // DeviceButtonPresser is implemented by a provider whose hardware buttons

@@ -363,7 +363,7 @@ function CommentTargetWith({
 				// message has one.
 				<div
 					className={cn(
-						"absolute -right-9 z-20 flex rounded-lg border border-border bg-popover opacity-0 shadow-sm transition-opacity duration-150 ease-out focus-within:opacity-100 group-hover/comment:opacity-100 motion-reduce:transition-none",
+						"absolute -right-9 z-20 flex rounded-lg border border-border bg-popover opacity-0 shadow-sm transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/comment:opacity-100 motion-reduce:transition-none",
 						comments ? "top-8" : "top-0",
 					)}
 					data-comment-toolbar=""
@@ -380,7 +380,7 @@ function CommentTargetWith({
 								type="button"
 								variant="quiet"
 							>
-								<MessageSquarePlus aria-hidden="true" className="size-icon-base" />
+								<MessageSquarePlus aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("comment.action")}</TooltipContent>
@@ -406,7 +406,7 @@ function CommentTargetWith({
 					type="button"
 					variant="quiet"
 				>
-					<MessageSquare aria-hidden="true" className="size-icon-base" />
+					<MessageSquare aria-hidden="true" className="size-icon-md" />
 				</Button>
 			) : null}
 		</div>

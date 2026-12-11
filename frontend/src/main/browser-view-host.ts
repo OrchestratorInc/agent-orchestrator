@@ -1,1064 +1,198 @@
-import { describePanelApprovalTarget } from "./browser-approval-panel";
-import {
-  APPROVAL_DISARM_PRESS_SCRIPT,
-  APPROVAL_FOCUS_SCRIPT,
-  approvalArmPressScript,
-} from "../shared/browser-approval-describe";
 import {
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
   sanitizeURLsInText,
 } from "../shared/browser-sanitize";
 import type {
-  IpcMain,
   IpcMainEvent,
   IpcMainInvokeEvent,
   NativeImage,
-  Rectangle,
   Session,
-  View,
   WebContents,
-  OpenDevToolsOptions,
 } from "electron";
-import { nativeImage } from "electron";
-import { createHash, randomUUID } from "node:crypto";
-import type { BrowserCloseFailure } from "./browser-close-diagnostics";
 import type {
-  BrowserAnnotationCancelPayload,
   BrowserAnnotationActionInput,
+  BrowserAnnotationCancelPayload,
   BrowserAnnotationCompleteInput,
-  BrowserAnnotationContext,
   BrowserAnnotationDiscardInput,
   BrowserAnnotationModeInput,
   BrowserAnnotationPageCancelPayload,
   BrowserAnnotationPageSubmitPayload,
   BrowserAnnotationSession,
   BrowserAnnotationSnapshot,
-  BrowserAnnotationStatePayload,
   BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
 import { createBrowserAnnotationSession } from "../shared/browser-annotations";
 import {
-  browserProfilePartition,
   isValidBrowserProfileSessionId,
   normalizeBrowserProfileId,
   type BrowserProfileId,
-  type BrowserProfileViewState,
   type BrowserProfileUsage,
+  type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import {
+  agentCommandStarted,
+  navigationCommitted,
+  navigationFailed,
+  navigationStarted,
+  newNavigationUsage,
+  personIntent,
+  remotePageMoved,
+  type NavigationUsageKind,
+} from "./browser-host/navigation-usage";
+import { agentCommandOnTab, liveAgentTargetTab } from "./browser-host/utils";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
-import type {
-  AppShortcutId,
-  KeybindingOverrides,
-  ShortcutChord,
-} from "../shared/shortcuts";
-import type { AgentBrowserRuntime } from "./agent-browser-runtime";
-import type { CredentialFiller } from "./browser-vault-fill";
 import type {
   AgentBrowserTarget,
   AgentBrowserTargetProvider,
 } from "./agent-browser-cdp-bridge";
-import type { BrowserProfileStore } from "./browser-profile-store";
-import type { BrowserHistoryStore } from "./browser-history-store";
-import type { BrowserDownloadManager } from "./browser-download-manager";
-import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
-import { matchInstruction } from "./browser-act-matcher";
 import { trustPreviewCertificate } from "./preview-certificate";
-import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
-import type { ActCandidate } from "./browser-act-matcher";
+import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
 import { BrowserScreencast } from "./browser-screencast";
-import { type BrowserSiteBlock, canOpenInUserBrowser, classifySiteResponse, isLoopbackHost } from "../shared/browser-site-block";
-import type { UserBrowser } from "./user-browser";
+import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
 import type {
-	BrowserLiveSink,
-	BrowserLiveState,
-	BrowserRemoteInput,
-	BrowserRemoteNavigation,
-	BrowserRemoteTabAction,
+  BrowserLiveSink,
+  BrowserLiveState,
+  BrowserRemoteInput,
+  BrowserRemoteNavigation,
+  BrowserRemoteTabAction,
 } from "./browser-live-types";
 
-function isValidAnnotationContext(
-  value: unknown,
-): value is BrowserAnnotationContext {
-  if (typeof value !== "object" || value === null) return false;
-  const context = value as {
-    url?: unknown;
-    tag?: unknown;
-    classes?: unknown;
-    selector?: unknown;
-    size?: unknown;
-    computedStyle?: unknown;
-  };
-  if (typeof context.url !== "string") return false;
-  if (typeof context.tag !== "string") return false;
-  if (!Array.isArray(context.classes)) return false;
-  if (typeof context.selector !== "string") return false;
-  if (typeof context.size !== "object" || context.size === null) return false;
-  const size = context.size as { width?: unknown; height?: unknown };
-  if (typeof size.width !== "number" || typeof size.height !== "number")
-    return false;
-  if (
-    typeof context.computedStyle !== "object" ||
-    context.computedStyle === null
-  )
-    return false;
-  return true;
-}
+import {
+  AGENT_KEEPALIVE_SCREENCAST,
+  ANNOTATION_SNAPSHOT_MAX_DIMENSION,
+  ANNOTATION_SNAPSHOT_TIMEOUT_MS,
+  BROWSER_NO_DRAG_CSS,
+  BROWSER_VIEW_BORDER_RADIUS,
+  DEFAULT_AGENT_IDLE_RELEASE_MS,
+  DEFAULT_AGENT_TAB_PRIME_MS,
+  DEFAULT_ENTRY_READY_TIMEOUT_MS,
+  DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
+  MAX_BROWSER_SIGNAL_BYTES,
+  MAX_BROWSER_SIGNALS,
+  OFFSCREEN_BOUNDS,
+  POPUP_TARGET_SYNC_TIMEOUT_MS,
+  PROFILE_SWITCH_SETTLE_MS,
+  SCREENSHOT_FALLBACK_TIMEOUT_MS,
+  SITE_CHALLENGE_GRACE_MS,
+  SITE_CHALLENGE_LOOP_MS,
+  browserScrollbarCSS,
+  type BrowserAgentActivityState,
+  type BrowserBoundsInput,
+  type BrowserDevToolsInput,
+  type BrowserDevToolsPlacement,
+  type BrowserDevToolsState,
+  type BrowserElectronSession,
+  type BrowserEntry,
+  type BrowserFindInput,
+  type BrowserFindState,
+  type BrowserFindStopInput,
+  type BrowserNavState,
+  type BrowserNavigateInput,
+  type BrowserPopupOptions,
+  type BrowserRect,
+  type BrowserRuntimeState,
+  type BrowserSessionEntry,
+  type BrowserShortcutAction,
+  type BrowserSignalEntry,
+  type BrowserTabState,
+  type BrowserTabsState,
+  type BrowserViewHost,
+  type BrowserViewHostOptions,
+  type BrowserViewLike,
+  type BrowserWebContents,
+  type InternalBrowserDevToolsOperation,
+  type TabDriver,
+  type TabNavCommand,
+} from "./browser-host/types";
+import {
+  abortableBrowserResult,
+  activeEntry,
+  agentTargetId,
+  browserError,
+  browserShortcutAction,
+  canWriteBrowserClipboard,
+  clampBoundsToWindow,
+  emptyNavState,
+  externalText,
+  isAgentBrowserCommandFailure,
+  isAllowedBrowserURL,
+  isBlankBrowserEntry,
+  isBrowserTargetMismatch,
+  isHardReloadShortcut,
+  isTabOnScreen,
+  isTemporaryBrowserPartition,
+  listTabs,
+  normalizeAgentBrowserURL,
+  normalizeBrowserURL,
+  previewTab,
+  pushNavState,
+  pushTabsState,
+  readNavState,
+  remoteHostOfBrowserSession,
+  scaleBoundsForZoom,
+  sessionBrowserPartition,
+  shellContents,
+  shouldHandleAppShortcutInBrowserContext,
+  stringArg,
+  tabResult,
+  throwIfAborted,
+} from "./browser-host/utils";
+import {
+  annotationPageKey,
+  annotationSessionFor,
+  cancelAnnotation,
+  isSameAnnotationPage,
+  isValidAnnotationSession,
+  pushAnnotationState,
+  storeAnnotationSession,
+} from "./browser-host/annotations";
+import { wireFaviconEvents } from "./browser-host/favicons";
+import {
+  disposeNetworkCapture,
+  ensureDebugger,
+} from "./browser-host/network-capture";
+import { createAgentCommandExecutor } from "./browser-host/agent-commands";
+import { registerBrowserIpcHandlers } from "./browser-host/ipc-handlers";
+import {
+  hardenWebContents,
+  loadEntryReady,
+  runInRemoteViewer,
+  viewerRuns,
+  wireAutomationEvents,
+  wireNavEvents,
+} from "./browser-host/webcontents-wiring";
 
-function isValidAnnotationSession(
-  value: unknown,
-): value is BrowserAnnotationSession {
-  if (!value || typeof value !== "object") return false;
-  const session = value as Partial<BrowserAnnotationSession>;
-  if (
-    session.version !== 1 ||
-    !session.page ||
-    typeof session.page.url !== "string"
-  )
-    return false;
-  if (
-    !Array.isArray(session.annotations) ||
-    !Array.isArray(session.screenshots)
-  )
-    return false;
-  return session.annotations.every((annotation) =>
-    Boolean(
-      annotation &&
-      typeof annotation.id === "string" &&
-      typeof annotation.number === "number" &&
-      (annotation.kind === "comment" || annotation.kind === "adjustment") &&
-      typeof annotation.body === "string" &&
-      annotation.target &&
-      isValidAnnotationContext(annotation.target.context) &&
-      Array.isArray(annotation.adjustments),
-    ),
-  );
-}
-
-export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
-
-export type BrowserNavState = {
-  viewId: string;
-  url: string;
-  title: string;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  isLoading: boolean;
-  error?: string;
-  /** The page's site refuses this browser (see browser-site-block.ts). */
-  siteBlock?: BrowserSiteBlock;
+export type {
+  BrowserAgentActivityState,
+  BrowserDevToolsInput,
+  BrowserDevToolsPlacement,
+  BrowserDevToolsState,
+  BrowserFindInput,
+  BrowserFindState,
+  BrowserFindStopInput,
+  BrowserNavState,
+  BrowserRect,
+  BrowserRuntimeState,
+  BrowserShortcutAction,
+  BrowserTabState,
+  BrowserTabsState,
+  BrowserViewHost,
+  BrowserViewHostOptions,
 };
 
-export type BrowserTabState = {
-  id: string;
-  url: string;
-  title: string;
-  active: boolean;
-  favicon?: string;
-  // Whether this tab's page is currently muted (person's choice) and whether
-  // it is playing sound right now. The tab strip shows a mute toggle on a tab
-  // that is audible or muted, and neither on a quiet one.
-  muted?: boolean;
-  audible?: boolean;
-  // Set when the tab shows the agent's own browser: the agent browser tab it
-  // shows ("" until its viewer first reports).
-  remote?: { tabId: string };
-  preview?: boolean;
-};
-
-export type BrowserTabsState = {
-  viewId: string;
-  activeTabId: string;
-  tabs: BrowserTabState[];
-  change?: {
-    kind: "opened" | "popup" | "selected" | "closed";
-    tabId: string;
-    tab?: BrowserTabState;
-  };
-};
-
-export type BrowserFindState = {
-  viewId: string;
-  tabId: string;
-  query: string;
-  activeMatchOrdinal: number;
-  matches: number;
-  finalUpdate: boolean;
-};
-
-export type BrowserFindInput = {
-  viewId: string;
-  query: string;
-  forward: boolean;
-  newSession: boolean;
-};
-
-export type BrowserFindStopInput = {
-  viewId: string;
-  focusPage?: boolean;
-};
-
-export type BrowserAgentActivityState = {
-  viewId: string;
-  active: boolean;
-  action: string;
-  phase?: "started" | "finished";
-  commandId?: string;
-};
-
-export type BrowserRuntimeState = {
-	/** The daemon answered this app's hello with hello-ok. */
-	connected: boolean;
-	/** A handshake that should settle soon is in flight: the link just started, or an
-	 *  accepted link dropped and is redialing. Not yet a disconnect worth showing. */
-	connecting: boolean;
-	/** The daemon refused this app's hello. Reconnecting with the same token can't help. */
-	rejected: boolean;
-	/** The daemon's reason for the refusal (a BROWSER_RUNTIME_* code), when it gave one. */
-	rejectionCode?: string;
-};
-
-export type BrowserDevToolsState = {
-  viewId: string;
-  open: boolean;
-  activeTabId: string;
-  placement?: BrowserDevToolsPlacement;
-};
-
-export type BrowserDevToolsPlacement = "right" | "bottom" | "left" | "undocked";
-
-export type BrowserDevToolsInput = {
-  viewId: string;
-  operation: "open" | "close" | "setPlacement";
-  placement?: BrowserDevToolsPlacement;
-};
-
-type InternalBrowserDevToolsOperation =
-  | BrowserDevToolsInput["operation"]
-  | "toggle";
-
-type BrowserBoundsInput = {
-  viewId: string;
-  revision: number;
-  rect: BrowserRect;
-  visible: boolean;
-};
-
-type BrowserNavigateInput = {
-  viewId: string;
-  url: string;
-  preview?: boolean;
-};
-
-type BrowserHistorySuggestInput = {
-  viewId: string;
-  query: string;
-};
-
-type BrowserHistoryFaviconInput = {
-  viewId: string;
-  url: string;
-};
-
-type BrowserTabInput = {
-  viewId: string;
-  tabId: string;
-};
-
-type BrowserMuteTabInput = {
-  viewId: string;
-  tabId: string;
-  muted: boolean;
-};
-
-type BrowserOpenTabInput = {
-  viewId: string;
-  url?: string;
-  preview?: boolean;
-};
-
-type BrowserShortcutInput = {
-  key: string;
-  control: boolean;
-  meta: boolean;
-  shift: boolean;
-  alt: boolean;
-  type: string;
-  isAutoRepeat?: boolean;
-};
-
-export type BrowserShortcutAction =
-  | "new-tab"
-  | "reopen-tab"
-  | "close-tab"
-  | "focus-location"
-  | "find"
-  | "reload"
-  | "back"
-  | "forward";
-
-export function browserShortcutAction(
-  input: BrowserShortcutInput,
-  isMac: boolean,
-): BrowserShortcutAction | null {
-  // Page history, not AO's route history: ⌘[ / ⌘] on macOS, Alt+←/→ elsewhere.
-  if (!input.shift) {
-    if (isMac && input.meta && !input.control && !input.alt) {
-      if (input.key === "[") return "back";
-      if (input.key === "]") return "forward";
-    }
-    if (!isMac && input.alt && !input.control && !input.meta) {
-      if (input.key === "ArrowLeft") return "back";
-      if (input.key === "ArrowRight") return "forward";
-    }
-  }
-  const primaryModifier = isMac
-    ? input.meta && !input.control
-    : input.control && !input.meta;
-  if (primaryModifier && !input.alt) {
-    if (input.shift)
-      return input.key.toLowerCase() === "t" ? "reopen-tab" : null;
-    switch (input.key.toLowerCase()) {
-      case "t":
-        return "new-tab";
-      case "w":
-        return "close-tab";
-      case "l":
-        return "focus-location";
-      case "f":
-        return "find";
-      case "r":
-        return "reload";
-    }
-  }
-  return null;
-}
-
-export function shouldHandleAppShortcutInBrowserContext(
-  id: AppShortcutId,
-  chord: ShortcutChord,
-  isMac: boolean,
-): boolean {
-  if (id === "find-in-chat" || id === "add-selection-to-chat") return false;
-  if (id === "new-shell-terminal" || id === "close-shell-terminal" || id === "split-shell-terminal" || id === "split-shell-terminal-down")
-    return false;
-  // Dictation types into the chat composer, never a page.
-  if (id === "dictate") return false;
-  return (
-    browserShortcutAction(
-      {
-        key: chord.key,
-        control: chord.ctrl,
-        meta: chord.meta,
-        shift: chord.shift,
-        alt: chord.alt,
-        type: "keyDown",
-      },
-      isMac,
-    ) === null
-  );
-}
-
-// Isolated world for the approval gate's element read; page scripts cannot
-// patch the DOM APIs it uses.
-const APPROVAL_DESCRIBE_WORLD_ID = 1013;
-
-// Input actions the approval binding (tab, document, element) is checked for.
-// type is bound because a typed line break presses Enter in the field.
-const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type"]);
-
-type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
-
-// The optional element crop in an approval prompt never holds up a command.
-const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
-
-/** The daemon's record of what the user approved, if this action was gated. */
-function parseApprovalBinding(value: unknown): ApprovalBinding | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { tabId, document, ref } = value as Record<string, unknown>;
-  if (typeof tabId !== "string" || typeof document !== "number") {
-    // A binding the runtime cannot read must not be ignored.
-    return { tabId: "", document: -1 };
-  }
-  const focus = (value as Record<string, unknown>).focus;
-  return {
-    tabId,
-    document,
-    ...(typeof ref === "string" && ref ? { ref: ref.replace(/^@/, "") } : {}),
-    ...(typeof focus === "string" && focus ? { focus } : {}),
-  };
-}
-
-type BrowserWebContents = Pick<
-  WebContents,
-  | "id"
-  | "canGoBack"
-  | "canGoForward"
-  | "capturePage"
-  | "clearHistory"
-  | "debugger"
-  | "executeJavaScript"
-  | "executeJavaScriptInIsolatedWorld"
-  | "focus"
-  | "findInPage"
-  | "mainFrame"
-  | "getTitle"
-  | "getURL"
-  | "getZoomFactor"
-  | "goBack"
-  | "goForward"
-  | "isAudioMuted"
-  | "isLoading"
-  | "insertCSS"
-  | "loadURL"
-  | "on"
-  | "reload"
-  | "removeInsertedCSS"
-  | "send"
-  | "sendInputEvent"
-  | "setAudioMuted"
-  | "setWindowOpenHandler"
-  | "stop"
-  | "stopFindInPage"
-> & {
-  openDevTools?: (
-    options?: Pick<OpenDevToolsOptions, "mode" | "activate">,
-  ) => void;
-  closeDevTools?: () => void;
-  close?: () => void;
-  isFocused?: () => boolean;
-  setBackgroundThrottling?: (allowed: boolean) => void;
-  isCurrentlyAudible?: () => boolean;
-  session?: Pick<
-    Session,
-    | "on"
-    | "removeListener"
-    | "downloadURL"
-    | "setPermissionCheckHandler"
-    | "setPermissionRequestHandler"
-    | "setCertificateVerifyProc"
-    | "webRequest"
-  >;
-};
-
-type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
-
-function canWriteBrowserClipboard(
-  webContents: Pick<WebContents, "getURL"> | null,
-  permission: string,
-  requestingUrl: string | undefined,
-  isMainFrame: boolean,
-): boolean {
-  if (
-    permission !== "clipboard-sanitized-write" ||
-    !webContents ||
-    !requestingUrl ||
-    !isMainFrame
-  )
-    return false;
-  try {
-    const activeUrl = new URL(webContents.getURL());
-    const requestedUrl = new URL(requestingUrl);
-    return (
-      (requestedUrl.protocol === "http:" ||
-        requestedUrl.protocol === "https:") &&
-      requestedUrl.origin === activeUrl.origin
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Web pages may declare `app-region: drag` for their own Electron desktop
-// builds (Linear does). Chrome ignores it, but Electron turns those areas of
-// the embedded view into AO window-drag regions that never receive wheel,
-// click, or scrollbar input. A user-origin !important rule outranks the page's
-// author rules, inline styles included.
-const BROWSER_NO_DRAG_CSS = `
-	*,
-	*::before,
-	*::after {
-		app-region: no-drag !important;
-	}
-`;
-
-const browserScrollbarCSS = (zoomFactor: number): string => {
-  const effectiveZoom =
-    Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
-  const thickness = Number((8 / effectiveZoom).toFixed(3));
-  return `
-	::-webkit-scrollbar {
-		width: ${thickness}px;
-		height: ${thickness}px;
-	}
-
-	::-webkit-scrollbar-button {
-		display: none;
-	}
-
-	::-webkit-scrollbar-track,
-	::-webkit-scrollbar-corner {
-		background: transparent;
-	}
-
-	::-webkit-scrollbar-thumb {
-		border-radius: 999px;
-		background: rgba(232, 232, 232, 0.72);
-	}
-
-	::-webkit-scrollbar-thumb:hover {
-		background: rgba(232, 232, 232, 0.86);
-	}
-`;
-};
-
-type BrowserViewLike = View & {
-  webContents: BrowserWebContents;
-  setBounds: (bounds: BrowserRect) => void;
-  setBorderRadius?: (radius: number) => void;
-  setVisible?: (visible: boolean) => void;
-};
-
-type BrowserWindowLike = {
-  contentView: {
-    addChildView: (view: BrowserViewLike) => void;
-    removeChildView?: (view: BrowserViewLike) => void;
-  };
-  getContentBounds: () => BrowserRect;
-  webContents?: WebContents;
-  isDestroyed?: () => boolean;
-  isFocused?: () => boolean;
-  isMinimized?: () => boolean;
-  isVisible?: () => boolean;
-};
-
-type ShellLike = {
-  openExternal: (url: string) => Promise<void>;
-};
-
-type WebContentsViewConstructor = new (options: {
-  webPreferences: Electron.WebPreferences;
-  webContents?: WebContents;
-}) => BrowserViewLike;
-
-// Electron supplies this native guest to createWindow, but omits the internal
-// field from BrowserWindowConstructorOptions in its public type declaration.
-type BrowserPopupOptions = Electron.BrowserWindowConstructorOptions & {
-  webContents?: WebContents;
-};
-
-export type BrowserViewHostOptions = {
-  // Whether a tab's URL is AO's own agent-browser viewer (a connected remote
-  // host's): only those may report the remote page a tab shows.
-  isAgentBrowserUrl?: (url: string) => boolean;
-  mainWindow: BrowserWindowLike;
-  shellWebContents?: WebContents;
-  ipcMain: Pick<IpcMain, "handle" | "on" | "removeHandler" | "off">;
-  shell: ShellLike;
-  WebContentsView: WebContentsViewConstructor;
-  annotatePreloadPath: string;
-  rendererOrigin: string;
-  // Platform flag for application shortcuts forwarded from each preview view
-  // to the shell. Defaults to non-mac when omitted (tests).
-  isMac?: boolean;
-  getKeybindingOverrides?: () => KeybindingOverrides;
-  isKeybindingRecording?: () => boolean;
-  agentBrowserRuntime?: AgentBrowserRuntime;
-  // Fills vault credentials at the edge and scrubs filled secrets from every
-  // result returned to the agent.
-  credentialFiller?: CredentialFiller;
-  isCloseShellTerminalShortcutEnabled?: () => boolean;
-  browserProfileStore?: BrowserProfileStore;
-  browserHistoryStore?: BrowserHistoryStore;
-  browserDownloadManager?: BrowserDownloadManager;
-  clearBrowserProfileData?: (partition: string) => Promise<void>;
-  /** Open a page in the person's own browser (Chrome when installed). */
-  openInUserBrowser?: (url: string) => Promise<UserBrowser>;
-  /** Which browser openInUserBrowser would use, to name the action. */
-  describeUserBrowser?: () => Promise<UserBrowser>;
-  // Configures a browser partition's session before its first page exists.
-  prepareBrowserPartition?: (partition: string) => void;
-  routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
-  // Electron 44 removed clipboard.writeImage; main.ts adapts the async
-  // ClipboardItem API to this narrow image-only writer.
-  clipboard?: { writeImage(image: Electron.NativeImage): void | Promise<void> };
-  // Called after a page view is appended to the window so the composition can
-  // keep a raised shell (open dialog/notice) above the new view.
-  onNativeViewAdded?: () => void;
-  onTabCloseFailure?: (failure: BrowserCloseFailure) => void;
-  // Test hook: how long a tab's initial about:blank load may take before
-  // awaiting callers get a typed failure instead of hanging forever.
-  entryReadyTimeoutMs?: number;
-};
-
-export type BrowserViewHost = {
-  dispose: () => Promise<void>;
-  destroy: (viewId: string) => void;
-  destroyAll: () => void;
-  execute: (
-    sessionId: string,
-    action: string,
-    args?: Record<string, unknown>,
-    signal?: AbortSignal,
-  ) => Promise<unknown>;
-  // webContents of the most recently focused browser panel (or null); the titlebar menu targets it for Edit/Reload/Zoom/DevTools.
-  getLastFocusedPanelContents: () => WebContents | null;
-  // The app menu's Reload for an agent tab's viewer: reloads the agent's page,
-  // as the tab's toolbar Reload does. False for any other contents, which the
-  // caller reloads itself.
-  reloadAgentTab: (contents: Pick<WebContents, "id">) => boolean;
-  /** Toggle Chromium DevTools for the last focused AO browser panel. */
-  toggleDevToolsForLastFocused: () => Promise<BrowserDevToolsState | null>;
-  // Drop the remembered panel; call when the shell gains focus for a real reason so a stale panel stops absorbing menu actions.
-  forgetLastFocusedPanel: () => void;
-  isRendererOwned: (event: IpcMainInvokeEvent, viewId: string) => boolean;
-  getProfileState: (viewId: string) => BrowserProfileViewState | null;
-  refreshProfileState: (profileId: BrowserProfileId) => void;
-  getProfileSwitchInfo: (
-    viewId: string,
-  ) => { hasNavigated: boolean; agentActive: boolean } | null;
-  switchProfile: (
-    viewId: string,
-    profileId: BrowserProfileId | null,
-  ) => Promise<BrowserProfileViewState>;
-  getProfileUsage: (profileId: BrowserProfileId) => BrowserProfileUsage[];
-  detachProfile: (profileId: BrowserProfileId) => Promise<void>;
-  isProfileLive: (profileId: BrowserProfileId) => boolean;
-  clearProfileData: (profileId: BrowserProfileId) => Promise<void>;
-  // Whether browser-owned UI was the most recently used application surface.
-  isLastUsedBrowser: () => boolean;
-  // Whether any Browser panel is on screen with a page in it.
-  hasVisiblePanel: () => boolean;
-  // Refresh the live page after raising the transparent shell for an overlay.
-  // Hide immediately, then restore visibility with the bounds nudge on the next
-  // tick — a same-turn hide/show can coalesce into a no-op on macOS and leave
-  // the page blank for the whole overlay lifetime.
-  refreshLastFocusedPanelSurface: () => void;
-	startLiveStream: (sessionId: string, streamId: number, sink: BrowserLiveSink) => Promise<BrowserLiveState>;
-	stopLiveStream: (sessionId: string, streamId: number) => Promise<void>;
-	stopAllLiveStreams: () => Promise<void>;
-	handleRemoteInput: (sessionId: string, input: BrowserRemoteInput) => Promise<void>;
-	handleRemoteNavigation: (sessionId: string, input: BrowserRemoteNavigation) => Promise<void>;
-	handleRemoteTab: (sessionId: string, input: BrowserRemoteTabAction) => Promise<void>;
-	openLivePreview: (sessionId: string, url: string) => Promise<void>;
-};
-
-type TabNavCommand = "back" | "forward" | "reload" | "stop";
-
-// The page a tab shows, as its address bar, its tab strip entry and
-// Back/Forward show it.
-type TabPage = Pick<BrowserNavState, "url" | "title" | "canGoBack" | "canGoForward" | "isLoading">;
-
-// How the panel reads and drives one tab (tabDriver).
-type TabDriver = {
-  page: () => TabPage;
-  // Back/Forward/Reload/Stop, from the toolbar, a shortcut or the app menu.
-  nav: (command: TabNavCommand) => void;
-  // An address for the tab, already checked (navigateEntry). Load options (a
-  // popup's referrer and POST body) apply to the person's own tabs.
-  navigate: (href: string, loadOptions?: Electron.LoadURLOptions) => Promise<BrowserNavState>;
-  // Whether the tab is the one the panel shows.
-  show: (shown: boolean) => void;
-  close: (signal?: AbortSignal) => Promise<BrowserTabsState>;
-};
-
-type BrowserEntry = {
-  sessionId: string;
-  tabId: string;
-  view: BrowserViewLike;
-  // This tab's driver (tabDriver), picked on each call: a tab is bound to an
-  // agent page after it is made.
-  driver: () => TabDriver;
-  ready: Promise<void>;
-  state: BrowserNavState;
-  // Set on a tab that shows the agent's own browser: the agent browser tab it
-  // shows, for life ("" until its viewer first reports).
-  agentTab?: string;
-  // The agent browser page this tab shows, as its viewer last reported it.
-  remote?: RemoteTabReport;
-  // An agent tab not shown yet: the viewer it loads when first shown
-  // (openAgentTab). Until then it has no viewer, so no socket or CDP session
-  // on the agent's host.
-  viewer?: string;
-  // Its page as the viewers' tab lists show it: what the tab shows until its
-  // own viewer reports.
-  listed?: { title: string; url: string };
-  // Whether the page is playing sound right now (webContents
-  // "audio-state-changed"). Mute state itself is read live from the
-  // webContents, so there is no second copy to keep in step.
-  audible?: boolean;
-  // A person is closing this agent tab (closeAgentTab): their close finishes
-  // it, not its page's own report of closing meanwhile.
-  closing?: boolean;
-  // The newest renderer navigation that is still loading. A profile switch stops
-  // in-flight loads and reloads each tab in the new profile. Until the server's
-  // first response arrives, getURL() still returns the previous page, so the
-  // switch reloads this URL instead of dropping the page the user asked for.
-  // Compared by identity: an older, aborted load of the same URL must not clear
-  // a newer one.
-  pendingNavigation?: { url: string };
-  findState: BrowserFindState & { requestId?: number };
-  annotationEnabled: boolean;
-  annotationSessions: Map<
-    string,
-    { session: BrowserAnnotationSession; token: string }
-  >;
-  annotationTheme?: BrowserAnnotationModeInput["theme"];
-  documentGeneration: number;
-  navigationGeneration: number;
-  blockedNavigationGeneration: number;
-  networkCapture?: BrowserNetworkCapture;
-  /** The site refuses this browser; offered to continue in the person's browser. */
-  siteBlock?: BrowserSiteBlock;
-  /** A Cloudflare challenge this tab is on, which may still pass by itself. */
-  challenge?: { host: string; at: number; count: number; timer?: ReturnType<typeof setTimeout> };
-  /** Chromium may throttle this tab's timers and frames (see syncBackgroundThrottling). */
-  backgroundThrottled?: boolean;
-  favicon?: string;
-  // URL of the favicon currently applied to `favicon` (fetch succeeded).
-  faviconSourceUrl?: string;
-  // URL of a favicon fetch currently in flight, so a duplicate event for the
-  // same URL doesn't start a second fetch while one is already pending.
-  faviconPendingUrl?: string;
-  // Origin `favicon` was captured for, so a same-tab navigation to a new
-  // origin can drop the (now-stale) favicon immediately instead of leaving
-  // the previous site's icon showing until the new one finishes loading.
-  faviconOrigin?: string;
-};
-
-type BrowserSessionEntry = {
-  sessionId: string;
-  viewId: string;
-  hostId?: string;
-  previewTabId?: string;
-  profileId: BrowserProfileId | null;
-  profilePartition: string;
-  tabs: Map<string, BrowserEntry>;
-  activeTabId: string;
-  activationRevision: number;
-  nextTabNumber: number;
-  // Automatic mobile preview selection only owns the initial unused tab.
-  // Keep this across reconnects so user-created blank tabs stay blank.
-  livePreviewPending: boolean;
-  bounds: BrowserRect;
-  rendererBounds: BrowserRect;
-  // Size the desktop panel last showed this session at. A remotely viewed
-  // session keeps laying out at that size while its native view is parked.
-  lastVisibleSize?: { width: number; height: number };
-  zoomFactor: number;
-  visible: boolean;
-  layoutRevision: number;
-  networkTabId?: string;
-  agentBrowserCommands: number;
-  browserOperations: number;
-  // Woken when no agent command or renderer operation is in flight.
-  idleWaiters: Array<() => void>;
-  profileSwitching: boolean;
-  // Set once a switch has drained in-flight work and is replacing the tabs.
-  // Until then, work admitted before the switch (an agent tab-new or tab-close)
-  // may still open and close tabs; profileSwitching refuses only new work.
-  profileReplacing: boolean;
-  profileSwitchTargetId: BrowserProfileId | null;
-  nativeActiveTabId?: string;
-  // Agent browser pages whose tabs closed here: they are closing, so the
-  // agent tab sync must not bring them back meanwhile. A page a person closed
-  // (closePage) stays closed for as long as reports still list it.
-  agentTabsClosed?: Map<string, { at: number; closePage: boolean }>;
-  // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
-  // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
-  agentTabNumber?: number;
-  snapshotDeltaBaseline?: {
-    tabId: string;
-    interactive: boolean;
-    revision: number;
-  };
-  nativeOperationQueue: Promise<void>;
-  devtoolsPlacement: BrowserDevToolsPlacement;
-	live?: {
-		streamId: number;
-		sink: BrowserLiveSink;
-		screencast?: BrowserScreencast;
-		tabId?: string;
-		lastStateKey?: string;
-	};
-  // Bounded browser diagnostics exposed only through an explicit errors query.
-  signals: {
-    entries: BrowserSignalEntry[];
-  };
-  devtools?: {
-    contents: BrowserWebContents;
-    placement: BrowserDevToolsPlacement;
-    nativeCloseForReopen?: boolean;
-    targetTabId: string;
-    desiredTabId: string;
-    retargetGeneration: number;
-    retargetQueue: Promise<void>;
-    revealRequested: boolean;
-  };
-};
-
-type BrowserLogEntry = {
-  level: string;
-  message: string;
-  source?: string;
-  line?: number;
-  timestamp: string;
-};
-
-// Text only — never a request/response body, matching the existing on-demand
-// network capture's privacy stance (see MAX_NETWORK_REQUESTS below).
-type BrowserSignalEntry = {
-  kind: "console-error" | "network-failure" | "site-blocked";
-  message: string;
-  timestamp: string;
-};
-
-type BrowserNetworkRequest = {
-  id: string;
-  method: string;
-  url: string;
-  resourceType?: string;
-  startedAt: string;
-  status?: number;
-  statusText?: string;
-  mimeType?: string;
-  durationMs?: number;
-  failed?: boolean;
-  canceled?: boolean;
-  errorText?: string;
-  fromCache?: boolean;
-  fromServiceWorker?: boolean;
-  redirectedTo?: string;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-};
-
-type InternalBrowserNetworkRequest = BrowserNetworkRequest & {
-  protocolRequestId: string;
-  startedMonotonic?: number;
-};
-
-type BrowserNetworkCapture = {
-  active: boolean;
-  tabId: string;
-  startedAt: string;
-  expiresAt: string;
-  stoppedAt?: string;
-  stopReason?: string;
-  maxEntries: number;
-  nextSequence: number;
-  requests: InternalBrowserNetworkRequest[];
-  byRequestId: Map<string, InternalBrowserNetworkRequest>;
-  timer?: ReturnType<typeof setTimeout>;
-};
-
-// Hidden targets still need a real viewport for screenshots, responsive
-// layout, scrolling, and pointer automation before the panel is first shown.
-const OFFSCREEN_BOUNDS: BrowserRect = {
-  x: -10_000,
-  y: -10_000,
-  width: 1280,
-  height: 720,
-};
-// Must match `--radius-lg` (tokens.css, 0.625rem = 10px) — `.browser-panel`'s own
-// `rounded-lg` corner. The native view isn't a DOM node, so CSS never clips it;
-// this is the only thing rounding its corners. A mismatch here leaves a sliver of
-// the page's own background peeking past the DOM panel's rounded corner curve.
-const BROWSER_VIEW_BORDER_RADIUS = 10;
-const DEFAULT_NETWORK_CAPTURE_SECONDS = 60;
-const MAX_NETWORK_CAPTURE_SECONDS = 300;
-const MAX_NETWORK_REQUESTS = 200;
-// Keep a bounded, metadata-only history for explicit errors queries. Browser
-// failures must never be pushed into an agent's live conversation on their own.
-const MAX_BROWSER_SIGNALS = MAX_NETWORK_REQUESTS;
-const MAX_BROWSER_SIGNAL_BYTES = 16 * 1024;
-const FAVICON_SIZE = 32;
-const MAX_FAVICON_BYTES = 256 * 1024;
-const FAVICON_REQUEST_TIMEOUT_MS = 5_000;
-const DEFAULT_NATIVE_DEVTOOLS_PLACEMENT: BrowserDevToolsPlacement = "right";
-const MAX_EXTERNAL_TEXT_BYTES = 1 << 20;
-// Popup activation happens only after an already-warm automation session has
-// dispatched an action. It must never inherit agent-browser's 60 second command
-// timeout and hold every later command behind the per-session queue.
-const POPUP_TARGET_SYNC_TIMEOUT_MS = 5_000;
-// Annotation submit must never feel laggy: capture is best-effort and bounded
-// so a slow/hung capturePage() can't delay the send past this ceiling.
-const ANNOTATION_SNAPSHOT_TIMEOUT_MS = 200;
-const MAX_SCREENSHOT_BYTES = 5 << 20;
-// A native screenshot may time out while the hidden WebContentsView remains
-// capturable through Electron. Keep this fallback bounded and cancelable.
-const SCREENSHOT_FALLBACK_TIMEOUT_MS = 5_000;
-// Caps the longest edge so the encoded image stays small and matches Claude
-// vision's effective resolution — larger just costs more tokens for no gain.
-const ANNOTATION_SNAPSHOT_MAX_DIMENSION = 1568;
-const UNTRUSTED_BEGIN = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>";
-const UNTRUSTED_END = "<<<END UNTRUSTED EXTERNAL CONTENT>>>";
-// Browser targets are shared with session automation after navigation. Keep
-// local files out of this surface even when navigation starts in the human
-// address bar; workspace files arrive through the daemon's confined HTTP
-// preview origin instead.
-const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
-const TEMPORARY_BROWSER_PARTITION_PREFIX = "persist:ao-browser-temporary-";
-// A Cloudflare check usually passes by itself within a few seconds. Offer to
-// continue elsewhere only when it is still up after this long, or repeats.
-const SITE_CHALLENGE_GRACE_MS = 10_000;
-const SITE_CHALLENGE_LOOP_MS = 60_000;
-// A confirmed profile switch refuses new agent commands and waits for the
-// in-flight ones (and stopped page loads) to finish. Agent commands can run for
-// up to 60s, so without a cap the switch would hang and block every other agent
-// command that long. After this, it fails with "still busy" and the user retries.
-const PROFILE_SWITCH_SETTLE_MS = 10_000;
-// A remote session's previews show on AO's own preview origins (remote-proxy.ts).
-const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost(?::\d+)?\//;
-
-function isPreviewPage(url: string, hostId?: string): boolean {
-  if (REMOTE_PREVIEW_URL.test(url)) return true;
-  if (!hostId) return false;
-  try {
-    return isLoopbackHost(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function previewTab(session: BrowserSessionEntry): BrowserEntry | undefined {
-  const tab = session.previewTabId ? session.tabs.get(session.previewTabId) : undefined;
-  if (!tab || tab.agentTab !== undefined) return undefined;
-  return isPreviewPage(tab.view.webContents.getURL(), session.hostId) ? tab : undefined;
-}
-
-function temporaryBrowserPartition(): string {
-  return `${TEMPORARY_BROWSER_PARTITION_PREFIX}${randomUUID()}`;
-}
-
-export function remoteHostOfBrowserSession(sessionId: string): string | undefined {
-  const ref = sessionId.startsWith("remote:") ? sessionId.slice("remote:".length) : "";
-  const separator = ref.indexOf(":");
-  if (separator <= 0) return undefined;
-  try {
-    return decodeURIComponent(ref.slice(0, separator));
-  } catch {
-    return undefined;
-  }
-}
-
-export function sessionBrowserPartition(profileId: BrowserProfileId | null, hostId?: string): string {
-  if (!profileId) return temporaryBrowserPartition();
-  const partition = browserProfilePartition(profileId);
-  return hostId ? `${partition}-host-${createHash("sha256").update(hostId).digest("hex").slice(0, 32)}` : partition;
-}
-
-function isTemporaryBrowserPartition(partition: string): boolean {
-  return partition.startsWith(TEMPORARY_BROWSER_PARTITION_PREFIX);
-}
-export function normalizeBrowserURL(input: string): URL {
-  const raw = input.trim();
-  if (raw === "") {
-    throw new Error("URL is required");
-  }
-  const candidate = withDefaultScheme(raw);
-  const url = new URL(candidate);
-  if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
-    throw new Error(`Unsupported browser URL scheme: ${url.protocol}`);
-  }
-  return url;
-}
-
-export function isAllowedBrowserURL(
-  input: string,
-  rendererOrigin?: string,
-): boolean {
-  try {
-    const url = normalizeBrowserURL(input);
-    if (rendererOrigin && url.origin === rendererOrigin) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function clampBoundsToWindow(
-  rect: BrowserRect,
-  windowBounds: Pick<BrowserRect, "width" | "height">,
-): BrowserRect {
-  const rounded = {
-    x: Math.round(rect.x),
-    y: Math.round(rect.y),
-    width: Math.max(0, Math.round(rect.width)),
-    height: Math.max(0, Math.round(rect.height)),
-  };
-  const maxX = Math.max(0, Math.round(windowBounds.width));
-  const maxY = Math.max(0, Math.round(windowBounds.height));
-  const x = Math.min(Math.max(rounded.x, 0), maxX);
-  const y = Math.min(Math.max(rounded.y, 0), maxY);
-  return {
-    x,
-    y,
-    // The inspector slides beyond the window's right edge. Let the native
-    // window clip it rather than resizing the page to the visible slice.
-    width: Math.min(rounded.width, maxX),
-    height: Math.min(rounded.height, Math.max(0, maxY - y)),
-  };
-}
-
-export function scaleBoundsForZoom(
-  rect: BrowserRect,
-  zoomFactor: number,
-): BrowserRect {
-  if (!Number.isFinite(zoomFactor) || zoomFactor <= 0 || zoomFactor === 1)
-    return rect;
-  return {
-    x: rect.x * zoomFactor,
-    y: rect.y * zoomFactor,
-    width: rect.width * zoomFactor,
-    height: rect.height * zoomFactor,
-  };
-}
-
-// Tab readiness bounds the initial about:blank load every tab performs: CDP
-// commands await it, so a load that never settles would wedge the session's
-// entire command queue (#5369 wedge family). The default sits above the 55s
-// wait-action ceiling, so only a genuinely stuck load trips it.
-const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
-
-const loadEntryReady = (
-  view: { webContents: { loadURL: (url: string) => Promise<void> } },
-  timeoutMs: number,
-  onLateSuccess?: () => void,
-): Promise<void> => {
-  const ready = view.webContents.loadURL("about:blank");
-  // Keep an unobserved tab initialization failure from becoming an unhandled
-  // rejection; callers that need the target still await the raced promise.
-  void ready.catch(() => undefined);
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      reject(
-        Object.assign(new Error("Browser tab initialization timed out"), {
-          code: "BROWSER_DEVTOOLS_UNAVAILABLE",
-        }),
-      );
-    }, timeoutMs);
-  });
-  // A load that finishes after the timeout already rejected readiness would
-  // otherwise leave entry.ready permanently rejected, so every later navigation
-  // and command keeps failing until the tab is recreated (#5369 follow-up). Let
-  // a late success restore readiness via the caller-supplied repair.
-  void ready.then(
-    () => {
-      if (timedOut) onLateSuccess?.();
-    },
-    () => undefined,
-  );
-  return Promise.race([
-    ready.finally(() => {
-      if (timer !== undefined) clearTimeout(timer);
-    }),
-    deadline,
-  ]);
+export {
+  browserShortcutAction,
+  clampBoundsToWindow,
+  isAllowedBrowserURL,
+  normalizeBrowserURL,
+  remoteHostOfBrowserSession,
+  sanitizeBrowserTitle,
+  sanitizeBrowserURL,
+  scaleBoundsForZoom,
+  sessionBrowserPartition,
+  shouldHandleAppShortcutInBrowserContext,
 };
 
 export function createBrowserViewHost(
@@ -1066,6 +200,8 @@ export function createBrowserViewHost(
 ): BrowserViewHost {
   const entryReadyTimeoutMs =
     options.entryReadyTimeoutMs ?? DEFAULT_ENTRY_READY_TIMEOUT_MS;
+  const agentTabPrimeMs = options.agentTabPrimeMs ?? DEFAULT_AGENT_TAB_PRIME_MS;
+  const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
   const historyFaviconCache = new WeakMap<
     Session,
@@ -1085,6 +221,14 @@ export function createBrowserViewHost(
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
   // Workers whose human explicitly picked the temporary profile this run.
   const explicitTemporarySessionIds = new Set<string>();
+  // Workers whose project is always Temporary and that made no choice of their own.
+  const projectTemporarySessionIds = new Set<string>();
+  // Bumped when a session's browser is torn down, so a creation that was waiting
+  // on the project lookup does not bring back a browser that just ended.
+  const sessionTeardowns = new Map<string, number>();
+  // Bumped when every live link disconnects; a stream start that was waiting
+  // must not attach its sink to a link that is gone.
+  let liveDisconnects = 0;
 
   // Prefer the worker's choice, then the global default, then Temporary. The
   // store makes the first profile the default; an explicit Temporary choice
@@ -1098,6 +242,7 @@ export function createBrowserViewHost(
     if (sessionProfileId === null) return null;
     if (sessionProfileId && store.getProfile(sessionProfileId))
       return sessionProfileId;
+    if (projectTemporarySessionIds.has(sessionId)) return null;
     const defaultProfileId = store.getDefaultProfileId();
     if (defaultProfileId && store.getProfile(defaultProfileId))
       return defaultProfileId;
@@ -1126,12 +271,85 @@ export function createBrowserViewHost(
     if (isBrowserIdle(session))
       session.idleWaiters.splice(0).forEach((wake) => wake());
   };
+  const HIDDEN_TAB_FREEZE_DELAY_MS = 60_000;
+  const isLoopbackTabUrl = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return (
+        host === "localhost" ||
+        host === "::1" ||
+        host === "[::1]" ||
+        host.endsWith(".localhost") ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const clearTabFreezeTimer = (entry: BrowserEntry): void => {
+    if (entry.freezeTimer) {
+      clearTimeout(entry.freezeTimer);
+      entry.freezeTimer = undefined;
+    }
+  };
+  const setTabLifecycleFrozen = (entry: BrowserEntry, frozen: boolean): void => {
+    clearTabFreezeTimer(entry);
+    if (frozen === Boolean(entry.lifecycleFrozen)) return;
+    const contents = entry.view.webContents;
+    const debug = contents?.debugger;
+    if (!debug || contents.isDestroyed?.()) {
+      entry.lifecycleFrozen = false;
+      return;
+    }
+    if (frozen) {
+      if (contents.isCurrentlyAudible?.() === true) return;
+      if (isLoopbackTabUrl(contents.getURL?.())) return;
+      if (debug.isAttached?.() || entry.debuggerClaimed) return;
+    }
+    const attachedHere = !debug.isAttached?.();
+    if (attachedHere) {
+      try {
+        debug.attach?.("1.3");
+        entry.debuggerClaimed = false;
+        entry.debuggerAttachedByLifecycle = true;
+      } catch {
+        return;
+      }
+    }
+    entry.lifecycleFrozen = frozen;
+    entry.lifecycleCommandsInFlight = (entry.lifecycleCommandsInFlight ?? 0) + 1;
+    void Promise.resolve(
+      debug.sendCommand?.("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }),
+    )
+      .catch(() => {
+        entry.lifecycleFrozen = !frozen;
+      })
+      .finally(() => {
+        entry.lifecycleCommandsInFlight = Math.max(0, (entry.lifecycleCommandsInFlight ?? 1) - 1);
+        if (
+          entry.debuggerAttachedByLifecycle &&
+          entry.lifecycleCommandsInFlight === 0 &&
+          !entry.debuggerClaimed &&
+          !contents.isDestroyed?.() &&
+          debug.isAttached?.()
+        ) {
+          entry.debuggerAttachedByLifecycle = false;
+          try {
+            debug.detach?.();
+          } catch {
+            // Best-effort cleanup if the view was torn down mid-command.
+          }
+        }
+      });
+  };
   // Tabs start unthrottled so agents can drive pages nobody is looking at. A
   // session whose panel is hidden and that nothing is using keeps every page's
   // timers, animations and polling at full speed for as long as it stays open,
-  // so let Chromium throttle it then (and, after five hidden minutes, apply
-  // its intensive throttling). Agent commands, browser operations, the mobile
-  // stream, network capture, DevTools and audible tabs keep pages unthrottled.
+  // so let Chromium throttle it then (and, after 60 hidden seconds, freeze
+  // non-localhost tabs via CDP Page.setWebLifecycleState to reclaim CPU/RAM).
+  // Agent commands, browser operations, the mobile stream, network capture,
+  // DevTools and audible tabs keep pages unthrottled and active.
   const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
     const throttle =
       !session.visible &&
@@ -1144,11 +362,35 @@ export function createBrowserViewHost(
       if (!contents?.setBackgroundThrottling) continue;
       try {
         const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
-        if ((entry.backgroundThrottled ?? false) === allowed) continue;
-        contents.setBackgroundThrottling(allowed);
-        entry.backgroundThrottled = allowed;
+        if ((entry.backgroundThrottled ?? false) !== allowed) {
+          contents.setBackgroundThrottling(allowed);
+          entry.backgroundThrottled = allowed;
+        }
+        if (allowed) {
+          if (!entry.lifecycleFrozen && !entry.freezeTimer) {
+            entry.freezeTimer = setTimeout(() => {
+              entry.freezeTimer = undefined;
+              if (entry.backgroundThrottled) setTabLifecycleFrozen(entry, true);
+            }, HIDDEN_TAB_FREEZE_DELAY_MS);
+            entry.freezeTimer.unref?.();
+          }
+        } else {
+          setTabLifecycleFrozen(entry, false);
+        }
       } catch {
         // The page is being torn down; its throttling no longer matters.
+      }
+    }
+    // The panel was shown or hidden, or the phone started or stopped
+    // watching: the agent tab in front streams only while someone can see it.
+    // This runs after the loop above, so a viewer is unthrottled and unfrozen
+    // before it is told to stream again (a throttled page reads hidden).
+    for (const entry of session.tabs.values()) {
+      if (!entry.remote || !entry.view.webContents) continue;
+      try {
+        entry.driver().show(session.activeTabId === entry.tabId);
+      } catch {
+        // The viewer is being torn down; its stream no longer matters.
       }
     }
   };
@@ -1188,6 +430,19 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    // A person's request on the command's tab that never started (back with
+    // no history) must not claim the agent's next load there. A person's
+    // navigation already under way, or on another tab, keeps its owner.
+    if (active) {
+      const target = liveAgentTargetTab(session);
+      if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
+    }
+    if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
+    session.agentIdleTimer = undefined;
+    if (!active && session.agentBrowserCommands === 0) {
+      session.agentIdleTimer = setTimeout(() => releaseIdleAgentTabs(session), agentIdleReleaseMs);
+      session.agentIdleTimer.unref?.();
+    }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
     shellWebContents.send("browser:agentActivity", {
@@ -1444,6 +699,38 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
+    // Usage counts: who started each main-frame navigation, decided when it
+    // starts and counted once when it commits (navigation-usage.ts). Only the
+    // kind is sent, never the address. A remote viewer tab is judged by its
+    // remote reports instead (onRemoteTabReport).
+    const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
+    const agentActiveHere = () => agentCommandOnTab(session, entry);
+    const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
+      if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
+    };
+    view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
+      const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
+      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      navigationStarted(navigationUsage, {
+        agentActive: agentActiveHere(),
+        frameInitiated: details.initiator != null,
+      });
+    });
+    view.webContents.on("did-navigate", () => {
+      if (entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
+      );
+    });
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (!isMainFrame || entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
+      );
+    });
+    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) navigationFailed(navigationUsage);
+    });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
       if (!devtools || devtools.contents !== view.webContents) return;
@@ -1507,7 +794,13 @@ export function createBrowserViewHost(
         // Defer queries/layout until Electron has returned from that callback.
         setImmediate(() => {
           if (!isCurrentEntry() || session.tabs.get(popup.tabId) !== popup) return;
-          activateTab(session, popup.tabId, false);
+          // A popup from the agent's tab becomes the agent's. It comes to the
+          // front unless the agent opened it from a tab the person is not
+          // looking at.
+          const fromAgent = session.agentTargetTabId === entry.tabId;
+          if (fromAgent) session.agentTargetTabId = popup.tabId;
+          if (!fromAgent || session.activeTabId === entry.tabId)
+            activateTab(session, popup.tabId, false);
           queueNativeActiveTabSync(session);
           pushTabsState(options, session, { kind: "popup", tabId: popup.tabId });
         });
@@ -1555,6 +848,14 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation.
+      if (entry.remote && report.url && report.url !== entry.remote.url) {
+        const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
+          agentActive: agentCommandOnTab(session, entry),
+        });
+        if (kind) shellWebContents.send("browser:usage", kind);
+      }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
@@ -1606,7 +907,7 @@ export function createBrowserViewHost(
           return;
         lastFocusedViewId = session.viewId;
         void withBrowserOperation(session, () =>
-          devtoolsAction(session, "toggle"),
+          personDevtoolsAction(session, "toggle"),
         ).catch(() => undefined);
       },
       undefined,
@@ -1673,7 +974,6 @@ export function createBrowserViewHost(
         profilePartition: sessionBrowserPartition(profileId, hostId),
         tabs: new Map(),
         activeTabId: "",
-        activationRevision: 0,
         nextTabNumber: 1,
         livePreviewPending: true,
         bounds: OFFSCREEN_BOUNDS,
@@ -1721,12 +1021,31 @@ export function createBrowserViewHost(
     return session;
   };
 
+  // Refreshes the project's Temporary policy for a session with no live browser
+  // and no choice of its own; a live browser keeps the profile it opened with.
+  const resolveProjectTemporary = async (sessionId: string): Promise<void> => {
+    const lookup = options.isProjectBrowserTemporary;
+    if (!lookup || viewIdsBySessionId.has(sessionId)) return;
+    if (options.browserProfileStore?.getSessionProfileId(sessionId) !== undefined) return;
+    const temporary = await lookup(sessionId).catch(() => false);
+    if (viewIdsBySessionId.has(sessionId)) return;
+    if (temporary) projectTemporarySessionIds.add(sessionId);
+    else projectTemporarySessionIds.delete(sessionId);
+  };
+
   const ensureSessionReady = async (
     sessionId: string,
     rendererId?: number,
     isUnavailable?: () => boolean,
     createInitialTab = true,
+    signal?: AbortSignal,
   ): Promise<BrowserSessionEntry> => {
+    const teardown = sessionTeardowns.get(sessionId) ?? 0;
+    await resolveProjectTemporary(sessionId);
+    throwIfAborted(signal);
+    if (disposePromise || (sessionTeardowns.get(sessionId) ?? 0) !== teardown) {
+      throw browserError("BROWSER_SESSION_ENDED", "Browser session ended while it was opening");
+    }
     const store = options.browserProfileStore;
     if (store) {
       for (;;) {
@@ -1929,6 +1248,167 @@ export function createBrowserViewHost(
     challenge.timer.unref?.();
   };
 
+  // Starts the keepalive screencast on a parked agent tab. Best effort: it
+  // needs agent-browser's debugger attachment, and a page that refuses it
+  // only loses fresh screenshots (the capturePage fallback remains).
+  const startKeepalive = (entry: BrowserEntry): void => {
+    if (entry.stopKeepalive) return;
+    const debug = entry.view.webContents.debugger;
+    if (!debug?.isAttached()) return;
+    const listener = (_event: unknown, method: string, params: Record<string, unknown>) => {
+      if (method !== "Page.screencastFrame") return;
+      void debug.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined);
+    };
+    debug.on("message", listener);
+    const stop = () => {
+      if (entry.stopKeepalive !== stop) return;
+      entry.stopKeepalive = undefined;
+      debug.removeListener("message", listener);
+      if (debug.isAttached()) void debug.sendCommand("Page.stopScreencast").catch(() => undefined);
+    };
+    entry.stopKeepalive = stop;
+    void debug.sendCommand("Page.startScreencast", AGENT_KEEPALIVE_SCREENCAST).catch(stop);
+  };
+
+  // Stops what keeps the agent's tab working out of sight: the keepalive
+  // screencast and focus emulation (a page in the panel, or one the agent
+  // left, must report its real focus).
+  const releaseAgentTab = (entry: BrowserEntry): void => {
+    entry.stopKeepalive?.();
+    if (!entry.focusEmulated) return;
+    entry.focusEmulated = false;
+    const debug = entry.view.webContents.debugger;
+    if (debug?.isAttached())
+      void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+  };
+
+  // The agent's own tab, drawn before: leaving the panel it can keep drawing
+  // out of sight at once, with no priming.
+  const isAgentsDrawnTab = (session: BrowserSessionEntry, entry: BrowserEntry): boolean =>
+    Boolean(options.agentBrowserRuntime) &&
+    session.agentTargetTabId === entry.tabId &&
+    entry.agentTab === undefined &&
+    entry.painted === true;
+
+  // Visible, at its size, outside the window, with the keepalive running.
+  const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    // Show before moving, so Chromium takes the new bounds.
+    entry.view.setVisible?.(true);
+    applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS);
+    // The live stream's screencast still runs on it until it moves to the new
+    // tab, and stopping that would end a keepalive started now: the agent's
+    // next command starts it instead.
+    if (session.live?.tabId !== entry.tabId) startKeepalive(entry);
+  };
+
+  // The agent went idle: its tabs stop drawing out of sight and are hidden like
+  // any other tab the person is not looking at, so their pages throttle again.
+  // The tab in the panel, and one the phone live stream owns, keep showing.
+  // The agent's next command draws its tab again (keepAgentTabPainted).
+  const releaseIdleAgentTabs = (session: BrowserSessionEntry): void => {
+    session.agentIdleTimer = undefined;
+    if (entries.get(session.viewId) !== session || session.agentBrowserCommands > 0) return;
+    for (const entry of session.tabs.values()) {
+      const drawing = Boolean(entry.stopKeepalive) || entry.tabId === session.agentTargetTabId;
+      releaseAgentTab(entry);
+      if (!drawing || entry.agentTab !== undefined || isTabOnScreen(session, entry)) continue;
+      if (session.live?.tabId === entry.tabId) continue;
+      applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+    }
+  };
+
+  // Puts a never-drawn tab on screen where the person cannot see it, so
+  // Chromium sets it up for input. Right behind the tab they have in front, at
+  // its bounds, while that tab's page shows (a blank tab, or one that failed to
+  // load, has its view hidden). Otherwise under the app's own window layer: the
+  // shell sits at the bottom of the stack and draws the app over this spot.
+  // Only this hidden view moves in the stack, never the person's live page, so
+  // their page does not flash. Returns whether it went under the shell.
+  const primeOutOfSight = (
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+    size: BrowserRect,
+  ): boolean => {
+    const content = options.mainWindow.contentView;
+    const front = session.tabs.get(session.activeTabId);
+    const frontIndex =
+      front &&
+      front !== entry &&
+      isTabOnScreen(session, front) &&
+      front.view.getVisible?.() !== false &&
+      !isBlankBrowserEntry(front)
+        ? content.children?.indexOf(front.view) ?? -1
+        : -1;
+    if (front && frontIndex >= 0) {
+      const ownIndex = content.children?.indexOf(entry.view) ?? -1;
+      if (ownIndex > frontIndex) content.addChildView(entry.view, frontIndex);
+      // Exactly where the person's tab is, so no edge of it shows.
+      entry.view.setBounds(front.view.getBounds?.() ?? session.bounds);
+      return false;
+    }
+    content.addChildView(entry.view, 0);
+    entry.view.setBounds({ x: 0, y: 0, width: size.width, height: size.height });
+    return true;
+  };
+
+  // The agent's tab, when the person is not looking at it, stays drawing where
+  // they cannot see it: visible, at the panel's size, moved outside the window.
+  // Chromium draws nothing for a view outside its window (CDP screenshots time
+  // out), so a keepalive screencast keeps it drawing; and CDP clicks reach a
+  // view only once it has been on screen, so a tab that never was is first
+  // shown for a moment where it cannot be seen (primeOutOfSight). Measured on
+  // Electron 44.7 / macOS (spike 7): screenshots, clicks, navigation and idle
+  // all work this way; without either step they do not.
+  const keepAgentTabPainted = async (
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+  ): Promise<void> => {
+    // Only one agent tab draws offscreen: one it left goes back to parked.
+    for (const other of session.tabs.values()) {
+      if (other === entry || (!other.stopKeepalive && !other.focusEmulated)) continue;
+      const drawing = Boolean(other.stopKeepalive);
+      releaseAgentTab(other);
+      if (drawing && other.tabId !== session.activeTabId)
+        applyBrowserViewBounds(other.view, OFFSCREEN_BOUNDS, false);
+    }
+    if (entry.agentTab !== undefined || isTabOnScreen(session, entry)) return;
+    // The live stream already keeps the tab in front drawing offscreen.
+    if (session.live && entry.tabId === session.activeTabId) return;
+    const size = session.visible && session.bounds.width > 0 && session.bounds.height > 0
+      ? session.bounds
+      : session.lastVisibleSize ?? OFFSCREEN_BOUNDS;
+    const parked = {
+      x: OFFSCREEN_BOUNDS.x,
+      y: OFFSCREEN_BOUNDS.y,
+      width: Math.round(size.width),
+      height: Math.round(size.height),
+    };
+    // Show before moving, so Chromium takes the new bounds.
+    entry.view.setVisible?.(true);
+    if (!entry.painted) {
+      const underShell = primeOutOfSight(session, entry, parked);
+      session.primingTabId = entry.tabId;
+      try {
+        if (agentTabPrimeMs > 0)
+          await new Promise((resolve) => setTimeout(resolve, agentTabPrimeMs));
+      } finally {
+        if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
+      }
+      entry.painted = true;
+      const open = session.tabs.get(entry.tabId) === entry;
+      // Back above the shell, where every tab's view lives, also when the
+      // person brought it forward meanwhile.
+      if (underShell && open) {
+        options.mainWindow.contentView.addChildView(entry.view);
+        options.onNativeViewAdded?.();
+      }
+      // The person may have brought it forward, or closed it, meanwhile.
+      if (!open || isTabOnScreen(session, entry)) return;
+    }
+    entry.view.setBounds(parked);
+    startKeepalive(entry);
+  };
+
   const ensureNativeActiveTab = async (
     session: BrowserSessionEntry,
     signal?: AbortSignal,
@@ -1936,8 +1416,10 @@ export function createBrowserViewHost(
     tabCommand = false,
   ): Promise<void> => {
     if (!options.agentBrowserRuntime) return;
-    while (session.nativeActiveTabId !== session.activeTabId) {
-      const tabId = session.activeTabId;
+    // agent-browser follows the agent's tab, not the one the person has in
+    // front: the two differ whenever the agent works in the background.
+    while (session.nativeActiveTabId !== agentTargetId(session)) {
+      const tabId = agentTargetId(session);
       const entry = session.tabs.get(tabId);
       if (!entry)
         throw browserError(
@@ -2036,6 +1518,9 @@ export function createBrowserViewHost(
     // agent was on before the link, not the one it's actually looking at now.
     syncNativeOnActivate = false,
     preview = false,
+    // The agent's own `tab new`: the tab is the agent's from creation, before
+    // its page can open popups.
+    forAgent = false,
   ): Promise<BrowserEntry> => {
     assertTabsNotReplacing(session);
     return withBrowserOperation(session, async () => {
@@ -2048,7 +1533,10 @@ export function createBrowserViewHost(
         normalizedURL = normalized.href;
       }
       const entry = createTab(session, activate, syncNativeOnActivate);
+      // A tab the session's terminal opens (`ao preview`, a link clicked in
+      // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
+      if (preview || forAgent) session.agentTargetTabId = entry.tabId;
       registerBrowserSignalWatcher(session);
       await entry.ready;
       if (normalizedURL) {
@@ -2292,9 +1780,16 @@ export function createBrowserViewHost(
       // paints only its front page: the viewer streams, and brings its page to
       // the front, only while its tab is the one shown. Shown for the first
       // time, the tab loads its viewer (openAgentTab).
+      // It streams only while the panel is on screen or the phone watches it
+      // (session.live); syncBackgroundThrottling re-runs this when either
+      // changes. A viewer that reloaded reports shown: false again.
       show: (shown) => {
         if (shown) loadViewer(session, entry);
-        if (entry.remote && entry.remote.shown !== shown) void runInRemoteViewer(entry, `show(${shown})`);
+        const streaming = shown && (session.visible || session.live !== undefined);
+        if (entry.remote && (entry.remote.shown !== streaming || entry.streaming !== streaming)) {
+          entry.streaming = streaming;
+          void runInRemoteViewer(entry, `show(${streaming})`);
+        }
       },
       // Never through agent-browser, which never sees agent tabs: the page
       // closes in the agent browser too.
@@ -2315,11 +1810,23 @@ export function createBrowserViewHost(
       );
     const previous = session.tabs.get(session.activeTabId);
     if (previous && previous !== next) {
-      applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
+      // The agent's tab keeps drawing out of sight, so a command already
+      // running on it (a screenshot) still gets a painted page.
+      if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0)
+        parkAgentTabDrawing(session, previous);
+      else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
     }
+    const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
+    if (priming && priming !== next && priming !== previous)
+      applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
-    session.activationRevision += 1;
-    if (previous && previous !== next) previous.driver().show(false);
+    if (previous && previous !== next) {
+      previous.driver().show(false);
+      // A hidden tab's composer cannot be seen, so its dictation finishes, as
+      // leaving the app does; the final wording still reaches the page.
+      if (previous.annotationEnabled && previous.annotationDictation)
+        previous.view.webContents.send("browser:annotation:stopDictation");
+    }
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
     applySessionBounds(session, next);
@@ -2464,6 +1971,7 @@ export function createBrowserViewHost(
       // CDP identity first (ensureNativeActiveTab), as after a person closes a
       // tab. Creating it directly also keeps a first tab from racing the
       // bootstrap page agent-browser makes when it connects to zero targets.
+      // A preview tab is the agent's (openTab): its next command acts there.
       await openTab(session, url, true, "opened", false, preview);
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
@@ -2626,10 +2134,12 @@ export function createBrowserViewHost(
       }
       if (action === "reload") {
         // An agent tab reloads the agent's page, as its toolbar Reload does.
+        markPersonLoad(session.viewId);
         activeEntry(session).driver().nav("reload");
         return;
       }
       if (action === "back" || action === "forward") {
+        markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
         return;
       }
@@ -2709,10 +2219,25 @@ export function createBrowserViewHost(
         [...session.tabs.values()]
           .filter((entry) => entry.agentTab === undefined)
           .map(target),
-      createTarget: async (url) =>
-        target(
-          await openTab(session, url === "about:blank" ? undefined : url, true),
-        ),
+      createTarget: async (url) => {
+        // The agent's own `tab new` opens behind the person's tab (in front
+        // only when no tab is) and becomes the agent's; the person's "+"
+        // opens in front.
+        const forAgent = session.agentOpeningTab === true;
+        const entry = await openTab(
+          session,
+          url === "about:blank" ? undefined : url,
+          !forAgent || !session.tabs.has(session.activeTabId),
+          "opened",
+          false,
+          false,
+          forAgent,
+        );
+        return target(entry);
+      },
+      // agent-browser activates the target it selects, which follows the
+      // agent's tab. The tab in front is the person's: only their selection,
+      // or AO itself, changes it.
       activateTarget: async (targetId) => {
         const entry = session.tabs.get(targetId);
         if (!entry)
@@ -2721,7 +2246,6 @@ export function createBrowserViewHost(
             `Browser tab ${targetId} does not exist`,
           );
         await entry.ready;
-        activateTab(session, targetId);
       },
       closeTarget: (targetId) => {
         closeTab(session, targetId);
@@ -2830,6 +2354,20 @@ export function createBrowserViewHost(
     return retargetDevTools(session, entry.tabId, true);
   };
 
+  // A person's DevTools request (menu, shortcut, panel control). Counts for
+  // usage when it actually opens DevTools; agent requests use devtoolsAction.
+  const personDevtoolsAction = async (
+    session: BrowserSessionEntry,
+    operation: InternalBrowserDevToolsOperation,
+    placement?: BrowserDevToolsPlacement,
+  ): Promise<BrowserDevToolsState> => {
+    const wasOpen = Boolean(session.devtools);
+    const state = await devtoolsAction(session, operation, placement);
+    if (!wasOpen && session.devtools)
+      shellWebContents.send("browser:usage", "devtools_open");
+    return state;
+  };
+
   const devtoolsAction = async (
     session: BrowserSessionEntry,
     operation: InternalBrowserDevToolsOperation,
@@ -2925,6 +2463,9 @@ export function createBrowserViewHost(
           entry.view.setVisible?.(false);
           session.live.sink.error("BROWSER_CAPTURE_UNAVAILABLE", "Browser capture could not be parked outside the desktop window");
         }
+      } else if (isAgentsDrawnTab(session, entry) && session.agentBrowserCommands > 0) {
+        // The panel closing must not stop the agent's tab drawing mid-command.
+        parkAgentTabDrawing(session, entry);
       } else {
         applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
       }
@@ -2939,11 +2480,14 @@ export function createBrowserViewHost(
       applyBrowserViewBounds(entry.view, session.bounds, false);
       return;
     }
-    applyBrowserViewBounds(
-      entry.view,
-      session.bounds,
-      session.bounds.width > 0 && session.bounds.height > 0,
-    );
+    const drawn = session.bounds.width > 0 && session.bounds.height > 0;
+    applyBrowserViewBounds(entry.view, session.bounds, drawn);
+    if (drawn) {
+      entry.painted = true;
+      // In the panel it draws anyway, and reports its real focus; the live
+      // stream may run its own screencast on this tab.
+      releaseAgentTab(entry);
+    }
   }
 
   const isRendererOwned = (
@@ -2973,6 +2517,24 @@ export function createBrowserViewHost(
     }
   }
 
+  // A hidden panel's composer cannot be seen, so its dictation finishes, as
+  // leaving the app does. Re-layouts hide and re-show the view within a frame
+  // or two (a slot handoff, the 280ms settle re-measure), so only a hide that
+  // lasts ends it.
+  const ANNOTATION_DICTATION_HIDE_GRACE_MS = 500;
+  const dictationHideTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const stopDictationIfStillHidden = (viewId: string): void => {
+    if (dictationHideTimers.has(viewId)) return;
+    dictationHideTimers.set(viewId, setTimeout(() => {
+      dictationHideTimers.delete(viewId);
+      const session = entries.get(viewId);
+      if (!session || session.visible || !session.tabs.size) return;
+      const entry = activeEntry(session);
+      if (entry.annotationEnabled && entry.annotationDictation)
+        entry.view.webContents.send("browser:annotation:stopDictation");
+    }, ANNOTATION_DICTATION_HIDE_GRACE_MS));
+  };
+
   const setBounds = (
     { viewId, revision, rect, visible }: BrowserBoundsInput,
     zoomFactor = 1,
@@ -2997,8 +2559,11 @@ export function createBrowserViewHost(
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
       forgetNativeFocus(viewId);
+      stopDictationIfStillHidden(viewId);
       return { viewId, revision, rect: session.bounds, visible: false };
     }
+    clearTimeout(dictationHideTimers.get(viewId));
+    dictationHideTimers.delete(viewId);
     // The renderer measures the slot in page-zoomed CSS pixels, while
     // WebContentsView bounds are window coordinates. Convert before clamping so
     // Cmd+/Cmd- page zoom does not detach the native view from its React slot.
@@ -3040,14 +2605,18 @@ export function createBrowserViewHost(
       );
     assertProfileStable(session);
     return withBrowserOperation(session, async () => {
+      // What the session's terminal opens (`ao preview`, a link clicked in
+      // it) is the agent's tab: its next command acts there.
       if (!session.tabs.size) {
         const entry = await openTab(session, url, true, "opened", false, preview);
         return pushNavState(options, entry);
       }
       const entry = activeEntry(session);
       checkedBrowserURL(url);
-      if (preview) session.previewTabId = entry.tabId;
-      else if (session.previewTabId === entry.tabId) session.previewTabId = undefined;
+      if (preview) {
+        session.previewTabId = entry.tabId;
+        session.agentTargetTabId = entry.tabId;
+      } else if (session.previewTabId === entry.tabId) session.previewTabId = undefined;
       return navigateEntry(entry, url);
     });
   };
@@ -3080,6 +2649,15 @@ export function createBrowserViewHost(
     }
     const owner = entries.get(entry.state.viewId);
     if (owner) owner.livePreviewPending = false;
+    // The panel's address bar and buttons follow the tab in front only. A tab
+    // loading behind it (the agent's own) keeps its state to itself.
+    const announce = (state: BrowserNavState): BrowserNavState => {
+      entry.state = state;
+      const shownIn = entries.get(state.viewId);
+      if (!shownIn || shownIn.activeTabId === entry.tabId)
+        shellWebContents.send("browser:navState", state);
+      return state;
+    };
     const pendingNavigation = { url: href };
     entry.pendingNavigation = pendingNavigation;
     try {
@@ -3088,14 +2666,12 @@ export function createBrowserViewHost(
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
       if ((err as { errorCode?: number })?.errorCode === -3)
-        return pushNavState(options, entry);
+        return announce(readNavState(entry));
       entry.view.setVisible?.(false);
-      entry.state = {
+      return announce({
         ...readNavState(entry),
         error: String((err as Error)?.message || "Unable to load page"),
-      };
-      shellWebContents.send("browser:navState", entry.state);
-      return entry.state;
+      });
     } finally {
       if (entry.pendingNavigation === pendingNavigation)
         entry.pendingNavigation = undefined;
@@ -3103,7 +2679,7 @@ export function createBrowserViewHost(
     const session = entries.get(entry.state.viewId);
     if (session?.activeTabId === entry.tabId)
       applySessionBounds(session, entry);
-    return pushNavState(options, entry);
+    return announce(readNavState(entry));
   };
 
   // clear resets the view to a blank page (`ao preview clear`). about:blank is
@@ -3241,6 +2817,8 @@ export function createBrowserViewHost(
   const destroy = (viewId: string): void => {
     const session = entries.get(viewId);
     if (!session) return;
+    if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
+    session.agentIdleTimer = undefined;
     // Every teardown path below, including a window that already closed.
     for (const entry of session.tabs.values()) clearSiteChallenge(entry);
 		const live = session.live;
@@ -3282,7 +2860,10 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    clearTabFreezeTimer(entry);
+    entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);
+    entry.stopKeepalive?.();
     applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
     options.mainWindow.contentView.removeChildView?.(entry.view);
     if (entry.view.webContents.debugger?.isAttached()) {
@@ -3659,6 +3240,13 @@ export function createBrowserViewHost(
     ]);
   };
 
+  const markPersonLoad = (viewId: string | undefined): void => {
+    const session = viewId ? entries.get(viewId) : undefined;
+    if (!session?.tabs.size) return;
+    const entry = activeEntry(session);
+    personIntent((entry.navigationUsage ??= newNavigationUsage()));
+  };
+
   const invokeNav = (
     viewId: string,
     command: TabNavCommand,
@@ -3702,11 +3290,13 @@ export function createBrowserViewHost(
     }
     entry.annotationEnabled = input.enabled;
     if (input.theme) entry.annotationTheme = input.theme;
+    if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
     const annotationSession = annotationSessionFor(entry);
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: input.enabled,
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (input.enabled) entry.view.webContents.focus();
   };
@@ -3808,6 +3398,7 @@ export function createBrowserViewHost(
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     pushAnnotationState(options, entry);
   };
@@ -3841,6 +3432,7 @@ export function createBrowserViewHost(
       enabled: false,
       ...(pageSession ? { session: pageSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (active) pushAnnotationState(options, entry);
   };
@@ -3866,421 +3458,55 @@ export function createBrowserViewHost(
     entry.view.webContents.send("browser:annotation:action", input.action);
   };
 
-  const handle = <Args extends unknown[], Result>(
-    channel: string,
-    fn: (event: IpcMainInvokeEvent, ...args: Args) => Result,
-  ): void => {
-    options.ipcMain.handle(channel, fn);
-    ipcDisposers.push(() => options.ipcMain.removeHandler(channel));
-  };
-  const on = <Args extends unknown[]>(
-    channel: string,
-    fn: (event: IpcMainEvent, ...args: Args) => void,
-  ): void => {
-    options.ipcMain.on(channel, fn);
-    ipcDisposers.push(() => options.ipcMain.off(channel, fn));
-  };
-
-  handle("browser:ensure", async (event, sessionId: string, createInitialTab: boolean = true) => {
-    const session = await ensureSessionReady(
-      sessionId,
-      event.sender.id,
-      () => event.sender.isDestroyed?.() ?? false,
-      createInitialTab,
-    );
-    pushDevToolsState(session);
-    pushProfileState(session);
-    return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
-  });
-  on("browser:setBounds", (event, input: BrowserBoundsInput) => {
-    if (!input || !isRendererOwned(event, input.viewId)) return;
-    const applied = setBounds(input, event.sender.getZoomFactor());
-    if (applied) event.sender.send("browser:boundsApplied", applied);
-  });
-  handle("browser:navigate", (event, input: BrowserNavigateInput) =>
-    isRendererOwned(event, input.viewId)
-      ? navigate(input)
-      : emptyNavState(input.viewId),
-  );
-  handle(
-    "browser:history:suggest",
-    (event, input: BrowserHistorySuggestInput) => {
-      if (
-        !input ||
-        typeof input.viewId !== "string" ||
-        typeof input.query !== "string" ||
-        input.query.length > 512 ||
-        !isRendererOwned(event, input.viewId)
-      ) {
-        return [];
-      }
-      const profileId = entries.get(input.viewId)?.profileId;
-      if (!profileId || !options.browserHistoryStore) return [];
-      return options.browserHistoryStore.suggest(profileId, input.query);
+  registerBrowserIpcHandlers({
+    options,
+    entries,
+    ipcDisposers,
+    shellWebContents,
+    historyFaviconCache,
+    ensureSessionReady,
+    pushDevToolsState,
+    pushProfileState,
+    isRendererOwned,
+    setBounds,
+    // A person's own loads are marked first, so usage counts never give
+    // them to an agent command that happens to be running.
+    navigate: (input: BrowserNavigateInput) => {
+      if (!input?.preview) markPersonLoad(input?.viewId);
+      return navigate(input);
     },
-  );
-  handle(
-    "browser:history:favicon",
-    (event, input: BrowserHistoryFaviconInput) => {
-      if (
-        !input ||
-        typeof input.viewId !== "string" ||
-        typeof input.url !== "string" ||
-        input.url.length > 4_096 ||
-        !isRendererOwned(event, input.viewId)
-      ) {
-        return undefined;
-      }
-      const origin = originOf(input.url);
-      const entry = entries.get(input.viewId);
-      if (!origin || !entry) return undefined;
-      const tabSession = (
-        activeEntry(entry).view.webContents as unknown as WebContents
-      ).session;
-      let cache = historyFaviconCache.get(tabSession);
-      if (!cache) {
-        cache = new Map();
-        historyFaviconCache.set(tabSession, cache);
-      }
-      const cached = cache.get(origin);
-      if (cached) return cached;
-      const routed = entry.hostId
-        ? Promise.resolve(options.routeBrowserPartition?.(entry.profilePartition, entry.hostId))
-        : Promise.resolve();
-      const pending = routed.then(
-        () => fetchFaviconFromSession(tabSession, `${origin}/favicon.ico`),
-        () => undefined,
-      ).then((favicon) => {
-        if (!favicon) cache?.delete(origin);
-        return favicon;
-      });
-      cache.set(origin, pending);
-      return pending;
+    clear,
+    invokeNav: (viewId: string, command: TabNavCommand, cancelForNavigation?: boolean, reapplyBounds?: boolean) => {
+      if (command !== "stop") markPersonLoad(viewId);
+      return invokeNav(viewId, command, cancelForNavigation, reapplyBounds);
     },
-  );
-  handle("browser:clear", (event, viewId: string) =>
-    isRendererOwned(event, viewId) ? clear(viewId) : emptyNavState(viewId),
-  );
-  handle("browser:goBack", (event, viewId: string) =>
-    isRendererOwned(event, viewId)
-      ? invokeNav(viewId, "back", true)
-      : emptyNavState(viewId),
-  );
-  handle("browser:goForward", (event, viewId: string) =>
-    isRendererOwned(event, viewId)
-      ? invokeNav(viewId, "forward", true)
-      : emptyNavState(viewId),
-  );
-  handle("browser:reload", (event, viewId: string) =>
-    isRendererOwned(event, viewId)
-      ? invokeNav(viewId, "reload", false, true)
-      : emptyNavState(viewId),
-  );
-  handle("browser:stop", (event, viewId: string) =>
-    isRendererOwned(event, viewId)
-      ? invokeNav(viewId, "stop", true)
-      : emptyNavState(viewId),
-  );
-  handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
-  // The page comes from the tab itself, never from the renderer.
-  handle("browser:openInUserBrowser", async (event, viewId: string): Promise<UserBrowser> => {
-    const session = isRendererOwned(event, viewId) ? entries.get(viewId) : undefined;
-    const entry = session?.tabs.size ? activeEntry(session) : undefined;
-    const url = entry ? readNavState(entry).url : "";
-    if (!options.openInUserBrowser || !canOpenInUserBrowser(url, { onHost: entry?.agentTab !== undefined || session?.hostId !== undefined })) {
-      throw browserError("BROWSER_URL_FORBIDDEN", "This page cannot be opened in another browser");
-    }
-    return options.openInUserBrowser(url);
-  });
-  handle("browser:find", (event, input: BrowserFindInput) => {
-    const session =
-      typeof input?.viewId === "string" ? entries.get(input.viewId) : undefined;
-    if (
-      !session ||
-      !isRendererOwned(event, input.viewId) ||
-      typeof input.query !== "string" ||
-      input.query.length > 10_000 ||
-      typeof input.forward !== "boolean" ||
-      typeof input.newSession !== "boolean"
-    ) {
-      throw browserError("INVALID_ARGUMENT", "Invalid find-in-page request");
-    }
-    const entry = activeEntry(session);
-    if (!input.query) {
-      entry.view.webContents.stopFindInPage("clearSelection");
-      return resetFindState(entry);
-    }
-    const requestId = entry.view.webContents.findInPage(input.query, {
-      forward: input.forward,
-      findNext: input.newSession,
-      matchCase: false,
-    });
-    if (input.newSession && input.query.length < 4) {
-      // Chromium delays new find sessions shorter than four characters by
-      // 400 ms. A follow-up request for the same query flushes that pending
-      // search immediately without advancing the match. Keep tracking the
-      // initial request id because that is the request Chromium emits.
-      entry.view.webContents.findInPage(input.query, {
-        forward: input.forward,
-        findNext: false,
-        matchCase: false,
-      });
-    }
-    entry.findState = {
-      viewId: session.viewId,
-      tabId: entry.tabId,
-      query: input.query,
-      activeMatchOrdinal: input.newSession
-        ? 0
-        : entry.findState.activeMatchOrdinal,
-      matches: input.newSession ? 0 : entry.findState.matches,
-      finalUpdate: false,
-      requestId,
-    };
-    return pushFindState(entry);
-  });
-  handle("browser:find:stop", (event, input: BrowserFindStopInput) => {
-    const session =
-      typeof input?.viewId === "string" ? entries.get(input.viewId) : undefined;
-    if (!session || !isRendererOwned(event, input.viewId)) {
-      throw browserError(
-        "INVALID_ARGUMENT",
-        "Invalid find-in-page stop request",
-      );
-    }
-    const entry = activeEntry(session);
-    entry.view.webContents.stopFindInPage("clearSelection");
-    const state = resetFindState(entry);
-    if (input.focusPage) {
-      if (isBlankBrowserEntry(entry)) focusLocation(session);
-      else entry.view.webContents.focus();
-    }
-    return state;
-  });
-  handle("browser:captureScreenshot", async (event, viewId: string) => {
-    const session =
-      typeof viewId === "string" ? entries.get(viewId) : undefined;
-    if (!session || !isRendererOwned(event, viewId)) {
-      throw browserError(
-        "BROWSER_TARGET_UNAVAILABLE",
-        "Browser tab is unavailable",
-      );
-    }
-    if (!options.clipboard) {
-      throw browserError(
-        "SCREENSHOT_UNAVAILABLE",
-        "Screenshot clipboard access is unavailable",
-      );
-    }
-    assertProfileStable(session);
-    const entry = activeEntry(session);
-    await entry.ready;
-    if (isBlankBrowserEntry(entry)) {
-      throw browserError(
-        "SCREENSHOT_UNAVAILABLE",
-        "Open a page before taking a screenshot",
-      );
-    }
-    const image = await entry.view.webContents.capturePage();
-    if (image.isEmpty()) {
-      throw browserError(
-        "SCREENSHOT_UNAVAILABLE",
-        "The browser page could not be captured",
-      );
-    }
-    await options.clipboard.writeImage(image);
-  });
-  handle("browser:downloads:list", (event) => {
-    if (event.sender.id !== shellWebContents.id) return { downloads: [] };
-    return options.browserDownloadManager?.list() ?? { downloads: [] };
-  });
-  handle(
-    "browser:downloads:action",
-    (event, input: BrowserDownloadActionInput) => {
-      if (
-        event.sender.id !== shellWebContents.id ||
-        !options.browserDownloadManager
-      ) {
-        throw browserError(
-          "BROWSER_TARGET_UNAVAILABLE",
-          "Browser downloads are unavailable",
-        );
-      }
-      return options.browserDownloadManager.action(input);
-    },
-  );
-  handle("browser:downloads:clear", (event) => {
-    if (
-      event.sender.id !== shellWebContents.id ||
-      !options.browserDownloadManager
-    ) {
-      throw browserError(
-        "BROWSER_TARGET_UNAVAILABLE",
-        "Browser downloads are unavailable",
-      );
-    }
-    return options.browserDownloadManager.clear();
-  });
-  handle("browser:getTabs", (event, viewId: string) => {
-    const session = entries.get(viewId);
-    return session && isRendererOwned(event, viewId)
-      ? listTabs(session)
-      : emptyTabsState(viewId);
-  });
-  handle("browser:find:get", (event, viewId: string) => {
-    const session = entries.get(viewId);
-    return session && session.tabs.size > 0 && isRendererOwned(event, viewId)
-      ? publicFindState(activeEntry(session))
-      : {
-          viewId,
-          tabId: "",
-          query: "",
-          activeMatchOrdinal: 0,
-          matches: 0,
-          finalUpdate: true,
-        };
-  });
-  handle("browser:selectTab", (event, input: BrowserTabInput) => {
-    const session = entries.get(input.viewId);
-    if (!session || !isRendererOwned(event, input.viewId))
-      return emptyTabsState(input.viewId);
-    assertProfileStable(session);
-    return queueNativeOperation(session, async () => {
-      activateTab(session, input.tabId);
-      if (session.tabs.get(input.tabId)?.agentTab === undefined)
-        await ensureNativeActiveTab(session);
-      return listTabs(session);
-    });
-  });
-  handle("browser:closeTab", (event, input: BrowserTabInput) => {
-    const session = entries.get(input.viewId);
-    if (!session || !isRendererOwned(event, input.viewId))
-      return emptyTabsState(input.viewId);
-    // A renderer can still show a tab removed by another close or by its page.
-    return closeUserTab(session, input.tabId);
-  });
-  handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
-    const session = entries.get(input.viewId);
-    if (!session || !isRendererOwned(event, input.viewId))
-      return emptyTabsState(input.viewId);
-    const entry = session.tabs.get(input.tabId);
-    if (!entry) return listTabs(session);
-    // An agent tab's page plays on the remote host; its local viewer carries
-    // no audio of its own, so muting it would not change what the person
-    // hears. The tab strip hides the control there; this guard keeps an
-    // out-of-date renderer from flipping a state that reads as sound.
-    if (entry.agentTab === undefined) entry.view.webContents.setAudioMuted(input.muted);
-    return listTabs(session);
-  });
-  on("browser:panelUsed", (event, viewId: string) => {
-    if (isRendererOwned(event, viewId) && entries.has(viewId))
+    assertProfileStable,
+    resetFindState,
+    publicFindState,
+    pushFindState,
+    focusLocation,
+    activateTab,
+    closeUserTab,
+    setLastUsedViewId: (viewId) => {
       lastUsedViewId = viewId;
+    },
+    forgetBrowserShortcutTarget,
+    withBrowserOperation,
+    devtoolsAction: personDevtoolsAction,
+    openAgentTab,
+    navigateEntry,
+    openUserTab,
+    setAnnotationMode,
+    destroy,
+    forwardAnnotationSubmit,
+    captureAnnotation,
+    completeAnnotation,
+    discardAnnotationFromShell,
+    forwardAnnotationAction,
+    forwardAnnotationCancel,
+    updateAnnotationState,
+    discardAnnotationFromPage,
   });
-  on("browser:panelBlur", (event, viewId: string) => {
-    if (isRendererOwned(event, viewId)) forgetBrowserShortcutTarget(viewId);
-  });
-  handle("browser:devtools", (event, input: BrowserDevToolsInput) => {
-    if (
-      !input ||
-      typeof input.viewId !== "string" ||
-      !isRendererOwned(event, input.viewId)
-    ) {
-      return emptyDevToolsState(input?.viewId ?? "");
-    }
-    const session = entries.get(input.viewId);
-    if (!session) return emptyDevToolsState(input.viewId);
-    assertProfileStable(session);
-    if (!["open", "close", "setPlacement"].includes(input.operation)) {
-      throw browserError(
-        "INVALID_ARGUMENT",
-        "Unsupported browser DevTools operation",
-      );
-    }
-    return withBrowserOperation(session, () =>
-      devtoolsAction(session, input.operation, input.placement),
-    );
-  });
-  handle("browser:openTab", async (event, input: BrowserOpenTabInput) => {
-    const session = entries.get(input.viewId);
-    if (!session || !isRendererOwned(event, input.viewId))
-      return emptyTabsState(input.viewId);
-    assertProfileStable(session);
-    let url = input.url;
-    if (url) {
-      const normalized = normalizeBrowserURL(url);
-      if (!isAllowedBrowserURL(normalized.href, options.rendererOrigin)) {
-        throw browserError("NAVIGATION_FAILED", "Unsupported browser URL");
-      }
-      url = normalized.href;
-    }
-    // The agent's browser opens once, behind the page in use, then shows as
-    // one tab per agent page (syncAgentTabs). It never takes over a tab:
-    // agent-browser numbers the tabs it sees, and a tab gone from its sight
-    // would shift its numbers off AO's. A reconnected host may serve it on a
-    // new origin: its tabs move there. On the same origin a viewer reconnects
-    // by itself, unless it failed to load while the host was away (an error
-    // page, without the viewer's script): that one loads again.
-    if (url && options.isAgentBrowserUrl?.(url)) {
-      const agentTabs = [...session.tabs.values()].filter((tab) => tab.agentTab !== undefined);
-      if (!agentTabs.length) void openAgentTab(session, url, "", false).catch(() => undefined);
-      for (const tab of agentTabs) {
-        const moved = new URL(url);
-        if (tab.agentTab) moved.searchParams.set("tab", tab.agentTab);
-        // One not shown yet loads its viewer there when first shown.
-        if (tab.viewer) {
-          tab.viewer = moved.href;
-          continue;
-        }
-        const sameOrigin = new URL(tab.view.webContents.getURL() || url).origin === moved.origin;
-        void (async () => {
-          if (sameOrigin && (await viewerRuns(tab))) return;
-          await withBrowserOperation(session, () => navigateEntry(tab, moved.href));
-        })().catch(() => undefined);
-      }
-      return listTabs(session);
-    }
-    return openUserTab(session, url, input.preview);
-  });
-  handle(
-    "browser:annotation:setMode",
-    (event, input: BrowserAnnotationModeInput) =>
-      setAnnotationMode(event, input),
-  );
-  on("browser:destroy", (event, viewId: string) => {
-    if (isRendererOwned(event, viewId)) destroy(viewId);
-  });
-  handle(
-    "browser:annotation:submit",
-    (event, payload: BrowserAnnotationPageSubmitPayload) =>
-      forwardAnnotationSubmit(event, payload),
-  );
-  handle("browser:annotation:capture", (event) => captureAnnotation(event));
-  handle(
-    "browser:annotation:complete",
-    (event, input: BrowserAnnotationCompleteInput) =>
-      completeAnnotation(event, input),
-  );
-  handle(
-    "browser:annotation:discard",
-    (event, input: BrowserAnnotationDiscardInput) =>
-      discardAnnotationFromShell(event, input),
-  );
-  handle(
-    "browser:annotation:action",
-    (event, input: BrowserAnnotationActionInput) =>
-      forwardAnnotationAction(event, input),
-  );
-  on(
-    "browser:annotation:cancel",
-    (event, payload: BrowserAnnotationPageCancelPayload) =>
-      forwardAnnotationCancel(event, payload),
-  );
-  on(
-    "browser:annotation:state",
-    (event, annotationSession: BrowserAnnotationSession) =>
-      updateAnnotationState(event, annotationSession),
-  );
-  on("browser:annotation:discard", (event) => discardAnnotationFromPage(event));
 
 	// CSS-pixel size the streamed page is laid out at. Remote pointer and wheel
 	// input is mapped against this, so it must match what the capture shows.
@@ -4365,6 +3591,9 @@ export function createBrowserViewHost(
 		const entry = activeEntry(session);
 		await ensureDebugger(entry);
 		if (session.live !== live || activeEntry(session) !== entry) return;
+		// A page has one screencast: the live stream owns this tab's from here,
+		// so stopping the keepalive later cannot end it.
+		entry.stopKeepalive?.();
 		applySessionBounds(session, entry);
 		const cast = new BrowserScreencast(
 			entry.view.webContents.debugger!,
@@ -4389,7 +3618,11 @@ export function createBrowserViewHost(
 
 	async function startLiveStream(sessionId: string, streamId: number, sink: BrowserLiveSink): Promise<BrowserLiveState> {
 		if (!Number.isSafeInteger(streamId) || streamId <= 0) throw browserError("INVALID_ARGUMENT", "streamId is invalid");
+		const disconnects = liveDisconnects;
 		const session = await ensureSessionReady(sessionId);
+		if (liveDisconnects !== disconnects) {
+			throw browserError("BROWSER_STREAM_DISCONNECTED", "The live link disconnected before the stream started");
+		}
 		if (session.live) await stopLiveCapture(session);
 		session.live = { streamId, sink };
 		syncBackgroundThrottling(session);
@@ -4427,6 +3660,7 @@ export function createBrowserViewHost(
 	}
 
 	function stopAllLiveStreams(): Promise<void> {
+		liveDisconnects += 1;
 		// Detach every sink synchronously before awaiting CDP. A replacement link
 		// can connect immediately, but it must never observe stale ownership from
 		// the link that just disappeared.
@@ -4571,939 +3805,25 @@ export function createBrowserViewHost(
 	}
 
   return {
-    execute: async (sessionId, action, args = {}, signal) => {
-      throwIfAborted(signal);
-      if (!sessionId.trim())
-        throw browserError("INVALID_ARGUMENT", "sessionId is required");
-      if (action === "__destroy-session") {
-        const viewId = viewIdsBySessionId.get(sessionId);
-        await options.agentBrowserRuntime?.closeSession(sessionId);
-        options.credentialFiller?.forget(sessionId);
-        if (viewId) destroy(viewId);
-        return { destroyed: Boolean(viewId) };
-      }
-      if (action === "profile") return agentProfileResult(sessionId);
-      const session = await ensureSessionReady(sessionId);
-      if (session.profileSwitching) {
-        throw browserError(
-          "BROWSER_PROFILE_SWITCHING",
-          "Browser profile switching is in progress",
-        );
-      }
-      if (!session.tabs.size && action === "tabs") return agentTabsResult(session);
-      // While the shown document holds a filled secret, a selector that tests
-      // a value would leak it one match at a time; refuse it up front.
-      if (
-        options.credentialFiller &&
-        session.tabs.size &&
-        action !== "fill-secret" &&
-        action !== "login" &&
-        action !== "vault-describe"
-      ) {
-        const probed = options.credentialFiller.selectorProbeBlocked(
-          sessionId,
-          vaultDocumentKey(activeEntry(session)),
-          args,
-        );
-        if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
-      }
-      const commandId = randomUUID();
-      setAgentBrowserActivity(session, action, true, commandId, "started");
-      // Branches return pending work (runNative, network capture setup). The
-      // command stays active, and its pages unthrottled, until that settles.
-      const run = async (): Promise<unknown> => {
-        if (!session.tabs.size) {
-          if (action === "tab-new") {
-            const url = typeof args.url === "string" && args.url.trim()
-              ? normalizeAgentBrowserURL(args.url)
-              : undefined;
-            await openUserTab(session, url);
-            return agentTabResult(activeEntry(session), true);
-          }
-          await openTab(session, undefined, true);
-        }
-        const entry = activeEntry(session);
-        const approvalBinding = parseApprovalBinding(args.approvalBinding);
-        const runNative = async (
-          nativeAction: string,
-          nativeArgs: Record<string, unknown> = {},
-          nativeSignal: AbortSignal | undefined = signal,
-          // Runs in the queued operation right before dispatch, against the
-          // tab the action will reach; throw to refuse it.
-          beforeDispatch?: (target: BrowserEntry) => Promise<void>,
-        ): Promise<
-          Record<string, unknown> & {
-            target: { tabId: string; url: string; origin: string };
-          }
-        > => {
-          if (!options.agentBrowserRuntime) {
-            throw browserError(
-              "BROWSER_AUTOMATION_UNAVAILABLE",
-              "Browser automation runtime is unavailable",
-            );
-          }
-          return queueNativeOperation(
-            session,
-            async () => {
-              await ensureNativeActiveTab(session, nativeSignal, nativeAction.startsWith("tab-"));
-              const targetEntry = activeEntry(session);
-              const targetTabId = targetEntry.tabId;
-              await targetEntry.ready;
-              await beforeDispatch?.(targetEntry);
-              // An approved action may only land on the tab, document, and (for
-              // act) element the user approved; checked in the same queued
-              // operation that dispatches it.
-              // An approved dialog accept names the tab whose dialog the user
-              // saw; another tab can show the very same text.
-              if (
-                nativeAction === "dialog" &&
-                typeof nativeArgs.dialogTab === "string" &&
-                nativeArgs.dialogTab !== targetEntry.tabId
-              ) {
-                throw browserError(
-                  "BROWSER_TARGET_CHANGED",
-                  "The active tab changed while the action waited for approval, so this dialog is not the one the user approved. Check the dialog and try again.",
-                );
-              }
-              let pressGuarded = false;
-              if (approvalBinding && APPROVAL_BOUND_ACTIONS.has(nativeAction)) {
-                const ref = typeof nativeArgs.ref === "string" ? nativeArgs.ref.replace(/^@/, "") : undefined;
-                if (
-                  approvalBinding.tabId !== targetEntry.tabId ||
-                  approvalBinding.document !== targetEntry.documentGeneration ||
-                  (approvalBinding.ref !== undefined && ref !== undefined && approvalBinding.ref !== ref)
-                ) {
-                  throw browserError(
-                    "BROWSER_TARGET_CHANGED",
-                    "The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
-                  );
-                }
-                // Enter lands on whatever has focus: it must still be the
-                // element the user approved.
-                if (nativeAction === "press" && approvalBinding.focus) {
-                  const focused = await targetEntry.view.webContents
-                    .executeJavaScriptInIsolatedWorld(APPROVAL_DESCRIBE_WORLD_ID, [{ code: APPROVAL_FOCUS_SCRIPT }])
-                    .catch(() => "");
-                  if (focused !== approvalBinding.focus) {
-                    throw browserError(
-                      "BROWSER_TARGET_CHANGED",
-                      "Focus moved while the action waited for approval, so Enter would not reach what the user approved. Focus the field again and retry.",
-                    );
-                  }
-                  // Page script can still move focus before agent-browser
-                  // delivers the key: a page-side guard cancels a key that
-                  // lands anywhere but the approved element.
-                  pressGuarded = await targetEntry.view.webContents
-                    .executeJavaScriptInIsolatedWorld(APPROVAL_DESCRIBE_WORLD_ID, [
-                      { code: approvalArmPressScript(approvalBinding.focus) },
-                    ])
-                    .then(() => true, () => false);
-                }
-              }
-              const targetBeforeAction = agentActionTarget(targetEntry);
-              const activationRevision = session.activationRevision;
-              let result: Record<string, unknown>;
-              if (nativeAction === "tab-select") {
-                // A failed selection may still have changed the native target.
-                // Require fresh synchronization before the next page action.
-                session.nativeActiveTabId = undefined;
-              }
-              try {
-                result = await options.agentBrowserRuntime!.runAction(
-                  sessionId,
-                  nativeAction,
-                  nativeArgs,
-                  agentBrowserTargets(session),
-                  nativeSignal,
-                );
-              } catch (error) {
-                if (
-                  nativeAction === "tab-select" &&
-                  isAgentBrowserCommandFailure(error)
-                ) {
-                  const requestedTabId =
-                    typeof nativeArgs.tabId === "string"
-                      ? nativeArgs.tabId
-                      : targetTabId;
-                  throw browserError(
-                    "BROWSER_TARGET_MISMATCH",
-                    `Browser automation could not target Orchestrator tab ${requestedTabId}`,
-                  );
-                }
-                throw error;
-              }
-              if (pressGuarded) {
-                // An Enter that opened a dialog leaves the page unable to
-                // answer: wait briefly, and rely on the guard ending itself.
-                const guard = (await Promise.race([
-                  targetEntry.view.webContents
-                    .executeJavaScriptInIsolatedWorld(APPROVAL_DESCRIBE_WORLD_ID, [{ code: APPROVAL_DISARM_PRESS_SCRIPT }])
-                    .catch(() => undefined),
-                  new Promise((resolve) => setTimeout(resolve, 500)),
-                ])) as { mismatch?: boolean } | undefined;
-                if (guard?.mismatch === true) {
-                  throw browserError(
-                    "BROWSER_TARGET_CHANGED",
-                    "Focus moved before the approved Enter landed, so it was held back and nothing was pressed. Focus the field again and retry.",
-                  );
-                }
-              }
-              if (
-                nativeAction === "tab-select" &&
-                typeof nativeArgs.tabId === "string"
-              ) {
-                session.nativeActiveTabId = nativeArgs.tabId;
-                const requestedEntry = session.tabs.get(nativeArgs.tabId);
-                // An in-flight command must not overwrite a newer human selection,
-                // even if they switched away and back to the original tab.
-                if (
-                  session.activationRevision === activationRevision &&
-                  requestedEntry && requestedEntry.agentTab === undefined
-                ) {
-                  activateTab(session, nativeArgs.tabId);
-                }
-              }
-              if (nativeAction === "tab-new" || nativeAction === "tab-close") {
-                session.nativeActiveTabId = undefined;
-              }
-              if (nativeAction.startsWith("tab-") || nativeAction === "frame")
-                session.snapshotDeltaBaseline = undefined;
-              if (nativeAction.startsWith("tab-"))
-                await ensureNativeActiveTab(session, nativeSignal, true);
-              const targetAfterAction = session.tabs.get(targetTabId);
-              return {
-                ...result,
-                target: targetAfterAction
-                  ? agentActionTarget(targetAfterAction)
-                  : targetBeforeAction,
-              };
-            },
-            nativeSignal,
-          );
-        };
-        switch (action) {
-          case "open": {
-            const url = stringArg(
-              args,
-              "url",
-              "URL_REQUIRED",
-              "url is required",
-            );
-            const result = await runNative(action, {
-              url: normalizeAgentBrowserURL(url),
-            });
-            const targetEntry = session.tabs.get(result.target.tabId);
-            if (!targetEntry) {
-              throw browserError(
-                "BROWSER_TARGET_UNAVAILABLE",
-                `Browser target Orchestrator tab ${result.target.tabId} is unavailable`,
-              );
-            }
-            const navState =
-              targetEntry.tabId === session.activeTabId
-                ? pushNavState(options, targetEntry)
-                : readNavState(targetEntry);
-            return { ...agentNavState(navState), target: result.target };
-          }
-          case "snapshot": {
-            const interactive = Boolean(args.interactive);
-            if (args.delta === true) {
-              const tabId = session.activeTabId;
-              const baseline = session.snapshotDeltaBaseline;
-              const current =
-                baseline &&
-                baseline.tabId === tabId &&
-                baseline.interactive === interactive
-                  ? baseline
-                  : undefined;
-              const request = async (full: boolean) => {
-                const result = await runNative(action, {
-                  interactive,
-                  delta: true,
-                  ...(full ? { full: true } : {}),
-                });
-                return {
-                  delta: parseSnapshotDelta(result.snapshot),
-                  boundary: result._boundary,
-                };
-              };
-              let full = args.full === true || !current;
-              let response = await request(full);
-              if (
-                !full &&
-                response.delta.kind !== "full" &&
-                response.delta.baseRevision !== current?.revision
-              ) {
-                full = true;
-                response = await request(true);
-              }
-              if (full && response.delta.kind !== "full") {
-                throw browserError(
-                  "BROWSER_AUTOMATION_INVALID_OUTPUT",
-                  "Browser snapshot delta output was invalid",
-                );
-              }
-              // Anything that invalidated the baseline while this snapshot was in
-              // flight (a background tab closing, a profile switch) must win over
-              // a response captured before it.
-              session.snapshotDeltaBaseline =
-                session.activeTabId === tabId &&
-                session.snapshotDeltaBaseline === baseline
-                  ? { tabId, interactive, revision: response.delta.revision }
-                  : undefined;
-              return {
-                ...response.delta,
-                ...(response.boundary ? { _boundary: response.boundary } : {}),
-                untrustedExternalContent: true,
-              };
-            }
-            session.snapshotDeltaBaseline = undefined;
-            const result = await runNative(action, { interactive });
-            if (typeof result.snapshot !== "string") {
-              throw browserError(
-                "BROWSER_AUTOMATION_INVALID_OUTPUT",
-                "Browser snapshot output was invalid",
-              );
-            }
-            return {
-              text: result.snapshot,
-              refs: result.refs,
-              ...(result._boundary ? { _boundary: result._boundary } : {}),
-              target: result.target,
-              untrustedExternalContent: true,
-            };
-          }
-          case "act": {
-            const instruction = stringArg(
-              args,
-              "instruction",
-              "INVALID_ARGUMENT",
-              "instruction is required",
-            );
-            // An approval whose description matched no element approved none:
-            // a later match would act on something the user never saw.
-            if (approvalBinding && !approvalBinding.ref) {
-              throw browserError(
-                "BROWSER_TARGET_CHANGED",
-                "The user approved this action before Orchestrator could find the element it acts on. Take a new snapshot and try again.",
-              );
-            }
-            const postcondition = actionPostcondition(args);
-            const verb =
-              typeof args.action === "string" && args.action.trim()
-                ? args.action.trim()
-                : "click";
-            if (!ACT_VERBS.has(verb)) {
-              throw browserError(
-                "INVALID_ARGUMENT",
-                `Unsupported act verb: ${verb}`,
-              );
-            }
-            const value =
-              verb === "fill" || verb === "type"
-                ? stringArg(
-                    args,
-                    "value",
-                    "INVALID_ARGUMENT",
-                    "value is required",
-                    true,
-                  )
-                : undefined;
-            const nth =
-              typeof args.nth === "number" && Number.isFinite(args.nth)
-                ? Math.trunc(args.nth)
-                : undefined;
-            const nativeArgsForRef = (ref: string) =>
-              value !== undefined ? { ref, text: value } : { ref };
-            const snapshotOnce = async (): Promise<{
-              text: string;
-              refs: unknown;
-            }> => {
-              const result = await runNative("snapshot", { interactive: true });
-              if (typeof result.snapshot !== "string") {
-                throw browserError(
-                  "BROWSER_AUTOMATION_INVALID_OUTPUT",
-                  "Browser snapshot output was invalid",
-                );
-              }
-              return { text: result.snapshot, refs: result.refs };
-            };
-            const unresolved = (
-              outcome: "ambiguous" | "no-match",
-              candidates: unknown,
-              snapshot: string,
-            ) => {
-              // These outcomes hand the agent a tree of their own, so a later
-              // delta must not be measured against the one it replaced.
-              session.snapshotDeltaBaseline = undefined;
-              return {
-                outcome,
-                instruction,
-                ...(outcome === "ambiguous" ? { candidates } : {}),
-                snapshot,
-                untrustedExternalContent: true as const,
-              };
-            };
-            let inputWasDispatched = false;
-            const performMatchedAction = async (
-              candidate: ActCandidate,
-              retried: boolean,
-              beforeSnapshot: string,
-            ) => {
-              const actionEntry = activeEntry(session);
-              const before = actionFacts(actionEntry);
-              const generations = {
-                documentGeneration: actionEntry.documentGeneration,
-                navigationGeneration: actionEntry.navigationGeneration,
-                blockedNavigationGeneration:
-                  actionEntry.blockedNavigationGeneration,
-              };
-              // URL/text expectations can already be true before the input is
-              // dispatched. Capture that fact first so an immediately successful
-              // native wait is not misreported as an application effect caused by
-              // this action.
-              const postconditionWasSatisfied = postcondition
-                ? await actionPostconditionSatisfiedBeforeDispatch(
-                    postcondition,
-                    actionEntry,
-                    runNative,
-                  )
-                : false;
-              const result = await runNative(
-                verb,
-                nativeArgsForRef(candidate.ref),
-              );
-              inputWasDispatched = true;
-              const observed = postcondition
-                ? await observeActionPostcondition(
-                    postcondition,
-                    session,
-                    actionEntry,
-                    generations,
-                    beforeSnapshot,
-                    postconditionWasSatisfied,
-                    result,
-                    runNative,
-                    signal,
-                  )
-                : undefined;
-              const resultEntry = activeEntry(session);
-              const navigation =
-                resultEntry.tabId !== actionEntry.tabId ||
-                actionEntry.navigationGeneration >
-                  generations.navigationGeneration
-                  ? { status: "observed" }
-                  : actionEntry.blockedNavigationGeneration >
-                      generations.blockedNavigationGeneration
-                    ? { status: "cancelled", reason: "beforeunload" }
-                    : { status: "not-observed" };
-              return {
-                // "matched" remains element-resolution status. inputDispatched and
-                // postcondition report the distinct action/application outcomes.
-                outcome: "matched",
-                resolvedRef: candidate.ref,
-                candidate,
-                result,
-                inputDispatched: true,
-                before,
-                after: actionFacts(resultEntry),
-                navigation,
-                ...(observed ? { postcondition: observed } : {}),
-                retried,
-                untrustedExternalContent: true,
-              };
-            };
-
-            const snapshot1 = await snapshotOnce();
-            const match1 = matchInstruction(instruction, snapshot1.refs, {
-              nth,
-            });
-            if (match1.outcome !== "matched")
-              return unresolved(
-                match1.outcome,
-                "candidates" in match1 ? match1.candidates : undefined,
-                snapshot1.text,
-              );
-
-            try {
-              return await performMatchedAction(
-                match1.candidate,
-                false,
-                snapshot1.text,
-              );
-            } catch (error) {
-              // Element attributes/positions on real pages shift between the
-              // snapshot that resolved a ref and the action that uses it, going
-              // stale — this is the one case worth a single automatic retry
-              // (re-snapshot, re-match the *original* instruction, try once
-              // more) rather than making the agent notice and redo the whole
-              // snapshot->click chain itself, which is the entire point of this
-              // primitive. Any other failure, or a second stale ref, rethrows as
-              // itself — an honest failure beats silently doing nothing on a
-              // mutating action, and this must not become an unbounded loop
-              // (mirrors ensureNativeActiveTab's "retry once, then surface
-              // reality" convention elsewhere in this file).
-              // A stale-ref failure is known to happen before dispatch. Once the
-              // native action resolves, no observation failure may replay a
-              // potentially non-idempotent action.
-              if (inputWasDispatched || !isStaleReferenceError(error))
-                throw error;
-              const snapshot2 = await snapshotOnce();
-              const match2 = matchInstruction(instruction, snapshot2.refs, {
-                nth,
-              });
-              if (match2.outcome !== "matched") {
-                return unresolved(
-                  match2.outcome,
-                  "candidates" in match2 ? match2.candidates : undefined,
-                  snapshot2.text,
-                );
-              }
-              return performMatchedAction(
-                match2.candidate,
-                true,
-                snapshot2.text,
-              );
-            }
-          }
-          case "click":
-            if (args.human === true) assertPanelPainted(session);
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-              ...(args.human === true ? { human: true } : {}),
-            });
-          case "dblclick":
-          case "focus":
-          case "hover":
-          case "highlight":
-          case "scrollintoview":
-          case "check":
-          case "uncheck":
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-            });
-          case "fill":
-          case "type":
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-              text: stringArg(
-                args,
-                "text",
-                "INVALID_ARGUMENT",
-                "text is required",
-                true,
-              ),
-            });
-          case "press": {
-            // Backspace or Delete in a filled field would leave a value the
-            // redactor no longer recognises; such keys never reach it.
-            // Checked now as a fast failure, and again in the queue right
-            // before the key goes out: a queued focus can move into the field.
-            const refuseIfFilledFieldFocused = async (pressed: BrowserEntry) => {
-              const locked = await options.credentialFiller?.keyPressBlocked(
-                sessionId,
-                vaultDocumentKey(pressed),
-                vaultCdp(pressed),
-              );
-              if (locked) throw browserError("BROWSER_SECRET_FIELD_LOCKED", locked);
-            };
-            await refuseIfFilledFieldFocused(activeEntry(session));
-            return runNative(
-              action,
-              {
-                key: stringArg(
-                  args,
-                  "key",
-                  "INVALID_ARGUMENT",
-                  "key is required",
-                ),
-              },
-              signal,
-              refuseIfFilledFieldFocused,
-            );
-          }
-          case "drag":
-            if (args.human === true) assertPanelPainted(session);
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-              targetRef: stringArg(
-                args,
-                "targetRef",
-                "REFERENCE_REQUIRED",
-                "target ref is required",
-              ),
-              ...(args.human === true ? { human: true } : {}),
-            });
-          case "unhighlight":
-            return agentURLResult(await unhighlightEntry(entry));
-          case "tabs":
-            return agentTabsResult(session);
-          case "tab-new": {
-            const url =
-              typeof args.url === "string" && args.url.trim()
-                ? normalizeAgentBrowserURL(args.url)
-                : undefined;
-            await runNative(action, { url });
-            return agentTabResult(activeEntry(session), true);
-          }
-          case "tab-select": {
-            await runNative(action, {
-              tabId: stringArg(
-                args,
-                "tabId",
-                "TAB_ID_REQUIRED",
-                "tabId is required",
-              ),
-            });
-            return agentTabResult(activeEntry(session), true);
-          }
-          case "tab-close": {
-            const tabId =
-              typeof args.tabId === "string" && args.tabId.trim()
-                ? args.tabId.trim()
-                : session.activeTabId;
-            if (session.tabs.size === 1) {
-              throw browserError(
-                "CANNOT_CLOSE_LAST_TAB",
-                "The only browser tab cannot be closed",
-              );
-            }
-            const closing = session.tabs.get(tabId);
-            if (!closing)
-              throw browserError(
-                "TAB_NOT_FOUND",
-                `Browser tab ${tabId} does not exist`,
-              );
-            await closing.driver().close(signal);
-            return { closedTabId: tabId, ...agentTabsResult(session) };
-          }
-          case "scroll":
-            return runNative(action, {
-              direction: stringArg(
-                args,
-                "direction",
-                "INVALID_ARGUMENT",
-                "direction is required",
-              ),
-              amount: numberArg(args.amount, 1, 5_000) || 600,
-            });
-          case "select":
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-              value: stringArg(
-                args,
-                "value",
-                "INVALID_ARGUMENT",
-                "value is required",
-                true,
-              ),
-            });
-          case "get": {
-            const property = stringArg(
-              args,
-              "property",
-              "INVALID_ARGUMENT",
-              "property is required",
-            );
-            const result = await runNative(action, {
-              property,
-              ref:
-                typeof args.ref === "string" && args.ref.trim()
-                  ? args.ref
-                  : undefined,
-            });
-            const value = result.value ?? result[property];
-            const safeValue =
-              property === "url"
-                ? sanitizeBrowserURL(String(value ?? ""))
-                : property === "title"
-                  ? sanitizeBrowserTitle(String(value ?? ""))
-                  : value;
-            return {
-              ...result,
-              ...(property === "url" || property === "title"
-                ? { [property]: safeValue }
-                : {}),
-              value: safeValue,
-            };
-          }
-          case "wait":
-            return runNative(action, args);
-          case "frame":
-          case "dialog":
-            return runNative(action, args);
-          case "devtools-open":
-          case "devtools-close": {
-            const operation = action.slice(
-              "devtools-".length,
-            ) as BrowserDevToolsInput["operation"];
-            return devtoolsAction(session, operation);
-          }
-          case "screenshot": {
-            // A typed 2FA code may be visible in this tab's document. Checked
-            // now as a fast failure, and again for the tab the queued capture
-            // actually reads, since a tab switch can happen while it waits.
-            const refuseIfCodeOnScreen = async (shown: BrowserEntry) => {
-              const filler = options.credentialFiller;
-              if (!filler) return;
-              const blocked = await filler.screenshotBlocked(sessionId, vaultDocumentKey(shown), vaultCdp(shown));
-              if (blocked) throw browserError("BROWSER_SECRET_ON_SCREEN", blocked);
-            };
-            await refuseIfCodeOnScreen(activeEntry(session));
-            if (!options.agentBrowserRuntime) {
-              throw browserError(
-                "BROWSER_AUTOMATION_UNAVAILABLE",
-                "Browser automation runtime is unavailable",
-              );
-            }
-            return queueNativeOperation(
-              session,
-              async () => {
-                await ensureNativeActiveTab(session, signal);
-                const targetEntry = activeEntry(session);
-                await targetEntry.ready;
-                await refuseIfCodeOnScreen(targetEntry);
-                try {
-                  const result = await options.agentBrowserRuntime!.screenshot(
-                    sessionId,
-                    agentBrowserTargets(session),
-                    signal,
-                    { annotate: args.annotate === true },
-                  );
-                  return { ...result, target: agentActionTarget(targetEntry) };
-                } catch (error) {
-                  if (!isAgentBrowserTimeout(error)) throw error;
-                  const image = await captureScreenshotFallback(targetEntry, signal);
-                  if (image.isEmpty()) {
-                    throw browserError("SCREENSHOT_UNAVAILABLE", "The browser page could not be captured");
-                  }
-                  const png = image.toPNG();
-                  if (png.length > MAX_SCREENSHOT_BYTES) {
-                    throw browserError("SCREENSHOT_UNAVAILABLE", "Browser screenshot exceeded Orchestrator's size limit");
-                  }
-                  const { width, height } = image.getSize();
-                  return {
-                    data: png.toString("base64"),
-                    width,
-                    height,
-                    target: agentActionTarget(targetEntry),
-                    untrustedExternalContent: true as const,
-                  };
-                }
-              },
-              signal,
-            );
-          }
-          case "network-start":
-            return startNetworkCapture(
-              session,
-              entry,
-              networkDurationArg(args.durationSeconds),
-              () => syncBackgroundThrottling(session),
-            );
-          case "network-status":
-            return networkCaptureStatus(networkEntryFor(session));
-          case "network-list":
-            return networkCaptureResult(networkEntryFor(session));
-          case "network-stop":
-            return stopNetworkCapture(networkEntryFor(session), "stopped");
-          case "network-clear":
-            return clearNetworkCapture(networkEntryFor(session));
-          case "vault-describe":
-          case "fill-secret":
-          case "login": {
-            const filler = options.credentialFiller;
-            if (!filler) {
-              throw browserError("BROWSER_VAULT_UNAVAILABLE", "The credential vault is unavailable");
-            }
-            // The daemon always stamps the session's project; "" is a
-            // standalone session, which may use only all-projects items.
-            if (typeof args.projectId !== "string") {
-              throw browserError("BROWSER_VAULT_UNAVAILABLE", "Credential fills need the daemon's project scope");
-            }
-            const projectId = args.projectId;
-            const optional = (key: string) =>
-              typeof args[key] === "string" && args[key] ? (args[key] as string) : undefined;
-            const describedAction = action === "vault-describe" ? optional("action") : action;
-            const field = args.field;
-            if (describedAction === "fill-secret" && field !== "username" && field !== "password" && field !== "totp") {
-              throw browserError("INVALID_ARGUMENT", "field must be username, password, or totp");
-            }
-            if (describedAction === "fill-secret" && !optional("itemId")) {
-              throw browserError("INVALID_ARGUMENT", "item is required");
-            }
-            // fill-secret types into the field at <ref>: focus it first so the
-            // filler checks that exact element (type, visibility, frame origin).
-            if (action === "fill-secret") {
-              await runNative("focus", {
-                ref: stringArg(args, "ref", "REFERENCE_REQUIRED", "ref is required"),
-              });
-            }
-            const target = activeEntry(session);
-            await ensureDebugger(target);
-            const fillTarget = {
-              cdp: target.view.webContents.debugger,
-              sessionId,
-              projectId,
-              pageURL: () => target.view.webContents.getURL(),
-              pageTitle: () => target.view.webContents.getTitle(),
-              documentKey: () => `${target.tabId}:${target.documentGeneration}`,
-              signal,
-              approvedOrigin: optional("approvedOrigin"),
-              requestedOrigin: optional("origin"),
-            };
-            // Probe, verify and insert run in the session's operation queue, like
-            // every other agent action: nothing else can move focus between
-            // the verification and the insert.
-            return queueNativeOperation<unknown>(
-              session,
-              () => {
-                if (action === "vault-describe") {
-                  return filler.describe(fillTarget, { action: describedAction ?? "login", itemId: optional("itemId") });
-                }
-                if (action === "fill-secret") {
-                  return filler.fillSecret(fillTarget, {
-                    itemId: optional("itemId")!,
-                    field: field as "username" | "password" | "totp",
-                  });
-                }
-                return filler.login(fillTarget, { itemId: optional("itemId") });
-              },
-              signal,
-            );
-          }
-          case "console":
-            return normalizeNativeMessages(await runNative(action), action);
-          case "errors": {
-            const native = normalizeNativeMessages(
-              await runNative(action),
-              action,
-            );
-            return {
-              ...native,
-              messages: [...native.messages, ...browserSignalMessages(session)],
-            };
-          }
-          case "describe": {
-            // Internal: the daemon's approval gate asks what a click, act,
-            // or Enter would act on before it lets the action run.
-            const describeEntry = activeEntry(session);
-            await describeEntry.ready;
-            const contents = describeEntry.view.webContents;
-            const describeDocument = describeEntry.documentGeneration;
-            const described = await describePanelApprovalTarget({
-              action: typeof args.action === "string" ? args.action : "",
-              image: args.image === true,
-              ref: typeof args.ref === "string" ? args.ref : undefined,
-              instruction:
-                typeof args.instruction === "string" ? args.instruction : undefined,
-              nth:
-                typeof args.nth === "number" && Number.isFinite(args.nth)
-                  ? Math.trunc(args.nth)
-                  : undefined,
-              snapshot: async () => {
-                const result = await runNative("snapshot", { interactive: true });
-                // The facts below come from describeEntry; a snapshot of
-                // another tab must not be merged with them.
-                if (result.target.tabId !== describeEntry.tabId) {
-                  throw browserError(
-                    "BROWSER_TARGET_MISMATCH",
-                    "The active tab changed while describing the action",
-                  );
-                }
-                return { refs: result.refs };
-              },
-              page: {
-                url: contents.getURL(),
-                title: contents.getTitle(),
-                evaluate: (code) =>
-                  contents.executeJavaScriptInIsolatedWorld(APPROVAL_DESCRIBE_WORLD_ID, [{ code }]),
-                capture: async (rect) => {
-                  let timer: ReturnType<typeof setTimeout> | undefined;
-                  const bounded = new Promise<undefined>((resolve) => {
-                    timer = setTimeout(() => resolve(undefined), APPROVAL_CAPTURE_TIMEOUT_MS);
-                    signal?.addEventListener("abort", () => resolve(undefined), { once: true });
-                  });
-                  try {
-                    const image = await Promise.race([contents.capturePage(rect), bounded]);
-                    return !image || image.isEmpty() ? undefined : image.toPNG().toString("base64");
-                  } finally {
-                    if (timer) clearTimeout(timer);
-                  }
-                },
-              },
-            });
-            // The facts, image, and binding must all be of one document: if
-            // the tab moved on while they were read, discard them and let the
-            // daemon ask for a fresh read.
-            if (
-              activeEntry(session) !== describeEntry ||
-              describeEntry.documentGeneration !== describeDocument
-            ) {
-              throw browserError(
-                "BROWSER_TARGET_CHANGED",
-                "The page changed while Orchestrator was reading it. Take a new snapshot and try again.",
-              );
-            }
-            const boundRef =
-              described.resolvedRef ??
-              (typeof args.ref === "string" ? args.ref.replace(/^@/, "") : undefined);
-            return {
-              ...described,
-              binding: {
-                tabId: describeEntry.tabId,
-                document: describeDocument,
-                ...(boundRef ? { ref: boundRef } : {}),
-                ...(described.focus ? { focus: described.focus } : {}),
-              },
-            };
-          }
-          default:
-            throw browserError(
-              "INVALID_ARGUMENT",
-              `Unsupported browser action: ${action}`,
-            );
-        }
-      };
-      try {
-        const result = await run();
-        const filler = options.credentialFiller;
-        if (!filler) return result;
-        // Mask by element as well as by string: a filled field's current
-        // value is masked even after it was edited.
-        const shown = session.tabs.size ? activeEntry(session) : undefined;
-        return shown
-          ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
-          : filler.scrub(sessionId, result);
-      } finally {
-        setAgentBrowserActivity(session, action, false, commandId, "finished");
-      }
-    },
+    execute: createAgentCommandExecutor({
+      options,
+      sessionTeardowns,
+      viewIdsBySessionId,
+      destroy,
+      resolveProjectTemporary,
+      agentProfileResult,
+      ensureSessionReady,
+      setAgentBrowserActivity,
+      openUserTab,
+      openTab,
+      queueNativeOperation,
+      ensureNativeActiveTab,
+      keepAgentTabPainted,
+      agentBrowserTargets,
+      devtoolsAction,
+      captureScreenshotFallback,
+      syncBackgroundThrottling,
+    }),
     dispose: () => {
       if (disposePromise) return disposePromise;
       disposePromise = (async () => {
@@ -5546,15 +3866,21 @@ export function createBrowserViewHost(
     reloadAgentTab: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (entry?.agentTab === undefined) return false;
+      personIntent((entry.navigationUsage ??= newNavigationUsage()));
       entry.driver().nav("reload");
       return true;
+    },
+    // A person's load that the app menu dispatches itself (Reload).
+    markPersonLoad: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (entry) personIntent((entry.navigationUsage ??= newNavigationUsage()));
     },
     toggleDevToolsForLastFocused: async () => {
       if (lastFocusedViewId === null) return null;
       const session = entries.get(lastFocusedViewId);
       if (!session) return null;
       return withBrowserOperation(session, () =>
-        devtoolsAction(session, "toggle"),
+        personDevtoolsAction(session, "toggle"),
       );
     },
     forgetLastFocusedPanel: () => {
@@ -5572,6 +3898,15 @@ export function createBrowserViewHost(
     clearProfileData,
     isLastUsedBrowser: () =>
       lastUsedViewId !== null && entries.has(lastUsedViewId),
+    isAnnotationDictationSender: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (!entry?.annotationEnabled || !entry.annotationDictation) return false;
+      // Only the tab on screen, in a panel on screen, whose composer the user
+      // can see and finish.
+      const viewId = viewIdsBySessionId.get(entry.sessionId);
+      const session = viewId ? entries.get(viewId) : undefined;
+      return Boolean(session?.visible) && session?.activeTabId === entry.tabId;
+    },
     hasVisiblePanel: () =>
       [...entries.values()].some((session) => session.visible && session.tabs.size > 0),
     // Reordering the transparent shell above a live page can leave either
@@ -5602,1621 +3937,3 @@ export function createBrowserViewHost(
     },
   };
 }
-
-function withDefaultScheme(raw: string): string {
-  if (isWindowsAbsolutePath(raw) || isPosixAbsolutePath(raw))
-    return localPathToFileURL(raw);
-  if (/^https?:\/\//i.test(raw)) return raw;
-  if (isLocalhostLike(raw)) return `http://${raw}`;
-  // A single token with no whitespace can be a destination: an explicit scheme
-  // (file:, mailto:, ...) or a bare hostname we default to https. Anything else —
-  // whitespace-containing text, or a lone word that is not a hostname — is a
-  // search query, not a URL (Chrome-style omnibox behavior).
-  if (!/\s/.test(raw)) {
-    if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(raw)) return raw;
-    if (looksLikeHost(raw)) return `https://${raw}`;
-  }
-  return searchURL(raw);
-}
-
-// Treat input as a navigable host when the authority (the part before any
-// path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
-function looksLikeHost(raw: string): boolean {
-  const host = raw.split(/[/?#]/, 1)[0];
-  if (host === "") return false;
-  if (host.startsWith("[") && host.includes("]")) return true;
-  if (/:\d+$/.test(host)) return true;
-  return host.includes(".");
-}
-
-function searchURL(query: string): string {
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-}
-
-function isWindowsAbsolutePath(raw: string): boolean {
-  return /^[a-zA-Z]:[\\/]/.test(raw);
-}
-
-function isPosixAbsolutePath(raw: string): boolean {
-  return raw.startsWith("/");
-}
-
-function localPathToFileURL(raw: string): string {
-  if (isWindowsAbsolutePath(raw)) {
-    const normalized = raw.replace(/\\/g, "/");
-    return `file:///${encodePathSegments(normalized).replace(/^([A-Za-z])%3A(?=\/)/, "$1:")}`;
-  }
-  return `file://${encodePathSegments(raw)}`;
-}
-
-function encodePathSegments(pathname: string): string {
-  return pathname.split("/").map(encodeURIComponent).join("/");
-}
-
-function isLocalhostLike(raw: string): boolean {
-  return /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(
-    raw,
-  );
-}
-
-function emptyNavState(viewId: string): BrowserNavState {
-  return {
-    viewId,
-    url: "",
-    title: "",
-    canGoBack: false,
-    canGoForward: false,
-    isLoading: false,
-  };
-}
-
-function emptyTabsState(viewId: string): BrowserTabsState {
-  return { viewId, activeTabId: "", tabs: [] };
-}
-
-function emptyDevToolsState(viewId: string): BrowserDevToolsState {
-  return { viewId, open: false, activeTabId: "", placement: "undocked" };
-}
-
-function activeEntry(session: BrowserSessionEntry): BrowserEntry {
-  const entry = session.tabs.get(session.activeTabId);
-  if (!entry)
-    throw browserError(
-      "BROWSER_TARGET_UNAVAILABLE",
-      "Active browser tab is unavailable",
-    );
-  return entry;
-}
-
-function isBlankBrowserEntry(entry: BrowserEntry): boolean {
-  const url = entry.view.webContents.getURL();
-  return !url || url === "about:blank";
-}
-
-// agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for
-// any command the automation runtime's own process reports success:false for
-// (e.g. its internal tab registry not recognizing a tabId session.tabs still
-// has) — distinguishing it from an unrelated failure (the binary missing,
-// the runtime already disposed, a malformed response) that a close-tab
-// fallback should NOT quietly swallow.
-function isAgentBrowserCommandFailure(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "AGENT_BROWSER_COMMAND_FAILED",
-  );
-}
-
-function isAgentBrowserTimeout(error: unknown): boolean {
-  return Boolean(
-    error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "AGENT_BROWSER_TIMEOUT",
-  );
-}
-
-function isBrowserTargetMismatch(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "BROWSER_TARGET_MISMATCH",
-  );
-}
-
-function isAgentBrowserWaitTimeout(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "AGENT_BROWSER_WAIT_TIMEOUT",
-  );
-}
-
-// The `{ref[, text]}`-shaped action family "act" can resolve a target for and
-// then perform, matching every case in the switch above that only ever needs a
-// ref (or a ref plus text). "drag" (needs two independently-matched targets)
-// and "select" (needs matching an option's text within a resolved control, not
-// just the control) are harder matching problems and are deliberately excluded
-// from v1.
-const ACT_VERBS = new Set([
-  "click",
-  "dblclick",
-  "focus",
-  "hover",
-  "fill",
-  "type",
-  "check",
-  "uncheck",
-]);
-
-type ActionPostcondition = {
-  kind: "url" | "text" | "dialog" | "navigation" | "dom-change";
-  value?: string;
-  timeoutMs: number;
-};
-
-type ActionNativeRunner = (
-  action: string,
-  args?: Record<string, unknown>,
-  signal?: AbortSignal,
-) => Promise<Record<string, unknown>>;
-
-const ACTION_POSTCONDITION_POLL_INTERVAL_MS = 200;
-const ACTION_OBSERVATION_DEADLINE = Symbol("action-observation-deadline");
-
-function actionFacts(entry: BrowserEntry): Record<string, unknown> {
-  return {
-    tabId: entry.tabId,
-    url: sanitizeBrowserURL(entry.view.webContents.getURL()),
-    documentGeneration: entry.documentGeneration,
-    navigationGeneration: entry.navigationGeneration,
-  };
-}
-
-function actionPostcondition(
-  args: Record<string, unknown>,
-): ActionPostcondition | undefined {
-  if (args.postcondition === undefined) return undefined;
-  if (
-    !args.postcondition ||
-    typeof args.postcondition !== "object" ||
-    Array.isArray(args.postcondition)
-  ) {
-    throw browserError("INVALID_ARGUMENT", "postcondition must be an object");
-  }
-  const raw = args.postcondition as Record<string, unknown>;
-  const kind = raw.kind;
-  if (
-    !["url", "text", "dialog", "navigation", "dom-change"].includes(
-      String(kind),
-    )
-  ) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      "postcondition.kind must be url, text, dialog, navigation, or dom-change",
-    );
-  }
-  const value = typeof raw.value === "string" ? raw.value : undefined;
-  if ((kind === "url" || kind === "text") && !value) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      `postcondition ${kind} requires value`,
-    );
-  }
-  if (
-    raw.timeoutMs !== undefined &&
-    (typeof raw.timeoutMs !== "number" ||
-      !Number.isInteger(raw.timeoutMs) ||
-      raw.timeoutMs < 1 ||
-      raw.timeoutMs > 55_000)
-  ) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      "postcondition.timeoutMs must be an integer between 1 and 55000",
-    );
-  }
-  const requestedTimeout =
-    typeof raw.timeoutMs === "number" ? raw.timeoutMs : 10_000;
-  return {
-    kind: kind as ActionPostcondition["kind"],
-    ...(value !== undefined ? { value } : {}),
-    timeoutMs: requestedTimeout,
-  };
-}
-
-function waitForActionPoll(
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(done, timeoutMs);
-    function done() {
-      signal?.removeEventListener("abort", aborted);
-      resolve();
-    }
-    function aborted() {
-      clearTimeout(timer);
-      reject(
-        browserError(
-          "BROWSER_COMMAND_CANCELED",
-          "Browser command was canceled",
-        ),
-      );
-    }
-    if (signal?.aborted) aborted();
-    else signal?.addEventListener("abort", aborted, { once: true });
-  });
-}
-
-async function actionPostconditionSatisfiedBeforeDispatch(
-  postcondition: ActionPostcondition,
-  entry: BrowserEntry,
-  runNative: ActionNativeRunner,
-): Promise<boolean> {
-  if (postcondition.kind === "url") {
-    return entry.view.webContents.getURL().includes(postcondition.value!);
-  }
-  if (postcondition.kind !== "text") return false;
-  const result = await runNative("get", { property: "text" });
-  const text =
-    typeof result.text === "string"
-      ? result.text
-      : typeof result.value === "string"
-        ? result.value
-        : undefined;
-  if (text === undefined) {
-    throw browserError(
-      "BROWSER_AUTOMATION_INVALID_OUTPUT",
-      "Browser text output was invalid",
-    );
-  }
-  return text.includes(postcondition.value!);
-}
-
-async function runActionObservationUntil(
-  deadline: number,
-  runNative: ActionNativeRunner,
-  action: string,
-  args: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown> | typeof ACTION_OBSERVATION_DEADLINE> {
-  throwIfAborted(signal);
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return ACTION_OBSERVATION_DEADLINE;
-
-  const controller = new AbortController();
-  let deadlineReached = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let rejectExternalAbort: ((error: unknown) => void) | undefined;
-  const externalAbort = new Promise<never>((_resolve, reject) => {
-    rejectExternalAbort = reject;
-  });
-  const onExternalAbort = () => {
-    controller.abort();
-    rejectExternalAbort?.(
-      browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
-    );
-  };
-  signal?.addEventListener("abort", onExternalAbort, { once: true });
-  // AbortSignal does not replay an abort that raced with listener
-  // registration. Close that narrow gap before starting provider I/O.
-  if (signal?.aborted) {
-    signal.removeEventListener("abort", onExternalAbort);
-    throw browserError(
-      "BROWSER_COMMAND_CANCELED",
-      "Browser command was canceled",
-    );
-  }
-
-  const operation = runNative(action, args, controller.signal);
-  const internalDeadline = new Promise<typeof ACTION_OBSERVATION_DEADLINE>(
-    (resolve) => {
-      timeout = setTimeout(() => {
-        deadlineReached = true;
-        controller.abort();
-        resolve(ACTION_OBSERVATION_DEADLINE);
-      }, remaining);
-    },
-  );
-
-  try {
-    return await Promise.race([operation, internalDeadline, externalAbort]);
-  } catch (error) {
-    if (signal?.aborted)
-      throw browserError(
-        "BROWSER_COMMAND_CANCELED",
-        "Browser command was canceled",
-      );
-    if (deadlineReached) return ACTION_OBSERVATION_DEADLINE;
-    throw error;
-  } finally {
-    if (timeout) clearTimeout(timeout);
-    signal?.removeEventListener("abort", onExternalAbort);
-    // A provider that ignores cancellation must not produce an unhandled
-    // rejection after the bounded caller has already returned. The real native
-    // runner kills its process on this signal; this catch is the defensive edge.
-    void operation.catch(() => undefined);
-  }
-}
-
-async function observeActionPostcondition(
-  postcondition: ActionPostcondition,
-  session: BrowserSessionEntry,
-  sourceEntry: BrowserEntry,
-  before: {
-    documentGeneration: number;
-    navigationGeneration: number;
-    blockedNavigationGeneration: number;
-  },
-  beforeSnapshot: string,
-  wasSatisfiedBeforeDispatch: boolean,
-  actionResult: Record<string, unknown>,
-  runNative: ActionNativeRunner,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + postcondition.timeoutMs;
-  const activeTabChanged = () =>
-    activeEntry(session).tabId !== sourceEntry.tabId;
-  const satisfiedNavigation = () =>
-    activeTabChanged() ||
-    sourceEntry.navigationGeneration > before.navigationGeneration;
-  const cancelledNavigation = () =>
-    !satisfiedNavigation() &&
-    sourceEntry.blockedNavigationGeneration >
-      before.blockedNavigationGeneration;
-  const correlatedPageEffect = () =>
-    satisfiedNavigation() ||
-    sourceEntry.documentGeneration > before.documentGeneration;
-
-  if (postcondition.kind === "url" || postcondition.kind === "text") {
-    if (wasSatisfiedBeforeDispatch && !correlatedPageEffect()) {
-      return {
-        status: "already-satisfied",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-        reason: "pre-existing",
-      };
-    }
-    try {
-      const result = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "wait",
-        {
-          [postcondition.kind]: postcondition.value,
-          timeoutMs: Math.max(1, deadline - Date.now()),
-        },
-        signal,
-      );
-      if (result === ACTION_OBSERVATION_DEADLINE) {
-        return {
-          status: cancelledNavigation() ? "cancelled" : "unmet",
-          kind: postcondition.kind,
-          expected: postcondition.value,
-          reason: cancelledNavigation() ? "beforeunload" : "timeout",
-        };
-      }
-      return {
-        status: "satisfied",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-      };
-    } catch (error) {
-      throwIfAborted(signal);
-      if (!isAgentBrowserWaitTimeout(error)) throw error;
-      return {
-        status: cancelledNavigation() ? "cancelled" : "unmet",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-        reason: cancelledNavigation() ? "beforeunload" : "timeout",
-      };
-    }
-  }
-  if (postcondition.kind === "dialog" && actionResult.dialogOpened === true) {
-    return { status: "satisfied", kind: postcondition.kind };
-  }
-
-  for (;;) {
-    throwIfAborted(signal);
-    if (postcondition.kind === "navigation" && satisfiedNavigation()) {
-      return { status: "satisfied", kind: postcondition.kind };
-    }
-    if (cancelledNavigation()) {
-      return {
-        status: "cancelled",
-        kind: postcondition.kind,
-        reason: "beforeunload",
-      };
-    }
-    if (postcondition.kind === "dom-change") {
-      if (sourceEntry.documentGeneration > before.documentGeneration) {
-        return { status: "satisfied", kind: postcondition.kind };
-      }
-      // Compare like-for-like with act's interactive baseline. A full-page
-      // snapshot would differ even when the DOM had not changed. Each process-
-      // backed observation receives only the remaining postcondition budget.
-      const snapshot = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "snapshot",
-        { interactive: true },
-        signal,
-      );
-      if (snapshot === ACTION_OBSERVATION_DEADLINE) {
-        return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-      }
-      if (
-        typeof snapshot.snapshot === "string" &&
-        snapshot.snapshot !== beforeSnapshot
-      ) {
-        return { status: "satisfied", kind: postcondition.kind };
-      }
-    }
-    if (postcondition.kind === "dialog") {
-      const dialog = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "dialog",
-        { operation: "status" },
-        signal,
-      );
-      if (dialog === ACTION_OBSERVATION_DEADLINE) {
-        return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-      }
-      if (
-        dialog.open === true ||
-        dialog.isOpen === true ||
-        typeof dialog.type === "string"
-      ) {
-        return { status: "satisfied", kind: postcondition.kind, dialog };
-      }
-    }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0)
-      return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-    await waitForActionPoll(
-      signal,
-      Math.min(ACTION_POSTCONDITION_POLL_INTERVAL_MS, remaining),
-    );
-  }
-}
-
-function isStaleReferenceError(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "STALE_REFERENCE",
-  );
-}
-
-function tabResult(
-  entry: BrowserEntry,
-  active: boolean,
-): BrowserTabState & { untrustedExternalContent: true } {
-  const { url, title } = entry.driver().page();
-  return {
-    id: entry.tabId,
-    url,
-    title,
-    active,
-    muted: entry.view.webContents.isAudioMuted(),
-    ...(entry.audible ? { audible: true } : {}),
-    ...(entry.favicon ? { favicon: entry.favicon } : {}),
-    ...(entry.agentTab !== undefined ? { remote: { tabId: entry.agentTab } } : {}),
-    untrustedExternalContent: true,
-  };
-}
-
-// Renderer IPC deliberately keeps the real URL for the address bar and tab
-// navigation. Agent/daemon responses use this separate projection because they
-// are retained in tool output and transcripts.
-function agentTabResult(
-  entry: BrowserEntry,
-  active: boolean,
-): BrowserTabState & { untrustedExternalContent: true } {
-  const tab = tabResult(entry, active);
-  return {
-    ...tab,
-    url: sanitizeBrowserURL(tab.url),
-    title: sanitizeBrowserTitle(tab.title),
-  };
-}
-
-function agentTabsResult(
-  session: BrowserSessionEntry,
-): BrowserTabsState & { untrustedExternalContent: true } {
-  return {
-    viewId: session.viewId,
-    activeTabId: session.activeTabId,
-    tabs: [...session.tabs.values()].map((entry) =>
-      agentTabResult(entry, entry.tabId === session.activeTabId),
-    ),
-    untrustedExternalContent: true,
-  };
-}
-
-function agentActionTarget(entry: BrowserEntry): {
-  tabId: string;
-  url: string;
-  origin: string;
-} {
-  const rawURL = entry.view.webContents.getURL() || "about:blank";
-  let origin = "";
-  try {
-    const parsed = new URL(rawURL);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:")
-      origin = parsed.origin;
-  } catch {
-    // The sanitized URL still provides a bounded identity for transient or
-    // malformed navigation state; origin is intentionally absent in that case.
-  }
-  return { tabId: entry.tabId, url: sanitizeBrowserURL(rawURL), origin };
-}
-
-type SnapshotDelta =
-  | { kind: "full"; revision: number; text: string; refs: unknown }
-  | { kind: "unchanged"; revision: number; baseRevision: number }
-  | {
-      kind: "delta";
-      revision: number;
-      baseRevision: number;
-      changes: unknown[];
-      treeChange: unknown;
-    };
-
-// Curved pointer movement needs painted frames: an offscreen panel would take
-// the command to the request deadline instead of failing with something the
-// agent can act on.
-function assertPanelPainted(session: BrowserSessionEntry): void {
-  if (session.visible) return;
-  throw browserError(
-    "BROWSER_PANEL_HIDDEN",
-    "Human pointer movement needs the Browser panel visible on screen. Ask the user to open it, or retry without --human.",
-  );
-}
-
-function parseSnapshotDelta(value: unknown): SnapshotDelta {
-  const invalid = () =>
-    browserError(
-      "BROWSER_AUTOMATION_INVALID_OUTPUT",
-      "Browser snapshot delta output was invalid",
-    );
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw invalid();
-  const snapshot = value as Record<string, unknown>;
-  const { kind, revision, baseRevision } = snapshot;
-  if (typeof revision !== "number" || !Number.isInteger(revision))
-    throw invalid();
-  if (kind === "full") {
-    if (typeof snapshot.tree !== "string") throw invalid();
-    return { kind, revision, text: snapshot.tree, refs: snapshot.refs };
-  }
-  if (typeof baseRevision !== "number" || !Number.isInteger(baseRevision))
-    throw invalid();
-  if (kind === "unchanged") return { kind, revision, baseRevision };
-  if (kind === "delta" && Array.isArray(snapshot.changes)) {
-    return {
-      kind,
-      revision,
-      baseRevision,
-      changes: snapshot.changes,
-      treeChange: snapshot.treeChange,
-    };
-  }
-  throw invalid();
-}
-
-function agentNavState(state: BrowserNavState): BrowserNavState {
-  return {
-    ...state,
-    url: sanitizeBrowserURL(state.url),
-    title: sanitizeBrowserTitle(state.title),
-    ...(state.error ? { error: sanitizeURLsInText(state.error) } : {}),
-  };
-}
-
-function agentURLResult(result: unknown): unknown {
-  if (!result || typeof result !== "object" || !("url" in result))
-    return result;
-  return {
-    ...result,
-    url: sanitizeBrowserURL(String(result.url ?? "")),
-  };
-}
-
-function listTabs(
-  session: BrowserSessionEntry,
-  change?: BrowserTabsState["change"],
-): BrowserTabsState & { untrustedExternalContent: true } {
-  const preview = previewTab(session);
-  return {
-    viewId: session.viewId,
-    activeTabId: session.activeTabId,
-    tabs: [...session.tabs.values()].map((entry) => {
-      const tab = tabResult(entry, entry.tabId === session.activeTabId);
-      return entry === preview ? { ...tab, preview: true } : tab;
-    }),
-    untrustedExternalContent: true,
-    ...(change ? { change } : {}),
-  };
-}
-
-function pushTabsState(
-  options: BrowserViewHostOptions,
-  session: BrowserSessionEntry,
-  change?: BrowserTabsState["change"],
-): BrowserTabsState {
-  const state = listTabs(session, change);
-  shellContents(options).send("browser:tabsState", state);
-  return state;
-}
-
-function shellContents(options: BrowserViewHostOptions): WebContents {
-  const contents = options.shellWebContents ?? options.mainWindow.webContents;
-  if (!contents)
-    throw new Error("Browser view host requires shell WebContents");
-  return contents;
-}
-
-function hardenWebContents(
-  contents: BrowserWebContents,
-  options: BrowserViewHostOptions,
-  entry: BrowserEntry,
-  isCurrent: () => boolean,
-  popupWebPreferences: Electron.WebPreferences,
-  createPopup: (
-    windowOptions: BrowserPopupOptions,
-    details: Electron.HandlerDetails,
-  ) => WebContents,
-): void {
-  contents.setWindowOpenHandler((details) => {
-    const { url } = details;
-    if (
-      !isCurrent() ||
-      (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin))
-    ) {
-      return { action: "deny" };
-    }
-    return {
-      action: "allow",
-      overrideBrowserWindowOptions: { webPreferences: popupWebPreferences },
-      createWindow: (windowOptions) => createPopup(windowOptions, details),
-    };
-  });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
-    if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
-      event.preventDefault();
-      if (!isCurrent()) return;
-      entry.state = { ...entry.state, error: "Unsupported browser URL" };
-      shellContents(options).send("browser:navState", entry.state);
-      return;
-    }
-    if (!isSameAnnotationPage(contents.getURL(), url)) {
-      cancelAnnotation(options, entry, "navigation");
-    }
-  };
-  contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
-}
-
-function wireNavEvents(
-  contents: BrowserWebContents,
-  options: BrowserViewHostOptions,
-  entry: BrowserEntry,
-  isActive: () => boolean,
-  syncActiveBounds: () => void,
-  syncTabs: () => void,
-  recordHistory: (url: string, title: string, incrementVisit: boolean) => void,
-  resetFind: () => void,
-): void {
-  const update = () => {
-    syncTabs();
-    if (isActive()) pushNavState(options, entry);
-  };
-  contents.on("did-navigate", (_event, url) => {
-    resetFind();
-    entry.documentGeneration += 1;
-    entry.navigationGeneration += 1;
-    clearStaleFavicon(entry, url);
-    if (isActive()) syncActiveBounds();
-    recordHistory(url, contents.getTitle(), true);
-    update();
-  });
-  contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-    // Subframe hash/history changes are not application-level navigation for
-    // either action postconditions or top-level browser history.
-    if (isMainFrame === false) return;
-    entry.navigationGeneration += 1;
-    recordHistory(url, contents.getTitle(), true);
-    update();
-  });
-  // Electron emits this when a beforeunload handler cancels a main-frame
-  // navigation. Keep only a monotonic fact: action correlation snapshots the
-  // value before dispatch, so an unrelated earlier guard cannot taint a later
-  // command and we never change Chromium's default cancellation behavior.
-  contents.on("will-prevent-unload", () => {
-    entry.blockedNavigationGeneration += 1;
-  });
-  contents.on("page-title-updated", update);
-  // A page starting or stopping sound re-renders the strip: the mute toggle
-  // only shows on a tab that is audible or already muted. Audibility itself
-  // is read from the webContents — the event only says it may have changed.
-  contents.on("audio-state-changed", () => {
-    const audible = contents.isCurrentlyAudible?.() === true;
-    if (entry.audible === audible) return;
-    entry.audible = audible;
-    update();
-  });
-  contents.on("did-start-loading", () => {
-    update();
-  });
-  contents.on("did-stop-loading", () => {
-    const annotationSession = annotationSessionFor(entry);
-    contents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-    });
-    if (entry.annotationEnabled) contents.focus();
-    pushAnnotationState(options, entry, annotationSession);
-    recordHistory(contents.getURL(), contents.getTitle(), false);
-    update();
-  });
-  contents.on(
-    "did-fail-load",
-    (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
-      if (errorCode === -3) return;
-      // A page can contain third-party images, frames, or scripts that fail
-      // independently. Only a main-frame failure means the browser page itself
-      // should be replaced with AO's error state.
-      if (isMainFrame === false) return;
-      cancelAnnotation(options, entry, "navigation");
-      if (isActive()) entry.view.setVisible?.(false);
-      entry.state = {
-        ...readNavState(entry),
-        error: String(errorDescription || "Unable to load page"),
-      };
-      if (isActive())
-        shellContents(options).send("browser:navState", entry.state);
-    },
-  );
-}
-
-// A same-tab navigation to a different site (search result, link, address bar)
-// keeps the previous site's favicon displayed until the new one has been
-// fetched and decoded — a real network round trip — which reads as a laggy
-// icon swap. Clear it as soon as the new origin is known (favicons are
-// near-always origin-scoped, so a same-origin navigation likely keeps the
-// same one and is left alone) so the rail falls back to the generic icon
-// immediately instead of showing the *wrong* one while it waits. Called from
-// wireNavEvents' own did-navigate handler rather than registering a second
-// listener for the same event.
-function clearStaleFavicon(entry: BrowserEntry, url: string): void {
-  // An agent tab's icon is its agent page's, which the viewer's own loads
-  // (a reload, a move to a new origin) do not change.
-  if (entry.agentTab !== undefined) return;
-  const origin = originOf(url);
-  if (origin && origin === entry.faviconOrigin) return;
-  entry.favicon = undefined;
-  entry.faviconSourceUrl = undefined;
-  entry.faviconPendingUrl = undefined;
-  entry.faviconOrigin = undefined;
-}
-
-function wireFaviconEvents(
-  contents: BrowserWebContents,
-  entry: BrowserEntry,
-  syncTabs: () => void,
-): void {
-  contents.on("page-favicon-updated", (_event, favicons) => {
-    // An agent tab shows its agent page's icon, from its viewer's reports;
-    // the viewer page's own icon is never fetched.
-    if (entry.agentTab !== undefined) return;
-    const url = favicons[0];
-    // Not yet applied (faviconSourceUrl) and not already in flight
-    // (faviconPendingUrl) — a page re-announcing the same favicon while a
-    // prior fetch for it is still pending must not start a duplicate.
-    if (
-      !url ||
-      url === entry.faviconSourceUrl ||
-      url === entry.faviconPendingUrl
-    )
-      return;
-    entry.faviconPendingUrl = url;
-    void fetchFavicon(entry, url).then((dataUrl) => {
-      if (entry.faviconPendingUrl === url) entry.faviconPendingUrl = undefined;
-      // Leave faviconSourceUrl unset on failure (rather than marking the
-      // URL "seen") so a later page-favicon-updated event for the same
-      // URL — browsers re-fire these on soft/in-page navigations — gets a
-      // fresh attempt instead of being permanently stuck on the fallback
-      // icon from one transient fetch failure.
-      if (entry.faviconSourceUrl !== url && dataUrl) {
-        entry.faviconSourceUrl = url;
-        entry.favicon = dataUrl;
-        entry.faviconOrigin = originOf(url);
-        syncTabs();
-      }
-    });
-  });
-}
-
-function originOf(url: string): string | undefined {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return undefined;
-  }
-}
-
-// Fetched through the tab's own isolated partition (not the shell session), so
-// it carries whatever cookies/proxy config that site's tab already has, and
-// resized/re-encoded like other browser-view thumbnail capture in this file.
-async function fetchFavicon(
-  entry: BrowserEntry,
-  url: string,
-): Promise<string | undefined> {
-  const tabSession = (entry.view.webContents as unknown as WebContents).session;
-  return fetchFaviconFromSession(tabSession, url);
-}
-
-async function fetchFaviconFromSession(
-  tabSession: Session,
-  url: string,
-): Promise<string | undefined> {
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    FAVICON_REQUEST_TIMEOUT_MS,
-  );
-  try {
-    // Some sites inline a tiny favicon as a data: URI rather than serving a
-    // file — decode it directly instead of rejecting it as an unsupported
-    // scheme, still normalized/capped through the same resize path.
-    if (url.startsWith("data:")) {
-      const image = nativeImage.createFromDataURL(url);
-      if (image.isEmpty()) return undefined;
-      return image
-        .resize({ width: FAVICON_SIZE, height: FAVICON_SIZE, quality: "good" })
-        .toDataURL();
-    }
-    const parsed = new URL(url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-      return undefined;
-    const response = await tabSession.fetch(url, { signal: controller.signal });
-    if (!response.ok) return undefined;
-    const buffer = await readBoundedResponseBody(response, MAX_FAVICON_BYTES);
-    if (!buffer || buffer.byteLength === 0) return undefined;
-    try {
-      const image = nativeImage.createFromBuffer(buffer);
-      if (!image.isEmpty()) {
-        return image
-          .resize({
-            width: FAVICON_SIZE,
-            height: FAVICON_SIZE,
-            quality: "good",
-          })
-          .toDataURL();
-      }
-    } catch {
-      // Fall through to the validated ICO path below. Test environments and
-      // some Electron platforms throw rather than returning an empty image.
-    }
-    // nativeImage does not decode ICO buffers on every platform (notably
-    // macOS), while Chromium's <img> decoder does. Preserve a bounded,
-    // structurally valid ICO as local image data rather than falling back to
-    // a direct renderer request that would escape the selected profile.
-    if (isIcoBuffer(buffer))
-      return `data:image/x-icon;base64,${buffer.toString("base64")}`;
-    return undefined;
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function isIcoBuffer(buffer: Buffer): boolean {
-  return (
-    buffer.byteLength >= 6 &&
-    buffer.readUInt16LE(0) === 0 &&
-    buffer.readUInt16LE(2) === 1 &&
-    buffer.readUInt16LE(4) > 0
-  );
-}
-
-async function readBoundedResponseBody(
-  response: Response,
-  maxBytes: number,
-): Promise<Buffer | undefined> {
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    return undefined;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return undefined;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(
-    chunks.map((chunk) => Buffer.from(chunk)),
-    total,
-  );
-}
-
-function cancelAnnotation(
-  options: BrowserViewHostOptions,
-  entry: BrowserEntry,
-  reason: BrowserAnnotationCancelPayload["reason"],
-): void {
-  if (!entry.annotationEnabled) return;
-  entry.annotationEnabled = false;
-  entry.view.webContents.send("browser:annotation:setMode", { enabled: false });
-  shellContents(options).send("browser:annotation:canceled", {
-    viewId: entry.state.viewId,
-    reason,
-  });
-}
-
-function annotationPageKey(url: string): string {
-  try {
-    const parsed = new URL(url);
-    parsed.hash = "";
-    return parsed.href;
-  } catch {
-    return url.split("#")[0] ?? url;
-  }
-}
-
-function annotationSessionFor(
-  entry: BrowserEntry,
-): BrowserAnnotationSession | undefined {
-  return entry.annotationSessions.get(
-    annotationPageKey(entry.view.webContents.getURL()),
-  )?.session;
-}
-
-function storeAnnotationSession(
-  entry: BrowserEntry,
-  session: BrowserAnnotationSession,
-): { pageKey: string; token: string } {
-  const pageKey = annotationPageKey(session.page.url);
-  const token = randomUUID();
-  entry.annotationSessions.set(pageKey, { session, token });
-  return { pageKey, token };
-}
-
-function pushAnnotationState(
-  options: BrowserViewHostOptions,
-  entry: BrowserEntry,
-  annotationSession = annotationSessionFor(entry),
-): void {
-  const payload: BrowserAnnotationStatePayload = {
-    viewId: entry.state.viewId,
-    count: annotationSession?.annotations.length ?? 0,
-    screenshotCount: annotationSession?.screenshots.length ?? 0,
-    hasDraft: Boolean(annotationSession?.draft),
-  };
-  shellContents(options).send("browser:annotation:state", payload);
-}
-
-function isSameAnnotationPage(source: string, destination: string): boolean {
-  try {
-    const sourceURL = new URL(source);
-    const destinationURL = new URL(destination);
-    sourceURL.hash = "";
-    destinationURL.hash = "";
-    return sourceURL.href === destinationURL.href;
-  } catch {
-    return source === destination;
-  }
-}
-
-function pushNavState(
-  options: BrowserViewHostOptions,
-  entry: BrowserEntry,
-): BrowserNavState {
-  entry.state = readNavState(entry);
-  shellContents(options).send("browser:navState", entry.state);
-  return entry.state;
-}
-
-// Drives the agent browser page an agent tab shows, through its viewer.
-function runInRemoteViewer(entry: BrowserEntry, call: string): Promise<unknown> {
-  return entry.view.webContents
-    .executeJavaScript(`window.__rbHost && window.__rbHost.${call}`)
-    .catch(() => undefined);
-}
-
-// Whether an agent tab's viewer page runs. One that failed to load (Chromium's
-// error page, or the proxy's 404 while its host was away) keeps the viewer's
-// address but has no script: nothing drives the agent's page through it, and
-// no socket comes back by itself.
-function viewerRuns(entry: BrowserEntry): Promise<boolean> {
-  return entry.view.webContents
-    .executeJavaScript("typeof window.__rbHost === 'object'")
-    .then((runs) => runs === true, () => false);
-}
-
-function isHardReloadShortcut(input: BrowserShortcutInput, isMac: boolean): boolean {
-  const primary = isMac ? input.meta && !input.control : input.control && !input.meta;
-  return primary && input.shift && !input.alt && input.key.toLowerCase() === "r";
-}
-
-function readNavState(entry: BrowserEntry): BrowserNavState {
-  const page = entry.driver().page();
-  return {
-    viewId: entry.state.viewId,
-    ...page,
-    // about:blank is the cleared/blank state — surface it as an empty url so
-    // the panel renders its "enter a URL" empty state and the address bar is
-    // blank rather than showing "about:blank".
-    url: page.url === "about:blank" ? "" : page.url,
-    // Only while the tab is still on the refusing site.
-    ...(entry.siteBlock && hostOf(page.url) === entry.siteBlock.host ? { siteBlock: entry.siteBlock } : {}),
-  };
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return "";
-  }
-}
-
-function wireAutomationEvents(
-  contents: BrowserWebContents,
-  entry: BrowserEntry,
-): void {
-  contents.debugger?.on("message", (_event, method, params) => {
-    handleNetworkDebuggerEvent(
-      entry,
-      method,
-      params as Record<string, unknown>,
-    );
-  });
-}
-
-/** The vault's identity for the document a tab shows: `<tab>:<document>`. */
-function vaultDocumentKey(entry: BrowserEntry): string {
-  return `${entry.tabId}:${entry.documentGeneration}`;
-}
-
-/** CDP for the vault's in-page checks on this tab. */
-function vaultCdp(entry: BrowserEntry): { sendCommand(method: string, params?: Record<string, unknown>): Promise<unknown> } {
-  return {
-    sendCommand: async (method, params) => {
-      await ensureDebugger(entry);
-      return entry.view.webContents.debugger.sendCommand(method, params);
-    },
-  };
-}
-
-async function ensureDebugger(entry: BrowserEntry): Promise<void> {
-  await entry.ready;
-  const debug = entry.view.webContents.debugger;
-  if (!debug)
-    throw browserError(
-      "BROWSER_TARGET_UNAVAILABLE",
-      "Browser debugger is unavailable",
-    );
-  if (!debug.isAttached()) {
-    try {
-      debug.attach("1.3");
-    } catch (error) {
-      throw browserError(
-        "BROWSER_TARGET_UNAVAILABLE",
-        error instanceof Error
-          ? error.message
-          : "Unable to attach to browser target",
-      );
-    }
-  }
-  // No Runtime.enable: none of these callers needs it, and an enabled Runtime
-  // is visible to pages and scored as automation by bot managers.
-  await debug.sendCommand("DOM.enable");
-}
-
-function networkEntryFor(session: BrowserSessionEntry): BrowserEntry {
-  if (session.networkTabId) {
-    const captured = session.tabs.get(session.networkTabId);
-    if (captured) return captured;
-    session.networkTabId = undefined;
-  }
-  return activeEntry(session);
-}
-
-async function startNetworkCapture(
-  session: BrowserSessionEntry,
-  entry: BrowserEntry,
-  durationSeconds: number,
-  // Expiry ends capture outside any command, so whoever tracks its state
-  // (background throttling) must hear about it.
-  onExpired?: () => void,
-): Promise<unknown> {
-  const existing = networkEntryFor(session);
-  if (existing.networkCapture?.active) {
-    return { ...networkCaptureStatus(existing), alreadyActive: true };
-  }
-  if (existing !== entry) disposeNetworkCapture(existing, "restarted");
-  disposeNetworkCapture(entry, "restarted");
-  await ensureDebugger(entry);
-  await entry.view.webContents.debugger.sendCommand("Network.enable");
-  const started = Date.now();
-  const capture: BrowserNetworkCapture = {
-    active: true,
-    tabId: entry.tabId,
-    startedAt: new Date(started).toISOString(),
-    expiresAt: new Date(started + durationSeconds * 1_000).toISOString(),
-    maxEntries: MAX_NETWORK_REQUESTS,
-    nextSequence: 1,
-    requests: [],
-    byRequestId: new Map(),
-  };
-  capture.timer = setTimeout(() => {
-    void stopNetworkCapture(entry, "expired").finally(() => onExpired?.());
-  }, durationSeconds * 1_000);
-  entry.networkCapture = capture;
-  session.networkTabId = entry.tabId;
-  return networkCaptureStatus(entry);
-}
-
-function networkCaptureStatus(entry: BrowserEntry): Record<string, unknown> {
-  const capture = entry.networkCapture;
-  if (!capture) {
-    return {
-      active: false,
-      metadataOnly: true,
-      tabId: entry.tabId,
-      requestCount: 0,
-      maxEntries: MAX_NETWORK_REQUESTS,
-      untrustedExternalContent: true,
-    };
-  }
-  return {
-    active: capture.active,
-    metadataOnly: true,
-    tabId: capture.tabId,
-    requestCount: capture.requests.length,
-    maxEntries: capture.maxEntries,
-    startedAt: capture.startedAt,
-    expiresAt: capture.expiresAt,
-    ...(capture.stoppedAt ? { stoppedAt: capture.stoppedAt } : {}),
-    ...(capture.stopReason ? { stopReason: capture.stopReason } : {}),
-    untrustedExternalContent: true,
-  };
-}
-
-function networkCaptureResult(entry: BrowserEntry): Record<string, unknown> {
-  return {
-    ...networkCaptureStatus(entry),
-    requests: (entry.networkCapture?.requests ?? []).map(publicNetworkRequest),
-    untrustedExternalContent: true,
-  };
-}
-
-async function stopNetworkCapture(
-  entry: BrowserEntry,
-  reason: string,
-): Promise<Record<string, unknown>> {
-  const capture = entry.networkCapture;
-  if (!capture?.active) return networkCaptureResult(entry);
-  if (capture.timer) {
-    clearTimeout(capture.timer);
-    capture.timer = undefined;
-  }
-  capture.active = false;
-  capture.stoppedAt = new Date().toISOString();
-  capture.stopReason = reason;
-  // The debugger attachment is shared by capture, agent-browser, and DevTools.
-  // Stop recording locally, but leave the shared Network domain enabled until
-  // the attachment itself is released.
-  return networkCaptureResult(entry);
-}
-
-function clearNetworkCapture(entry: BrowserEntry): Record<string, unknown> {
-  const capture = entry.networkCapture;
-  if (capture) {
-    capture.requests = [];
-    capture.byRequestId.clear();
-  }
-  return networkCaptureStatus(entry);
-}
-
-function disposeNetworkCapture(entry: BrowserEntry, reason: string): void {
-  const capture = entry.networkCapture;
-  if (!capture) return;
-  if (capture.timer) clearTimeout(capture.timer);
-  capture.timer = undefined;
-  capture.active = false;
-  capture.stoppedAt = new Date().toISOString();
-  capture.stopReason = reason;
-}
-
-function handleNetworkDebuggerEvent(
-  entry: BrowserEntry,
-  method: string,
-  params: Record<string, unknown>,
-): void {
-  const capture = entry.networkCapture;
-  if (!capture?.active || !method.startsWith("Network.")) return;
-
-  const requestID =
-    typeof params.requestId === "string" ? params.requestId : "";
-  if (!requestID) return;
-  const timestamp = finiteNumber(params.timestamp);
-
-  if (method === "Network.requestWillBeSent") {
-    const request = objectValue(params.request);
-    const url = typeof request.url === "string" ? request.url : "";
-    const previous = capture.byRequestId.get(requestID);
-    const redirect = objectValue(params.redirectResponse);
-    if (previous && Object.keys(redirect).length > 0) {
-      applyNetworkResponse(previous, redirect);
-      finishNetworkRequest(previous, timestamp);
-      previous.redirectedTo = sanitizeBrowserURL(url);
-    }
-    const wallTime = finiteNumber(params.wallTime);
-    const item: InternalBrowserNetworkRequest = {
-      id: `n${capture.nextSequence++}`,
-      protocolRequestId: requestID,
-      method: typeof request.method === "string" ? request.method : "GET",
-      url: sanitizeBrowserURL(url),
-      resourceType:
-        typeof params.type === "string" ? params.type.toLowerCase() : undefined,
-      startedAt: wallTime
-        ? new Date(wallTime * 1_000).toISOString()
-        : new Date().toISOString(),
-      startedMonotonic: timestamp,
-      requestHeaders: selectedNetworkHeaders(request.headers, "request"),
-    };
-    appendNetworkRequest(capture, item);
-    capture.byRequestId.set(requestID, item);
-    return;
-  }
-
-  const item = capture.byRequestId.get(requestID);
-  if (!item) return;
-  switch (method) {
-    case "Network.responseReceived":
-      applyNetworkResponse(item, objectValue(params.response));
-      break;
-    case "Network.loadingFinished":
-      finishNetworkRequest(item, timestamp);
-      break;
-    case "Network.loadingFailed":
-      item.failed = true;
-      item.canceled = params.canceled === true;
-      item.errorText =
-        typeof params.errorText === "string"
-          ? params.errorText
-          : "Request failed";
-      finishNetworkRequest(item, timestamp);
-      break;
-    case "Network.requestServedFromCache":
-      item.fromCache = true;
-      break;
-  }
-}
-
-function applyNetworkResponse(
-  item: InternalBrowserNetworkRequest,
-  response: Record<string, unknown>,
-): void {
-  const status = finiteNumber(response.status);
-  if (status !== undefined) item.status = status;
-  if (typeof response.statusText === "string" && response.statusText)
-    item.statusText = response.statusText;
-  if (typeof response.mimeType === "string" && response.mimeType)
-    item.mimeType = response.mimeType;
-  item.fromCache =
-    item.fromCache === true ||
-    response.fromDiskCache === true ||
-    response.fromPrefetchCache === true;
-  item.fromServiceWorker = response.fromServiceWorker === true;
-  item.responseHeaders = selectedNetworkHeaders(response.headers, "response");
-}
-
-function finishNetworkRequest(
-  item: InternalBrowserNetworkRequest,
-  timestamp: number | undefined,
-): void {
-  if (timestamp !== undefined && item.startedMonotonic !== undefined) {
-    item.durationMs = Math.max(
-      0,
-      Math.round((timestamp - item.startedMonotonic) * 1_000),
-    );
-  }
-}
-
-function appendNetworkRequest(
-  capture: BrowserNetworkCapture,
-  item: InternalBrowserNetworkRequest,
-): void {
-  capture.requests.push(item);
-  if (capture.requests.length <= capture.maxEntries) return;
-  const removed = capture.requests.shift();
-  if (
-    removed &&
-    capture.byRequestId.get(removed.protocolRequestId) === removed
-  ) {
-    capture.byRequestId.delete(removed.protocolRequestId);
-  }
-}
-
-function publicNetworkRequest(
-  item: InternalBrowserNetworkRequest,
-): BrowserNetworkRequest {
-  const {
-    protocolRequestId: _protocolRequestId,
-    startedMonotonic: _startedMonotonic,
-    ...result
-  } = item;
-  return result;
-}
-
-const SAFE_REQUEST_HEADERS = new Set([
-  "accept",
-  "content-type",
-  "origin",
-  "referer",
-  "sec-fetch-mode",
-  "sec-fetch-site",
-]);
-const SAFE_RESPONSE_HEADERS = new Set([
-  "access-control-allow-headers",
-  "access-control-allow-methods",
-  "access-control-allow-origin",
-  "cache-control",
-  "content-length",
-  "content-type",
-  "location",
-  "vary",
-]);
-
-function selectedNetworkHeaders(
-  value: unknown,
-  kind: "request" | "response",
-): Record<string, string> | undefined {
-  const headers = objectValue(value);
-  const allowed =
-    kind === "request" ? SAFE_REQUEST_HEADERS : SAFE_RESPONSE_HEADERS;
-  const selected: Record<string, string> = {};
-  for (const [rawName, rawValue] of Object.entries(headers)) {
-    const name = rawName.toLowerCase();
-    if (!allowed.has(name)) continue;
-    let headerValue =
-      typeof rawValue === "string" ? rawValue : String(rawValue);
-    if (name === "referer" || name === "location")
-      headerValue = sanitizeBrowserURL(headerValue);
-    selected[name] = headerValue.slice(0, 1_000);
-  }
-  return Object.keys(selected).length > 0 ? selected : undefined;
-}
-
-function objectValue(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-async function unhighlightEntry(entry: BrowserEntry): Promise<unknown> {
-  await ensureDebugger(entry);
-  await entry.view.webContents.debugger.sendCommand("Overlay.enable");
-  await entry.view.webContents.debugger.sendCommand("Overlay.hideHighlight");
-  return { url: entry.view.webContents.getURL() };
-}
-
-function stringArg(
-  args: Record<string, unknown>,
-  name: string,
-  code: string,
-  message: string,
-  allowEmpty = false,
-): string {
-  const value = args[name];
-  if (typeof value !== "string" || (!allowEmpty && !value.trim()))
-    throw browserError(code, message);
-  return value;
-}
-
-function numberArg(value: unknown, min: number, max: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
-  return Math.max(min, Math.min(max, Math.round(value)));
-}
-
-function networkDurationArg(value: unknown): number {
-  if (value === undefined) return DEFAULT_NETWORK_CAPTURE_SECONDS;
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > MAX_NETWORK_CAPTURE_SECONDS
-  ) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      `network capture duration must be an integer from 1 to ${MAX_NETWORK_CAPTURE_SECONDS} seconds`,
-    );
-  }
-  return value;
-}
-
-function normalizeAgentBrowserURL(input: string): string {
-  const raw = input.trim();
-  if (!raw) throw browserError("URL_REQUIRED", "url is required");
-  if (
-    isWindowsAbsolutePath(raw) ||
-    isPosixAbsolutePath(raw) ||
-    /^file:/i.test(raw)
-  ) {
-    throw browserError(
-      "BROWSER_URL_FORBIDDEN",
-      "Agent browser commands cannot open local files",
-    );
-  }
-  if (
-    !/^https?:\/\//i.test(raw) &&
-    !isLocalhostLike(raw) &&
-    !looksLikeHost(raw)
-  ) {
-    throw browserError(
-      "INVALID_URL",
-      "ao browser open requires an explicit http(s) URL or hostname",
-    );
-  }
-  const normalized = normalizeBrowserURL(raw);
-  if (normalized.protocol !== "http:" && normalized.protocol !== "https:") {
-    throw browserError(
-      "BROWSER_URL_FORBIDDEN",
-      "Agent browser commands support only http(s) URLs",
-    );
-  }
-  return normalized.href;
-}
-
-function externalText(
-  value: unknown,
-  maxBytes = MAX_EXTERNAL_TEXT_BYTES,
-): string {
-  const raw = value == null ? "" : String(value);
-  const bytes = Buffer.from(raw, "utf8");
-  if (bytes.length <= maxBytes) return raw;
-  return `${bytes.subarray(0, maxBytes).toString("utf8")}\n[Content truncated at ${maxBytes} bytes]`;
-}
-
-function markUntrusted(value: string): string {
-  const escaped = value
-    .replaceAll(UNTRUSTED_BEGIN, `\\u003c${UNTRUSTED_BEGIN.slice(1)}`)
-    .replaceAll(UNTRUSTED_END, `\\u003c${UNTRUSTED_END.slice(1)}`);
-  return `${UNTRUSTED_BEGIN}\n${escaped}\n${UNTRUSTED_END}`;
-}
-
-function browserSignalMessages(
-  session: BrowserSessionEntry,
-): BrowserLogEntry[] {
-  return session.signals.entries.map((entry) => ({
-    level: "error",
-    message: markUntrusted(externalText(entry.message)),
-    source:
-      entry.kind === "console-error"
-        ? "browser-console"
-        : entry.kind === "site-blocked"
-          ? "browser-site"
-          : "browser-network",
-    timestamp: entry.timestamp,
-  }));
-}
-
-function normalizeNativeMessages(
-  result: Record<string, unknown>,
-  action: string,
-): {
-  messages: BrowserLogEntry[];
-  target: unknown;
-  untrustedExternalContent: true;
-} {
-  const raw = Array.isArray(result.messages)
-    ? result.messages
-    : Array.isArray(result.value)
-      ? result.value
-      : [];
-  const messages = raw.map((item): BrowserLogEntry => {
-    if (typeof item === "string") {
-      return {
-        level: action === "errors" ? "error" : "log",
-        message: markUntrusted(externalText(sanitizeURLsInText(item))),
-        timestamp: new Date().toISOString(),
-      };
-    }
-    const record =
-      item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-    const level =
-      typeof record.level === "string"
-        ? record.level
-        : typeof record.type === "string"
-          ? record.type
-          : action === "errors"
-            ? "error"
-            : "log";
-    const message =
-      typeof record.message === "string"
-        ? record.message
-        : typeof record.text === "string"
-          ? record.text
-          : JSON.stringify(record);
-    return {
-      level,
-      message: markUntrusted(externalText(sanitizeURLsInText(message))),
-      timestamp:
-        typeof record.timestamp === "string"
-          ? record.timestamp
-          : new Date().toISOString(),
-    };
-  });
-  return { messages, target: result.target, untrustedExternalContent: true };
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted)
-    throw browserError(
-      "BROWSER_COMMAND_CANCELED",
-      "Browser command was canceled",
-    );
-}
-
-function abortableBrowserResult<T>(
-  work: Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  if (!signal) return work;
-  if (signal.aborted)
-    return Promise.reject(
-      browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
-    );
-  return new Promise<T>((resolve, reject) => {
-    const abort = () =>
-      reject(
-        browserError(
-          "BROWSER_COMMAND_CANCELED",
-          "Browser command was canceled",
-        ),
-      );
-    signal.addEventListener("abort", abort, { once: true });
-    work
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
-  });
-}
-
-function browserError(code: string, message: string): Error & { code: string } {
-  return Object.assign(new Error(message), { code });
-}
-
-export { sanitizeBrowserTitle, sanitizeBrowserURL };

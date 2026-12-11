@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { useNavigation, useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { useIsFocused, useNavigation, useRouter } from "expo-router";
 import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { loadAccount, signInToAccount } from "../lib/account";
+import { loadAccount, signInToAccount, useAccountState, type Account } from "../lib/account";
 import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
@@ -35,27 +35,66 @@ export default function OnboardingScreen() {
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
+	const focused = useIsFocused();
 	const insets = useSafeAreaInsets();
 	const { reloadConfig } = useApp();
 	const { client: cloudClient } = useCloud();
-	const [signingIn, setSigningIn] = useState(false);
+	// From the account's state: busy only while a sign-in is in front of the
+	// person; back here with one still open in the browser, the button continues it.
+	const accountState = useAccountState();
+	const waitingForBrowser = accountState.kind === "signing-in" && !!accountState.waitingForBrowser;
+	const signingIn = accountState.kind === "signing-in" && !waitingForBrowser;
+	// The whole operation, through to the board: loading the account, the
+	// sign-in, and bringing its machines in.
+	const running = useRef(false);
+	const [isRunning, setRunning] = useState(false);
+	// The account last taken on to the board from here.
+	const broughtIn = useRef<string | null>(null);
+	// Signed in while this screen is up by anything but its button (an Android
+	// sign-in finished from its browser callback, say): on to the board, once
+	// per account, without asking for a second tap.
+	const signedInId = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account.id : null;
 
 	useEffect(() => {
 		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
 	}, []);
+
+	// Only while this screen is in front: under the scanner or the manual form,
+	// going on to the board would close the pairing under way. Back here, it
+	// carries on. bringIn reads the latest state when it runs.
+	useEffect(() => {
+		if (!focused || !signedInId || running.current || broughtIn.current === signedInId) return;
+		bringIn(loadAccount);
+	}, [focused, signedInId]);
 
 	// The same sign-in as Settings, which an unpaired phone can't reach: the
 	// account's machines come in and the first one opens the board. An account
 	// with Orchestrator Cloud has somewhere to run agents already, so it opens
 	// the board too, with Cloud on it, rather than asking for a machine.
 	function signIn() {
-		setSigningIn(true);
+		if (running.current) {
+			if (waitingForBrowser) void signInToAccount({ resume: true }).catch(() => {});
+			return;
+		}
+		bringIn(async () => (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined)));
+	}
+
+	// The account (signing in first, when `load` does), its machines, and on
+	// to the board.
+	function bringIn(load: () => Promise<Account | null>) {
+		running.current = true;
+		setRunning(true);
 		void (async () => {
-			const account = (await loadAccount()) ?? (await signInToAccount());
+			const account = await load();
 			if (!account) return;
+			broughtIn.current = account.id;
 			await syncAccountHosts(account);
 			await reloadConfig();
-			if ((await loadHosts()).length > 0 || await hasCloud()) {
+			const ready = (await loadHosts()).length > 0 || await hasCloud();
+			// Left for pairing meanwhile: that flow is not cut short, and coming
+			// back here finishes this.
+			if (!navigation.isFocused()) { broughtIn.current = null; return; }
+			if (ready) {
 				mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
 				completeOnboarding(navigation);
 				return;
@@ -67,7 +106,7 @@ export default function OnboardingScreen() {
 			);
 		})().catch((error: unknown) => {
 			Alert.alert("Could not sign in", error instanceof Error ? error.message : "Try again.");
-		}).finally(() => setSigningIn(false));
+		}).finally(() => { running.current = false; setRunning(false); });
 	}
 
 	/** Whether the account reaches Orchestrator Cloud; an account it doesn't serve is refused. */
@@ -96,9 +135,9 @@ export default function OnboardingScreen() {
 				style={styles.cta}
 			/>
 			<Button
-				title="Sign in"
+				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
 				variant="ghost"
-				loading={signingIn}
+				loading={signingIn || (isRunning && !waitingForBrowser)}
 				onPress={signIn}
 				style={[styles.cta, styles.signIn]}
 			/>

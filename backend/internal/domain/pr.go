@@ -262,9 +262,11 @@ func IsActionableReviewComment(resolved, isBot bool, file string, line int) bool
 
 // PullRequestReviewThread is one normalized review thread for a pull request.
 type PullRequestReviewThread struct {
-	ThreadID     string
-	Path         string
-	Line         int
+	ThreadID string
+	Path     string
+	Line     int
+	// Side is "LEFT" when Line counts in the old file; see ports.SCMReviewThreadObservation.
+	Side         string
 	Resolved     bool
 	IsBot        bool
 	SemanticHash string

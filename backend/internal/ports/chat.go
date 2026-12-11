@@ -2,10 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -46,6 +47,10 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrSessionOpenElsewhere means another writer owns the native conversation.
+	ErrSessionOpenElsewhere = errors.New("this is open elsewhere; close it there to continue here")
+	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
+	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
 	// live work, but this daemon could not safely attach to it. Startup recovery
 	// must preserve the durable session and worktree rather than treating the
@@ -84,6 +89,10 @@ var (
 	// no enforced mapping in this provider. Drivers must return it instead of
 	// silently running with a different permission policy.
 	ErrChatPermissionModeUnsupported = errors.New("chat permission mode is unsupported")
+	// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
+	ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+	// ErrMCPToggleUnsupported reports a provider that cannot turn its own tool servers on or off.
+	ErrMCPToggleUnsupported = errors.New("chat driver cannot turn MCP servers on or off")
 	// ErrChatHistoryUnsettled means the native conversation history is not safe
 	// to project as complete. Only a ChatHistoryRefresher promises that another
 	// provider observation may make progress; rereading a snapshot need not.
@@ -233,6 +242,10 @@ const (
 	// without restarting the conversation. Named so a client can gate the control
 	// rather than offering it and reading the refusal.
 	ChatCapabilityMCPReload ChatCapability = "mcp_reload"
+	// ChatCapabilityMCPSignIn means the provider can sign in to one of its own tool servers.
+	ChatCapabilityMCPSignIn ChatCapability = "mcp_sign_in"
+	// ChatCapabilityMCPToggle means the provider can turn one of its own tool servers on or off.
+	ChatCapabilityMCPToggle ChatCapability = "mcp_toggle"
 	// ChatCapabilityImages means the provider accepts native image content in a
 	// prompt. AO may still stage a worktree copy for durable/local context, but it
 	// must not reduce an image to a path when this capability is available.
@@ -377,6 +390,9 @@ type ChatStartConfig struct {
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
+	// PromptSuggestions asks a provider that writes its own next-message
+	// suggestion after each turn to report it as ChatEventPromptSuggestion.
+	PromptSuggestions bool
 }
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
@@ -417,6 +433,8 @@ type ChatResumeConfig struct {
 	// See ChatStartConfig.SkillSessionID.
 	SkillSessionID domain.SessionID
 	MCPServers     []ChatMCPServerConfig
+	// See ChatStartConfig.PromptSuggestions.
+	PromptSuggestions bool
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -431,6 +449,7 @@ type ChatMCPServerConfig struct {
 	Env     map[string]string
 	URL     string
 	Headers map[string]string
+	Relay   *ChatMCPServerConfig
 }
 
 // ChatInternalReplayResourceURI is reserved for AO's reconstructed edit context.
@@ -527,6 +546,10 @@ type ChatUserMessage struct {
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool
+	// QueuedProviderSwitch is the switch this message waits for in the queue: it
+	// was sent to another agent while the current one was working. It is internal,
+	// never supplied by a client.
+	QueuedProviderSwitch string
 }
 
 // MessageDeliveryOptions describes facts about the message independent of the
@@ -535,6 +558,7 @@ type MessageDeliveryOptions struct {
 	InteractionAt time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
+	SenderName      string
 	AuthoredByUser  bool
 }
 
@@ -838,6 +862,11 @@ type (
 	ChatNativeTurnID interface {
 		NativeTurnID(providerTurnID string) string
 	}
+	// ChatPromptSampler asks the provider for a one-off answer after a settled
+	// turn without adding anything to the conversation.
+	ChatPromptSampler interface {
+		SamplePrompt(ctx context.Context, providerTurnID, prompt string) (string, error)
+	}
 	// ChatForkDeleter removes only a provider fork ID positively registered to
 	// an AO side conversation. The caller must never pass a main thread ID.
 	ChatForkDeleter interface {
@@ -876,6 +905,16 @@ type (
 	// the conversation, and the only alternative is throwing the session away.
 	ChatMCPReloader interface {
 		ReloadMCPServers(ctx context.Context) (ChatMCPReloadResult, error)
+	}
+	// ChatMCPSigner starts the provider's own sign-in for one of its tool servers
+	// and returns the page the user opens.
+	ChatMCPSigner interface {
+		SignInMCPServer(ctx context.Context, name string) (string, error)
+	}
+	// ChatMCPToggler turns one of the provider's own tool servers on or off the
+	// way the provider's own settings do.
+	ChatMCPToggler interface {
+		SetMCPServerEnabled(ctx context.Context, name string, enabled bool) error
 	}
 )
 
@@ -1081,6 +1120,9 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventPromptSuggestion carries, in Text, the provider's suggested next
+	// message for the turn that just settled.
+	ChatEventPromptSuggestion ChatEventKind = "prompt.suggestion"
 )
 
 // ChatControllerState is the health of the driver's connection to the provider.

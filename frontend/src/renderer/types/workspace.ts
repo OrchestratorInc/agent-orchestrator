@@ -7,6 +7,7 @@ import {
 	toSessionActivity,
 	toSessionStatus,
 	type AgentId,
+	type BoardTrackerIssue,
 	type KanbanColumn,
 	type SessionActivity,
 	type SessionActivityState,
@@ -114,11 +115,18 @@ export type SessionProvisionStep = {
 
 /** The daemon's observed branch facts. `unpushed` equals `commits` until the branch reaches its remote. */
 export type SessionBranchState = {
+	branch?: string;
 	commits: number;
 	remoteBranch?: string;
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -146,6 +154,16 @@ export type WorkspaceSession = {
 	terminalGeneration?: string;
 	workspaceId: string;
 	workspaceName: string;
+	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
+	botId?: string;
+	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
+	botHome?: boolean;
+	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
+	botWorker?: boolean;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
@@ -208,6 +226,12 @@ export type WorkspaceSession = {
 	provisionState?: "provisioning" | "ready" | "failed";
 	/** Why a failed start stopped, in the daemon's words. */
 	provisionError?: string;
+	/**
+	 * What the failed step printed (a Cloud start's redacted detail: git's
+	 * output and the repositories' state for a failed checkout), shown as is
+	 * under {@link provisionError}.
+	 */
+	provisionErrorDetail?: string;
 	/**
 	 * The checklist an asynchronous start works through, in order. A step still
 	 * "running" on a failed session is the step that failed.
@@ -277,7 +301,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: "artifact" | "onboarding";
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
@@ -296,6 +320,8 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
+		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
+		sharedOnItsOwn?: boolean;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
@@ -312,29 +338,106 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
+		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		pausedReason?: string;
+		/**
+		 * Why the worker has not started; cleared once it connects. failureOwner
+		 * says whose failure it was (the compute provider, AO's worker or AO
+		 * Cloud) and providerErrorCode the provider's own reason.
+		 */
+		startupError?: { code: string; message: string; at: string; detail?: string; failureOwner?: string; providerErrorCode?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** Where the session runs: AO Cloud, or one of the org's own compute connections (byo). */
+		compute?: { kind: string; provider: string; connectionId?: string };
 		/** The session moved to another computer and continues there; it cannot be restored. */
 		movedAway?: true;
 	};
 };
 
-// Tracker providers whose ids the intake daemon stamps sessions with, in
-// "<provider>:<native>" form. Adding a provider (Linear, Jira, ...) later is
-// just another prefix in this list — no caller of canonicalTrackerIssueId
-// needs to change.
-const TRACKER_PROVIDER_PREFIXES = ["github:"] as const;
+// The ids tracker intake stamps on sessions (trackerintake.CanonicalIssueID):
+// "github:owner/repo#12" and "gitlab:group/sub/repo#7", with "@host" when the
+// forge is not github.com or gitlab.com.
+const GITHUB_ISSUE_ID = /^github:([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
+const GITLAB_ISSUE_ID = /^gitlab:([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
 
-/**
- * The provider-prefixed issue id if `issueId` came from tracker intake, or
- * undefined for manually created sessions (whose issueId, if any, is a plain
- * task title with no provider prefix).
- */
-export function canonicalTrackerIssueId(issueId?: string): string | undefined {
+/** Resolve intake ids, full issue URLs and owner/repo#N refs; a bare number is never linked. */
+export function trackerIssueLink(issueId?: string, repository?: string, provider?: "github" | "gitlab"): BoardTrackerIssue | undefined {
 	if (!issueId) return undefined;
-	return TRACKER_PROVIDER_PREFIXES.some((prefix) => issueId.startsWith(prefix)) ? issueId : undefined;
+	issueId = issueId.trim();
+	const github = GITHUB_ISSUE_ID.exec(issueId);
+	if (github) {
+		const [, repo, number, host = "github.com"] = github;
+		return issueLink("github", repo, number, `https://${host}`, true);
+	}
+	const gitlab = GITLAB_ISSUE_ID.exec(issueId);
+	if (gitlab) {
+		const [, repo, number, host = "gitlab.com"] = gitlab;
+		return issueLink("gitlab", repo, number, `https://${host}`, true);
+	}
+	const project = repository ? projectForge(repository, provider) : undefined;
+	try {
+		if (/^https?:\/\//.test(issueId)) {
+			const url = new URL(issueId);
+			if (url.username || url.password) return undefined;
+			// Only a known forge, or the project's own forge, says whose issue this is.
+			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
+			const match = /^\/(.+?)\/(?:(-)\/)?issues\/([1-9]\d*)\/?$/.exec(url.pathname);
+			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
+			return issueLink(forge, match[1], match[3], url.origin);
+		}
+	} catch {
+		return undefined;
+	}
+	const ref = /^([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)$/.exec(issueId);
+	return ref && project ? issueLink(project.forge, ref[1], ref[2], project.origin) : undefined;
+}
+
+/** The repository path ("owner/repo", "group/sub/repo") of a git remote URL. */
+export function repositoryPath(repository: string): string | undefined {
+	return parseRepository(repository)?.path;
+}
+
+function parseRepository(repository: string): { url: URL; path: string } | undefined {
+	try {
+		const scp = /^git@([^/:]+):(.+)$/.exec(repository);
+		const url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : repository);
+		if (!["https:", "http:", "ssh:"].includes(url.protocol) || url.search || url.hash) return undefined;
+		return { url, path: url.pathname.replace(/^\/|\/$/g, "").replace(/\.git$/, "") };
+	} catch {
+		return undefined;
+	}
+}
+
+function knownForge(hostname: string): "github" | "gitlab" | undefined {
+	const host = hostname.toLowerCase();
+	if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".ghe.io") || host.endsWith(".ghe.com")) return "github";
+	if (host === "gitlab.com" || host === "www.gitlab.com") return "gitlab";
+	return undefined;
+}
+
+function projectForge(repository: string, provider?: "github" | "gitlab"): { forge: "github" | "gitlab"; origin: string } | undefined {
+	const parsed = parseRepository(repository);
+	if (!parsed) return undefined;
+	const { url } = parsed;
+	const host = url.hostname.toLowerCase();
+	const forge = knownForge(host) ?? provider;
+	if (!forge) return undefined;
+	if (url.protocol === "ssh:" && url.port && host !== "github.com" && host !== "gitlab.com") return undefined;
+	// An SSH port says nothing about the browser's port.
+	return { forge, origin: url.protocol === "ssh:" ? `https://${url.hostname}` : url.origin };
+}
+
+function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false): BoardTrackerIssue | undefined {
+	const number = Number(rawNumber);
+	const parts = repo.split("/");
+	if (!Number.isSafeInteger(number) || number <= 0 || parts.length < 2 || (provider === "github" && parts.length !== 2) || parts.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..")) return undefined;
+	try {
+		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${number}`, origin);
+		return intake ? { number, repo, url: url.href, intake } : { number, repo, url: url.href };
+	} catch {
+		return undefined;
+	}
 }
 
 export type ProjectKind = "single_repo" | "workspace" | "scratch";
@@ -452,7 +555,8 @@ function sessionRecentlyMessagedNewer(a: WorkspaceSession, b: WorkspaceSession):
 }
 
 /** The sidebar's direction-age label and sort share the same timestamp. */
-function sessionLastMessageTimestamp(session: WorkspaceSession): number {
+/** When the person last worked in a session, as the sidebar orders and dates it. */
+export function sessionLastMessageTimestamp(session: WorkspaceSession): number {
 	return (
 		validTimestamp(session.lastInteractionAt) ??
 		validTimestamp(session.lastUserMessageAt) ??
@@ -517,12 +621,6 @@ export function sessionAgentExited(session: WorkspaceSession | undefined): boole
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
 }
 
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
-}
-
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
@@ -579,6 +677,11 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
+	/**
+	 * A Cloud project's main repository URL. Local projects leave it unset:
+	 * their origin comes from the daemon's project details.
+	 */
+	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
 	folderMissing?: boolean;

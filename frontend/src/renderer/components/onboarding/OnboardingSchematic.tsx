@@ -288,7 +288,7 @@ function AgentMark({ agent, className }: { agent?: string; className?: string })
 /** A labelled topbar control: an outlined pill. */
 function TopbarAction({ icon, children }: { icon: ReactNode; children?: ReactNode }) {
 	return (
-		<span className={cn("flex h-6 items-center gap-1.5 rounded-md border px-2 text-[10.5px]", LINE, MUTED)}>
+		<span className={cn("flex h-6 items-center gap-1.5 rounded-md border px-2 text-caption", LINE, MUTED)}>
 			{icon}
 			{children}
 		</span>
@@ -562,9 +562,9 @@ function WindowFace({
 				{[0, 1, 2].map((dot) => (
 					<span key={dot} className={cn("size-[9px] rounded-full border", LINE)} />
 				))}
-				<PanelLeft className={cn("ml-2 size-3.5", PASSIVE)} {...ICON} />
-				<OrchestratorIcon className={cn("ml-1 size-3.5", TEXT)} {...ICON} />
-				<span className={cn("text-[11.5px]", TEXT)}>{t("shell.orchestrator")}</span>
+				<PanelLeft className={cn("ml-2 size-icon-sm", PASSIVE)} {...ICON} />
+				<OrchestratorIcon className={cn("ml-1 size-icon-sm", TEXT)} {...ICON} />
+				<span className={cn("text-label", TEXT)}>{t("shell.orchestrator")}</span>
 			</div>
 			<Sidebar page={page} project={project} sessions={sidebarCards} />
 			<Slab depth={PANEL_DEPTH} radius={14} style={{ left: SIDEBAR_WIDTH, top: 10, right: 12, bottom: 12 }}>
@@ -601,18 +601,18 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 			<NavRow icon={<CalendarClock className="size-3.5" {...ICON} />}>{t("automations.title")}</NavRow>
 			<NavRow icon={<File className="size-3.5" {...ICON} />}>{t("artifacts.title")}</NavRow>
 			<SectionRow>{t("shell.projects")}</SectionRow>
-			<div className={cn("flex h-8 items-center gap-2.5 px-2 text-[11.5px] transition-colors duration-300", page === "new" ? MUTED : TEXT)}>
-				<Folder className="size-3.5" {...ICON} />
+			<div className={cn("flex h-8 items-center gap-2.5 px-2 text-label transition-colors duration-slow", page === "new" ? MUTED : TEXT)}>
+				<Folder className="size-icon-sm" {...ICON} />
 				<span className="min-w-0 flex-1 truncate">{project}</span>
-				<OrchestratorIcon className={cn("size-3.5", page === "chat" ? TEXT : PASSIVE)} {...ICON} />
-				<EllipsisVertical className={cn("size-3.5", PASSIVE)} {...ICON} />
+				<OrchestratorIcon className={cn("size-icon-sm", page === "chat" ? TEXT : PASSIVE)} {...ICON} />
+				<EllipsisVertical className={cn("size-icon-sm", PASSIVE)} {...ICON} />
 			</div>
 			<div className="flex flex-col">
 				<AnimatePresence initial={false}>
 					{sessions.map((card) => (
 						<motion.div
 							key={card.id}
-							className={cn("flex h-7 items-center gap-2.5 pl-7 pr-2 text-[11px]", MUTED)}
+							className={cn("flex h-7 items-center gap-2.5 pl-7 pr-2 text-caption", MUTED)}
 							initial={reduceMotion ? false : { opacity: 0, y: -4 }}
 							animate={{ opacity: 1, y: 0 }}
 							exit={{ opacity: 0 }}
@@ -620,7 +620,7 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 						>
 							<StatusGlyph status={card.status} />
 							<span className="min-w-0 flex-1 truncate">{card.title}</span>
-							<span className={cn("shrink-0 tabular-nums text-[10px]", PASSIVE)}>{card.minutesAgo}m</span>
+							<span className={cn("shrink-0 tabular-nums text-caption", PASSIVE)}>{card.minutesAgo}m</span>
 						</motion.div>
 					))}
 				</AnimatePresence>
@@ -639,20 +639,20 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 
 function NavRow({ icon, trailing, children }: { icon: ReactNode; trailing?: ReactNode; children: ReactNode }) {
 	return (
-		<div className={cn("flex h-8 items-center gap-2.5 px-2 text-[11.5px]", MUTED)}>
+		<div className={cn("flex h-8 items-center gap-2.5 px-2 text-label", MUTED)}>
 			{icon}
 			<span className="min-w-0 flex-1 truncate">{children}</span>
-			{trailing ? <span className={cn("shrink-0 text-[10px]", PASSIVE)}>{trailing}</span> : null}
+			{trailing ? <span className={cn("shrink-0 text-caption", PASSIVE)}>{trailing}</span> : null}
 		</div>
 	);
 }
 
 function SectionRow({ children }: { children: ReactNode }) {
 	return (
-		<div className={cn("mt-3 flex h-8 items-center gap-1.5 px-2 text-[11.5px]", MUTED)}>
+		<div className={cn("mt-3 flex h-8 items-center gap-1.5 px-2 text-label", MUTED)}>
 			<span>{children}</span>
-			<ChevronDown className={cn("size-3", PASSIVE)} {...ICON} />
-			<Plus className={cn("ml-auto size-3.5", PASSIVE)} {...ICON} />
+			<ChevronDown className={cn("size-icon-xs", PASSIVE)} {...ICON} />
+			<Plus className={cn("ml-auto size-icon-sm", PASSIVE)} {...ICON} />
 		</div>
 	);
 }
@@ -686,9 +686,9 @@ function Composer({
 	return (
 		<Slab depth={RAISED_DEPTH} radius={12} className={className} style={style}>
 			<div className="flex size-full flex-col justify-between px-4 py-3">
-				<span className={cn("text-[11.5px]", PASSIVE)}>{placeholder}</span>
-				<div className={cn("flex items-center gap-3 text-[10.5px]", MUTED)}>
-					<Plus className="size-3.5" {...ICON} />
+				<span className={cn("text-label", PASSIVE)}>{placeholder}</span>
+				<div className={cn("flex items-center gap-3 text-caption", MUTED)}>
+					<Plus className="size-icon-sm" {...ICON} />
 					{contextMeter ? (
 						<svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5">
 							<circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--schematic-line)" strokeWidth="1" />
@@ -701,11 +701,11 @@ function Composer({
 						<span className={PASSIVE}>{t("settings.models.effortLevel.high")}</span>
 					</span>
 					<span className="ml-auto flex items-center gap-1.5">
-						<ShieldCheck className="size-3.5" {...ICON} />
+						<ShieldCheck className="size-icon-sm" {...ICON} />
 						{t("settings.project.permissionAuto")}
 					</span>
 					<span className={cn("grid size-6 place-items-center rounded-full border", LINE, TEXT)}>
-						<ArrowUp className="size-3" {...ICON} />
+						<ArrowUp className="size-icon-xs" {...ICON} />
 					</span>
 				</div>
 			</div>
@@ -734,18 +734,18 @@ function ChatPage({ agent }: { agent?: { id: string; label: string } }) {
 				}
 			>
 				{/* The open tab, underlined where it meets the topbar's rule. */}
-				<span className={cn("relative flex items-center gap-2 self-stretch pr-1 text-[11.5px]", TEXT)}>
+				<span className={cn("relative flex items-center gap-2 self-stretch pr-1 text-label", TEXT)}>
 					<AgentMark agent={agent?.id} />
 					{t("shell.orchestrator")}
 					<span aria-hidden="true" className="absolute inset-x-0 -bottom-px border-b border-(--schematic-text)" />
 				</span>
 			</Topbar>
 			<div className="relative flex min-h-0 flex-1 flex-col px-10 pt-8">
-				<motion.p {...enter(0.1)} className={cn("max-w-[400px] self-end rounded-[12px] border px-4 py-3 text-[11.5px] leading-relaxed", LINE, TEXT)}>
+				<motion.p {...enter(0.1)} className={cn("max-w-[400px] self-end rounded-[12px] border px-4 py-3 text-label leading-relaxed", LINE, TEXT)}>
 					{t("firstRun.exampleMessage")}
 				</motion.p>
-				<motion.div {...enter(0.7)} className={cn("mt-7 flex items-center gap-2.5 text-[11.5px]", MUTED)}>
-					<OrchestratorIcon className={cn("size-3.5", TEXT)} {...ICON} />
+				<motion.div {...enter(0.7)} className={cn("mt-7 flex items-center gap-2.5 text-label", MUTED)}>
+					<OrchestratorIcon className={cn("size-icon-sm", TEXT)} {...ICON} />
 					{t("firstRun.exampleReply")}
 				</motion.div>
 				{/* The workers it starts stack up on the right (WorkerCards, StackBracket). */}
@@ -827,10 +827,10 @@ function StackBracket({ total }: { total: number }) {
 				<line x1={x} y1={middle} x2={leader} y2={middle} {...stroke} />
 			</svg>
 			<span
-				className={cn("absolute flex -translate-y-1/2 items-center gap-2 whitespace-nowrap pl-2 text-[11px] tabular-nums", done ? MUTED : TEXT)}
+				className={cn("absolute flex -translate-y-1/2 items-center gap-2 whitespace-nowrap pl-2 text-caption tabular-nums", done ? MUTED : TEXT)}
 				style={{ left: leader, top: middle }}
 			>
-				{done ? <Check className="size-3" {...ICON} /> : <StatusGlyph status="working" />}
+				{done ? <Check className="size-icon-xs" {...ICON} /> : <StatusGlyph status="working" />}
 				{done ? t("firstRun.workersReady", { total }) : t("firstRun.creatingWorkers", { current: landed, total })}
 			</span>
 		</motion.div>
@@ -851,12 +851,12 @@ function BoardPage({ cards }: { cards: PreviewCard[] }) {
 					</>
 				}
 			>
-				<span className={cn("text-[12px]", TEXT)}>{t("shell.board")}</span>
+				<span className={cn("text-label", TEXT)}>{t("shell.board")}</span>
 			</Topbar>
 			{LANES.map((lane) => (
 				<div
 					key={lane}
-					className={cn("absolute flex items-center gap-2 px-1 text-[10.5px]", MUTED)}
+					className={cn("absolute flex items-center gap-2 px-1 text-caption", MUTED)}
 					style={{ left: laneX(lane), top: LANE_TOP, width: LANE_WIDTH }}
 				>
 					<span className="truncate">{laneLabel(lane)}</span>
@@ -1067,13 +1067,13 @@ function GitHubSkeleton({ shown, visit }: { shown: boolean; visit: GitHubVisit |
 			<GitHubOutline
 				lift={top}
 				filled
-				className={cn("transition-colors duration-300", busy ? "text-(--schematic-text)" : "text-(--schematic-text-muted)")}
+				className={cn("transition-colors duration-slow", busy ? "text-(--schematic-text)" : "text-(--schematic-text-muted)")}
 			/>
 			{/* Its checks, beside it at its own height. */}
 			<div className="absolute flex flex-col gap-2" style={{ left: GITHUB_X + GITHUB_SIZE + 36 + top, top: GITHUB_Y + 42 - top }}>
-				<span className={cn("flex items-center gap-2 whitespace-nowrap text-[12px]", TEXT)}>
+				<span className={cn("flex items-center gap-2 whitespace-nowrap text-label", TEXT)}>
 					{t("report.github")}
-					{visit?.pr && busy ? <span className={cn("text-[10.5px] tabular-nums", PASSIVE)}>#{visit.pr}</span> : null}
+					{visit?.pr && busy ? <span className={cn("text-caption tabular-nums", PASSIVE)}>#{visit.pr}</span> : null}
 				</span>
 				<CheckRow label={t("pr.section.ci")} state={ci} />
 				<CheckRow label={t("pr.section.review")} state={review} />
@@ -1084,11 +1084,11 @@ function GitHubSkeleton({ shown, visit }: { shown: boolean; visit: GitHubVisit |
 
 function CheckRow({ label, state }: { label: string; state: CheckState }) {
 	return (
-		<div className={cn("flex h-5 items-center gap-2 whitespace-nowrap text-[10.5px] transition-colors duration-300", state === "idle" ? PASSIVE : TEXT)}>
+		<div className={cn("flex h-5 items-center gap-2 whitespace-nowrap text-caption transition-colors duration-slow", state === "idle" ? PASSIVE : TEXT)}>
 			{state === "running" ? (
 				<StatusGlyph status="working" />
 			) : state === "passed" ? (
-				<Check className="size-3" {...ICON} />
+				<Check className="size-icon-xs" {...ICON} />
 			) : (
 				<span aria-hidden="true" className={cn("size-3 rounded-full border", LINE)} />
 			)}
@@ -1132,10 +1132,10 @@ function DetailCard({
 				className={cn("absolute inset-[4px] flex flex-col gap-[3px] overflow-hidden border px-2.5 py-[7px]", LINE)}
 				style={{ borderRadius: radius - 3 }}
 			>
-				<div className={cn("flex h-3 items-center gap-1.5 text-[9px]", PASSIVE)}>{header}</div>
-				<p className={cn("truncate text-[11px] font-semibold leading-[14px]", TEXT)}>{title}</p>
-				<div className={cn("flex h-3 min-w-0 items-center gap-1.5 text-[9.5px]", MUTED)}>{activity}</div>
-				<div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-[5px] border text-[8px] leading-[10px]", LINE)}>
+				<div className={cn("flex h-3 items-center gap-1.5 text-glyph", PASSIVE)}>{header}</div>
+				<p className={cn("truncate text-caption font-semibold leading-[14px]", TEXT)}>{title}</p>
+				<div className={cn("flex h-3 min-w-0 items-center gap-1.5 text-glyph", MUTED)}>{activity}</div>
+				<div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-sm border text-glyph leading-[10px]", LINE)}>
 					{file ? (
 						<div className={cn("flex shrink-0 items-center gap-1 border-b px-1.5 py-px", LINE, PASSIVE)}>
 							<File className="size-2" {...ICON} />
@@ -1155,7 +1155,7 @@ function DetailCard({
 						</div>
 					))}
 				</div>
-				<div className={cn("flex h-2.5 items-center gap-2 text-[8.5px] tabular-nums", PASSIVE)}>
+				<div className={cn("flex h-2.5 items-center gap-2 text-glyph tabular-nums", PASSIVE)}>
 					{added !== undefined ? <span className="text-(--schematic-add)">+{added}</span> : null}
 					{removed !== undefined ? <span className="text-(--schematic-del)">−{removed}</span> : null}
 					<span className="ml-auto truncate">{trailing}</span>
@@ -1242,10 +1242,10 @@ function NewChatPage({
 	return (
 		<>
 			<Topbar>
-				<span className={cn("text-[12px]", TEXT)}>{t("shell.newTask")}</span>
+				<span className={cn("text-label", TEXT)}>{t("shell.newTask")}</span>
 			</Topbar>
 			<div className="relative flex min-h-0 flex-1 flex-col items-center px-14 pt-[120px]">
-				<p className={cn("text-[14px]", TEXT)}>{t("chat.welcome.heading")}</p>
+				<p className={cn("text-body", TEXT)}>{t("chat.welcome.heading")}</p>
 				<div className="relative mt-6 h-[100px] w-full max-w-[500px]">
 					<Composer placeholder={t("firstRun.exampleComposerDraft")} agent={agent} className="inset-0" />
 					{/* Like the real picker (side "top", align "start"): it rises from the
@@ -1259,29 +1259,29 @@ function NewChatPage({
 					>
 						<Slab depth={MENU_DEPTH} radius={11} className="inset-0">
 							<div className="flex size-full flex-col py-1.5">
-								<div className={cn("mx-1.5 mb-1 flex h-8 items-center gap-2 border-b px-2.5 text-[10.5px]", LINE, PASSIVE)}>
-									<Search className="size-3" {...ICON} />
+								<div className={cn("mx-1.5 mb-1 flex h-8 items-center gap-2 border-b px-2.5 text-caption", LINE, PASSIVE)}>
+									<Search className="size-icon-xs" {...ICON} />
 									{t("agentSwitch.search")}
 								</div>
 								{agents.map((candidate) => (
-									<div key={candidate.id} className={cn("flex h-[30px] items-center gap-2 px-4 text-[11px]", candidate.dimmed ? PASSIVE : TEXT)}>
+									<div key={candidate.id} className={cn("flex h-[30px] items-center gap-2 px-4 text-caption", candidate.dimmed ? PASSIVE : TEXT)}>
 										<AgentMark agent={candidate.id} className="size-3" />
 										<span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-										{candidate.id === agent?.id ? <Check className="size-3" {...ICON} /> : null}
+										{candidate.id === agent?.id ? <Check className="size-icon-xs" {...ICON} /> : null}
 									</div>
 								))}
-								<div className={cn("mx-1.5 mt-auto flex h-8 items-center border-t px-2.5 text-[10.5px]", LINE, MUTED)}>{t("agentSelector.manage")}</div>
+								<div className={cn("mx-1.5 mt-auto flex h-8 items-center border-t px-2.5 text-caption", LINE, MUTED)}>{t("agentSelector.manage")}</div>
 							</div>
 						</Slab>
 					</motion.div>
 				</div>
-				<div className={cn("mt-4 flex items-center gap-2 text-[10.5px]", PASSIVE)}>
-					<Folder className="size-3" {...ICON} />
+				<div className={cn("mt-4 flex items-center gap-2 text-caption", PASSIVE)}>
+					<Folder className="size-icon-xs" {...ICON} />
 					{project}
 				</div>
 				<div className="mt-6 flex flex-wrap justify-center gap-2">
 					{chips.map((chip) => (
-						<span key={chip} className={cn("rounded-full border px-3 py-1 text-[10.5px]", LINE, MUTED)}>
+						<span key={chip} className={cn("rounded-full border px-3 py-1 text-caption", LINE, MUTED)}>
 							{chip}
 						</span>
 					))}
@@ -1405,7 +1405,7 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 					<span
 						key={tab.label}
 						className={cn(
-							"flex h-[54px] w-[86px] flex-col items-center justify-center gap-1 rounded-full text-[11px]",
+							"flex h-[54px] w-[86px] flex-col items-center justify-center gap-1 rounded-full text-caption",
 							tab.active ? cn("border", LINE, TEXT) : MUTED,
 						)}
 					>
@@ -1424,22 +1424,22 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 						exit={{ opacity: 0, y: -28 }}
 						transition={{ duration: 0.45, ease: EASE_OUT }}
 					>
-						<div className={cn("flex items-center gap-2 text-[13px]", MUTED)}>
-							<span className={cn("grid size-6 place-items-center rounded-[7px] border", LINE, TEXT)}>
-								<OrchestratorIcon className="size-3.5" {...ICON} />
+						<div className={cn("flex items-center gap-2 text-control", MUTED)}>
+							<span className={cn("grid size-6 place-items-center rounded-md border", LINE, TEXT)}>
+								<OrchestratorIcon className="size-icon-sm" {...ICON} />
 							</span>
 							<span className="min-w-0 flex-1 truncate">{project}</span>
 							<span className={PASSIVE}>{t("firstRun.phoneNeedsInput")}</span>
 						</div>
 						<div className="flex flex-col gap-0.5">
-							<p className={cn("truncate text-[15px] font-semibold", TEXT)}>{asking.title}</p>
-							<p className={cn("text-[15px] leading-snug", TEXT)}>{t("firstRun.syncQuestion")}</p>
+							<p className={cn("truncate text-subtitle font-semibold", TEXT)}>{asking.title}</p>
+							<p className={cn("text-subtitle leading-snug", TEXT)}>{t("firstRun.syncQuestion")}</p>
 						</div>
 						{/* The reply field: empty until you answer, then your answer, sent. */}
 						<div className={cn("flex h-11 items-center gap-2 rounded-full border pl-4 pr-1.5", LINE)}>
 							<span
 								className={cn(
-									"min-w-0 flex-1 truncate text-[15px] transition-opacity duration-300",
+									"min-w-0 flex-1 truncate text-subtitle transition-opacity duration-slow",
 									TEXT,
 									phase === "replying" ? "opacity-100" : "opacity-0",
 								)}
@@ -1448,11 +1448,11 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 							</span>
 							<span
 								className={cn(
-									"grid size-8 place-items-center rounded-full border transition-colors duration-300",
+									"grid size-8 place-items-center rounded-full border transition-colors duration-slow",
 									phase === "replying" ? cn(OUTLINE, TEXT) : cn(LINE, PASSIVE),
 								)}
 							>
-								<ArrowUp className="size-4" {...ICON} />
+								<ArrowUp className="size-icon-md" {...ICON} />
 							</span>
 						</div>
 					</motion.div>
@@ -1465,7 +1465,7 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 function PhoneSection({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<div className="flex flex-col px-2 pt-6">
-			<p className={cn("px-3 pb-2 text-[13px]", PASSIVE)}>{label}</p>
+			<p className={cn("px-3 pb-2 text-control", PASSIVE)}>{label}</p>
 			{children}
 		</div>
 	);
@@ -1476,20 +1476,20 @@ function PhoneWorkerRow({ worker, project, highlighted = false }: { worker: Phon
 	const inReview = worker.status === "review_pending";
 	return (
 		<div className={cn("flex flex-col gap-1 rounded-[14px] border px-3 py-3", highlighted ? LINE : "border-transparent")}>
-			<div className={cn("flex items-center gap-2 text-[13px]", MUTED)}>
+			<div className={cn("flex items-center gap-2 text-control", MUTED)}>
 				<AgentMark agent={worker.provider} className="size-4" />
 				<span className="min-w-0 flex-1 truncate">{project}</span>
 				{inReview ? (
 					<span className="flex shrink-0 items-center gap-1">
-						<GitPullRequest className="size-3.5" {...ICON} />
+						<GitPullRequest className="size-icon-sm" {...ICON} />
 						{t("firstRun.phoneInReview")}
 					</span>
 				) : (
 					<span className={cn("shrink-0 tabular-nums", PASSIVE)}>{worker.minutesAgo}m</span>
 				)}
 			</div>
-			<p className={cn("truncate text-[16px] font-medium", TEXT)}>{worker.title}</p>
-			<p className={cn("truncate text-[13px]", worker.pr ? TEXT : PASSIVE)}>
+			<p className={cn("truncate text-subtitle font-medium", TEXT)}>{worker.title}</p>
+			<p className={cn("truncate text-control", worker.pr ? TEXT : PASSIVE)}>
 				{worker.pr ? `${t("pr.short")} #${worker.pr} ${t("firstRun.phonePrOpen")}` : worker.branch}
 			</p>
 		</div>
@@ -1822,14 +1822,14 @@ function CloudPlatform({ children }: { children?: ReactNode }) {
 			/>
 			{/* Its name runs along the cut's near side. */}
 			<span
-				className={cn("absolute origin-top-left rotate-90 whitespace-nowrap text-[11px] lowercase tracking-[0.3em]", MUTED)}
+				className={cn("absolute origin-top-left rotate-90 whitespace-nowrap text-caption lowercase tracking-[0.3em]", MUTED)}
 				style={{ left: HOLE.x + 2 * unit - 8, top: HOLE.y + 7 * unit }}
 			>
 				{t("remote.aoCloud")}
 			</span>
 			{children}
 			<span
-				className={cn("absolute whitespace-nowrap text-[10px] lowercase tracking-[0.35em]", PASSIVE)}
+				className={cn("absolute whitespace-nowrap text-caption lowercase tracking-[0.35em]", PASSIVE)}
 				style={{ left: PIPE_X - PLATFORM.x + PIPE_WIDTH + 90, bottom: 16 }}
 			>
 				{t("firstRun.cloudKeepsRunning")}
@@ -1941,7 +1941,7 @@ function DuctGlass({ duct, lift }: { duct: Duct; lift: number }) {
 	);
 	return (
 		<span aria-hidden="true">
-			<span className={cn("absolute rounded-[3px] border", LINE)} style={{ left: x + lift, top: y - lift, width, height }} />
+			<span className={cn("absolute rounded-xs border", LINE)} style={{ left: x + lift, top: y - lift, width, height }} />
 			{upright(x, y)}
 			{upright(x, y + height)}
 			{upright(x + width, y + height)}
@@ -2106,7 +2106,7 @@ function AccountGround({ shown, delay, sync }: { shown: boolean; delay: number; 
 			<CloudPlatform>{shown ? <SandboxSessions loop={sync.loop} start={start} /> : null}</CloudPlatform>
 			{shown ? <Pipeline loop={sync.loop} start={start} /> : null}
 			<span
-				className={cn("absolute whitespace-nowrap text-[12px]", TEXT)}
+				className={cn("absolute whitespace-nowrap text-label", TEXT)}
 				style={{ left: PHONE_X + PHONE_DEPTH - 8, top: PHONE_LABEL_Y - PHONE_DEPTH }}
 			>
 				{t("firstRun.signInPerkMobile")}

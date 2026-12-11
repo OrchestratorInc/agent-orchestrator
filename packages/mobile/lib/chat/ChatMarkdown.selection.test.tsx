@@ -546,3 +546,57 @@ it("does not open or close italics beside a space", () => {
 	expect(textOf(renderer.root.find((node) => node.props.selectable === true))).toBe("2 * 3 * 4 and real italics");
 	act(() => renderer.unmount());
 });
+
+describe("one line height per native paragraph", () => {
+	type Node = { type: unknown; props: { style?: unknown }; children: Array<string | Node> };
+	const lineHeightOf = (style: unknown): number | undefined => Object.assign({}, ...[style].flat(Infinity).filter(Boolean)).lineHeight;
+	// Android applies a LineHeightSpan to every line of each paragraph it touches, and a
+	// paragraph runs up to and including its "\n". Collect each paragraph's line heights
+	// the way the native text sees them: every character inherits its nearest one.
+	function paragraphs(root: Node): Array<{ text: string; lineHeights: number[] }> {
+		const out = [{ text: "", lineHeights: new Set<number>() }];
+		const walk = (node: Node, inherited: number | undefined) => {
+			const own = typeof node.type === "string" ? lineHeightOf(node.props.style) : undefined;
+			const lineHeight = own ?? inherited;
+			for (const child of node.children) {
+				if (typeof child !== "string") { walk(child, lineHeight); continue; }
+				for (const char of child) {
+					const current = out[out.length - 1];
+					current.text += char;
+					if (lineHeight !== undefined) current.lineHeights.add(lineHeight);
+					if (char === "\n") out.push({ text: "", lineHeights: new Set() });
+				}
+			}
+		};
+		walk(root, undefined);
+		return out.filter((paragraph) => paragraph.text).map((paragraph) => ({ text: paragraph.text, lineHeights: [...paragraph.lineHeights] }));
+	}
+	const reply = [
+		"Intro paragraph.", "", "**Branch:** `orchestrator/topic`", "", "## Section", "`path/to/file.ts`", "- First item", "- Second item", "",
+		"> A quote", "", "```ts", "const x = 1;", "```", "", "![Alt](https://example.com/a.png)", "", "---", "", "Closing question?",
+	].join("\n");
+
+	it.each(["ios", "android"])("keeps a block gap's line height off the paragraph it closes on %s", (os) => {
+		platform.OS = os;
+		let renderer!: ReactTestRenderer;
+		try {
+			act(() => { renderer = create(<SelectableResponseText blocks={parseBlocks(reply).filter((block) => block.kind !== "table")} />); });
+			const root = renderer.root.find((node) => node.props.selectable === true) as unknown as Node;
+			const mixed = paragraphs(root).filter((paragraph) => paragraph.lineHeights.length !== 1);
+			expect(mixed).toEqual([]);
+			expect(textOf(root as never)).toContain("Intro paragraph.\n\nBranch: orchestrator/topic\n\nSection");
+			act(() => renderer.unmount());
+		} finally {
+			platform.OS = "ios";
+		}
+	});
+
+	it("keeps a block gap's line height off the paragraph it closes in a prose group", () => {
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<ChatMarkdown text={"# Title\n\nFirst paragraph.\n\nSecond paragraph."} />); });
+		const root = renderer.root.find((node) => node.props.selectable === true) as unknown as Node;
+		expect(paragraphs(root).filter((paragraph) => paragraph.lineHeights.length !== 1)).toEqual([]);
+		expect(textOf(root as never)).toBe("Title\n\nFirst paragraph.\n\nSecond paragraph.");
+		act(() => renderer.unmount());
+	});
+});

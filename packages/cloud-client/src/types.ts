@@ -9,6 +9,13 @@ export type OrganizationRole = Schemas["OrganizationRole"];
 export type CurrentUser = Schemas["CurrentUser"];
 export type OrganizationMembership = Schemas["OrganizationMembership"];
 export type CurrentAccount = Schemas["CurrentAccount"];
+export type Offering = Schemas["Offering"];
+/** offering.cloudSuggestions: when the desktop suggests Orchestrator Cloud; every field optional. */
+export type OfferingCloudSuggestions = NonNullable<Offering["cloudSuggestions"]>;
+/** offering.nudges: the desktop's in-app nudges; absent while the deployment has them off. */
+export type OfferingNudges = NonNullable<Offering["nudges"]>;
+/** The billing summary's nudgeSignals: limit days and the last cloud session. */
+export type BillingNudgeSignals = NonNullable<Schemas["BillingSummary"]["nudgeSignals"]>;
 
 export type AgentCapability = Schemas["AgentCapability"];
 export type AgentInstallationState = Schemas["AgentInstallationState"];
@@ -48,6 +55,14 @@ export type AutomationRunList = Schemas["AutomationRunList"];
 export type AutomationSubscription = Schemas["AutomationSubscription"];
 export type CreateAutomationInput = Schemas["CreateAutomationInput"];
 export type UpdateAutomationInput = Schemas["UpdateAutomationInput"];
+
+export type ServiceKey = Schemas["ServiceKey"];
+export type ServiceKeyLevel = Schemas["ServiceKeyLevel"];
+export type ServiceKeyList = Schemas["ServiceKeyList"];
+export type ServiceKeyComputer = Schemas["ServiceKeyComputer"];
+export type SetServiceKeyComputersInput = Schemas["SetServiceKeyComputersInput"];
+export type CreateServiceKeyInput = Schemas["CreateServiceKeyInput"];
+export type CreatedServiceKey = Schemas["CreatedServiceKey"];
 
 export type ArtifactShareCommentAnchor = Schemas["ArtifactShareCommentAnchor"];
 export type ArtifactShareCommentLineRange = Schemas["ArtifactShareCommentLineRange"];
@@ -134,6 +149,7 @@ export type PullRequestReviewSummary = Schemas["PullRequestReviewSummary"];
 export type PullRequestConflictFile = Schemas["PullRequestConflictFile"];
 export type PullRequestMergeabilitySummary =
   Schemas["PullRequestMergeabilitySummary"];
+export type PullRequestMergeAccess = Schemas["PullRequestMergeAccess"];
 export type PullRequestSummary = Schemas["PullRequestSummary"];
 export type SessionPullRequests = Schemas["SessionPullRequests"];
 
@@ -173,6 +189,27 @@ export type RedactedProviderConnection =
   Schemas["RedactedProviderConnection"];
 export type PutAgentProviderConnectionInput =
   Schemas["PutAgentProviderConnectionInput"];
+
+export type ComputeProviderList = Schemas["ComputeProviderList"];
+export type ComputeProvider = Schemas["ComputeProvider"];
+export type ComputeProviderCapabilities =
+  Schemas["ComputeProviderCapabilities"];
+export type ComputeProviderSize = Schemas["ComputeProviderSize"];
+export type ComputeProviderField = Schemas["ComputeProviderField"];
+export type ComputeProviderFieldOption = Schemas["ComputeProviderFieldOption"];
+export type ComputeConnectionList = Schemas["ComputeConnectionList"];
+export type ComputeConnection = Schemas["ComputeConnection"];
+export type ComputeConnectionValidation =
+  Schemas["ComputeConnectionValidation"];
+export type ComputeConnectionPrepare = Schemas["ComputeConnectionPrepare"];
+export type CreateComputeConnectionInput =
+  Schemas["CreateComputeConnectionInput"];
+export type UpdateComputeConnectionInput =
+  Schemas["UpdateComputeConnectionInput"];
+export type SessionCompute = Schemas["SessionCompute"];
+export type SessionFailureOwner = Schemas["SessionFailureOwner"];
+export type ProjectDefaultComputeConnectionId =
+  Schemas["ProjectDefaultComputeConnectionId"];
 
 export type WorkerBootstrapInput = Schemas["WorkerBootstrapInput"];
 export type WorkerLaunchContext = Schemas["WorkerLaunchContext"];
@@ -231,6 +268,15 @@ export type TurnSteerRequestedEvent = Schemas["TurnSteerRequestedEvent"];
 export type TurnSteerFailedEvent = Schemas["TurnSteerFailedEvent"];
 export type AgentSwitchedEvent = Schemas["AgentSwitchedEvent"];
 export type CloudAgentAccount = Schemas["CloudAgentAccount"];
+export type CloudTokenCounts = Schemas["CloudTokenCounts"];
+export type CloudTokenUsageByModel = Schemas["CloudTokenUsageByModel"];
+export type CloudTokenUsageHour = Schemas["CloudTokenUsageHour"];
+export type CloudSessionTokenUsage = Schemas["CloudSessionTokenUsage"];
+export type CloudAgentAccountTokenUsage = Schemas["CloudAgentAccountTokenUsage"];
+export type CloudAgentAccountLimits = Schemas["CloudAgentAccountLimits"];
+export type CloudAgentAccountLimitWindow = Schemas["CloudAgentAccountLimitWindow"];
+export type DailyBillingUsage = Schemas["DailyBillingUsage"];
+export type DailySessionHours = Schemas["DailySessionHours"];
 export type AddAgentAccountInput = Schemas["AddAgentAccountInput"];
 export type RenameAgentAccountInput = Schemas["RenameAgentAccountInput"];
 export type SessionAgentAccount = Schemas["SessionAgentAccount"];

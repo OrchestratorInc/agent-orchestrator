@@ -7,6 +7,8 @@ import type {
 	ConversationPlan,
 	ConversationTurn,
 } from "./types";
+import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
+import { pullRequestFeedbackOf } from "./automationMessages";
 
 export type ConversationGroup = {
 	key: string;
@@ -68,11 +70,15 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 	);
 }
 
-/** Keep conversation signal while removing provider telemetry/noise. */
+/**
+ * Keep conversation signal while removing provider telemetry/noise. A queued
+ * turn's PR review comments and failing CI stay: they draw as the PR's line
+ * that says it goes "after this turn", as on the desktop.
+ */
 export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId)).filter((item) => item.kind === "message" || (
+	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
@@ -116,7 +122,52 @@ export function groupConversationByTurn(
 	}
 	groups.sort((left, right) => left.anchor - right.anchor);
 	attachCurrentPlans(groups);
-	return groups.flatMap(splitAtSteers);
+	return mergeQueuedPullRequestFeedback(groups.flatMap(splitAtSteers));
+}
+
+/**
+ * The newest group that is not a queued turn: where the conversation's live
+ * edge is. The only queued turns the timeline draws are PR feedback waiting
+ * behind the running turn ("after this turn"), and they sort after it; the
+ * turn a send started is still the newest row the person is reading.
+ */
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+	for (let index = groups.length - 1; index >= 0; index--) {
+		if (groups[index]!.turn?.state !== "queued") return index;
+	}
+	return groups.length - 1;
+}
+
+/**
+ * Queued turns that hold only one PR's review comments or failing CI, back to
+ * back, as one group. The daemon queues each comment that arrives while the
+ * agent works as its own turn, so a review round would stack one line per
+ * comment under the working row; as one group its messages draw as one line
+ * whose counts grow in place. The group keeps the first turn's key, so the
+ * line stays where it is.
+ */
+function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): ConversationGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
+	const pullRequestOf = (group: ConversationGroup) => {
+		if (group.turn?.state !== "queued" || group.items.length === 0) return undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
+	};
+	const merged: ConversationGroup[] = [];
+	let runPullRequest: PullRequestRef | undefined;
+	for (const group of groups) {
+		const pullRequest = pullRequestOf(group);
+		const previous = merged.at(-1);
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
+			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
+			continue;
+		}
+		merged.push(group);
+		runPullRequest = pullRequest;
+	}
+	return merged.length === groups.length ? groups : merged;
 }
 
 /**
@@ -144,7 +195,7 @@ function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : `${group.key}:steer:${items[0].id}`,
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
@@ -177,6 +228,15 @@ function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | 
 		views.set(key, view);
 	}
 	return view;
+}
+
+/**
+ * What a steer's part is keyed by: the send's own key when the steer carries
+ * one, so the part keeps its row when the timeline's early copy of a steer just
+ * sent (ChatTimeline's optimistic item) gives way to the real one.
+ */
+function steerKey(item: ConversationItem): string {
+	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
 }
 
 /** A steer the person typed: not one another session or a labelled automation sent. */
@@ -370,6 +430,16 @@ export function sameEditableTurns(
 	if (!a || !b) return a === b;
 	const same = (x: ReadonlySet<string>, y: ReadonlySet<string>) => x.size === y.size && [...x].every((id) => y.has(id));
 	return same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
+}
+
+/**
+ * Whether two runs of activities are the same objects in the same order. A
+ * live read keeps every unchanged activity's object (reuseUnchangedRows), but
+ * each render groups them into a new array, so a run is compared by its
+ * members: only the runs a read changed render again.
+ */
+export function sameActivities(a: ReadonlyArray<ConversationActivity>, b: ReadonlyArray<ConversationActivity>): boolean {
+	return a === b || (a.length === b.length && a.every((activity, index) => activity === b[index]));
 }
 
 export function canRollbackTurn(snapshot: ConversationSnapshot, turn: ConversationTurn): boolean {

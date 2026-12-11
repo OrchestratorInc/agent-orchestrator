@@ -1,6 +1,7 @@
 import { aoBridge } from "./bridge";
 import { applyDocumentTheme, applyDocumentThemeStyle, readStoredThemePreference, readStoredThemeStyle, resolveTheme } from "./theme";
-import { applyNewDesktopUi, readStoredNewDesktopUi } from "./new-desktop-ui";
+import { applyNewDesktopUi } from "./new-desktop-ui";
+import { applyPointerCursor, readStoredPointerCursor } from "./pointer-cursor";
 import { applyWindowTranslucency, readStoredWindowTranslucency } from "./window-translucency";
 
 // Runs as the first main.tsx import, before styles.css, so data-theme and
@@ -14,5 +15,12 @@ const themePreference = readStoredThemePreference();
 applyDocumentTheme(resolveTheme(themePreference));
 applyDocumentThemeStyle(readStoredThemeStyle());
 applyWindowTranslucency(readStoredWindowTranslucency());
-applyNewDesktopUi(readStoredNewDesktopUi());
+applyNewDesktopUi();
+// The Interface v2 switch is gone; drop its saved value.
+try {
+	window.localStorage?.removeItem("ao.newDesktopUi");
+} catch {
+	// Storage can be unavailable; the stale key is harmless.
+}
+applyPointerCursor(readStoredPointerCursor());
 void aoBridge.theme?.set(themePreference)?.catch(() => undefined);

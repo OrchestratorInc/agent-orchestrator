@@ -3,9 +3,10 @@
 package opencodev2
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func systemPrompt(cfg ports.LaunchConfig) (string, error) {
 	}
 	data, err := os.ReadFile(cfg.SystemPromptFile)
 	if err != nil {
-		return "", fmt.Errorf("opencode-v2: read system prompt: %w", err)
+		return "", errors.Errorf("opencode-v2: read system prompt: %w", err)
 	}
 	return string(data), nil
 }
@@ -173,11 +174,33 @@ func launchEnv(cfg ports.LaunchConfig, key string) string {
 	return os.Getenv(key)
 }
 
+// The OpenCode 2 reviewer types its task after start the same way, so it
+// shares these instead of keeping its own copies.
+const (
+	// NoProviderSelected is noProviderSelected for other adapters.
+	NoProviderSelected = noProviderSelected
+	// CLIConfigEnv is cliConfigEnv for other adapters.
+	CLIConfigEnv = cliConfigEnv
+)
+
+// AgentLabel is how the TUI footer names the agent called name.
+func AgentLabel(name string) string { return agentLabel(name) }
+
+// SessionAgentLabel is the displayed name of the configured session agent.
+func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }
+
+// CLIConfigContent returns OPENCODE_CLI_CONFIG_CONTENT with release highlights
+// off, keeping the other settings from env (falling back to the daemon's
+// environment), as a launch that types its own task gets it.
+func CLIConfigContent(env map[string]string) (string, error) {
+	return prepareCLIConfigContent(launchEnv(ports.LaunchConfig{Env: env}, cliConfigEnv))
+}
+
 func prepareCLIConfigContent(existing string) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
+			return "", errors.Errorf("opencode-v2: %s must be a JSON object", cliConfigEnv)
 		}
 	}
 	config["highlights"] = json.RawMessage("false")
@@ -205,7 +228,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	}
 	dataHome, err := DataHome(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("opencode-v2: prepare data home: %w", err)
+		return nil, errors.Errorf("opencode-v2: prepare data home: %w", err)
 	}
 	var envArgs []string
 	envArgs = append(envArgs, "XDG_DATA_HOME="+dataHome)
@@ -261,20 +284,20 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	name := aoAgentName(sessionID)
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -324,20 +347,20 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {
 		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT must be a JSON object")
 		}
 	}
 	agents := map[string]json.RawMessage{}
 	if raw, ok := config["agents"]; ok {
 		if err := json.Unmarshal(raw, &agents); err != nil || agents == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agents must be an object")
 		}
 	}
 	const name = "build"
 	agent := map[string]any{}
 	if raw, ok := agents[name]; ok {
 		if err := json.Unmarshal(raw, &agent); err != nil || agent == nil {
-			return "", fmt.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
+			return "", errors.Errorf("opencode-v2: OPENCODE_CONFIG_CONTENT agent %q must be an object", name)
 		}
 	}
 	// agents.build.permissions is left untouched: inline config replaces arrays on
@@ -361,7 +384,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
-		return "", fmt.Errorf("opencode-v2: encode ACP agent config: %w", err)
+		return "", errors.Errorf("opencode-v2: encode ACP agent config: %w", err)
 	}
 	return string(data), nil
 }

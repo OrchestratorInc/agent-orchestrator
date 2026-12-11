@@ -6,8 +6,6 @@ package linkpreview
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"html"
 	"io"
 	"log"
@@ -18,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/singleflight"
 
@@ -117,7 +117,7 @@ func New(client *http.Client) *Service {
 			Timeout: fetchTimeout,
 			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
 				if len(via) >= maxRedirects {
-					return fmt.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
+					return errors.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
 				}
 				return nil
 			},
@@ -214,7 +214,7 @@ func (s *Service) fetchRecovered(ctx context.Context, pageURL *url.URL) (p Previ
 			"operation":  "fetch_panic",
 			"panic_kind": kind,
 		}, telemetrymeta.Fingerprint("linkpreview", "fetch_panic", kind), telemetrymeta.SafeRoute{}, telemetrymeta.CurrentFailureSite())
-		p, failure, err = Preview{}, failureFetch, fmt.Errorf("%w: fetch panicked", ErrFetchFailed)
+		p, failure, err = Preview{}, failureFetch, errors.Errorf("%w: fetch panicked", ErrFetchFailed)
 	}()
 	return s.fetch(ctx, pageURL)
 }
@@ -224,17 +224,17 @@ func (s *Service) fetchRecovered(ctx context.Context, pageURL *url.URL) (p Previ
 func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failureKind, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL.String(), http.NoBody)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Preview{}, failureFetch, fmt.Errorf("%w: upstream status %d", ErrFetchFailed, resp.StatusCode)
+		return Preview{}, failureFetch, errors.Errorf("%w: upstream status %d", ErrFetchFailed, resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
@@ -248,7 +248,7 @@ func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failure
 	}
 	body, err := readHead(resp.Body)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
 	// Resolve relative references — and the preview's own URL — against the
