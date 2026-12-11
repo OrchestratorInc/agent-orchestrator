@@ -114,7 +114,6 @@ export const aoBridge: AoBridge =
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -566,6 +565,9 @@ export const aoBridge: AoBridge =
 				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,

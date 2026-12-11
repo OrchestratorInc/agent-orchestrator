@@ -760,7 +760,7 @@ export interface ChatWorkspaceProps {
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
-	onFileQuery?: (query: string) => void;
+	onFileQuery?: (query: string, folder?: string) => void;
 	/** Something the chat will run in is still starting (a Cloud sandbox started ahead of the brief): the composer shows it. */
 	composerStarting?: boolean;
 	/** The path list was capped by the daemon rather than being all of them. */
