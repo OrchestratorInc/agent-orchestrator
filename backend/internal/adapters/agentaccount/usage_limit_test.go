@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -98,32 +99,44 @@ type limitsAccountFactory struct {
 	ports.CodexAccountClientFactory
 	client *limitsAccountClient
 	home   string
+	opens  int
+	err    error
 }
 
 func (f *limitsAccountFactory) Open(_ context.Context, account ports.CodexAccountContext) (ports.CodexAccountClient, error) {
 	f.home = account.Home
-	return f.client, nil
+	f.opens++
+	return f.client, f.err
 }
 
 type limitsAccountClient struct {
 	ports.CodexAccountClient
-	account  ports.CodexAccountObservation
-	capacity ports.CodexCapacityObservation
+	account                           ports.CodexAccountObservation
+	capacity                          ports.CodexCapacityObservation
+	usage                             ports.CodexUsageObservation
+	readErr, capacityErr, usageErr    error
+	reads, capacities, usages, closes int
 }
 
-func (c *limitsAccountClient) Read(context.Context, bool) (ports.CodexAccountObservation, error) {
-	return c.account, nil
+func (c *limitsAccountClient) Read(_ context.Context, refresh bool) (ports.CodexAccountObservation, error) {
+	if refresh {
+		panic("unexpected token refresh")
+	}
+	c.reads++
+	return c.account, c.readErr
 }
 
 func (c *limitsAccountClient) ReadCapacity(context.Context) (ports.CodexCapacityObservation, error) {
-	return c.capacity, nil
+	c.capacities++
+	return c.capacity, c.capacityErr
 }
 
-func (*limitsAccountClient) ReadUsage(context.Context) (ports.CodexUsageObservation, error) {
-	return ports.CodexUsageObservation{}, errors.New("activity unavailable")
+func (c *limitsAccountClient) ReadUsage(context.Context) (ports.CodexUsageObservation, error) {
+	c.usages++
+	return c.usage, c.usageErr
 }
 
-func (*limitsAccountClient) Close() error { return nil }
+func (c *limitsAccountClient) Close() error { c.closes++; return nil }
 
 func TestCodexLimitsPreservesPrivateSafeReset(t *testing.T) {
 	reset := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -213,5 +226,164 @@ func TestCodexIdentityReportsTheWorkspaceAsTheOrganization(t *testing.T) {
 	}
 	if !got.SignedIn || got.Email != email || got.OrgID != "ws-1" || got.OrgName != "Acme" {
 		t.Fatalf("identity = %+v", got)
+	}
+}
+
+func TestCodexReadAccount(t *testing.T) {
+	email, plan, model, day := "a@example.com", "pro", "Spark", "2026-12-01"
+	session, week, tokens := int64(300), int64(10080), int64(42)
+	reset := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	client := &limitsAccountClient{
+		account: ports.CodexAccountObservation{
+			Authentication: domain.AgentAuthenticationAuthorized, Method: domain.CodexAuthMethodChatGPT,
+			Email: &email, WorkspaceID: "ws-1", WorkspaceName: "Workspace one",
+		},
+		capacity: ports.CodexCapacityObservation{
+			Plan: &plan, AutoResumeResetsAt: &reset, Partial: true, DroppedBucket: true,
+			Overall: &domain.CodexCapacityBucket{LimitID: "codex", Reached: domain.CodexCapacityNotReached,
+				Primary:   &domain.CodexCapacityWindow{UsedPercent: -1, WindowDurationMinutes: &session, ResetsAt: &reset},
+				Secondary: &domain.CodexCapacityWindow{UsedPercent: 150, WindowDurationMinutes: &week}},
+			AdditionalBuckets: []domain.CodexCapacityBucket{{LimitID: "spark", DisplayName: &model, Reached: domain.CodexCapacityReached,
+				Primary: &domain.CodexCapacityWindow{UsedPercent: 30}}},
+			ResetCredits: &domain.CodexResetCreditsSummary{AvailableCount: 2},
+		},
+		usage: ports.CodexUsageObservation{LatestDayTokens: &tokens, LifetimeTokens: &tokens, PeakDailyTokens: &tokens,
+			LatestDayStartDate: &day, LongestRunningTurnSeconds: &tokens, CurrentStreakDays: &tokens},
+	}
+	factory := &limitsAccountFactory{client: client}
+	cli := &Codex{Accounts: factory, DeviceHome: "/device"}
+	reader := any(cli).(ports.AgentAccountCombinedReader)
+	ctx := context.Background()
+	identity, err := cli.Identity(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, err := cli.Limits(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := reader.ReadAccount(ctx, "")
+	if probe.IdentityErr != nil || probe.LimitsErr != nil || probe.Limits == nil {
+		t.Fatalf("probe = %+v", probe)
+	}
+	if !reflect.DeepEqual(probe.Identity, identity) || !identity.SignedIn || !identity.LoggedIn || identity.Email != email || identity.Plan != plan || identity.OrgID != "ws-1" || identity.OrgName != "Workspace one" {
+		t.Fatalf("identity = %+v, standalone = %+v", probe.Identity, identity)
+	}
+	if probe.Limits.FetchedAt.IsZero() || probe.Limits.FetchedAt.Location() != time.UTC {
+		t.Fatal("missing UTC fetch time")
+	}
+	probe.Limits.FetchedAt = limits.FetchedAt
+	if !reflect.DeepEqual(*probe.Limits, limits) || len(limits.Windows) != 3 || limits.Windows[0].UsedPercent != 0 || limits.Windows[1].UsedPercent != 100 || limits.Activity == nil {
+		t.Fatalf("limits = %+v, standalone = %+v", probe.Limits, limits)
+	}
+	if factory.home != "/device" || factory.opens != 3 || client.closes != 3 || client.reads != 2 || client.capacities != 3 || client.usages != 2 {
+		t.Fatalf("factory = %+v, client = %+v", factory, client)
+	}
+	client.account.WorkspaceID, client.account.WorkspaceName = "ws-2", "Workspace two"
+	other := reader.ReadAccount(ctx, "/account")
+	if factory.home != "/account" || other.Identity.Email != identity.Email || other.Identity.OrgID != "ws-2" || other.Identity.OrgName != "Workspace two" {
+		t.Fatalf("workspace identity = %+v, home = %q", other.Identity, factory.home)
+	}
+}
+
+func TestCodexReadAccountFailures(t *testing.T) {
+	failure := errors.New("unavailable")
+	for _, tc := range []struct {
+		name                                    string
+		openErr, readErr, capacityErr, usageErr error
+		signedOut, apiKey                       bool
+		reads, capacities, usages, closes       int
+	}{
+		{name: "open", openErr: failure},
+		{name: "identity", readErr: failure, reads: 1, closes: 1},
+		{name: "capacity", capacityErr: ports.ErrCodexOAuthTokenRevoked, reads: 1, capacities: 1, closes: 1},
+		{name: "usage", usageErr: failure, reads: 1, capacities: 1, usages: 1, closes: 1},
+		{name: "signed out", signedOut: true, reads: 1, closes: 1},
+		{name: "API key", apiKey: true, reads: 1, closes: 1},
+		{name: "missing plan and email", reads: 1, capacities: 1, usages: 1, closes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &limitsAccountClient{
+				account: ports.CodexAccountObservation{Authentication: domain.AgentAuthenticationAuthorized, Method: domain.CodexAuthMethodChatGPT},
+				readErr: tc.readErr, capacityErr: tc.capacityErr, usageErr: tc.usageErr,
+			}
+			if tc.signedOut {
+				client.account.Authentication = domain.AgentAuthenticationUnknown
+			}
+			if tc.apiKey {
+				client.account.Method = domain.CodexAuthMethodAPIKey
+			}
+			factory := &limitsAccountFactory{client: client, err: tc.openErr}
+			cli := &Codex{Accounts: factory}
+			probe := any(cli).(ports.AgentAccountCombinedReader).ReadAccount(context.Background(), "/account")
+			identityErr := tc.openErr
+			if identityErr == nil {
+				identityErr = tc.readErr
+			}
+			if !errors.Is(probe.IdentityErr, identityErr) || !errors.Is(probe.LimitsErr, tc.capacityErr) {
+				t.Fatalf("probe errors = %v, %v", probe.IdentityErr, probe.LimitsErr)
+			}
+			if identityErr == nil && (probe.Identity.SignedIn != (!tc.signedOut && !tc.apiKey) || probe.Identity.LoggedIn != !tc.signedOut) {
+				t.Fatalf("identity = %+v", probe.Identity)
+			}
+			wantLimits := identityErr == nil && tc.capacityErr == nil && !tc.signedOut && !tc.apiKey
+			if (probe.Limits != nil) != wantLimits || (tc.usageErr != nil && probe.Limits.Activity != nil) {
+				t.Fatalf("limits = %+v", probe.Limits)
+			}
+			if factory.opens != 1 || client.reads != tc.reads || client.capacities != tc.capacities || client.usages != tc.usages || client.closes != tc.closes {
+				t.Fatalf("factory = %+v, client = %+v", factory, client)
+			}
+			if _, err := cli.Identity(context.Background(), "/account"); !errors.Is(err, identityErr) {
+				t.Fatalf("standalone identity error = %v, want %v", err, identityErr)
+			}
+			limitsErr := tc.openErr
+			if limitsErr == nil {
+				limitsErr = tc.capacityErr
+			}
+			if _, err := cli.Limits(context.Background(), "/account"); !errors.Is(err, limitsErr) {
+				t.Fatalf("standalone limits error = %v, want %v", err, limitsErr)
+			}
+		})
+	}
+}
+
+func TestCodexRefreshCallCounts(t *testing.T) {
+	for _, combined := range []bool{false, true} {
+		name := "standalone"
+		if combined {
+			name = "combined"
+		}
+		t.Run(name, func(t *testing.T) {
+			client := &limitsAccountClient{account: ports.CodexAccountObservation{
+				Authentication: domain.AgentAuthenticationAuthorized, Method: domain.CodexAuthMethodChatGPT,
+			}}
+			factory := &limitsAccountFactory{client: client}
+			cli := &Codex{Accounts: factory}
+			ctx := context.Background()
+			for range 65 {
+				if combined {
+					probe := any(cli).(ports.AgentAccountCombinedReader).ReadAccount(ctx, "/account")
+					if probe.IdentityErr != nil || probe.LimitsErr != nil {
+						t.Fatalf("probe = %+v", probe)
+					}
+				} else {
+					if _, err := cli.Identity(ctx, "/account"); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := cli.Limits(ctx, "/account"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			t.Logf("fake-client counts: refreshes=65 opens=%d closes=%d account=%d capacity=%d usage=%d RPCs=%d",
+				factory.opens, client.closes, client.reads, client.capacities, client.usages, client.reads+client.capacities+client.usages)
+			want := 130
+			if combined {
+				want = 65
+			}
+			if factory.opens != want || client.closes != want || client.capacities != want || client.reads != 65 || client.usages != 65 {
+				t.Fatal("unexpected fake-client counts")
+			}
+		})
 	}
 }
