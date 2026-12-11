@@ -3,7 +3,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -109,6 +109,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// A follow-up typed while the session is created goes on to the session's composer.
 	const composerRef = useRef<ChatComposerHandle | null>(null);
+	useEffect(() => {
+		openNewChatComposers.set(hostKey, composerRef);
+		return () => {
+			if (openNewChatComposers.get(hostKey) === composerRef) openNewChatComposers.delete(hostKey);
+		};
+	}, [hostKey]);
 	// The settings bar the brief was sent with, held still until the session takes over.
 	const [launched, setLaunched] = useState<LaunchSettings>();
 	// A failed fallback start has no composer send to report it, so the page does.
@@ -811,6 +817,9 @@ function briefName(text: string): string {
 	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
 }
 
+// Each host's open new chat composer, so a restore never replaces typing that was not saved.
+const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
+
 function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
 	const scope = newChatDraftScope(hostId);
 	const uncertain = sendIsUncertain(error);
@@ -818,7 +827,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
 		// The action closes its toast, so a box that is not free yet brings it back with the reason.
-		if (composer.text.trim() || composer.attachments.length > 0 || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
+		if (composer.text.trim() || composer.attachments.length > 0 || openNewChatComposers.get(hostId ?? "local")?.current?.isEmpty() === false || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
 			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}
