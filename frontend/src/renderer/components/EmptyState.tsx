@@ -3,12 +3,6 @@ import { cn } from "../lib/utils";
 import { RutoIllustration } from "./illustrations/RutoIllustration";
 import type { RutoScene } from "./illustrations/ruto-scenes";
 
-/**
- * The one layout every empty page and panel uses: Ruto's drawing, a short title,
- * one muted line saying where things will show up, and small buttons. The
- * surface keeps its own placement (centred, under templates, in a panel); only
- * what sits inside is shared, so empty states read alike everywhere.
- */
 export function EmptyState({
 	scene,
 	size = "page",
@@ -24,9 +18,7 @@ export function EmptyState({
 	size?: "page" | "panel";
 	title: ReactNode;
 	description?: ReactNode;
-	/** Small buttons in a row; the main action is the primary one. */
 	actions?: ReactNode;
-	/** Anything a surface needs under the copy that is not a plain button row. */
 	children?: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, "title">) {
 	return (

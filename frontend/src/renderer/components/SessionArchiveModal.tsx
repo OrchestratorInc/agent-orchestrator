@@ -92,6 +92,7 @@ export function SessionArchiveModal({
 	connected,
 	hostId,
 	initialQuery,
+	loadFailed = false,
 	onCloseAutoFocus,
 	onOpenChange,
 	onOpenSession,
@@ -104,6 +105,8 @@ export function SessionArchiveModal({
 	hostId?: string;
 	/** The search each request starts from. */
 	initialQuery?: string;
+	/** The archive's sessions failed to load: an empty list is not an empty archive. */
+	loadFailed?: boolean;
 	onCloseAutoFocus?: (event: Event) => void;
 	onOpenChange: (open: boolean) => void;
 	onOpenSession: (session: WorkspaceSession) => void;
@@ -501,7 +504,7 @@ export function SessionArchiveModal({
 								className="px-[var(--size-command-pad-x)] pt-16 pb-8"
 								description={t("archiveModal.emptyDescription")}
 								role="status"
-								scene="archive"
+								scene={loadFailed ? undefined : "archive"}
 								title={t("archiveModal.empty")}
 							/>
 						) : shown.length === 0 ? (

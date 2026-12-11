@@ -724,7 +724,6 @@ export function ArtifactsView() {
 					    row, so long names never truncate and push each row's time out of
 					    view in a narrow panel; a block box keeps the rows to the panel's width. */}
 					<ScrollArea.Viewport ref={fadeRef} className={cn("edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!", emptyPage && "[&>div]:h-full")}>
-						{/* An empty page fills the area so its empty state sits where the board's does. */}
 						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
