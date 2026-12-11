@@ -111,7 +111,12 @@ describe("ModelTuningControls", () => {
 	it("falls back to unverified low/medium/high and custom entry when efforts are unreported", async () => {
 		const change = vi.fn();
 		const validity = vi.fn();
-		render(<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" onEffortChange={change} onValidityChange={validity} variant="settings" />);
+		const parentSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+		render(
+			<form onSubmit={parentSubmit}>
+				<ModelTuningControls models={[{ id: "glm-5", label: "GLM 5" }]} model="glm-5" effort="high" onEffortChange={change} onValidityChange={validity} variant="settings" />
+			</form>,
+		);
 		expect(validity).toHaveBeenLastCalledWith(true);
 		const trigger = screen.getByRole("button", { name: "Effort" });
 		expect(trigger).toHaveTextContent("(unverified)");
@@ -125,6 +130,7 @@ describe("ModelTuningControls", () => {
 		await userEvent.type(screen.getByLabelText("Custom effort…"), "max");
 		await userEvent.click(screen.getByRole("button", { name: "Apply" }));
 		expect(change).toHaveBeenLastCalledWith("max");
+		expect(parentSubmit).not.toHaveBeenCalled();
 	});
 
 	it("falls back to unverified effort choices for an unlisted custom model with lenient validation", async () => {

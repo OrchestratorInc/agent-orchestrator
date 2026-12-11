@@ -122,6 +122,7 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 					className="mt-1 flex items-center gap-1 border-t border-border px-1 pt-1"
 					onSubmit={(event) => {
 						event.preventDefault();
+						event.stopPropagation();
 						const next = customEffort.trim();
 						if (!next) return;
 						onChange(next);
