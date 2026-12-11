@@ -236,7 +236,8 @@ describe("WorkspaceReviewPane", () => {
 		const empty = await screen.findByTestId("empty-message");
 		expect(empty).toHaveClass("flex-1", "justify-center", "items-center");
 		expect(empty.querySelector('svg[data-ruto-scene="files"]')).not.toBeNull();
-		expect(empty).toHaveTextContent("No unstaged changes.");
+		expect(within(empty).getByRole("heading", { name: "No unstaged changes" })).toBeInTheDocument();
+		expect(empty).toHaveTextContent("Changes the agent makes show up here.");
 		const browse = screen.getByRole("button", { name: "Browse all files" });
 		await userEvent.click(browse);
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -989,7 +990,7 @@ describe("WorkspaceReviewPane", () => {
 		const onBrowseAll = vi.fn();
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(workspace([]))} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 
-		expect(screen.getByText("No changed files found.")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "No changed files" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Unstaged|Staged|Review changes/ })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
 		expect(onBrowseAll).toHaveBeenCalledOnce();

@@ -20,7 +20,7 @@ import {
 	storeCanvas,
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
-import { RutoIllustration } from "./illustrations/RutoIllustration";
+import { EmptyState } from "./EmptyState";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
@@ -948,11 +948,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					</div>
 
 					{canvas && frames.length === 0 && pendingFrames.length === 0 ? (
-						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-							<RutoIllustration className="mb-1" scene="canvas" size="panel" />
-							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
-							<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
-						</div>
+						<EmptyState
+							className="pointer-events-none absolute inset-0 justify-center px-8"
+							description={t("canvas.empty.body")}
+							scene="canvas"
+							size="panel"
+							title={t("canvas.empty.title")}
+						/>
 					) : null}
 
 					{frames.length > 0 ? (

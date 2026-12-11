@@ -92,7 +92,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 		</div>
 	) : null;
 	return header ? <>{feedback}{orchestratorButton}{newTaskButton}</> : <>
-		<div className="mt-5 flex items-center gap-2">{orchestratorButton}{newTaskButton}</div>
+		<div className="mt-4 flex items-center gap-2">{orchestratorButton}{newTaskButton}</div>
 		{feedback}
 	</>;
 }

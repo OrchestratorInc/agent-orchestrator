@@ -15,7 +15,7 @@ import { useUiStore } from "../stores/ui-store";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { ArchivedSessionCardAdapter } from "./SessionsBoardAdapters";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
-import { RutoIllustration } from "./illustrations/RutoIllustration";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
@@ -167,15 +167,12 @@ function StandaloneArchiveEmpty() {
 			className="flex h-full min-h-0 items-center justify-center overflow-y-auto"
 			data-testid="standalone-archive-empty"
 		>
-			<div className="flex w-full max-w-preview-content flex-col items-center px-6 pb-empty-offset-y text-center">
-				<RutoIllustration className="mb-4" scene="archive" />
-				<h2 className="text-subtitle font-semibold tracking-tight text-foreground">
-					{t("standalone.archive.empty.title")}
-				</h2>
-				<p className="mt-2 text-control leading-relaxed text-muted-foreground">
-					{t("standalone.archive.empty.body")}
-				</p>
-			</div>
+			<EmptyState
+				className="w-full max-w-preview-content px-6 pb-empty-offset-y"
+				description={t("standalone.archive.empty.body")}
+				scene="archive"
+				title={t("standalone.archive.empty.title")}
+			/>
 		</div>
 	);
 }

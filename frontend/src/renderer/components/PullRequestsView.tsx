@@ -13,7 +13,7 @@ import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
-import { RutoIllustration } from "./illustrations/RutoIllustration";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
@@ -105,7 +105,7 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 					))}
 				</div>
 			</div>
-			<div aria-labelledby={tabId(status)} className={cn("min-h-0 flex-1 overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
+			<div aria-labelledby={tabId(status)} className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pb-4", compact ? "px-1.5" : "px-2")} id={panelId} role="tabpanel">
 				{onRetry ? (
 					<div className="flex flex-col items-start gap-2 px-3 py-3" data-pull-requests-error="">
 						<p className="text-xs text-muted-foreground" role="alert">{t("pullRequests.loadFailed")}</p>
@@ -120,10 +120,14 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 				) : shown.length === 0 ? (
 					onRetry ? null : rows.length === 0 && (status === "all" || status === "open") ? (
 						// No pull requests at all gets Ruto; a filter that hides some keeps the plain line.
-						<div className="mt-12 flex flex-col items-center gap-3 text-center" data-pull-requests-empty="">
-							<RutoIllustration scene="pullRequests" size={compact ? "panel" : "page"} />
-							<p className="max-w-72 text-xs text-muted-foreground">{empty[status]}</p>
-						</div>
+						<EmptyState
+							className="flex-1 justify-center px-3 pb-empty-offset-y"
+							data-pull-requests-empty=""
+							description={t("pullRequests.emptyState.description")}
+							scene="pullRequests"
+							size={compact ? "panel" : "page"}
+							title={t("pullRequests.emptyState.title")}
+						/>
 					) : (
 						<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
 					)

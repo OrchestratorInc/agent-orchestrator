@@ -30,6 +30,8 @@ import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
 import { primaryModifierPrefix } from "../lib/platform";
+import { EmptyState } from "./EmptyState";
+import type { RutoScene } from "./illustrations/ruto-scenes";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -960,20 +962,24 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 }
 
 /**
- * A pane with nothing to show: an icon (or an empty-state drawing) over a short heading and an optional
+ * A pane with nothing to show: an icon over a short heading and an optional
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
+ * With a Ruto scene it is the shared empty state instead (drawing, title, one
+ * line, small buttons), as on every other empty surface.
  */
-export function EmptyMessage({ icon: Icon, title, action, illustration }: { icon: AppIcon; title: ReactNode; action?: ReactNode; illustration?: ReactNode }) {
+export function EmptyMessage({ icon: Icon, title, action, scene, description }: { icon: AppIcon; title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
 		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
-			{illustration ?? (
-				<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-					<Icon className="size-5" />
-				</span>
+			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
+				<>
+					<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
+						<Icon className="size-5" />
+					</span>
+					<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
+					{action ?? null}
+				</>
 			)}
-			<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
-			{action ?? null}
 		</div>
 	);
 }
