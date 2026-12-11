@@ -89,11 +89,9 @@ rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 [[ "$out" == *"restart it: ao service install"* ]] || fail "no service restart hint with a service installed"
 [[ -d "$first" ]] || fail "a second upgrade removed the release the daemon still runs from"
 pass "two upgrades under a running daemon keep its release; service restart hint"
-# When the launcher is outside PATH (including a path with spaces), the restart
-# warning names the resolved, shell-quoted launcher rather than plain `ao`.
+# When the launcher is outside PATH (including a spaced path) or shadowed by an
+# earlier `ao` on PATH, the restart warning names the resolved, quoted launcher.
 off_path="/usr/bin:/bin:/usr/sbin:/sbin"
-out="$(PATH="$off_path" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "off-PATH normal restart upgrade"
-[[ "$out" == *"restart it: $HOME/.local/bin/ao stop, then $HOME/.local/bin/ao serve"* ]] || { printf '%s\n' "$out"; fail "off-PATH normal restart hint should use full launcher path"; }
 mkdir -p "$HOME/.config/systemd/user"
 printf '[Service]\n' > "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 out="$(PATH="$off_path" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "off-PATH service restart upgrade"
@@ -102,12 +100,12 @@ rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 spaced_bin="$root/my bin"
 out="$(PATH="$off_path" AO_INSTALL_BIN_DIR="$spaced_bin" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "spaced off-PATH normal restart upgrade"
 [[ "$out" == *"restart it: '$spaced_bin/ao' stop, then '$spaced_bin/ao' serve"* ]] || { printf '%s\n' "$out"; fail "spaced off-PATH normal restart hint should quote launcher path"; }
-mkdir -p "$HOME/.config/systemd/user"
-printf '[Service]\n' > "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
-out="$(PATH="$off_path" AO_INSTALL_BIN_DIR="$spaced_bin" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "spaced off-PATH service restart upgrade"
-rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
-[[ "$out" == *"restart it: '$spaced_bin/ao' service install (it restarts the service)"* ]] || { printf '%s\n' "$out"; fail "spaced off-PATH service restart hint should quote launcher path"; }
-pass "off-PATH and spaced-path restart hints use resolved, quoted launcher"
+mkdir -p "$root/shadow"
+printf '#!/bin/sh\nexit 0\n' > "$root/shadow/ao"
+chmod +x "$root/shadow/ao"
+out="$(PATH="$root/shadow:$HOME/.local/bin:$off_path" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "shadowed-PATH restart upgrade"
+[[ "$out" == *"another ao comes first on your PATH"* && "$out" == *"restart it: $HOME/.local/bin/ao stop, then $HOME/.local/bin/ao serve"* ]] || { printf '%s\n' "$out"; fail "shadowed-PATH restart hint should use full launcher path"; }
+pass "off-PATH, spaced-path, and shadowed-PATH restart hints use resolved, quoted launcher"
 # When lsof can't say which release the daemon runs (missing or failing), prune nothing.
 mkdir -p "$root/nolsof"
 printf '#!/bin/sh\nexit 1\n' > "$root/nolsof/lsof"
