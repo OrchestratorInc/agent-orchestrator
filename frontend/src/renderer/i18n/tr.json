@@ -7202,5 +7202,6 @@
 	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı",
 	"settings.models.unverifiedEfforts": "Doğrulanmadı — sağlayıcı düzeyleri bildirmedi",
 	"settings.models.unverifiedTag": "doğrulanmadı",
-	"settings.models.customEffortPlaceholder": "Özel düzey…"
+	"settings.models.customEffortPlaceholder": "Özel düzey…",
+	"common.apply": "Uygula"
 }

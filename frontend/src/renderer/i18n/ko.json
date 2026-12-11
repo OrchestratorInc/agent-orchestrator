@@ -7222,5 +7222,6 @@
 	"files.defaultApp.openFailed": "기본 앱에서 파일을 열 수 없습니다",
 	"settings.models.unverifiedEfforts": "미확인 — 공급자가 추론 수준을 보고하지 않음",
 	"settings.models.unverifiedTag": "미확인",
-	"settings.models.customEffortPlaceholder": "사용자 지정 수준…"
+	"settings.models.customEffortPlaceholder": "사용자 지정 수준…",
+	"common.apply": "적용"
 }

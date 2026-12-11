@@ -7686,5 +7686,6 @@
 	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию",
 	"settings.models.unverifiedEfforts": "Не проверено — провайдер не сообщил уровни",
 	"settings.models.unverifiedTag": "не проверено",
-	"settings.models.customEffortPlaceholder": "Свой уровень…"
+	"settings.models.customEffortPlaceholder": "Свой уровень…",
+	"common.apply": "Применить"
 }

@@ -164,6 +164,7 @@ export interface PickerSource {
 	onPickModel?: (id: string) => void;
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
+	unverifiedEfforts?: boolean;
 	onPickEffort?: (value: string) => void;
 	/** Undefined when the agent has no speed setting. */
 	fast?: boolean;
@@ -571,8 +572,12 @@ export function AgentModelPicker({
 		// to pick (a starting agent's), and Ultracode stays reachable.
 		settable && !waiting && (source.efforts.length > 0 || source.ultracode !== undefined) ? (
 			<OptionMenuSub key="effort" closeOnSelect>
-				<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? t("agentSwitch.defaultModel")} />
+				<OptionMenuSubTrigger
+					label={t("agentSwitch.effort")}
+					value={`${source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}${source.unverifiedEfforts ? ` (${t("settings.models.unverifiedTag")})` : ""}`}
+				/>
 				<OptionMenuSubContent align="end" sideOffset={10} className={SUB_CLASS}>
+					{source.unverifiedEfforts ? <div className="px-2 py-1 text-caption text-muted-foreground">{t("settings.models.unverifiedEfforts")}</div> : null}
 					{source.efforts.map((choice) => (
 						<OptionMenuItem
 							key={choice.value}

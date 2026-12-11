@@ -7222,5 +7222,6 @@
 	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden",
 	"settings.models.unverifiedEfforts": "Unbestätigt — Anbieter hat keine Stufen gemeldet",
 	"settings.models.unverifiedTag": "unbestätigt",
-	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand…"
+	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand…",
+	"common.apply": "Anwenden"
 }

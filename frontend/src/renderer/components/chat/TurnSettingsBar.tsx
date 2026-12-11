@@ -42,7 +42,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, autoCompactKind, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { queryShown } from "../../lib/dom-selectors";
-import { providerQualifiedChoice } from "../../lib/model-variants";
+import { listsModelVariants, providerQualifiedChoice } from "../../lib/model-variants";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -237,7 +237,7 @@ export function TurnSettingsBar({
 	const modelLabel = rerouted ?? chosenLabel;
 	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
 		(selected ?? fallback)?.efforts,
-		Boolean(settings.model || selected || fallback),
+		Boolean((settings.model || selected || fallback) && !listsModelVariants(harness)),
 	);
 	const selectedEffort =
 		settings.reasoningEffort && settings.reasoningEffort !== "default"
@@ -403,6 +403,7 @@ export function TurnSettingsBar({
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
+			unverifiedEfforts,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
 			...ultracodeControls,
 			...nativeFastControls,
@@ -504,7 +505,7 @@ export function TurnSettingsBar({
 							groupLabel={modelGroupLabel}
 							efforts={efforts}
 							defaultEffort={(selected ?? fallback)?.defaultEffort}
-							availability={!(selected ?? fallback) && !settings.model ? "unknown" : efforts.length ? "supported" : "unsupported"}
+							availability={efforts.length ? "supported" : (selected ?? fallback)?.efforts !== undefined ? "unsupported" : "unknown"}
 							unverified={unverifiedEfforts}
 							reroute={reroute}
 							rerouted={rerouted}

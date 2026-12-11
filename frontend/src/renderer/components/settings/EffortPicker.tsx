@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { Check } from "@/components/app-icons";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -13,10 +13,11 @@ export function resolveEffortChoices(reportedEfforts: readonly string[] | undefi
 	choices: string[];
 	unverified: boolean;
 } {
-	const explicit = reportedEfforts?.filter((value) => value && value.toLowerCase() !== "default") ?? [];
-	if (explicit.length > 0) return { choices: explicit, unverified: false };
-	if (hasModel) return { choices: [...FALLBACK_EFFORT_LEVELS], unverified: true };
-	return { choices: [], unverified: false };
+	if (reportedEfforts === undefined) {
+		return hasModel ? { choices: [...FALLBACK_EFFORT_LEVELS], unverified: true } : { choices: [], unverified: false };
+	}
+	const explicit = reportedEfforts.filter((value) => value && value.toLowerCase() !== "default");
+	return { choices: explicit, unverified: false };
 }
 
 export type EffortChoice = { value: string; label?: string };
@@ -81,6 +82,7 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, compact = false }: EffortMenuProps) {
 	const { t } = useTranslation();
 	const [customEffort, setCustomEffort] = useState("");
+	const customInputRef = useRef<HTMLInputElement>(null);
 	const rowSize = compact ? "text-xs" : "text-control";
 	const levels = choices.filter((choice) => choice.value !== defaultValue && choice.value.toLowerCase() !== "default");
 	const following = value === defaultValue || (!value && defaultValue === "default");
@@ -106,28 +108,42 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 		})}
 		{(unknown || (unverified && value && !following)) && defaultValue !== null ? <OptionMenuItem onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}
 		{!unavailable && unverified ? (
-			<form
-				className="mt-1 flex items-center gap-1 border-t border-border px-1 pt-1"
-				onSubmit={(event) => {
-					event.preventDefault();
-					const next = customEffort.trim();
-					if (!next) return;
-					onChange(next);
-					setCustomEffort("");
-				}}
-			>
-				<Input
-					value={customEffort}
-					onChange={(event) => setCustomEffort(event.target.value)}
-					onKeyDown={(event) => event.stopPropagation()}
-					placeholder={t("settings.models.customEffortPlaceholder")}
-					aria-label={t("settings.models.customEffortPlaceholder")}
-					className="h-7 min-w-0 flex-1 text-xs"
-				/>
-				<Button type="submit" size="sm" variant="secondary" disabled={!customEffort.trim()}>
-					{t("common.apply", { defaultValue: "Apply" })}
-				</Button>
-			</form>
+			<>
+				<OptionMenuItem
+					className={cn(rowSize, "text-muted-foreground")}
+					onSelect={(event) => {
+						event.preventDefault();
+						customInputRef.current?.focus();
+					}}
+				>
+					{t("settings.models.customEffortPlaceholder")}
+				</OptionMenuItem>
+				<form
+					className="mt-1 flex items-center gap-1 border-t border-border px-1 pt-1"
+					onSubmit={(event) => {
+						event.preventDefault();
+						const next = customEffort.trim();
+						if (!next) return;
+						onChange(next);
+						setCustomEffort("");
+					}}
+				>
+					<Input
+						ref={customInputRef}
+						value={customEffort}
+						onChange={(event) => setCustomEffort(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key !== "Escape") event.stopPropagation();
+						}}
+						placeholder={t("settings.models.customEffortPlaceholder")}
+						aria-label={t("settings.models.customEffortPlaceholder")}
+						className="h-7 min-w-0 flex-1 text-xs"
+					/>
+					<Button type="submit" size="sm" variant="secondary" disabled={!customEffort.trim()}>
+						{t("common.apply")}
+					</Button>
+				</form>
+			</>
 		) : null}
 	</>;
 }

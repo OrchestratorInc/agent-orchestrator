@@ -7202,5 +7202,6 @@
 	"files.defaultApp.openFailed": "Could not open file in default app",
 	"settings.models.unverifiedEfforts": "Unverified — provider did not report effort levels",
 	"settings.models.unverifiedTag": "unverified",
-	"settings.models.customEffortPlaceholder": "Custom effort…"
+	"settings.models.customEffortPlaceholder": "Custom effort…",
+	"common.apply": "Apply"
 }

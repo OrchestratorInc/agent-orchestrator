@@ -7204,5 +7204,6 @@
 	"files.defaultApp.openFailed": "无法在默认应用中打开文件",
 	"settings.models.unverifiedEfforts": "未验证 — 提供商未报告推理强度级别",
 	"settings.models.unverifiedTag": "未验证",
-	"settings.models.customEffortPlaceholder": "自定义强度…"
+	"settings.models.customEffortPlaceholder": "自定义强度…",
+	"common.apply": "应用"
 }

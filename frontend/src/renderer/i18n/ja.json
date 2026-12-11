@@ -7222,5 +7222,6 @@
 	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした",
 	"settings.models.unverifiedEfforts": "未検証 — プロバイダーからレベルが報告されていません",
 	"settings.models.unverifiedTag": "未検証",
-	"settings.models.customEffortPlaceholder": "カスタム推論レベル…"
+	"settings.models.customEffortPlaceholder": "カスタム推論レベル…",
+	"common.apply": "適用"
 }

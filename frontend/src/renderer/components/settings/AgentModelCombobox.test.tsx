@@ -648,7 +648,7 @@ describe("AgentModelCombobox", () => {
 		const onEffortChange = vi.fn();
 		const onValidityChange = vi.fn();
 		renderCombobox(
-			[{ id: "glm-5", label: "GLM 5", provider: "z.ai", efforts: [] }],
+			[{ id: "glm-5", label: "GLM 5", provider: "z.ai" }],
 			{
 				value: "glm-5",
 				effortPlacement: "chip",

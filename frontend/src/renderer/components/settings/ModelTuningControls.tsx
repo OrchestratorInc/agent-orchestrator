@@ -38,10 +38,10 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		(concreteModel ? models?.find((item) => item.id === concreteModel) : undefined) ??
 		(concreteModel === "" ? models?.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined) ??
 		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel] } : undefined);
-	// Only a listed model that reports supported effort levels has known
-	// capabilities. Missing/empty efforts (e.g. gateway or off-catalog models)
-	// fall back to unverified choices so saved or custom efforts are kept.
-	const capabilitiesKnown = Boolean(models !== undefined && selected?.efforts?.length);
+	// Only a listed model that reports `efforts` (including `[]`) has known
+	// capabilities. Missing `efforts` (`undefined`, e.g. gateway or off-catalog
+	// models) falls back to unverified choices so saved or custom efforts are kept.
+	const capabilitiesKnown = Boolean(models !== undefined && selected && selected.efforts !== undefined);
 	const invalidEffort = Boolean(effort && capabilitiesKnown && !selected?.efforts?.includes(effort));
 
 	useEffect(() => {
@@ -75,7 +75,7 @@ export function ModelTuningControls(props: ModelTuningControlsProps) {
 		value={effort.toLowerCase() === "default" ? "" : effort}
 		choices={effortOptions.map((value) => ({ value }))}
 		defaultEffort={selected?.defaultEffort}
-		availability={!selected && !concreteModel ? "unknown" : effortOptions.length ? "supported" : "unsupported"}
+		availability={effortOptions.length ? "supported" : selected && selected.efforts !== undefined ? "unsupported" : "unknown"}
 		unverified={unverifiedEfforts}
 		disabled={disabled}
 		onChange={onEffortChange}

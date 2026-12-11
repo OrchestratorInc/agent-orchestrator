@@ -7458,5 +7458,6 @@
 	"files.defaultApp.openFailed": "Impossible d'ouvrir le fichier dans l'app par défaut",
 	"settings.models.unverifiedEfforts": "Non vérifié — le fournisseur n’a pas signalé de niveaux",
 	"settings.models.unverifiedTag": "non vérifié",
-	"settings.models.customEffortPlaceholder": "Effort personnalisé…"
+	"settings.models.customEffortPlaceholder": "Effort personnalisé…",
+	"common.apply": "Appliquer"
 }
