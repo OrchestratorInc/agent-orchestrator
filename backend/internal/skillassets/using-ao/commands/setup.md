@@ -2,6 +2,16 @@
 
 Use this when the user asks you to set up Orchestrator, add their first project, or get them started. Run the steps yourself. Ask the user only for what you cannot find out, and offer choices instead of asking for a path.
 
+## Install `ao` if it is missing
+
+If `ao` is not on `PATH` (check `command -v ao`, then `~/.local/bin/ao version`), install the CLI. On macOS and Linux this needs no desktop app and no `sudo`:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+It installs under `~/.ao/host` and writes `~/.local/bin/ao`. When `~/.local/bin` is not on `PATH`, use the full path it prints, such as `~/.local/bin/ao setup`. Running it again upgrades. Install the desktop app instead only when the user wants its UI, or on Windows.
+
 ## One command: `ao setup`
 
 Choose the repository first, as in manual step 3. `ao project ls` needs a running daemon, so start one with `ao serve` (it reuses a running one, and `ao setup` reuses it too), then run `ao project ls`; if the user named no repository, offer a few recent ones. Then run `ao setup --path <repo> --json`. It does manual steps 1, 2 and 4 for you (daemon, agent, registration) and lists what needs a person. Without `--path` it uses `AO_PROJECT_ID`'s project when you run inside an Orchestrator session, and otherwise the git repository around the current directory, so pass `--path` whenever you mean a different repository. If `ao setup` isn't available, follow the manual steps.
@@ -85,7 +95,9 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 
 ## Hand off in the app
 
-End by telling the user what to do in the desktop app, not in a shell. A new install has no `ao` command on the user's PATH, so do not give them `ao` commands to run.
+If the user has the desktop app, end by telling them what to do in the app, not in a shell. Only the Homebrew cask puts `ao` on the user's PATH; other app installs don't, so do not give them `ao` commands to run.
+
+If they installed only the CLI (`install.sh`, no app), end with the project id, the task id if you started one, and the commands that follow it, by the full path the installer printed (by default `~/.local/bin/ao`): `~/.local/bin/ao task wait <task-id> --until done`, `~/.local/bin/ao session ls`, and `~/.local/bin/ao stop` to stop the daemon (sessions keep running; `ao session kill <session-id>` ends one). Say that the work is on the workers' `orchestrator/<name>` branches, not on their checked-out branch, and that with no GitHub remote they merge it themselves. If the installer warned that `~/.local/bin/ao` belongs to another program, or that another `ao` comes first on PATH, keep using the path it printed. Otherwise plain `ao` works once the folder is on their PATH, and the installer printed the line that adds it. The rest of this section is for app users.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
 - Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).

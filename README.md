@@ -188,7 +188,15 @@ Open Orchestrator.inc and point it at the repository you want it to manage. The 
 
 ### Install with your coding agent
 
-Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI. The docs page leads with the one-command path (`ao setup --json`, then `ao task start "<brief>" --wait`); `install.md` still walks the manual `ao project add` and `ao spawn` steps.
+Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. On macOS and Linux it needs no desktop app:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+ao setup --json
+ao task start "Fix the flaky login test" --wait
+```
+
+The installer puts the CLI under `~/.ao/host` and writes `~/.local/bin/ao`. If `~/.local/bin` isn't on your `PATH`, it prints the line to add; add it, or run the full path it prints (`~/.local/bin/ao setup --json`), before the next two commands. `ao setup` starts the daemon, picks your agent and registers the repository; `ao task start --wait` hands over the work and confirms it started.
 
 Install from a terminal:
 

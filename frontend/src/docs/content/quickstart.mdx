@@ -6,7 +6,7 @@ description: Add a project, start one worker, and follow it from task to pull re
 This guide walks through a first task in the desktop app: add a repository, start a worker, follow its work, and review the result.
 
 <Callout type="info" title="From a terminal or a coding agent">
-	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started, and `ao task status <task-id>` to follow it. See [Use Orchestrator from your coding agent](/agent-setup).
+	On macOS and Linux you can skip the app: install the CLI with `curl -fsSL https://orchestrator.inc/cli/install.sh | sh` (if `ao` isn't found afterwards, use the full path it printed, by default `~/.local/bin/ao`). Then run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started, and `ao task status <task-id>` to follow it. See [Use Orchestrator from your coding agent](/agent-setup).
 </Callout>
 
 <Callout type="info" title="Before you start">
@@ -97,7 +97,7 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-The CLI is a thin client for the app-owned daemon. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao`; the Homebrew cask puts it on your `PATH`, and [Installation](/installation#where-ao-is) shows where it is otherwise. To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
+The CLI is a thin client for the daemon. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao`; the Homebrew cask puts it on your `PATH`, and [Installation](/installation#where-ao-is) shows where it is otherwise. Without the app, [install the CLI only](/installation#install-the-cli). To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
 
 ```bash
 ao status

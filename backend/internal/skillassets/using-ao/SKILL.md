@@ -8,7 +8,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 `ao` is a thin CLI over the local Orchestrator daemon. Every command is `ao <command> --help` for the authoritative flag list.
 
-**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then `ao task status <task-id> --json` or `ao task wait <task-id>` to follow it. Use `ao spawn` and `ao send` only for what these don't cover.
+**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then `ao task wait <task-id> --until done --json` to wait until it is done and get the orchestrator's reply. Use `ao spawn` and `ao send` only for what these don't cover.
 
 | Command | What it does | When to use | Details |
 |---|---|---|---|
@@ -53,7 +53,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 ## Conventions
 
-- When the user asks you to set up Orchestrator, add their first project, or get them started, read [commands/setup.md](commands/setup.md) first and follow it: run `ao setup` when it is available.
+- When the user asks you to set up Orchestrator, add their first project, or get them started, read [commands/setup.md](commands/setup.md) first and follow it: install the CLI with `curl -fsSL https://orchestrator.inc/cli/install.sh | sh` if `ao` is missing, then run `ao setup`.
 - For importing existing agent conversations from outside Orchestrator, read [commands/import.md](commands/import.md). This includes Claude Code and Codex terminal sessions.
 - Most read commands accept `--json` for machine-readable output.
 - While Developer mode is on in Orchestrator's Settings > General, the `ao` tool server gives a Chat session commands as tools: `session_spawn`, `session_wait`, `session_read`, `session_send`, `session_list`, `pending_list`, `pending_respond`, `pr_status`, `report`, and others. Each does what the matching `ao` command does, and works when the shell cannot reach the daemon. The `actions` and `call` tools reach the catalog actions that have no named tool, as `ao actions` and `ao call` do. After `session_spawn`, call `session_wait` rather than polling `ao session ls`. A tool that starts or changes another session runs only when this session has full access and is not in plan mode. When one refuses, run the matching `ao` command if the shell can reach the daemon; it asks the user for approval as any command does. Otherwise ask the user to do that step in Orchestrator, or to set this session to full access.

@@ -1,7 +1,7 @@
 ---
 title: 安装
 description: 下载 Orchestrator 桌面应用，并连接你的编程工具。
-translatedFrom: 282b3a04bf68
+translatedFrom: 22d7fc6daf9b
 ---
 
 如需最新的稳定版桌面构建，请从 [Orchestrator 官方下载页面](https://orchestrator.inc/download/)开始。该页面还列出了每夜构建和移动应用。如果你想直接获取桌面安装包，请从下面选择：
@@ -10,7 +10,25 @@ translatedFrom: 282b3a04bf68
 
 在手机上，安装[适用于 iPhone 或 iPad 的 Orchestrator Mobile](https://apps.apple.com/app/ao-mobile/id6792552173) 或[适用于 Android 的 Orchestrator Mobile](https://play.google.com/store/apps/details?id=aoagents.dev)。然后在桌面应用中使用 [Connect Mobile](/configuration/remote-access) 进行配对。
 
-桌面应用是标准的安装方式。它管理本地守护进程，不需要全局的 `ao` 命令，并会在启动后和运行期间检查更新。
+对于想使用界面的人，桌面应用是推荐的安装方式。它管理本地守护进程，不需要全局的 `ao` 命令，并会在启动后和运行期间检查更新。
+
+<span id="install-the-cli" />
+<span id="install-the-cli-only-coding-agents-and-servers" />
+## 只安装 CLI（编程代理和服务器）
+
+编程代理、脚本或服务器只需要 `ao` 命令及其守护进程，不需要应用。在 macOS 或 Linux（arm64 或 x64）上，用一条命令安装，无需 `sudo`：
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+它从最新发布中下载适合本机的 CLI 包（约 90 MB，应用约 250 MB），校验 SHA-256，安装到 `~/.ao/host`，并把 `ao` 放到 `~/.local/bin`。如果该目录不在 `PATH` 中，它会打印需要添加的那一行。然后在仓库中运行：
+
+```bash
+ao setup
+```
+
+`ao setup` 会启动守护进程，检查编程代理和 GitHub 的登录状态，并注册该仓库。再次运行安装脚本即可升级；在 `sh` 后加上 `-s -- --nightly` 可安装最新的 nightly 版本。要让守护进程在重启后继续运行，请运行 `ao service install`。后续步骤请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。CLI 和应用共用 `~/.ao`，因此之后添加应用时，项目和会话都会保留。安装应用后，终端仍会运行这个 CLI 的 `ao`，所以请让两者保持相同版本：在应用安装或更新后再次运行安装脚本，或在应用设置的“通用”提示终端运行的是另一个 `ao` 时，在那里选择 **使用此应用的 ao**。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
@@ -59,6 +77,7 @@ brew install --cask agent-orchestrator
 | 磁盘映像或 zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows 安装程序或 winget | 应用安装目录中的 `resources\daemon\ao.exe` |
 | Linux `.deb` 或 `.rpm` | 应用安装目录中的 `resources/daemon/ao` |
+| CLI 安装脚本（`install.sh`） | `~/.local/bin/ao`，它会运行 `~/.ao/host/current/resources/daemon/ao` |
 
 不使用 cask 时，请用完整路径调用 `ao`，或在 shell 配置文件中添加别名。别名只在交互式 shell 中有效，脚本看不到它，因此脚本应使用完整路径或已链接的 `ao`：
 
@@ -68,7 +87,7 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 
 在 macOS 上，或在通过 `.deb` 或 `.rpm` 安装的 Linux 上，不使用 cask 也想用简短的 `ao` 命令，请打开 **Settings → General**，然后选择 **ao command** 旁边的 **Install**。全新安装会在首次启动时自动创建此链接，前提是 `PATH` 中还没有 `ao`，并且 `/usr/local/bin`、`/opt/homebrew/bin`（macOS）、`~/.local/bin` 或 `~/bin` 之一在 `PATH` 中且无需密码即可写入。如果这些文件夹都无法使用，**Install** 会把链接放在 `~/.local/bin`，并提供 **Add to PATH**，它会在你的 shell 启动文件（`.zshrc`、fish 的 `config.fish`，或 Linux 上的 `.bashrc`）中添加一行。请参阅[运行 CLI](/cli#run-the-cli)。AppImage 安装不会显示此行。
 
-运行 `ao status` 确认它可以使用。操作项目和会话的命令需要桌面应用处于打开状态，因为这些命令连接的守护进程由应用运行。要从编程代理操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+运行 `ao status` 确认它可以使用。操作项目和会话的命令需要一个正在运行的守护进程：桌面应用会运行它；没有应用时，用 `ao serve`（或 `ao setup`）启动。要从编程代理操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 
 <span id="set-up-from-a-terminal-or-a-coding-agent" />
 ## 从终端或编程代理设置
