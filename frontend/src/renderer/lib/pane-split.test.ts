@@ -230,4 +230,14 @@ describe("splitBeside", () => {
 		expect(boxes.get("x")!.h).toBeCloseTo(0.3);
 		expect(evenOutAround(root, "missing")).toBe(root);
 	});
+
+	it("keeps session panes beside the chat when the split's own tabs close", () => {
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.5, a: { type: "leaf", key: "sh-1" }, b: { type: "leaf", key: "session:w1" } };
+		const groups: TabGroup[] = [{ id: "g", root, focus: "session:w1" }];
+		const [group] = reconcileGroups(groups, new Set(["session", "session:w1"]));
+		expect(group?.root).toEqual({ ...root, a: { type: "leaf", key: "session" } });
+		// The chat is already in another split: the panes go with the closed tab.
+		const taken: TabGroup[] = [...groups, { id: "h", root: { ...root, a: { type: "leaf", key: "session" }, b: { type: "leaf", key: "sh-2" } } }];
+		expect(reconcileGroups(taken, new Set(["session", "session:w1", "sh-2"])).map((candidate) => candidate.id)).toEqual(["h"]);
+	});
 });
