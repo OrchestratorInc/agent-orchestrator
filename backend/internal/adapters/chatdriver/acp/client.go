@@ -1842,7 +1842,8 @@ func webSearchActionDetail(raw any) (string, []string) {
 		if u == "" || len(urls) >= maxWebSearchURLs {
 			return
 		}
-		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		lower := strings.ToLower(u)
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
 			return
 		}
 		if _, dup := seen[u]; dup {

@@ -385,7 +385,7 @@ func TestACPToolDetailExtractsWebSearchActionQueryAndURLs(t *testing.T) {
 				"sources": []any{
 					map[string]any{"url": "https://go.dev/blog/slices-intro"},
 					map[string]any{"url": "https://go.dev/blog/slices-intro"},
-					map[string]any{"url": "https://pkg.go.dev/slices"},
+					map[string]any{"url": "HTTPS://pkg.go.dev/slices"},
 					map[string]any{"url": "javascript:alert(1)"},
 				},
 			},
@@ -401,7 +401,7 @@ func TestACPToolDetailExtractsWebSearchActionQueryAndURLs(t *testing.T) {
 	if detail.Query != "Go slices" {
 		t.Fatalf("query = %q, want %q", detail.Query, "Go slices")
 	}
-	wantText := "https://go.dev/blog/slices-intro\nhttps://pkg.go.dev/slices"
+	wantText := "https://go.dev/blog/slices-intro\nHTTPS://pkg.go.dev/slices"
 	if len(detail.Content) != 1 || detail.Content[0].Content == nil || detail.Content[0].Content.Content.Text == nil ||
 		detail.Content[0].Content.Content.Text.Text != wantText {
 		t.Fatalf("content = %#v, want %q", detail.Content, wantText)
