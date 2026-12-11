@@ -495,7 +495,8 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 						) : null}
 					</View>
 				) : unready ? (
-					<View accessible accessibilityLabel={unready.full} style={styles.screenCover}>
+					// Announced when it changes (not allowed yet, then unplugged), wherever focus is.
+					<View accessible accessibilityLabel={unready.full} accessibilityLiveRegion="polite" style={styles.screenCover}>
 						<Image source={MASCOT} resizeMode="contain" style={styles.restingMascot} />
 						<Text style={styles.phoneProblem}>{unready.full}</Text>
 					</View>
