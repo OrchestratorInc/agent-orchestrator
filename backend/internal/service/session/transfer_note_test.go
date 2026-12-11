@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func TestTransferResumeNoteNamesTheOrchestrator(t *testing.T) {
@@ -54,6 +55,15 @@ func (c *receivingCommander) ProjectOrchestrator(context.Context, domain.Project
 
 // A Chat session whose conversation came along resumes in the terminal, then
 // goes back to Chat; when it cannot, it stays in the terminal and says so.
+func TestReceiveTransferCannotConfirmSessionAfterReadFailure(t *testing.T) {
+	fc := &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: domain.SessionRecord{ID: "mer-9"}}
+	_, _, _, err := NewWithDeps(Deps{Manager: fc, Store: newFakeStore()}).ReceiveTransfer(context.Background(), "mer", domain.SessionTransfer{})
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "TRANSFER_UNCONFIRMED" {
+		t.Fatalf("missing session after receive: %v", err)
+	}
+}
+
 func TestReceiveTransferReturnsAChatSessionToChat(t *testing.T) {
 	attempts, wait := moveChatSwitchAttempts, moveChatSwitchWait
 	moveChatSwitchAttempts, moveChatSwitchWait = 1, time.Millisecond
