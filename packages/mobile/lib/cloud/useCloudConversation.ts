@@ -9,6 +9,7 @@ import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey,
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
+import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
@@ -214,8 +215,8 @@ export type CloudConversation = {
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
-	/** The last read of an older page failed: the list offers a retry and does not read by itself. */
-	olderFailed: boolean;
+	/** Why the last read of an older page failed: the list offers a retry and does not read by itself. */
+	olderError?: string;
 	/** Reads the page before the oldest loaded event (the chat opens on its newest page). */
 	loadOlder(): Promise<void>;
 };
@@ -242,8 +243,8 @@ export function useCloudConversation(input: {
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
-	// The chat whose last read of an older page failed.
-	const [olderFailedFor, setOlderFailedFor] = useState<string | undefined>(undefined);
+	// The chat whose last read of an older page failed, and why.
+	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string | null>(null);
 	const [heldCatalog, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
 	// Only the running agent's: a session switched to another agent never offers the old one's models.
@@ -416,7 +417,7 @@ export function useCloudConversation(input: {
 		const own = generation.current;
 		loadingOlderRef.current = true;
 		setLoadingOlder(true);
-		setOlderFailedFor(undefined);
+		setOlderFailure(undefined);
 		if (recent) hold(chatKey, eventsRef.current, { ...held, recentPending: false });
 		try {
 			const read = await readOlderCloudChatEvents(client, orgId, sessionId, eventsRef.current, held, { recent });
@@ -430,9 +431,9 @@ export function useCloudConversation(input: {
 				return;
 			}
 			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
-		} catch {
+		} catch (cause) {
 			// The control stays: another press reads the page again.
-			if (own === generation.current) setOlderFailedFor(chatKey);
+			if (own === generation.current) setOlderFailure({ chatKey, message: userFacingError(cause) });
 		} finally {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
@@ -833,7 +834,7 @@ export function useCloudConversation(input: {
 		refresh,
 		retryStartup,
 		loadingOlder,
-		olderFailed: olderFailedFor !== undefined && olderFailedFor === chatKey,
+		olderError: olderFailure?.chatKey !== undefined && olderFailure.chatKey === chatKey ? olderFailure.message : undefined,
 		loadOlder: loadOlderPage,
 	};
 }

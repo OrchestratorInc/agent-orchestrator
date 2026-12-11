@@ -116,12 +116,12 @@ it("reports a failed older page until a retry reads it", async () => {
 		return serve(org, session, query);
 	});
 	await act(async () => { await chat.loadOlder(); });
-	expect(chat.olderFailed).toBe(true);
+	expect(chat.olderError).toBe("offline");
 	expect(chat.snapshot).toMatchObject({ oldestSequence: 201, hasMoreBefore: true });
 
 	client.listChatEvents.mockImplementation(serve);
 	await act(async () => { await chat.loadOlder(); });
-	expect(chat.olderFailed).toBe(false);
+	expect(chat.olderError).toBeUndefined();
 	expect(chat.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: false });
 });
 

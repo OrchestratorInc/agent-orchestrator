@@ -155,11 +155,12 @@ export type MobileConversation = {
 	loading: boolean;
 	loadingOlder: boolean;
 	/**
-	 * Earlier history failed to load from the oldest message shown now. The
-	 * list shows it on its header row, where a tap tries again, and does not
-	 * load earlier history by itself until then.
+	 * Why earlier history failed to load from the oldest message shown now,
+	 * with a failed request's reference kept. The list shows it on its header
+	 * row, where a tap tries again, and does not load earlier history by itself
+	 * until then.
 	 */
-	olderFailed: boolean;
+	olderError?: string;
 	error?: string;
 	/**
 	 * `error` is a read the machine did not answer, not one it refused: with no
@@ -308,8 +309,8 @@ export function useMobileConversation(
 	const [savedShown, setSavedShown] = useState(false);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
-	// The oldest sequence a load of earlier history last failed from.
-	const [olderFailedAt, setOlderFailedAt] = useState<number | undefined>(undefined);
+	// The oldest sequence a load of earlier history last failed from, and why.
+	const [olderFailure, setOlderFailure] = useState<{ at: number; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [errorUnreachable, setErrorUnreachableState] = useState(false);
 	// Read outside a render (the saved page landing after a failed first read):
@@ -551,16 +552,16 @@ export function useMobileConversation(
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
 		setLoadingOlder(true);
 		const before = snapshot.oldestSequence;
-		setOlderFailedAt(undefined);
+		setOlderFailure(undefined);
 		try {
 			const older = options?.reviewId
 				? await getReviewerConversationPage(cfg, options.reviewId, before)
 				: await getConversationPage(cfg, sessionId, before);
 			if (mounted.current) setPages((old) => olderPageFits(old, older, before) ? [...old, older] : old);
-		} catch {
+		} catch (cause) {
 			// Not the screen's banner: loading as the person scrolls, each drag
 			// could fail again and raise another.
-			if (mounted.current) setOlderFailedAt(before);
+			if (mounted.current) setOlderFailure({ at: before, message: conversationActionError(cause) });
 		} finally {
 			if (mounted.current) setLoadingOlder(false);
 		}
@@ -1155,7 +1156,7 @@ export function useMobileConversation(
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		loading,
 		loadingOlder,
-		olderFailed: olderFailedAt !== undefined && olderFailedAt === snapshot?.oldestSequence,
+		olderError: olderFailure && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,
 		error,
 		errorUnreachable,
 		unavailable,

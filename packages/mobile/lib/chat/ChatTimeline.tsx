@@ -201,7 +201,7 @@ export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typ
 function Timeline({
 	snapshot,
 	loadingOlder,
-	olderFailed = false,
+	olderError,
 	onLoadOlder,
 	approvalPending,
 	inputPending,
@@ -232,8 +232,8 @@ function Timeline({
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
-	/** Earlier history failed to load: the header row offers a retry, and the list does not load it by itself. */
-	olderFailed?: boolean;
+	/** Why earlier history failed to load: the header row shows it and offers a retry, and the list does not load it by itself. */
+	olderError?: string;
 	onLoadOlder(): void;
 	approvalPending: boolean;
 	inputPending: boolean;
@@ -315,6 +315,7 @@ function Timeline({
 	/** What an empty conversation asks for, when not the default "Start with a task" (an orchestrator's). */
 	emptyHeading?: string;
 }) {
+	const olderFailed = olderError !== undefined;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const olderFeedback = usePressFeedback("button");
@@ -1004,16 +1005,20 @@ function Timeline({
 	const olderControl = snapshot.hasMoreBefore ? (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={olderFailed && !loadingOlder ? "Couldn't load earlier messages. Retry" : undefined}
+			accessibilityLabel={olderFailed && !loadingOlder ? `Couldn't load earlier messages. ${olderError} Retry` : undefined}
 			accessibilityState={{ disabled: loadingOlder, busy: loadingOlder }}
 			disabled={loadingOlder}
 			onPress={() => void onLoadOlder()}
 			android_ripple={olderFeedback.android_ripple}
 			style={({ pressed }) => [styles.older, pressed && olderFeedback.pressed]}
 		>
-			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name={olderFailed ? "refresh" : "history"} size={iconSize.sm} color={t.textTertiary} />}
-			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : olderFailed ? "Couldn't load earlier messages" : "Load earlier messages"}</Text>
-			{olderFailed && !loadingOlder ? <Text style={styles.attachmentRetry}>Tap to retry</Text> : null}
+			<View style={styles.olderLine}>
+				{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name={olderFailed ? "refresh" : "history"} size={iconSize.sm} color={t.textTertiary} />}
+				<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : olderFailed ? "Couldn't load earlier messages" : "Load earlier messages"}</Text>
+				{olderFailed && !loadingOlder ? <Text style={styles.attachmentRetry}>Tap to retry</Text> : null}
+			</View>
+			{/* The failure's own words, with a failed request's reference to find it in the machine's logs. */}
+			{olderFailed && !loadingOlder ? <Text style={styles.olderReason}>{olderError}</Text> : null}
 		</Pressable>
 	) : (
 		// The header row stays once the oldest message has loaded. Gone in the
@@ -2281,7 +2286,9 @@ const makeStyles = (t: Theme) => {
 		list: { flex: 1, backgroundColor: t.bgBase },
 		opening: { opacity: 0 },
 		content: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xxxl },
-		older: { alignSelf: "center", minHeight: touchTarget, flexDirection: "row", gap: space.xs, alignItems: "center", paddingHorizontal: space.md, marginBottom: space.xs },
+		older: { alignSelf: "center", minHeight: touchTarget, justifyContent: "center", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, marginBottom: space.xs },
+		olderLine: { flexDirection: "row", gap: space.xs, alignItems: "center" },
+		olderReason: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "center" },
 		olderText: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
 		// A turn's gaps: a reply's foot to the next prompt is the one break between
 		// turns, and a prompt sits close over its own reply. Each was a full 16pt,
