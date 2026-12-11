@@ -1793,7 +1793,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				</>) : null}
-				<FirstRunOnboarding />
+				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />

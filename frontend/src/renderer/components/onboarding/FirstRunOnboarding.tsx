@@ -173,7 +173,11 @@ function storeStep(step: Step | null) {
  * Electron app marker's first-run flag), over the shell, until the user
  * finishes or skips it. Existing installs and installs with projects never
  * see it. */
-export function FirstRunOnboarding() {
+export function FirstRunOnboarding({ shellReady = true }: {
+	/** False while a first run's onboarding covers startup: Settings, drawn by
+	 * the shell, can't open yet, so the flow doesn't step aside for it. */
+	shellReady?: boolean;
+} = {}) {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
 	// The workspace query reports only the local list as loaded. Cloud projects,
@@ -320,6 +324,7 @@ export function FirstRunOnboarding() {
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			shellReady={shellReady}
 			daemonReady={daemonReady}
 			onPersonMoved={() => setPersonMoved(true)}
 			onImportOpen={() => {
@@ -352,8 +357,9 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, daemonReady, onFinish, onPersonMoved, onImportOpen }: {
+function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMoved, onImportOpen }: {
 	runKind: OnboardingRunKind;
+	shellReady: boolean;
 	/** On a first run the flow opens while the daemon is still starting; its checks can't answer until it is up. */
 	daemonReady: boolean;
 	onFinish: (options?: { skipped?: boolean }) => void;
@@ -363,7 +369,8 @@ function OnboardingFlow({ runKind, daemonReady, onFinish, onPersonMoved, onImpor
 }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
-	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
+	// Not before the shell can draw Settings, or the window would be blank until then.
+	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global") && shellReady;
 	const [step, setStepState] = useState<Step>(readStoredStep);
 	// A run resumed from storage was already under way on an earlier launch.
 	const resumed = useRef(hasStoredStep());

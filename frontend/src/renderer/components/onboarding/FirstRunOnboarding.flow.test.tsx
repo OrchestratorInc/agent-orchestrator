@@ -101,7 +101,7 @@ describe("FirstRunOnboarding flow", () => {
 		mocks.agentChecking = false;
 		mocks.daemonStatus = { state: "ready" };
 		mocks.workspacesLoaded = true;
-		useUiStore.setState({ firstRunOnboardingOpen: false, firstRunLaunch: false });
+		useUiStore.setState({ firstRunOnboardingOpen: false, firstRunLaunch: false, settingsModal: null });
 		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("pending");
 		markSeen = vi.spyOn(aoBridge.appState, "markFirstRunProjectPromptSeen").mockResolvedValue(undefined);
 	});
@@ -163,6 +163,28 @@ describe("FirstRunOnboarding flow", () => {
 		mocks.workspacesLoaded = true;
 		rerenderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
+	});
+
+	it("does not step aside for Settings until the shell can draw it", () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const client = queryClient();
+		const view = render(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady={false} />
+			</QueryClientProvider>,
+		);
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } as never }));
+		expect(screen.getByTestId("first-run-onboarding")).not.toHaveAttribute("data-aside");
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("first-run-onboarding")).toHaveAttribute("data-aside");
+		act(() => useUiStore.setState({ settingsModal: null }));
 	});
 
 	it("opens on Tools when something is missing, without Back", async () => {
