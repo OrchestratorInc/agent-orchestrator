@@ -69,7 +69,7 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
 		// Refresh asks the vendors for fresh readings and plans, then reloads the accounts.
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
-		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }));
+		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
 		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
 	});
 
