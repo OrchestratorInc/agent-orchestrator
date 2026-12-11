@@ -32,7 +32,7 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { spawnAttachmentPaths, stagedAttachmentParts, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import { decodeSentAttachment, rememberSentAttachments, type SentAttachmentSource } from "../lib/sent-attachment-previews";
 import { markQuickDetailsEntry } from "../lib/quick-details-entry";
-import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-bus";
+import { handOffComposerDraft, sendTextToChat, type ComposerHandoff } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
@@ -339,9 +339,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			// Nobody is watching a background start, so its follow-up waits unsent in the session's box.
+			// Nobody is watching a background start, so its follow-up waits unsent in the session's box, open or not.
 			if (live?.detached) {
-				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
+				const key = sessionUiKey(sessionId, target.hostId);
+				if (sessionChat && live.followUp && !sendTextToChat(key, live.followUp.text)) handOffComposerDraft(key, { ...live.followUp, send: false });
 				return;
 			}
 			if (!mounted.current) return;

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
-import { takeComposerHandoff } from "../lib/chat-context-bus";
+import { subscribeChatComposerText, takeComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
@@ -680,6 +680,30 @@ describe("NewChatPage", () => {
 		// Nobody watches a background start, so the follow-up waits unsent in its session's box.
 		expect(takeComposerHandoff("sess-1")).toEqual({ text: "Also add tests", send: false });
 		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
+	});
+
+	it("gives a background start's follow-up to its session's composer when that is already open", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [] });
+		let resolve!: (sessionId: string) => void;
+		h.launch.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+		renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft: () => ({ text: "Also add tests", send: true }) };
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+
+		// The session was opened from the sidebar before its create answered.
+		const received: string[] = [];
+		const unsubscribe = subscribeChatComposerText("sess-1", (text) => { received.push(text); return true; });
+		await act(async () => {
+			resolve("sess-1");
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		await waitFor(() => expect(received).toEqual(["Also add tests"]));
+		expect(takeComposerHandoff("sess-1")).toBeUndefined();
+		unsubscribe();
 	});
 
 	it("lets go of a send asked to before its launch began, once it begins", async () => {
