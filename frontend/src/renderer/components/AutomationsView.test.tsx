@@ -865,9 +865,10 @@ describe("AutomationsView", () => {
 		renderView();
 		await openBlankCreate(userEvent);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
-		expect(dialog).toHaveClass("border-(--color-border-overlay)", "bg-popover", "rounded-panel");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
+		expect(dialog).toHaveClass("bg-popover", "rounded-(--radius-settings-dialog-lg)");
 		expect(within(dialog).getByRole("heading", { name: "New automation" })).toHaveClass("text-heading-sm");
-		expect(dialog).toHaveClass("left-1/2", "top-1/2");
+		expect(dialog).toHaveClass("left-[50%]", "top-[50%]");
 		expect(dialog).not.toHaveClass("right-0", "h-dvh");
 		expect(within(dialog).queryByText(/purpose|more options/i)).not.toBeInTheDocument();
 	});

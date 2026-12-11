@@ -13,7 +13,6 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import {
 	Dialog,
-	DialogClose,
 	DialogContent,
 	DialogDescription,
 	DialogTitle,
@@ -1059,7 +1058,6 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 	);
 }
 
-
 type WorkspaceOption = { id: string; name: string; kind?: string; standaloneAgent?: boolean; cloudOrgId?: string; shared?: unknown };
 type RunsOn = "local" | "cloud";
 /** A cloud automation's create, or only the fields an edit changed. */
@@ -1491,7 +1489,7 @@ function AutomationFormDialog({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent showCloseButton={false} className={cn(centeredOnboardingDialogClass, "h-[min(640px,calc(100svh-24px))] max-h-none w-[min(960px,calc(100vw-24px))] rounded-panel")}>
+			<DialogContent showCloseButton={false} className={cn(centeredOnboardingDialogClass, "h-[min(640px,calc(100svh-24px))] max-h-none w-[min(960px,calc(100vw-24px))]")}>
 				<div className="flex shrink-0 items-center gap-2 border-b border-border py-2 ps-4 pe-2">
 					<DialogTitle className="min-w-0 flex-1 truncate text-heading-sm font-normal text-muted-foreground">
 						{t(editing ? "automations.edit" : "automations.new")}
@@ -1499,9 +1497,6 @@ function AutomationFormDialog({
 					<DialogDescription className="sr-only">
 						{t(editing ? "automations.edit.description" : "automations.create.description")}
 					</DialogDescription>
-					<DialogClose asChild>
-						<CloseButton disabled={busy} aria-label={t("automations.create.close")} />
-					</DialogClose>
 				</div>
 				<form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={(event) => void submit(event)}>
 					<div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_380px] md:overflow-hidden">
@@ -1863,7 +1858,7 @@ function AutomationFormDialog({
 					</div>
 					</div>
 
-					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 border-t border-border px-4 py-3")}>
+					<div className={cn(onboardingFooterActionsEndClass, "shrink-0 flex-wrap border-t border-border px-4 py-3")}>
 						<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 							{t("automations.cancel")}
 						</Button>

@@ -4,7 +4,6 @@ import { toastMessageKey } from "../lib/toast-message-key";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
-import { newDesktopUiStorageKey } from "../lib/new-desktop-ui";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
@@ -105,7 +104,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -352,12 +351,10 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Appearance preference, on by default. */
-	newDesktopUi: boolean;
 	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
+	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default on; only an explicit "false" turns it off. */
 	modularSidebar: boolean;
 	/** Developer Mode preview of the redesigned left sidebar. Off by default; see lib/left-sidebar-v2. */
 	leftSidebarV2: boolean;
@@ -421,6 +418,12 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
+	newChatResetNonce: number;
+	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
+	newChatPageKey: number;
+	// Sends left to start their sessions in the background, shown on the new chat page of their host.
+	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -467,7 +470,6 @@ export type UiState = {
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
 	setSplitPanes: (enabled: boolean) => void;
-	setNewDesktopUi: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
@@ -829,10 +831,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
 	leftSidebarV2: getLocalStorage()?.getItem(leftSidebarV2StorageKey) === "true",
 	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
@@ -865,6 +866,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newChatResetNonce: 0,
+	newChatPageKey: 0,
+	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
@@ -982,10 +986,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setSplitPanes: (splitPanes) => {
 		getLocalStorage()?.setItem(splitPanesStorageKey, String(splitPanes));
 		set({ splitPanes });
-	},
-	setNewDesktopUi: (newDesktopUi) => {
-		getLocalStorage()?.setItem(newDesktopUiStorageKey, String(newDesktopUi));
-		set({ newDesktopUi });
 	},
 	setPointerCursor: (pointerCursor) => {
 		try {

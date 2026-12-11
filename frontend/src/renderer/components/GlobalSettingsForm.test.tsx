@@ -328,21 +328,10 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
-	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
-		useUiStore.setState({ newDesktopUi: true });
-		const user = userEvent.setup();
+	it("has no Interface v2 switch", async () => {
 		renderForm("general");
-		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
-		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
-		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
-		await user.click(interfaceV2);
-		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
-		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
-		await user.click(developerMode);
-		await user.click(developerMode);
-		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
-		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Interface v2" })).not.toBeInTheDocument();
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {
@@ -755,6 +744,36 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
 		expect(screen.queryByText(/^1\.4\.0-nightly/)).toBeNull();
 		expect(await screen.findByText(/Nightly updates daily and may be unstable or cause data loss/i)).toBeInTheDocument();
+	});
+
+	it("offers the Release Candidate channel only in Developer Mode", async () => {
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		expect(await screen.findByRole("menuitem", { name: "Nightly (Pre-release)" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Release Candidate (Pre-release)" })).toBeNull();
+	});
+
+	it("switches to the Release Candidate channel in Developer Mode and checks it", async () => {
+		useUiStore.setState({ developerMode: true });
+		renderForm();
+		await userEvent.click(await screen.findByLabelText("Updates channel", {}, { timeout: 5000 }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release Candidate (Pre-release)" }));
+		await waitFor(() =>
+			expect(setUpdate).toHaveBeenCalledWith(expect.objectContaining({ channel: "rc", nightlyAck: false, feature: null })),
+		);
+		await waitFor(() =>
+			expect(updCheck).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ channel: "rc" }) })),
+		);
+		expect(await screen.findByText(/Release candidates are the next Stable/i)).toBeInTheDocument();
+	});
+
+	it("shows a saved Release Candidate channel as Stable once Developer Mode is off", async () => {
+		getUpdate.mockResolvedValue({ enabled: false, channel: "rc", nightlyAck: false, feature: null, macDifferentialUpdates: true });
+		renderForm();
+		await waitFor(() => expect(getUpdate).toHaveBeenCalled());
+		expect(await screen.findByText(/Stable is released and tested/i, {}, { timeout: 5000 })).toBeInTheDocument();
+		expect(screen.queryByText(/Release candidates are the next Stable/i)).toBeNull();
+		expect(screen.getByLabelText("Updates channel")).toHaveTextContent("Stable");
 	});
 
 	it("checks the newly selected channel and explains how to switch after an update", async () => {

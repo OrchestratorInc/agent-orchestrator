@@ -175,7 +175,7 @@ func newConnectorAddCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringArrayVar(&headers, "header", nil, "Request header as Name=value; repeat for more")
 	cmd.Flags().StringArrayVar(&env, "env", nil, "Environment value of the command as NAME=value; repeat for more")
 	cmd.Flags().StringVarP(&project, "project", "p", "", "Only this project gets the connector (default: all projects)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -210,12 +210,12 @@ func newConnectorListCommand(ctx *commandContext) *cobra.Command {
 			return writer.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
 func newConnectorRemoveCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:     "remove <key>",
 		Aliases: []string{"rm"},
 		Short:   "Remove a connector and its stored values",
@@ -224,14 +224,13 @@ func newConnectorRemoveCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.deleteJSON(cmd.Context(), "connectors/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "removed connector %s\n", args[0])
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]any{"key": args[0], "removed": true}, "removed connector "+args[0])
 		},
-	}
+	})
 }
 
 func newConnectorEnableCommand(ctx *commandContext, use, short string, enabled bool) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   use + " <key>",
 		Short: short,
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -240,10 +239,9 @@ func newConnectorEnableCommand(ctx *commandContext, use, short string, enabled b
 			if err := ctx.doJSON(cmd.Context(), http.MethodPatch, "connectors/"+url.PathEscape(args[0]), connectorRequestDTO{Enabled: &enabled}, &response); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%sd connector %s\n", use, response.Connector.Key)
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), response, fmt.Sprintf("%sd connector %s", use, response.Connector.Key))
 		},
-	}
+	})
 }
 
 func newConnectorConnectCommand(ctx *commandContext) *cobra.Command {
@@ -264,16 +262,19 @@ func newConnectorConnectCommand(ctx *commandContext) *cobra.Command {
 				if err := ctx.postJSON(cmd.Context(), path+"/connect/finish", map[string]string{"callbackUrl": finish}, &done); err != nil {
 					return err
 				}
-				return printConnectorStatus(out, &done.Connector)
+				return printConnectorStatus(out, &done.Connector, ctx.json)
 			}
 			var started connectorSignInDTO
 			if err := ctx.postJSON(cmd.Context(), path+"/connect", nil, &started); err != nil {
 				return err
 			}
 			if started.AuthorizationURL == "" {
-				return printConnectorStatus(out, &started.Connector)
+				return printConnectorStatus(out, &started.Connector, ctx.json)
 			}
-			if _, err := fmt.Fprintf(out, "Open this page and approve:\n\n  %s\n\nIf the page after approval does not load, copy its address and run:\n  ao connector connect %s --finish '<address>'\n", started.AuthorizationURL, args[0]); err != nil {
+			if noWait && ctx.json {
+				return writeJSON(out, started)
+			}
+			if _, err := fmt.Fprintf(ctx.humanOut(cmd), "Open this page and approve:\n\n  %s\n\nIf the page after approval does not load, copy its address and run:\n  ao connector connect %s --finish '<address>'\n", started.AuthorizationURL, args[0]); err != nil {
 				return err
 			}
 			if noWait {
@@ -292,7 +293,7 @@ func newConnectorConnectCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 				if current.Connector.SignedIn && current.Connector.Status != "needs_signin" {
-					return printConnectorStatus(out, &current.Connector)
+					return printConnectorStatus(out, &current.Connector, ctx.json)
 				}
 				if detail := current.Connector.StatusDetail; detail != nil && detail.Step == "sign-in" && detail.Error != "" {
 					return fmt.Errorf("the sign-in did not complete: %s", detail.Error)
@@ -302,11 +303,11 @@ func newConnectorConnectCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&finish, "finish", "", "Address of the page your browser opened after you approved")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Print the page and return")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newConnectorDisconnectCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "disconnect <key>",
 		Short: "Forget the sign-in of a connector",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -315,14 +316,13 @@ func newConnectorDisconnectCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), "connectors/"+url.PathEscape(args[0])+"/disconnect", nil, &response); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "signed out of connector %s\n", response.Connector.Key)
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), response, "signed out of connector "+response.Connector.Key)
 		},
-	}
+	})
 }
 
 func newConnectorTestCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "test <key>",
 		Short: "Connect to the server and list its tools",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -331,7 +331,7 @@ func newConnectorTestCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSONPathWithHeadersAndTimeout(cmd.Context(), http.MethodPost, "/api/v1/connectors/"+url.PathEscape(args[0])+"/test", nil, &response, nil, 2*time.Minute); err != nil {
 				return err
 			}
-			if err := printConnectorStatus(cmd.OutOrStdout(), &response.Connector); err != nil {
+			if err := printConnectorStatus(cmd.OutOrStdout(), &response.Connector, ctx.json); err != nil {
 				return err
 			}
 			if response.Connector.Status != "connected" {
@@ -339,10 +339,13 @@ func newConnectorTestCommand(ctx *commandContext) *cobra.Command {
 			}
 			return nil
 		},
-	}
+	})
 }
 
-func printConnectorStatus(out io.Writer, c *connectorDTO) error {
+func printConnectorStatus(out io.Writer, c *connectorDTO, asJSON bool) error {
+	if asJSON {
+		return writeJSON(out, connectorEnvelopeDTO{Connector: *c})
+	}
 	switch {
 	case c.Status == "connected":
 		_, err := fmt.Fprintf(out, "%s: connected, %d tools\n", c.Key, len(c.Tools))
@@ -423,7 +426,7 @@ func newConnectorImportCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&values, "value", nil, "Value the file does not hold, as NAME=value; repeat for more")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 

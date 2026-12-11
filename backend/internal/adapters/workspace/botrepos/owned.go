@@ -2,14 +2,13 @@ package botrepos
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ownedFile records, in a session folder, what Orchestrator put there, so a
@@ -134,7 +133,7 @@ func readOwned(folder string) (owned, error) {
 		return o, nil
 	}
 	if err != nil {
-		return o, fmt.Errorf("read %s: %w", ownedFile, err)
+		return o, errors.Errorf("read %s: %w", ownedFile, err)
 	}
 	var stored struct {
 		Repos         []string `json:"repos"`
@@ -143,7 +142,7 @@ func readOwned(folder string) (owned, error) {
 		ObjectiveFile bool     `json:"objectiveFile,omitempty"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return o, fmt.Errorf("read %s: %w", ownedFile, err)
+		return o, errors.Errorf("read %s: %w", ownedFile, err)
 	}
 	for _, name := range stored.Repos {
 		o.Repos[name] = true
@@ -173,7 +172,7 @@ func updateOwned(folder string, change func(*owned)) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(folder, ownedFile), data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", ownedFile, err)
+		return errors.Errorf("write %s: %w", ownedFile, err)
 	}
 	return nil
 }

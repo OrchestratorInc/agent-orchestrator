@@ -150,6 +150,24 @@ describe("sessionPRDisplaySummaries", () => {
 		expect(gitlab?.provider).toBe("gitlab");
 	});
 
+	it("keeps same-numbered merge requests from nested GitLab groups apart", () => {
+		const mr = (repo: string): PullRequestFacts => ({
+			url: `https://gitlab.com/group/sub/${repo}/-/merge_requests/3`,
+			number: 3,
+			state: "open",
+			ci: "passing",
+			review: "none",
+			mergeability: "mergeable",
+			reviewComments: false,
+			updatedAt: "2026-06-15T00:00:00Z",
+		});
+		const result = sessionPRDisplaySummaries(sessionWith({ prs: [mr("one"), mr("two")] }));
+		expect(result.map((r) => r.url).sort()).toEqual([
+			"https://gitlab.com/group/sub/one/-/merge_requests/3",
+			"https://gitlab.com/group/sub/two/-/merge_requests/3",
+		]);
+	});
+
 	it("does not drop summaries whose url is empty, falling back to number:${number}", () => {
 		// Two facts with empty urls and distinct numbers must both surface. The
 		// fallback key `number:${number}` keeps them distinct within one provider
@@ -1334,6 +1352,7 @@ describe("pull request repositories", () => {
 		const { prRepositoryFromUrl } = await import("./pr-display");
 		expect(prRepositoryFromUrl("https://github.com/acme/11x/pull/12")).toBe("acme/11x");
 		expect(prRepositoryFromUrl("https://gitlab.com/acme/app/-/merge_requests/3")).toBe("acme/app");
+		expect(prRepositoryFromUrl("https://gitlab.com/group/subgroup/app/-/merge_requests/3")).toBe("group/subgroup/app");
 		expect(prRepositoryFromUrl("not a url")).toBeUndefined();
 	});
 
@@ -1496,6 +1515,8 @@ describe("samePRUrl", () => {
 		expect(samePRUrl("https://github.com/acme/repo/issues/7", "https://github.com/acme/repo/pull/7")).toBe(true);
 		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/other/pull/7")).toBe(false);
 		expect(samePRUrl("not a url 7", "also not 7")).toBe(false);
+		expect(samePRUrl("https://gitlab.com/group/sub/one/-/merge_requests/3", "https://gitlab.com/group/sub/one/-/merge_requests/3/diffs")).toBe(true);
+		expect(samePRUrl("https://gitlab.com/group/sub/one/-/merge_requests/3", "https://gitlab.com/group/sub/two/-/merge_requests/3")).toBe(false);
 		expect(samePRUrl(undefined, "https://github.com/acme/repo/pull/7")).toBe(false);
 	});
 });
