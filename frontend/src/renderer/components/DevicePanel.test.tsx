@@ -378,6 +378,7 @@ describe("DevicePanel", () => {
 		const emulators = screen.getByRole("region", { name: "Emulators" });
 		expect(within(connected).getByText("Google Pixel 10a")).toBeInTheDocument();
 		expect(within(connected).getByText("Allow USB debugging on the phone")).toBeInTheDocument();
+		expect(within(connected).getByText("Android 17.0 · Ready")).toBeInTheDocument();
 		expect(within(emulators).getByText("Pixel 9")).toBeInTheDocument();
 		const [ready, unauthorized] = within(connected).getAllByRole("button", { name: "Open" });
 		expect(unauthorized).toBeDisabled();
