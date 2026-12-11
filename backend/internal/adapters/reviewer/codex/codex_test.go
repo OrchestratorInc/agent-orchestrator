@@ -166,14 +166,13 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 		t.Fatal("ReviewRestoreCommand did not report native resume")
 	}
 	want := []string{
-		"agent", "resume",
+		"agent", "resume", "codex-native-1",
 		"--sandbox", "read-only",
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
 		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`,
 		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
-		"codex-native-1",
 	}
 	if !slices.Equal(got.Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", got.Argv, want)
@@ -198,5 +197,43 @@ func TestReviewCommandClearsAmbientWorkerWhenInvocationHasNone(t *testing.T) {
 	}
 	if !slices.Contains(got.Argv, `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID=""`) {
 		t.Fatalf("review command did not clear ambient reviewer identity: %v", got.Argv)
+	}
+}
+
+func TestReviewRestoreCommandKeepsActivePromptAfterOptionTerminator(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("AO_PORT", "3103")
+	const nativeID = "00000000-0000-4000-8000-000000000001"
+	const prompt = "--review this head\nKeep the second line."
+	got, ok, err := New().ReviewRestoreCommand(context.Background(), ports.ReviewInvocation{
+		ReviewerID:      "review-w1",
+		WorkerSessionID: "w1",
+		RunID:           "rerun-1",
+		AgentSessionID:  nativeID,
+		WorkspacePath:   t.TempDir(),
+		DataDir:         t.TempDir(),
+		Prompt:          prompt,
+	})
+	if err != nil || !ok || !got.NativeResumed || got.AgentSessionID != nativeID {
+		t.Fatalf("restore = %+v, ok=%t, err=%v", got, ok, err)
+	}
+	if len(got.Argv) < 3 || got.Argv[1] != "resume" {
+		t.Fatalf("expected a native resume command, got %q", got.Argv)
+	}
+	end := slices.Index(got.Argv, "--")
+	if end < 0 || !slices.Equal(got.Argv[end+1:], []string{prompt}) {
+		t.Fatalf("only the review task should follow the option terminator: %q", got.Argv)
+	}
+	options := got.Argv[:end]
+	sandbox := slices.Index(options, "--sandbox")
+	if sandbox < 0 || sandbox+1 >= len(options) || options[sandbox+1] != "read-only" {
+		t.Fatalf("read-only sandbox missing from resume options: %q", options)
+	}
+	if !slices.Contains(options, nativeID) || !slices.Contains(options, `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID="w1"`) {
+		t.Fatalf("missing native or worker identity in resume arguments: %q", options)
 	}
 }

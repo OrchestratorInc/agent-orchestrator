@@ -70,7 +70,7 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
-	cmd.Argv = insertBeforeLastArg(cmd.Argv, codexReadOnlyArgs(inv)...)
+	cmd.Argv = insertBeforePrompt(cmd.Argv, codexReadOnlyArgs(inv)...)
 	return cmd, true, nil
 }
 
@@ -99,16 +99,6 @@ func insertBeforePrompt(argv []string, extra ...string) []string {
 		}
 	}
 	return append(argv, extra...)
-}
-
-func insertBeforeLastArg(argv []string, extra ...string) []string {
-	if len(argv) == 0 {
-		return append([]string{}, extra...)
-	}
-	out := make([]string, 0, len(argv)+len(extra))
-	out = append(out, argv[:len(argv)-1]...)
-	out = append(out, extra...)
-	return append(out, argv[len(argv)-1])
 }
 
 func codexReadOnlyArgs(inv ports.ReviewInvocation) []string {
