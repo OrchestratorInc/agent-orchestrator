@@ -216,6 +216,18 @@ describe("useSessionLinkNavigation", () => {
 			expect(notices()).toEqual([expect.stringContaining("Couldn't find \"nowhere\"")]);
 		});
 
+		it("stays invalidated if Settings is closed and reopened to the same section between polls", async () => {
+			vi.useFakeTimers();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current("ao://settings/general#nowhere"); });
+			act(() => {
+				useUiStore.getState().closeSettings();
+				useUiStore.getState().openGlobalSettings("general");
+			});
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(notices()).toEqual([]);
+		});
+
 		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
 			vi.useFakeTimers();
 			const body = document.createElement("div");
