@@ -214,6 +214,8 @@ export type CloudConversation = {
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
+	/** The last read of an older page failed: the list offers a retry and does not read by itself. */
+	olderFailed: boolean;
 	/** Reads the page before the oldest loaded event (the chat opens on its newest page). */
 	loadOlder(): Promise<void>;
 };
@@ -240,6 +242,8 @@ export function useCloudConversation(input: {
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
+	// The chat whose last read of an older page failed.
+	const [olderFailedFor, setOlderFailedFor] = useState<string | undefined>(undefined);
 	const [error, setError] = useState<string | null>(null);
 	const [heldCatalog, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
 	// Only the running agent's: a session switched to another agent never offers the old one's models.
@@ -412,6 +416,7 @@ export function useCloudConversation(input: {
 		const own = generation.current;
 		loadingOlderRef.current = true;
 		setLoadingOlder(true);
+		setOlderFailedFor(undefined);
 		if (recent) hold(chatKey, eventsRef.current, { ...held, recentPending: false });
 		try {
 			const read = await readOlderCloudChatEvents(client, orgId, sessionId, eventsRef.current, held, { recent });
@@ -427,6 +432,7 @@ export function useCloudConversation(input: {
 			hold(chatKey, prependOlderCloudEvents(eventsRef.current, read.older), read.history);
 		} catch {
 			// The control stays: another press reads the page again.
+			if (own === generation.current) setOlderFailedFor(chatKey);
 		} finally {
 			loadingOlderRef.current = false;
 			setLoadingOlder(false);
@@ -827,6 +833,7 @@ export function useCloudConversation(input: {
 		refresh,
 		retryStartup,
 		loadingOlder,
+		olderFailed: olderFailedFor !== undefined && olderFailedFor === chatKey,
 		loadOlder: loadOlderPage,
 	};
 }

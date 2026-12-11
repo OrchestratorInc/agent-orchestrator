@@ -1282,6 +1282,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					snapshot={snapshot}
 					liveReplies={conversation.liveReplies}
 					loadingOlder={conversation.loadingOlder}
+					olderFailed={conversation.olderFailed}
 					onLoadOlder={conversation.loadOlder}
 					approvalPending={conversation.pendingActions.includes("approval")}
 					inputPending={conversation.pendingActions.includes("input")}

@@ -201,6 +201,7 @@ export const ChatTimeline = memo(function ChatTimeline(props: ComponentProps<typ
 function Timeline({
 	snapshot,
 	loadingOlder,
+	olderFailed = false,
 	onLoadOlder,
 	approvalPending,
 	inputPending,
@@ -231,6 +232,8 @@ function Timeline({
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
+	/** Earlier history failed to load: the header row offers a retry, and the list does not load it by itself. */
+	olderFailed?: boolean;
 	onLoadOlder(): void;
 	approvalPending: boolean;
 	inputPending: boolean;
@@ -486,12 +489,13 @@ function Timeline({
 	// Earlier history loads by itself as the person scrolls up to it (within a
 	// screen of the top), and when what is loaded does not fill the list. Not
 	// while the list opens: it starts at the top before scrolling to the end.
-	// Once per page: a load that failed or brought nothing leaves the same
-	// oldest message, and asking again on every scroll event would hammer the
-	// machine; the person's next drag tries again.
+	// Once per page: a load that brought nothing leaves the same oldest
+	// message, and asking again on every scroll event would hammer the
+	// machine; the person's next drag tries again. One that failed waits for a
+	// tap on the header row: offline, every drag would fail again.
 	const olderAskedAt = useRef<number | undefined>(undefined);
 	const loadOlderNear = (offset: number) => {
-		if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;
+		if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderFailed || olderAskedAt.current === snapshot.oldestSequence) return;
 		const fills = contentHeight.current >= viewportHeight.current;
 		if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;
 		olderAskedAt.current = snapshot.oldestSequence;
@@ -505,25 +509,29 @@ function Timeline({
 	}, [snapshot.oldestSequence]);
 	// Whether a scroll event may ask for earlier history: not one sent before
 	// the page that just landed mounted.
+	const lastScroll = useRef<{ height: number; offset: number } | undefined>(undefined);
 	const readsLandedRows = ({ contentOffset, contentSize }: NativeScrollEvent) => {
 		scrollHeight.current = contentSize.height;
+		lastScroll.current = { height: contentSize.height, offset: contentOffset.y };
 		if (beforeOlderRowsMounted(olderLanding.current, { height: contentSize.height, offset: contentOffset.y }, viewportHeight.current, Date.now())) return false;
 		olderLanding.current = undefined;
 		return true;
 	};
 	// A drag that let go at the top while a page was landing is held like any
 	// event from then, and no event may follow it (the list at rest). Once the
-	// stale window ends it is asked again, from where it now is, unless a newer
-	// drag has started: that one asks from its own release.
+	// stale window ends it is asked again, from where the last event (the
+	// release, or momentum after it: a fling down carried the list screens
+	// away) now is, unless a newer drag has started: that one asks from its
+	// own release.
 	const heldRelease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(heldRelease.current), []);
-	const loadOlderAfterLanding = ({ contentOffset, contentSize }: NativeScrollEvent) => {
+	const loadOlderAfterLanding = () => {
 		const landing = olderLanding.current;
 		if (!landing) return;
-		const release = { height: contentSize.height, offset: contentOffset.y };
 		clearTimeout(heldRelease.current);
 		heldRelease.current = setTimeout(() => {
-			if (!dragging.current) latestLoadOlderNear.current(releaseAfterLanding(release, contentHeight.current));
+			const last = lastScroll.current;
+			if (!dragging.current && last) latestLoadOlderNear.current(releaseAfterLanding(last, contentHeight.current));
 		}, Math.max(0, landing.at + OLDER_LANDING_STALE_MS - Date.now()));
 	};
 	// A short page that does not fill the list has nothing to scroll; it loads
@@ -961,7 +969,7 @@ function Timeline({
 		const reads = readsLandedRows(event.nativeEvent);
 		if (released) {
 			if (reads) loadOlderNear(scrollOffset.current);
-			else loadOlderAfterLanding(event.nativeEvent);
+			else loadOlderAfterLanding();
 		}
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
@@ -996,14 +1004,16 @@ function Timeline({
 	const olderControl = snapshot.hasMoreBefore ? (
 		<Pressable
 			accessibilityRole="button"
+			accessibilityLabel={olderFailed && !loadingOlder ? "Couldn't load earlier messages. Retry" : undefined}
 			accessibilityState={{ disabled: loadingOlder, busy: loadingOlder }}
 			disabled={loadingOlder}
 			onPress={() => void onLoadOlder()}
 			android_ripple={olderFeedback.android_ripple}
 			style={({ pressed }) => [styles.older, pressed && olderFeedback.pressed]}
 		>
-			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name="history" size={iconSize.sm} color={t.textTertiary} />}
-			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : "Load earlier messages"}</Text>
+			{loadingOlder ? <Spinner size={iconSize.sm} color={t.textTertiary} /> : <AppSymbol name={olderFailed ? "refresh" : "history"} size={iconSize.sm} color={t.textTertiary} />}
+			<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : olderFailed ? "Couldn't load earlier messages" : "Load earlier messages"}</Text>
+			{olderFailed && !loadingOlder ? <Text style={styles.attachmentRetry}>Tap to retry</Text> : null}
 		</Pressable>
 	) : (
 		// The header row stays once the oldest message has loaded. Gone in the
