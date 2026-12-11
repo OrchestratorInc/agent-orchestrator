@@ -5360,7 +5360,11 @@ export function Timeline({
 	const groupCountRef = useRef(groups.length);
 	groupCountRef.current = groups.length;
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
-	const previews = useMemo(() => navigableGroups.map(groupPreview), [navigableGroups]);
+	const previewMarker = hoveredMarker === null ? undefined : scrollbar.markers[hoveredMarker];
+	const previewGroup = hoveredMarker !== null && previewMarker && !minimapCrowdedRef.current
+		? navigableGroups[hoveredMarker]
+		: undefined;
+	const preview = useMemo(() => previewGroup && groupPreview(previewGroup), [previewGroup]);
 	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
 	const virtualItemKey = useCallback((index: number) => groups[index]!.key, [groups]);
 	const captureViewportResize = useCallback((instance: Virtualizer<HTMLDivElement, Element>) => {
@@ -7117,10 +7121,7 @@ export function Timeline({
 						: null}
 				</div>
 
-				{minimapEnabled &&
-				hoveredMarker !== null &&
-				scrollbar.markers[hoveredMarker] &&
-				previews[hoveredMarker] ? (
+				{previewMarker && preview ? (
 					<div
 						role="tooltip"
 						className={cn(
@@ -7128,15 +7129,15 @@ export function Timeline({
 							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
 						)}
 						style={{
-							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,
+							top: `clamp(4rem, ${previewMarker.top}px, calc(100% - 4rem))`,
 						}}
 					>
 						<strong className="line-clamp-1 text-sm font-medium leading-snug text-foreground">
-							{previews[hoveredMarker].title}
+							{preview.title}
 						</strong>
-						{previews[hoveredMarker].detail ? (
+						{preview.detail ? (
 							<p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-								{previews[hoveredMarker].detail}
+								{preview.detail}
 							</p>
 						) : null}
 					</div>
