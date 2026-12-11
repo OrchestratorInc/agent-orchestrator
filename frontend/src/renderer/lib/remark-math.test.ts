@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { createDollarDelimiters } from "./remark-math";
+import { renderToHtml } from "@pierre/words";
+import type { Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+import { createDollarDelimiters, remarkMath } from "./remark-math";
 
 describe("createDollarDelimiters", () => {
 	const text = "a \\(x\\) b\n\n    \\(indented\\)\n\n> ~~~\n> \\(quoted\\)\n> ~~~\n\n- `\\(inline\\)` and \\[ y \\]\n\n\\[\nz\n\\]\n\n```ts\n\\(fenced\\)\n```\n\nc \\( w \\)";
@@ -21,14 +25,13 @@ describe("createDollarDelimiters", () => {
 		expect(createDollarDelimiters()("\\[w\\]\n\n> - \\[v\\]")).toBe("$$\nw\n$$\n\n> - $$\n>   v\n>   $$");
 	});
 
-	it("unpads dollar formulas and doubles one a digit follows, as Words reads only those", () => {
+	it("leaves dollar formulas alone, as Words already reads them the same way", () => {
 		const convert = createDollarDelimiters();
-		const padded = "The result is $ x^2 $. Costs $5 and $10, or $y$, $  w $ and $$ z $$.";
-		const expected = "The result is $x^2$. Costs $$5 and$$10, or $y$, $w$ and $$ z $$.";
+		const prose = "The result is $x^2$. Costs $5 and $10, $ w $ or $$ z $$. Cap $20 at https://example.com Budget $15.";
 		let out = "";
-		for (let end = 1; end <= padded.length; end++) out = convert(padded.slice(0, end));
-		expect(out).toBe(expected);
-		expect(createDollarDelimiters()(padded)).toBe(expected);
+		for (let end = 1; end <= prose.length; end++) out = convert(prose.slice(0, end));
+		expect(out).toBe(prose);
+		expect(createDollarDelimiters()(prose)).toBe(prose);
 		expect(createDollarDelimiters()("speed 3\\(\\times\\)10 m")).toBe("speed 3$$\\times$$10 m");
 		expect(createDollarDelimiters()("`$ x $` and\n\n```sh\necho $ HOME $\n```")).toBe("`$ x $` and\n\n```sh\necho $ HOME $\n```");
 	});
@@ -45,5 +48,80 @@ describe("createDollarDelimiters", () => {
 		for (let end = 1; end <= text.length; end++) out = convert(text.slice(0, end));
 		expect(out).toBe(expected);
 		expect(createDollarDelimiters()(text)).toBe(expected);
+	});
+});
+
+const parser = unified().use(remarkParse).use(remarkMath);
+
+function formulas(markdown: string): string[] {
+	const out: string[] = [];
+	const walk = (node: Nodes) => {
+		if (node.type === "inlineMath" || node.type === "math") out.push(node.value);
+		if ("children" in node) for (const child of node.children) walk(child);
+	};
+	walk(parser.parse(markdown));
+	return out;
+}
+
+function wordsFormulas(markdown: string): string[] {
+	const html = new TextDecoder().decode(renderToHtml(markdown, { math: true }));
+	return [...html.matchAll(/<svg[^>]*aria-label="([^"]*)"/g)].map((match) =>
+		match[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&amp;", "&"),
+	);
+}
+
+describe("remarkMath single-dollar rule", () => {
+	const reported = "LIVE on server (12:00, cap $20) at https://example.com. Tester gate running → W1 sets MAX_PODS=8 + CREATE_WAIT_MIN=30 → tell USER (clips at /tmp/user_test_clips/). Budget $15 (2.42 spent)";
+
+	const cases: [string, string[]][] = [
+		[reported, []],
+		["cap $20 at https://example.com ... Budget $15", []],
+		["$5 and $10", []],
+		["costs $3.50", []],
+		["between $5-$10, $5/$10 or $5,$10", []],
+		["Prices: $1,000 vs $2,000.", []],
+		["$ 5 and $ 10", []],
+		["5 $ et 10 $", []],
+		["$ x^2 $", []],
+		["$x$5", []],
+		["$x\\$", []],
+		["$a\n$", []],
+		["\\$5 and \\$10", []],
+		["`$x$` and `$5 and $10`", []],
+		["```sh\necho $HOME $PATH\n```", []],
+		["US$5 and $y$", ["y"]],
+		["$x $y$", ["y"]],
+		["\\$5 and $x$", ["x"]],
+		["$\\$5$", ["\\$5"]],
+		["$x\\\\$", ["x\\\\"]],
+		["$x^2$", ["x^2"]],
+		["$a_b$ and $a_{ij}$", ["a_b", "a_{ij}"]],
+		["$2^{10}$ and $3x+1$", ["2^{10}", "3x+1"]],
+		["the $n$th and $n$-th, ($x$), $x$. and a$x$b", ["n", "n", "x", "x", "x"]],
+		["$a\nb$", ["a\nb"]],
+		["$x$$", ["x"]],
+		["$$E=mc^2$$", ["E=mc^2"]],
+		["$$\nE=mc^2\n$$", ["E=mc^2"]],
+		["\\(x^2\\) and \\[y\\]", ["x^2", "y"]],
+	];
+
+	it.each(cases)("reads %j as %j", (markdown, expected) => {
+		expect(formulas(markdown)).toEqual(expected);
+	});
+
+	it.each(cases.filter(([markdown]) => !markdown.includes("\\(")))("agrees with the streaming renderer on %j", (markdown) => {
+		expect(formulas(markdown).map((tex) => tex.trimEnd())).toEqual(wordsFormulas(markdown).map((tex) => tex.trimEnd()));
+	});
+
+	it("keeps the reported plan item's link and underscores as text", () => {
+		const tree = parser.parse(reported);
+		const kinds: string[] = [];
+		const walk = (node: Nodes) => {
+			kinds.push(node.type);
+			if ("children" in node) for (const child of node.children) walk(child);
+		};
+		walk(tree);
+		expect(kinds).not.toContain("inlineMath");
+		expect(JSON.stringify(tree)).toContain("MAX_PODS=8 + CREATE_WAIT_MIN=30");
 	});
 });

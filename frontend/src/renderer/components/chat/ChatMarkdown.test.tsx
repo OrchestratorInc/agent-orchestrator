@@ -1590,16 +1590,19 @@ describe("ChatMarkdown math", () => {
 		expect([...streamed.querySelectorAll("pre")].map((pre) => pre.textContent)).toEqual(['const s = "\\\\(no\\\\)";\n', "\\(indented\\)\n", "\\(quoted\\)\n"]);
 	});
 
-	it("typesets padded and digit-followed dollar formulas while streaming as once settled", async () => {
+	it("reads prices as text and formulas as math, the same while streaming as once settled", async () => {
 		useUiStore.setState({ renderMath: true });
-		const text = "The result is $ x^2 $. Costs $5 and $10, $  w $ or $$ y $$.";
+		const text = "The result is $x^2$. Costs $5 and $10, $ w $ or $$ y $$. Cap $20 at https://example.com/a_b Budget $15 (2.42 spent), $a_b$ and $2^{10}$.";
 		const formulas = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-math]")].map((node) => `${node.dataset.math} ${node.dataset.tex} ${node.querySelector(".katex") ? "typeset" : "source"}`);
 		const streamed = render(<ChatMarkdown text={text} streaming />).container;
 		await waitFor(() => expect(streamed.querySelector(".katex")).not.toBeNull());
 		const settled = render(<ChatMarkdown text={text} />).container;
 		await waitFor(() => expect(settled.querySelector(".katex")).not.toBeNull());
 		expect(formulas(streamed)).toEqual(formulas(settled));
-		expect(formulas(settled)).toHaveLength(4);
+		expect(formulas(settled)).toEqual(["inline x^2 typeset", "inline y typeset", "inline a_b typeset", "inline 2^{10} typeset"]);
+		expect(settled).toHaveTextContent("Costs $5 and $10, $ w $ or");
+		expect(settled).toHaveTextContent("Budget $15 (2.42 spent)");
+		expect(settled.querySelector('a[href="https://example.com/a_b"]')).not.toBeNull();
 	});
 
 	it("leaves dollar signs as text while the setting is off", () => {
