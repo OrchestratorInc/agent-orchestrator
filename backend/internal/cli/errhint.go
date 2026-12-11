@@ -74,13 +74,13 @@ func findUnknownCommand(root *cobra.Command, args []string) error {
 	fresh.InitDefaultHelpCmd()
 	cmd, rest, _ := fresh.Find(args)
 	cmd.FParseErrWhitelist.UnknownFlags = !cmd.HasParent()
-	if cmd.ParseFlags(rest) != nil || cmd.Flags().NArg() == 0 || cmd.Flags().Arg(0) == "help" {
-		return nil
+	if cmd.ParseFlags(rest) == nil && cmd.Flags().NArg() > 0 && cmd.Flags().Arg(0) != "help" {
+		if !cmd.HasParent() {
+			return unknownSubcommand(cmd, cmd.Flags().Arg(0))
+		}
+		return usageError{unknownSubcommand(cmd, cmd.Flags().Arg(0))}
 	}
-	if !cmd.HasParent() {
-		return unknownSubcommand(cmd, cmd.Flags().Arg(0))
-	}
-	return usageError{unknownSubcommand(cmd, cmd.Flags().Arg(0))}
+	return nil
 }
 
 func unknownSubcommand(cmd *cobra.Command, typed string) error {

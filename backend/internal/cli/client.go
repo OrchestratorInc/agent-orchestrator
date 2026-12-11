@@ -88,7 +88,7 @@ func (b daemonResponseBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-var apiErrorHints = map[string]string{
+var apiErrorHints = map[string]string{ // #nosec G101 -- daemon error codes, not credentials
 	"SESSION_NOT_FOUND":     "list session ids with `ao session ls`",
 	"PROJECT_NOT_FOUND":     "list project ids with `ao project ls`",
 	"AUTOMATION_NOT_FOUND":  "list automation ids with `ao automation ls`",
