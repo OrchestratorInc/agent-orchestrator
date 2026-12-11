@@ -108,8 +108,10 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 
 	const entries: MenuEntry[] = [...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
 	// While split panes are on, another session's menu shows it beside the
-	// session on screen, to watch and answer both at once.
-	const paneTarget = session.hostId || session.cloud ? null : sessionPaneTargetFor(session.id);
+	// session on screen, to watch and answer both at once. One already shown
+	// as a pane has nothing to split.
+	const splitTarget = session.hostId || session.cloud ? null : sessionPaneTargetFor(session.id);
+	const paneTarget = splitTarget?.showing(session.id) ? null : splitTarget;
 	if (paneTarget) {
 		entries.push(
 			{ kind: "item", id: "session-split-right", icon: <Columns2 aria-hidden="true" />, label: t("tabMenu.splitRight"), onSelect: () => paneTarget.open(session.id, "right"), accelerator: "s" },

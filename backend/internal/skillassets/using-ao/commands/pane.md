@@ -72,8 +72,9 @@ ao pane remove session:<worker-1>                              # take one out ag
   session's pane leaves the split, the rest even out, and the user gets a
   notice with a way to open it.
 - Panes split their row evenly, and even out again when one leaves. One that
-  would be under 160px (below its title bar) is refused
-  with `NO_ROOM`: remove a pane or split the other way (`--side`).
+  would be under 160px (below its title bar) is refused with `NO_ROOM`:
+  remove a pane or split the other way (`--side`). Shrinking the window later
+  does not rearrange panes, so they can end up narrower than that.
 - A session pane lives only in a split. Removing it, or the split, closes it;
   the session keeps running.
 

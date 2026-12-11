@@ -4166,12 +4166,14 @@ html[data-new-desktop-ui] .subagent-thread {
 
 	/* A suggested next message shows its first line, in the same height as an
 	   empty field, so composers line up across a row of panes; the rest
-	   scrolls, and Tab still takes all of it. The field holds its top padding
-	   and one line of the suggestion (the field's size, relaxed leading); the
-	   margin makes up the empty field's height. */
+	   scrolls, and Tab still takes all of it. The line's end fades, so a
+	   longer suggestion never reads as complete. The field holds its top
+	   padding and one line of the suggestion (the field's size, leading-relaxed
+	   1.625); the margin makes up the empty field's height. */
 	.composer-field:has([data-testid="prompt-suggestion"]) {
-		max-height: calc(var(--spacing) + 1.6em);
-		margin-bottom: calc(var(--spacing) * 8 - 1.6em);
+		max-height: calc(var(--spacing) + 1.625em);
+		margin-bottom: calc(var(--spacing) * 8 - 1.625em);
+		mask-image: linear-gradient(to left, transparent, black calc(var(--spacing) * 8));
 	}
 
 	[data-composer-placeholder] > .grid > * {

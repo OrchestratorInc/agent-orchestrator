@@ -1487,9 +1487,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// It belongs to one session's view: this view stays mounted across session
 	// switches, so focus kept from another session's split does not carry over.
 	const [sessionPaneFocus, setSessionPaneFocus] = useState<{ key: string; under: string; sessionId: string } | null>(null);
-	// The pane holding the caret, if any: it wins, so the underline, Cmd-W and
-	// Cmd-Shift-M never point at one pane while the person types in another
-	// (an agent's `ao pane focus` brings a pane on screen without the caret).
+	// The pane the person last pressed or put the caret in, if any: it wins, so
+	// the underline, Cmd-W and Cmd-Shift-M never point at one pane while the
+	// person works in another (an agent's `ao pane focus` brings a pane on
+	// screen without taking either).
 	const [caretPaneKey, setCaretPaneKey] = useState<string | null>(null);
 	const shownLeafKeys = shownGroup ? leafKeys(shownGroup.root) : [];
 	const focusedPaneKey = caretPaneKey && shownLeafKeys.includes(caretPaneKey)
@@ -2369,14 +2370,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	focusPaneRef.current = (key) => {
 		if (shownLayout?.leaves.has(key) && key !== focusedPaneKey) selectTab(key);
 	};
-	// A press in a pane or the caret arriving in it (a Tab, a click on its
-	// composer) focuses it, so the underline and Cmd-W follow the caret.
+	// A press in a pane (its transcript too, which takes no focus) or the caret
+	// arriving in it (a Tab, a click on its composer) focuses it, so the
+	// underline and Cmd-W follow the person, not an agent's `ao pane focus`.
 	useEffect(() => {
 		const onFocusMove = (event: Event) => {
 			const screen = splitScreenRef.current;
 			const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]") : null;
 			const key = screen && pane?.dataset.splitPane && screen.contains(pane) ? pane.dataset.splitPane : null;
-			if (event.type === "focusin") setCaretPaneKey(key);
+			if (event.type === "focusin" || key) setCaretPaneKey(key);
 			if (key) focusPaneRef.current(key);
 		};
 		document.addEventListener("pointerdown", onFocusMove, true);
@@ -2387,7 +2389,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		};
 	}, []);
 	// Puts the caret in a pane's composer or terminal once it is on screen.
-	const focusPaneInput = (key: string) => {
+	const focusPaneInput = useCallback((key: string) => {
 		let frames = 0;
 		const attempt = () => {
 			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
@@ -2396,7 +2398,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			else if (++frames < 60) requestAnimationFrame(attempt);
 		};
 		requestAnimationFrame(attempt);
-	};
+	}, []);
 	const centerColumnRef = useRef<HTMLDivElement | null>(null);
 	const splitDropStateRef = useRef<SplitDropState | null>(null);
 	splitDropStateRef.current = {
@@ -2605,12 +2607,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			const onClose = () => closePane(key);
 			const paneSessionId = sessionPaneId(key);
 			if (paneSessionId) {
+				// Picked from the strip, as from its header: the caret goes in.
+				const onSelectPane = () => {
+					selectTab(key);
+					focusPaneInput(key);
+				};
 				const shown = localSessionsById.get(paneSessionId);
-				if (!shown) return { key, onSelect, onClose, label: paneSessionId, icon: null };
+				if (!shown) return { key, onSelect: onSelectPane, onClose, label: paneSessionId, icon: null };
 				const paneIndicator = getSessionRowIndicator(shown);
 				return {
 					key,
-					onSelect,
+					onSelect: onSelectPane,
 					onClose,
 					onOpen: () => navigateToSession(shown.workspaceId, shown.id),
 					label: sessionPaneTitle(shown),
@@ -2659,7 +2666,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				agentHandleId: tracksAgent ? key : undefined,
 				resumeHarness: shell?.resumeHarness,
 			};
-	}, [centerFileRequestsBySession, closePane, localSessionsById, navigateToSession, reviewerHarness, sessionPaneTitle, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
+	}, [centerFileRequestsBySession, closePane, focusPaneInput, localSessionsById, navigateToSession, reviewerHarness, sessionPaneTitle, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {
@@ -4280,7 +4287,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										style={inPane ? paneStyle(key) : FULL_PANE_STYLE}
 									>
 										<Activity mode={inPane ? "visible" : "hidden"}>
-											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key} session={paneSession} theme={theme} />
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} session={paneSession} theme={theme} />
 										</Activity>
 									</div>
 								);

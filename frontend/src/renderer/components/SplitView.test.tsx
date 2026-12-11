@@ -148,11 +148,14 @@ it("folds other sessions' panes into a count once there are two or more", () => 
 			/>
 		</TooltipProvider>,
 	);
-	// This session's tab and the focused pane keep their names; the rest are a count.
-	expect([...container.querySelectorAll("[data-split-member]")].map((node) => node.getAttribute("data-split-member"))).toEqual(["session", "session:a"]);
+	// This session's tab keeps its name; the other sessions are a count, the
+	// focused one too, so the tab keeps its width as focus moves.
+	expect([...container.querySelectorAll("[data-split-member]")].map((node) => node.getAttribute("data-split-member"))).toEqual(["session"]);
 	expect(queryByText("Write")).toBeNull();
-	const folded = getByRole("tab", { name: "Write, Review" });
-	expect(folded).toHaveTextContent("+2");
+	const folded = getByRole("tab", { name: "Plan, Write, Review" });
+	expect(folded).toHaveTextContent("+3");
+	expect(folded).toHaveAttribute("aria-selected", "true");
+	// A press moves on to the pane after the focused one.
 	fireEvent.click(folded);
 	expect(onSelect).toHaveBeenCalled();
 });
