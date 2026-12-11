@@ -29,6 +29,8 @@ const SESSION_STARTING_POLL_MS = 2_000;
 /** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
 const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
+/** A queued message's request or wait the chat's closing ended: no failure to report. */
+const chatClosed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
 /** How soon an owner's settings the server refused to take are offered again. */
 export const SETTINGS_SHARE_RETRY_MS = 5_000;
 
@@ -761,14 +763,12 @@ export function useCloudConversation(input: {
 	}, [active, orgId, sessionId]);
 
 	/** Rejects with an AbortError once the chat closes: that is no failure to report. */
-	const awaitQueuedOutcome = useCallback(async <T,>(after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
-		const { signal } = queuedWaits.current;
-		const closed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
+	const awaitQueuedOutcome = useCallback(async <T,>(signal: AbortSignal, after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
 		const deadline = Date.now() + QUEUED_STEER_STALE_MS;
 		while (Date.now() < deadline) {
-			if (signal.aborted) throw closed();
+			if (signal.aborted) throw chatClosed();
 			await loadEvents();
-			if (signal.aborted) throw closed();
+			if (signal.aborted) throw chatClosed();
 			for (const event of eventsRef.current) {
 				if (event.sequence <= after) continue;
 				const outcome = outcomeOf(event);
@@ -789,25 +789,28 @@ export function useCloudConversation(input: {
 
 	const promoteQueuedTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
 		if (!orgId) return;
+		const { signal } = queuedWaits.current;
 		let after: number;
 		try {
 			const accepted = await client.steerQueuedMessage(orgId, sessionId, turnId, sendOptions.composerEpoch);
 			after = accepted.event?.sequence ?? eventsRef.current.at(-1)?.sequence ?? 0;
 		} catch (cause) {
-			throw queuedSteerRefusal(cause);
+			throw signal.aborted ? chatClosed() : queuedSteerRefusal(cause);
 		}
-		const outcome = await awaitQueuedOutcome(after, (event) => queuedSteerOutcome(event, turnId));
+		const outcome = await awaitQueuedOutcome(signal, after, (event) => queuedSteerOutcome(event, turnId));
 		if (!outcome) throw new Error(STEER_UNCONFIRMED);
 		if (outcome.kind === "failed") throw new Error(outcome.message);
 	}, [awaitQueuedOutcome, client, orgId, sessionId]);
 
 	const cancelQueuedTurn = useCallback(async (turnId: string) => {
 		if (!orgId) return;
+		const { signal } = queuedWaits.current;
 		const heldThrough = eventsRef.current.at(-1)?.sequence ?? 0;
 		let pending = false;
 		try {
 			pending = (await client.deleteQueuedMessage(orgId, sessionId, turnId)).pending === true;
 		} catch (cause) {
+			if (signal.aborted) throw chatClosed();
 			const refusal = queuedDeleteRefusal(cause);
 			if (refusal) throw refusal;
 		}
@@ -815,7 +818,7 @@ export function useCloudConversation(input: {
 			await loadEvents();
 			return;
 		}
-		const outcome = await awaitQueuedOutcome(heldThrough, (event) => queuedDeleteOutcome(event, turnId));
+		const outcome = await awaitQueuedOutcome(signal, heldThrough, (event) => queuedDeleteOutcome(event, turnId));
 		if (outcome === "delivered") throw new Error(ALREADY_DELIVERED);
 		if (!outcome) throw new Error(DELETE_UNCONFIRMED);
 	}, [awaitQueuedOutcome, client, loadEvents, orgId, sessionId]);

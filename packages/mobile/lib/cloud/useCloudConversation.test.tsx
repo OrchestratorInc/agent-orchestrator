@@ -6,6 +6,7 @@ import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
 import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
+import { CloudError } from "./errors";
 import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
@@ -866,6 +867,25 @@ describe("queued messages", () => {
 		act(() => { renderer!.update(<Probe client={client} active={false} />); });
 		await deleting;
 		expect(isAbortError(failure)).toBe(true);
+	});
+
+	it("reports no refusal for a steer or delete the server turns down after the chat closed", async () => {
+		const { client } = queuedCloud(() => []);
+		let refuse!: () => void;
+		const refused = new Promise<void>((resolve) => { refuse = resolve; });
+		const refusal = async () => { await refused; throw new CloudError("Turn not queued", { status: 409, code: "TURN_NOT_QUEUED" }); };
+		(client.steerQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		await open(client);
+		await settle();
+		const failures: unknown[] = [];
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		close();
+		refuse();
+		await Promise.all([steering, deleting]);
+		expect(failures).toHaveLength(2);
+		expect(failures.every(isAbortError)).toBe(true);
 	});
 
 	it("deletes a queued message", async () => {
