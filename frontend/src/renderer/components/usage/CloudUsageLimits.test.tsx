@@ -78,6 +78,9 @@ describe("CloudUsageLimits", () => {
 			limits={[
 				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
 					{ id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", usedPercent: 25, resetsAt: "2026-11-30T18:00:00Z" },
+					// Two models on a five-hour window keep their own names.
+					{ id: "agy:gemini-4-neon", label: "Gemini 4 Neon", usedPercent: 40, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
+					{ id: "agy:gemini-4-argon", label: "Gemini 4 Argon", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
 				] }),
 			]}
 		/>);
@@ -86,6 +89,8 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
 		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
 	});
 
 	it("says when an account has no reading yet, and when its reading is old", () => {

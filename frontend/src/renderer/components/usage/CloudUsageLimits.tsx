@@ -146,7 +146,7 @@ export function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpA
 	const hasReset = resetAt !== null && resetAt.getTime() <= now.getTime();
 	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
 	const tone = usedTone(used);
-	const label = cloudWindowLabel(window, t);
+	const label = cloudWindowLabel(window, harness, t);
 	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
 	const resets = formatResetTime(window.resetsAt, now, i18n.language);
 	const resetTitle = resetAt && !hasReset
@@ -177,7 +177,9 @@ export function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpA
 }
 
 /** The plan's usual windows by their length, so they read the same in every language; any other keeps the label the control plane sent. */
-export function cloudWindowLabel(window: Pick<CloudCpAgentAccountLimitWindow, "label" | "durationMinutes">, t: TFunction): string {
+export function cloudWindowLabel(window: Pick<CloudCpAgentAccountLimitWindow, "label" | "durationMinutes">, harness: string, t: TFunction): string {
+	// agy's windows are one per model; a duration name would make two models' bars look the same.
+	if (harness === "agy") return window.label;
 	if (window.durationMinutes === 300) return t("usage.cloudLimits.window.fiveHour");
 	if (window.durationMinutes === 7 * 24 * 60) return t("usage.cloudLimits.window.weekly");
 	return window.label;
