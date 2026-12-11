@@ -608,10 +608,16 @@ describe("ChatMarkdown", () => {
 		const onSessionLinkOpen = vi.fn();
 		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
 		const [own, other] = screen.getAllByRole("link");
-		expect(own).toHaveAttribute("href", "ao://sessions/project/session");
-		expect(other).toHaveAttribute("href", otherHost);
+		expect(own).toHaveAttribute("href", url);
+		fireEvent.pointerOver(own, { pointerType: "mouse" });
+		await waitFor(() => expect(sessionPreview).toHaveBeenCalledWith(expect.objectContaining({ href: "ao://sessions/project/session" })));
 		await userEvent.setup().click(own);
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await userEvent.setup().click(other);
+		expect(openExternal).toHaveBeenCalledWith(otherHost);
+		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		openExternal.mockRestore();
 	});
 
 	describe("a pull request link", () => {

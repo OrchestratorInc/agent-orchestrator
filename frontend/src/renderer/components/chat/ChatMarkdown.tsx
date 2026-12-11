@@ -543,6 +543,7 @@ type MarkdownLinkProps = {
 	labelText?: string;
 	/** Where a session link's hover card opens, and an extra line it shows. */
 	preview?: SessionLinkPreview;
+	sessionRoute?: string;
 };
 
 function MarkdownLink(props: MarkdownLinkProps) {
@@ -560,8 +561,7 @@ function MarkdownLink(props: MarkdownLinkProps) {
 }
 
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
-	const link = sessionLinkForWebLink(props.href, useChatLinkWorkspaces());
-	return <MarkdownLinkTarget {...props} href={link ?? props.href} />;
+	return <MarkdownLinkTarget {...props} sessionRoute={sessionLinkForWebLink(props.href, useChatLinkWorkspaces())} />;
 }
 
 /**
@@ -634,14 +634,15 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 	);
 }
 
-function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
+function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
 	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
 		? workspaceFilePath(hrefTarget, workspacePaths) ?? findFile(hrefTarget) ?? explicitWorkspaceFilePath(hrefTarget)
 		: undefined;
-	const sessionLink = Boolean(href && isAoLink(href));
+	const route = sessionRoute ?? href;
+	const sessionLink = Boolean(route && isAoLink(route));
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
@@ -684,9 +685,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			menuPath={menuPath ?? (href && (filePath || isPotentialWorkspaceFileLink(href)) ? normalizeWorkspaceFileReference(href) : undefined)}
 			onFileOpen={onFileOpen}
 			hoverPreview={placeLink ? undefined : sessionLink
-				? () => isSessionLink(href!)
-					? <SessionLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(href!))} {...preview} />
-					: <ArtifactLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+				? () => isSessionLink(route!)
+					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(route!))} {...preview} />
+					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
 					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
 					: markdownPreviewPath
@@ -703,9 +704,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 						return;
 					}
 				}
-				if (href && sessionLink) {
+				if (route && sessionLink) {
 					event.preventDefault();
-					onSessionLinkOpen?.(href);
+					onSessionLinkOpen?.(route);
 					return;
 				}
 				// A PR a local session owns opens in its PR view; a modified click,
