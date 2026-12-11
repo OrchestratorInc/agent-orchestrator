@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
@@ -154,10 +155,10 @@ func waitSessionIDs(args map[string]any) ([]string, error) {
 		}
 	}
 	if len(ids) == 0 || len(ids) > maxWaitSessions {
-		return nil, fmt.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
+		return nil, errors.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
 	}
 	if caller := callerSession(); slices.Contains(ids, caller) {
-		return nil, fmt.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
+		return nil, errors.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
 	}
 	return ids, nil
 }
@@ -316,7 +317,7 @@ func resolveProjectID(ctx context.Context, s *server, args map[string]any) (stri
 		} `json:"session"`
 	}
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &own); err != nil {
-		return "", fmt.Errorf("could not resolve this session's project; pass projectId: %w", err)
+		return "", errors.Errorf("could not resolve this session's project; pass projectId: %w", err)
 	}
 	if own.Session.ProjectID == "" {
 		return "", errors.New("this session has no project; pass projectId")
@@ -347,9 +348,9 @@ func fetchProjectConfig(ctx context.Context, s *server, projectID string) (map[s
 	}
 	if resp.Status != "ok" {
 		if msg := strings.TrimSpace(resp.Project.ResolveError); msg != "" {
-			return nil, fmt.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
+			return nil, errors.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
 		}
-		return nil, fmt.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
+		return nil, errors.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
 	}
 	return resp.Project.Config, nil
 }
@@ -477,18 +478,18 @@ func (s *server) awaitSessionStart(ctx context.Context, id string) (map[string]a
 			Session map[string]any `json:"session"`
 		}
 		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
-			return nil, fmt.Errorf("session %s: wait for start: %w", id, err)
+			return nil, errors.Errorf("session %s: wait for start: %w", id, err)
 		}
 		session := current.Session
 		switch {
 		case session["isTerminated"] == true:
-			return nil, fmt.Errorf("session %s was archived before it started", id)
+			return nil, errors.Errorf("session %s was archived before it started", id)
 		case session["provisionState"] == "failed":
 			reason, _ := session["provisionError"].(string)
 			if reason = strings.TrimSpace(reason); reason == "" {
 				reason = "unknown error"
 			}
-			return nil, fmt.Errorf("session %s failed to start: %s", id, reason)
+			return nil, errors.Errorf("session %s failed to start: %s", id, reason)
 		case session["provisionState"] != "provisioning":
 			return session, nil
 		}

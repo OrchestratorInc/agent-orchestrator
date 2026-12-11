@@ -3,9 +3,9 @@
 package browserchrome
 
 import (
-	"errors"
-
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Windows Chrome reads native hosts from the registry, so the manifest stays

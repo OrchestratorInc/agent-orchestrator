@@ -78,3 +78,28 @@ func TestInitializationSentinelsHaveNoStack(t *testing.T) {
 		})
 	}
 }
+
+func TestWithStackKeepsTheErrorAndAddsWhereItWasReturned(t *testing.T) {
+	if WithStack(nil) != nil {
+		t.Fatal("nil must stay nil")
+	}
+	bare := context.DeadlineExceeded
+	wrapped := WithStack(bare)
+	if wrapped.Error() != bare.Error() {
+		t.Fatalf("message changed: %q", wrapped.Error())
+	}
+	if !Is(wrapped, bare) || Unwrap(wrapped) != bare { //nolint:errorlint // Verify direct cause identity.
+		t.Fatal("lost the wrapped error")
+	}
+	if len(sentry.ExtractStacktrace(wrapped).Frames) == 0 {
+		t.Fatal("no stack")
+	}
+	stacked := New("already stacked")
+	if WithStack(stacked) != stacked { //nolint:errorlint // Verify the same error comes back.
+		t.Fatal("an error that already has a stack must come back unchanged")
+	}
+	outer := fmt.Errorf("outer: %w", stacked)
+	if WithStack(outer) != outer { //nolint:errorlint // Verify the same error comes back.
+		t.Fatal("an error whose chain has a stack must come back unchanged")
+	}
+}

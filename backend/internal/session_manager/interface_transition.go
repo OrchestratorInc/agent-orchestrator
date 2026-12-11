@@ -1075,7 +1075,7 @@ func (m *Manager) preflightInterfaceTarget(
 ) error {
 	if transition.TargetMode == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		project, err := m.loadProject(ctx, rec.ProjectID)
 		if err != nil {
@@ -1131,7 +1131,7 @@ func (m *Manager) preflightLaunchAuth(ctx context.Context, agent ports.Agent, re
 		return nil
 	}
 	if status == ports.AgentAuthStatusUnauthorized {
-		return ports.ErrAgentAuthRequired
+		return errors.WithStack(ports.ErrAgentAuthRequired)
 	}
 	return nil
 }
@@ -1675,7 +1675,7 @@ func (m *Manager) moveInterfaceTransitionWithNativeID(
 ) error {
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1729,7 +1729,7 @@ func (m *Manager) deliverTransitionMessages(
 	defer m.transitionDeliveryAttemptMu.Unlock()
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
-		return ports.ErrChatUnsupported
+		return errors.WithStack(ports.ErrChatUnsupported)
 	}
 	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
 	defer cancel()

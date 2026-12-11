@@ -19,11 +19,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -48,7 +48,7 @@ var ExtensionID = mustExtensionID(ExtensionPublicKey)
 func ExtensionIDFromKey(key string) (string, error) {
 	der, err := base64.StdEncoding.DecodeString(key)
 	if err != nil {
-		return "", fmt.Errorf("decode extension key: %w", err)
+		return "", errors.Errorf("decode extension key: %w", err)
 	}
 	sum := sha256.Sum256(der)
 	digits := hex.EncodeToString(sum[:16])
@@ -118,11 +118,11 @@ func WriteEndpoint(path string, endpoint Endpoint) error {
 func ReadEndpoint(path string) (Endpoint, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Endpoint{}, fmt.Errorf("read browser endpoint: %w", err)
+		return Endpoint{}, errors.Errorf("read browser endpoint: %w", err)
 	}
 	var endpoint Endpoint
 	if err := json.Unmarshal(data, &endpoint); err != nil {
-		return Endpoint{}, fmt.Errorf("parse browser endpoint: %w", err)
+		return Endpoint{}, errors.Errorf("parse browser endpoint: %w", err)
 	}
 	if endpoint.Address == "" || endpoint.Token == "" {
 		return Endpoint{}, errors.New("browser endpoint is incomplete")

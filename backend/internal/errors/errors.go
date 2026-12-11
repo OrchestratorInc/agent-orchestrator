@@ -28,32 +28,70 @@ func withStack(err error) error {
 	if err == nil {
 		return nil
 	}
-	pcs := make([]uintptr, 32)
-	for {
-		n := runtime.Callers(3, pcs)
-		if n < len(pcs) {
-			pcs = pcs[:n]
-			break
-		}
-		pcs = make([]uintptr, len(pcs)*2)
-	}
-	// Package initialization is not a runtime failure site. Keep these errors
-	// stackless so reporting can use the recorded failure site instead.
-	frames := runtime.CallersFrames(pcs)
-	for {
-		frame, more := frames.Next()
-		if frame.Function == "runtime.doInit" || frame.Function == "runtime.doInit1" {
-			return err
-		}
-		if !more {
-			break
-		}
+	pcs, ok := callerStack(4)
+	if !ok {
+		return err
 	}
 	stack := &stackError{err: err, pcs: pcs}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		return &joinedError{stackError: stack, causes: joined.Unwrap()}
 	}
 	return stack
+}
+
+// callerStack records the stack skip frames up, counting runtime.Callers as 0.
+// Package initialization is not a runtime failure site, so it reports false
+// there and the error stays stackless; reporting then uses the failure site.
+func callerStack(skip int) ([]uintptr, bool) {
+	pcs := make([]uintptr, 32)
+	for {
+		n := runtime.Callers(skip, pcs)
+		if n < len(pcs) {
+			pcs = pcs[:n]
+			break
+		}
+		pcs = make([]uintptr, len(pcs)*2)
+	}
+	frames := runtime.CallersFrames(pcs)
+	for {
+		frame, more := frames.Next()
+		if frame.Function == "runtime.doInit" || frame.Function == "runtime.doInit1" {
+			return nil, false
+		}
+		if !more {
+			return pcs, true
+		}
+	}
+}
+
+// returnedError marks where an error without a stack was returned. Unlike
+// stackError it unwraps to the error itself, so Is and As still match it.
+type returnedError struct {
+	err error
+	pcs []uintptr
+}
+
+func (e *returnedError) Error() string         { return e.err.Error() }
+func (e *returnedError) Unwrap() error         { return e.err }
+func (e *returnedError) StackTrace() []uintptr { return append([]uintptr(nil), e.pcs...) }
+
+// WithStack records the caller's stack on an error that has none, such as a
+// standard library error or a package sentinel returned as it is. The message
+// and Is/As matching are unchanged. An error whose chain already carries a
+// stack comes back unchanged, so the origin stays the one reported.
+func WithStack(err error) error {
+	if err == nil {
+		return nil
+	}
+	var stacked interface{ StackTrace() []uintptr }
+	if stderrors.As(err, &stacked) && len(stacked.StackTrace()) > 0 {
+		return err
+	}
+	pcs, ok := callerStack(3)
+	if !ok {
+		return err
+	}
+	return &returnedError{err: err, pcs: pcs}
 }
 
 // New records the caller stack outside package initialization.

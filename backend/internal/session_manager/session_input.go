@@ -96,7 +96,7 @@ func (m *Manager) ValidateSessionMessageInput(ctx context.Context, rec domain.Se
 		return nil
 	}
 	if !m.enableSerializedInput(rec.ID) {
-		return ports.ErrTerminalMessageNotReady
+		return errors.WithStack(ports.ErrTerminalMessageNotReady)
 	}
 	reader, available := m.runtime.(ports.StyledTerminalOutputReader)
 	if !available {
