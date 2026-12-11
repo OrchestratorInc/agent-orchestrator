@@ -1026,7 +1026,7 @@ function NewChatHostPicker({ projectId, hostId, disabled, onChange }: { projectI
 			showCaret={false}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					<Monitor aria-hidden="true" className="size-3.5 text-muted-foreground" />
+					<Monitor aria-hidden="true" className="size-icon-sm text-muted-foreground" />
 					<span className="min-w-0 truncate">{label(current)}</span>
 				</span>
 			)}
