@@ -1724,6 +1724,8 @@ export const ComposerEditor = forwardRef<
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
+			{/* The frame is what narrow-composer rules measure, so they can also size the field. */}
+			<div className="composer-field-frame">
 			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
@@ -1783,6 +1785,7 @@ export const ComposerEditor = forwardRef<
 					onComplete={onComplete}
 					onEnter={onEnter}
 				/>
+			</div>
 			</div>
 			</ComposerImages.Provider>
 		</LexicalComposer>
