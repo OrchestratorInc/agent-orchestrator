@@ -4546,8 +4546,6 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "최신 Orchestrator Cloud 필요",
 	"artifacts.share.pageFiles.libraries_one": "{{hosts}}에서 파일 {{count}}개를 링크에 복사했습니다.",
 	"artifacts.share.pageFiles.libraries_other": "{{hosts}}에서 파일 {{count}}개를 링크에 복사했습니다.",
-	"artifacts.share.pageFiles.downloads_one": "페이지가 다운로드용으로 연결한 파일 {{count}}개는 클릭하면 해당 이름으로 저장됩니다.",
-	"artifacts.share.pageFiles.downloads_other": "페이지가 다운로드용으로 연결한 파일 {{count}}개는 클릭하면 해당 이름으로 저장됩니다.",
 	"artifacts.share.pageFiles.limitedVideos_one": "동영상 {{count}}개가 일부 브라우저에서 재생되지 않는 HEVC 또는 ProRes를 사용합니다. 어디서나 재생되도록 H.264 MP4로 내보내세요.",
 	"artifacts.share.pageFiles.limitedVideos_other": "동영상 {{count}}개가 일부 브라우저에서 재생되지 않는 HEVC 또는 ProRes를 사용합니다. 어디서나 재생되도록 H.264 MP4로 내보내세요.",
 	"artifacts.share.pageFiles.reason.library_host": "복사할 수 없는 사이트에 있음",

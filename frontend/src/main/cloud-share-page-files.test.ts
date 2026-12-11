@@ -22,8 +22,6 @@ import {
 	stylesheetReferences,
 	maskedSource,
 	MAX_SCANNED_PAGE_FILES_BYTES,
-	MAX_DOWNLOAD_NAME_BYTES,
-	downloadName,
 } from "./cloud-share-page-files";
 
 describe("pageFileReferences", () => {
@@ -74,16 +72,13 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["./lib/helper.js", "/abs.js", "../lib/helper-v2.js", "helper"]);
 		expect(pageFileReferences(html).filter((reference) => reference.bare).map((reference) => reference.url)).toEqual(["helper"]);
 	});
-	it("finds every file a link saves, with its download attribute, and no other file a link opens", () => {
+	it("follows a link only to a page, with or without a download attribute", () => {
 		const html = `<a href="data.csv" download="Q3 data.csv">CSV</a><a href="report.pdf#page=3">PDF</a><a download href="bundle.zip">Zip</a>
-<area href="map.png" download="">
+<area href="map.png" download=""><a href="notes.md">Notes</a><a href="files/">Folder</a><a href="docs/Guide.HTM#top" download>Guide</a>
 <a href="https://x.test/file.zip" download>Away</a><a href="//cdn.test/a.zip">Away</a><a href="mailto:a@b.test">Mail</a><a href="javascript:void(0)">JS</a>
 <a href="#top">Top</a><a href="?tab=2">Tab</a><a>Anchor</a><a href="">Here</a>`;
-		expect(pageFileReferences(html)).toEqual([
-			{ url: "data.csv", download: "Q3 data.csv" },
-			{ url: "bundle.zip", download: "" },
-			{ url: "map.png", download: "" },
-		]);
+		// A plain link to a file that isn't a page is left alone: sharing a page never publishes notes.md or data.csv beside it.
+		expect(pageFileReferences(html)).toEqual([{ url: "docs/Guide.HTM#top" }]);
 	});
 });
 
@@ -95,28 +90,6 @@ describe("importMapFiles", () => {
 	});
 });
 
-
-describe("downloadName", () => {
-	it("is the name the page gives, made one file name", () => {
-		expect(downloadName("Q3 data (final).csv", "data/q3.csv")).toBe("Q3 data (final).csv");
-		expect(downloadName("../reports/q3.csv", "data/q3.csv")).toBe("_reports_q3.csv");
-		expect(downloadName("a\\b\u0007.csv", "data/q3.csv")).toBe("a_b.csv");
-		expect(downloadName("  .hidden.  ", "data/q3.csv")).toBe("hidden");
-	});
-
-	it("is the file's own name when the page gives none, or nothing is left", () => {
-		expect(downloadName("", "data/q3.csv")).toBe("q3.csv");
-		expect(downloadName(" .. ", "data/q3.csv")).toBe("q3.csv");
-		expect(downloadName("", "q3.csv")).toBe("q3.csv");
-	});
-
-	it("is cut to MAX_DOWNLOAD_NAME_BYTES, keeping its extension and whole characters", () => {
-		const long = downloadName(`${"é".repeat(200)}.csv`, "a.csv");
-		expect(Buffer.byteLength(long)).toBeLessThanOrEqual(MAX_DOWNLOAD_NAME_BYTES);
-		expect(long).toBe(`${"é".repeat(125)}.csv`);
-		expect(downloadName("a".repeat(300), "a.csv")).toBe("a".repeat(MAX_DOWNLOAD_NAME_BYTES));
-	});
-});
 
 describe("stylesheetReferences", () => {
 	it("finds url() and @import, not what a comment holds", () => {
@@ -368,7 +341,7 @@ describe("findPageFiles following what the page's files use", () => {
 		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath], fingerprint: `v:${file.relativePath}` } : null));
 		const { files, skipped } = await findPageFiles("site/index.html", html, resolve, read);
 		expect(files.map((file) => file.path)).toEqual([
-			// A plain link to report.zip is left alone: only pages and files a link saves go along.
+			// A plain link to report.zip is left alone: a link brings along only a page.
 			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html",
 			"js/util.mjs",
 			// A script's fetch() resolves from the page, not from js/.
@@ -723,7 +696,7 @@ describe("findPageFiles beside the page's folder", () => {
 	});
 });
 
-describe("findPageFiles with the files the page's links save", () => {
+describe("findPageFiles with the page's links", () => {
 	const tree: Record<string, string> = {
 		"site/data.csv": "a,b",
 		"site/img/chart.png": "png",
@@ -737,26 +710,15 @@ describe("findPageFiles with the files the page's links save", () => {
 	};
 	const read = async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath] } : null);
 
-	it("names each file a link saves by the first name the page gives it, wherever else it is used", async () => {
+	it("includes a page a link opens, and no other file a link opens, on the page or a linked page", async () => {
 		const html = `<img src="img/chart.png"><a href="img/chart.png" download="Chart.png">Save chart</a>
 <a href="data.csv?v=2" download="Q3/data.csv">CSV</a><a href="data.csv" download="Other.csv">Again</a>
-<a href="report.pdf">Report</a><a href="about.html">About</a><a href="gone.zip" download>Gone</a><a href="files/" download>Folder</a><a href="notes/">Plain folder</a>`;
+<a href="report.pdf">Report</a><a href="about.html">About</a><a href="gone.zip" download>Gone</a><a href="files/">Folder</a>`;
 		const found = await findPageFiles("site/index.html", html, resolve, read);
-		const names = Object.fromEntries(found.files.map((file) => [file.path, file.downloadName]));
-		expect(names).toEqual({
-			// An image the page shows and also saves keeps showing: browsers ignore the name for an <img>.
-			"img/chart.png": "Chart.png",
-			// The query names the same file; the first name, made one file name, wins.
-			"data.csv": "Q3_data.csv",
-			// A plain link brings along a page, which opens. report.pdf, linked the same way, stays behind.
-			"about.html": undefined,
-			// A linked page's own download links count too.
-			"files/notes.txt": "notes.txt",
-		});
-		expect(found.skipped).toEqual([
-			{ reference: "gone.zip", reason: "missing", relativePath: "site/gone.zip" },
-			// A folder can't be saved; a plain link to one is left alone, as any plain link to a file that isn't a page.
-			{ reference: "files/", reason: "unservable" },
-		]);
+		// The image goes because the page shows it; data.csv, report.pdf, gone.zip, the folder and
+		// about.html's own link to files/notes.txt are plain links to files that aren't pages.
+		expect(found.files.map((file) => file.path).sort()).toEqual(["about.html", "img/chart.png"]);
+		expect(found.files.some((file) => "downloadName" in file)).toBe(false);
+		expect(found.skipped).toEqual([]);
 	});
 });

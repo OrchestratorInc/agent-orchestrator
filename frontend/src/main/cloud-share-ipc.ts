@@ -263,29 +263,12 @@ function cloudPageLibrarySkips(external: PageExternalReference[]): PageFileSkip[
 }
 
 /**
- * The name each found file is saved under, to send with it: only to a
- * control plane that takes names (SharePageFeatures.downloads). One that
- * predates them refuses the field, and serves those files inline.
- */
-async function downloadNames(files: Array<{ path: string; downloadName?: string }>, features: () => Promise<SharePageFeatures>): Promise<Map<string, string>> {
-	const named = files.filter((used) => used.downloadName);
-	if (named.length === 0 || !(await features()).downloads) return new Map();
-	return new Map(named.map((used) => [used.path, used.downloadName as string]));
-}
-
-/** used with the name it is saved under, if it has one. */
-function withDownloadName<F extends { path: string }>(used: F, names: Map<string, string>): F & { downloadName?: string } {
-	const downloadName = names.get(used.path);
-	return downloadName ? { ...used, downloadName } : used;
-}
-
-/**
  * What publishing a page did with its files, for the popover to say. The
  * videos the control plane refused are added to what the page left out, as a
  * missing file is; onRefusedVideo gets each one refused for being a video,
  * by its path in the session's artifacts.
  */
-function pageFilesOutcome(page: PageFilesTaken<{ path: string; downloadName?: string }>, uploaded: PageFilesOutcome | undefined, onRefusedVideo?: (relativePath: string) => void): CloudSharePageFiles | undefined {
+function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutcome | undefined, onRefusedVideo?: (relativePath: string) => void): CloudSharePageFiles | undefined {
 	if (!uploaded) return undefined;
 	const left = [
 		...uploaded.refusedVideos.map((refused) => [refused, "video"] as const),
@@ -299,11 +282,6 @@ function pageFilesOutcome(page: PageFilesTaken<{ path: string; downloadName?: st
 	// What went beyond the page's folder, of what the control plane took.
 	const leftOut = new Set(page.skipped.flatMap((skip) => (skip.relativePath ? [skip.relativePath] : [])));
 	const outside = uploaded.unsupported ? [] : (page.outside ?? []).filter((used) => !leftOut.has(used.referencedPath));
-	// What the link saves by name when clicked, of what it serves.
-	const downloads = uploaded.unsupported ? [] : page.files.flatMap((used) => {
-		const relativePath = page.referenced.get(used.path) ?? used.path;
-		return used.downloadName && !leftOut.has(relativePath) ? [relativePath] : [];
-	});
 	// What the link serves that some browsers can't play.
 	const limited = uploaded.unsupported ? [] : (page.limitedVideos ?? []).flatMap((served) => {
 		const relativePath = page.referenced.get(served) ?? served;
@@ -320,7 +298,6 @@ function pageFilesOutcome(page: PageFilesTaken<{ path: string; downloadName?: st
 		left: page.skipped.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map(({ reference, reason }) => ({ reference, reason })),
 		...(outside.length > 0 ? { outside: { count: outside.length, files: outside.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map((used) => used.relativePath) } } : {}),
 		...(page.libraries && !uploaded.unsupported ? { libraries: page.libraries } : {}),
-		...(downloads.length > 0 ? { downloads: { count: downloads.length, files: downloads.slice(0, MAX_LISTED_PAGE_FILE_SKIPS) } } : {}),
 		...(limited.length > 0 ? { limitedVideos: { count: limited.length, files: limited.slice(0, MAX_LISTED_PAGE_FILE_SKIPS) } } : {}),
 	};
 }
@@ -607,11 +584,10 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
 		for (const used of found.files) fingerprints[used.referencedPath] = used.file.sha256;
-		const names = await downloadNames(found.files, features);
 		return {
 			// Each is bound to the version listed, the one its fingerprint records:
 			// one committed again since is left out and named missing.
-			files: found.files.map((used) => withDownloadName({ path: used.path, artifactPath: used.referencedPath, sha256: used.file.sha256 }, names)),
+			files: found.files.map((used) => ({ path: used.path, artifactPath: used.referencedPath, sha256: used.file.sha256 })),
 			skipped: [...found.skipped, ...cloudPageLibrarySkips(found.external)],
 			referenced: new Map(found.files.map((used) => [used.path, used.referencedPath])),
 			fingerprints,
@@ -921,7 +897,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					const result = results[index];
 					return used.scannedFingerprint !== undefined && result !== undefined && !("reason" in result) && !sameShareFingerprint(used.scannedFingerprint, result.fingerprint);
 				})) return await changed();
-				const hostNames = await downloadNames(found.files, features);
 				// In the page's order, as a local page's are.
 				found.files.forEach((used, index) => {
 					const result = results[index];
@@ -931,7 +906,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 						if (result.relativePath && pageFiles) pageFiles.fingerprints[result.relativePath] = "";
 						return;
 					}
-					pageFiles?.files.push(withDownloadName({ path: used.path, snapshot: result }, hostNames));
+					pageFiles?.files.push({ path: used.path, snapshot: result });
 					pageFiles?.referenced.set(used.path, used.referencedPath);
 					const beside = found.outside.find((entry) => entry.referencedPath === used.referencedPath);
 					if (beside) pageFiles?.outside?.push(beside);
@@ -1200,7 +1175,6 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				if (failure) throw failure.reason;
 				if (controller.signal.aborted) return { status: "cancelled" };
 				if (rewritten) return await changed();
-				const names = await downloadNames(found.files, features);
 				// In the page's order, as it found them.
 				found.files.forEach((used, index) => {
 					const result = results[index];
@@ -1210,7 +1184,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 						fingerprints[used.referencedPath] = "";
 						return;
 					}
-					files.push(withDownloadName({ path: used.path, snapshot: result }, names));
+					files.push({ path: used.path, snapshot: result });
 					referenced.set(used.path, used.referencedPath);
 					fingerprints[used.referencedPath] = pageFileVersion(used.file, result.fingerprint);
 				});

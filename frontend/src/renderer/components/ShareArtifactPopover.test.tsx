@@ -191,20 +191,6 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(popover.textContent).toContain("On a site that can't be copied");
 	});
 
-	it("names the files a published page's links save, once opened, with nothing else to say", async () => {
-		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
-			included: 3, skipped: 0, videos: 0, unsupported: false, left: [],
-			downloads: { count: 2, files: ["docs/data.csv", "docs/bundle.zip"] },
-		} });
-		const popover = await openPopover(cloudFile);
-		await within(popover).findByText("Published");
-		const toggle = within(popover).getByRole("button", { name: "2 files the page links to for download save under their names when clicked." });
-		expect(popover.querySelector("[data-share-download-files]")).toBeTruthy();
-		await userEvent.click(toggle);
-		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
-		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["docs/data.csv", "docs/bundle.zip"]);
-	});
-
 	it("names the videos a published page includes that some browsers can't play", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
 			included: 2, skipped: 0, videos: 0, unsupported: false, left: [],
