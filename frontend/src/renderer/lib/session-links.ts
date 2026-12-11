@@ -11,6 +11,7 @@ export type SessionLinkWorkspace = {
 };
 
 const SESSION_LINK_PREFIX = "ao://sessions/";
+const WEB_SESSION_LINK_PREFIX = "https://orchestrator.inc/open/session/";
 const ARTIFACT_SEGMENT = "artifacts";
 // Session and artifact links, and in-app place links (app-links.ts).
 const RAW_SESSION_LINK = /ao:\/\/(?:sessions|settings|artifacts|automations|projects)\b\S*/g;
@@ -54,6 +55,16 @@ export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined
 /** The canonical session route, `ao://sessions/{project}/{session}`, with each id percent-encoded. */
 export function sessionLink(projectId: string, sessionId: string): string {
 	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`;
+}
+
+export function cloudSessionWebLink(projectId: string, sessionId: string, orgId: string): string {
+	return `${WEB_SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
+}
+
+export function webSessionAoLink(value: string): string | undefined {
+	if (!value.startsWith(WEB_SESSION_LINK_PREFIX)) return undefined;
+	const link = SESSION_LINK_PREFIX + value.slice(WEB_SESSION_LINK_PREFIX.length).split(/[?#]/)[0];
+	return isSessionLink(link) ? link : undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */

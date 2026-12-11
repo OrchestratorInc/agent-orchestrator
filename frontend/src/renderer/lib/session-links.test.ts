@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { artifactLinkForPath, artifactLinkForTarget, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath } from "./session-links";
+import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, webSessionAoLink } from "./session-links";
 
 describe("session links", () => {
 	it.each([
@@ -15,6 +15,24 @@ describe("session links", () => {
 		"ao://user@sessions/project/session", "ao://sessions/project/%ZZ", "ao://sessions/project/%2Faction",
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
+
+	it.each([
+		["https://orchestrator.inc/open/session/project/session", "ao://sessions/project/session"],
+		["https://orchestrator.inc/open/session/__standalone__/s-1?host=h_1", "ao://sessions/__standalone__/s-1"],
+		["https://orchestrator.inc/open/session/project%20one/s:1#x", "ao://sessions/project%20one/s:1"],
+		[cloudSessionWebLink("prj 1", "ses_1", "org&1"), "ao://sessions/prj%201/ses_1"],
+	])("maps the web link %s to the in-app route", (url, expected) => expect(webSessionAoLink(url)).toBe(expected));
+
+	it.each([
+		"https://orchestrator.inc/open/session/project", "https://orchestrator.inc/open/session/project/session/extra",
+		"https://orchestrator.inc/open/session/project/session/", "https://orchestrator.inc/open/session//session",
+		"https://evil.example/open/session/project/session", "http://orchestrator.inc/open/session/project/session",
+		"https://orchestrator.inc.evil.example/open/session/project/session", "https://orchestrator.inc/open/session/project/%ZZ",
+	])("leaves %s as a web link", (url) => expect(webSessionAoLink(url)).toBeUndefined());
+
+	it("builds the Cloud web link the CLI prints", () => {
+		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");
+	});
 
 	it("trims adjacent punctuation while preserving encoded IDs", () => {
 		expect(findSessionLinks("See (ao://sessions/p/s), then ao://sessions/p/t.")).toEqual([

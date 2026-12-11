@@ -592,6 +592,8 @@ describe("ChatMarkdown", () => {
 	it.each([
 		"ao://sessions/project/session",
 		"[Open session](ao://sessions/project/session)",
+		"https://orchestrator.inc/open/session/project/session?host=h_1",
+		"[Open session](https://orchestrator.inc/open/session/project/session?host=cloud&org=org_1)",
 	])("renders and activates a canonical session link: %s", async (text) => {
 		const onSessionLinkOpen = vi.fn();
 		renderWithSessionLinkHandler(text, onSessionLinkOpen);
