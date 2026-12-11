@@ -5,6 +5,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	ChevronDown,
 	ChevronRight,
 	CircleCheck,
 	CircleX,
@@ -514,7 +515,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<>
 						<QuickRow
 							arrow
-							icon={null}
+							icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 							label={t("bots.sessions.title")}
 							muted
 							onClick={() => jumpTo("summary")}
@@ -532,12 +533,17 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
-							<QuickOverflowToggle
-								expanded={sessionsExpanded}
-								moreLabel={t("shell.showMore")}
-								onToggle={() => setSessionsExpanded((current) => !current)}
-								testId="quick-details-session-overflow-toggle"
-							/>
+							// A row like the sessions above it: the chevron sits in their icon column.
+							<button
+								aria-expanded={sessionsExpanded}
+								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+								data-testid="quick-details-session-overflow-toggle"
+								onClick={() => setSessionsExpanded((current) => !current)}
+								type="button"
+							>
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
+								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
+							</button>
 						) : null}
 						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
 					</>
