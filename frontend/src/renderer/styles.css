@@ -7857,6 +7857,13 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	user-select: none;
 }
 
+:is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
+	--ruto-fill: color-mix(in srgb, var(--foreground) 34%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 48%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 46%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+}
+
 .ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
 	stroke: var(--ruto-ink);
 	stroke-width: 1.3;

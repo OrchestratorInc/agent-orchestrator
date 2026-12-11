@@ -701,6 +701,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "サンドボックスが応答しなくなりました",
 	"cloud.startupError.providerUnavailableTitle": "サンドボックスプロバイダーが応答しませんでした",
 	"board.empty.body": "開始したタスクがここに表示されます。",
+	"board.empty.startOrchestrator": "オーケストレーターを開始",
 	"board.empty.title": "タスクはまだありません",
 	"board.search": "ボードを検索",
 	"board.searchClear": "検索をクリア",

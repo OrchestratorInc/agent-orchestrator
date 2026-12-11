@@ -668,6 +668,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "The sandbox stopped responding",
 	"cloud.startupError.providerUnavailableTitle": "The sandbox provider didn't respond",
 	"board.empty.body": "Tasks you start show up here.",
+	"board.empty.startOrchestrator": "Start orchestrator",
 	"board.empty.title": "No tasks yet",
 	"board.search": "Search through board",
 	"board.searchClear": "Clear search",

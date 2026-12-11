@@ -701,6 +701,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "샌드박스가 응답하지 않습니다",
 	"cloud.startupError.providerUnavailableTitle": "샌드박스 제공자가 응답하지 않았습니다",
 	"board.empty.body": "시작한 작업이 여기에 표시됩니다.",
+	"board.empty.startOrchestrator": "오케스트레이터 시작",
 	"board.empty.title": "아직 작업이 없습니다",
 	"board.search": "보드 검색",
 	"board.searchClear": "검색 지우기",

@@ -714,6 +714,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "Le bac à sable ne répond plus",
 	"cloud.startupError.providerUnavailableTitle": "Le fournisseur du bac à sable n'a pas répondu",
 	"board.empty.body": "Les tâches que vous lancez apparaissent ici.",
+	"board.empty.startOrchestrator": "Lancer l'orchestrateur",
 	"board.empty.title": "Aucune tâche pour le moment",
 	"board.search": "Rechercher dans le tableau",
 	"board.searchClear": "Effacer la recherche",

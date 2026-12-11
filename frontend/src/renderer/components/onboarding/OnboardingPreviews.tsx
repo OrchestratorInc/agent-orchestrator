@@ -838,7 +838,7 @@ export function PreviewBoard({
 								<span className="inline-flex">
 									<Button type="button" size="sm" variant="primary" tabIndex={-1}>
 										<OrchestratorIcon className="size-icon-sm" aria-hidden="true" />
-										<span>{t("shell.orchestrator")}</span>
+										<span>{t("board.empty.startOrchestrator")}</span>
 									</Button>
 								</span>
 								<span className="inline-flex">

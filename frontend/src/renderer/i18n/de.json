@@ -701,6 +701,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "Die Sandbox reagiert nicht mehr",
 	"cloud.startupError.providerUnavailableTitle": "Der Sandbox-Anbieter hat nicht geantwortet",
 	"board.empty.body": "Aufgaben, die du startest, erscheinen hier.",
+	"board.empty.startOrchestrator": "Orchestrator starten",
 	"board.empty.title": "Noch keine Aufgaben",
 	"board.search": "Board durchsuchen",
 	"board.searchClear": "Suche löschen",

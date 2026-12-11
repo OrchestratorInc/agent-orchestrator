@@ -51,7 +51,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 							reply={orchestratorReply}
 							surface={orchestratorVariant === "primary" ? "filled" : "topbar"}
 						/>
-						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? t("shell.orchestrator")}</span>
+						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? (header ? t("shell.orchestrator") : orchestrator ? t("shell.openOrchestrator") : t("board.empty.startOrchestrator"))}</span>
 					</Button>
 				</span>
 			</TooltipTrigger>

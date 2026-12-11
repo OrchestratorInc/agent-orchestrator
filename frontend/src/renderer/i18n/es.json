@@ -714,6 +714,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "El sandbox dejó de responder",
 	"cloud.startupError.providerUnavailableTitle": "El proveedor del sandbox no respondió",
 	"board.empty.body": "Las tareas que inicies aparecen aquí.",
+	"board.empty.startOrchestrator": "Iniciar orquestador",
 	"board.empty.title": "Aún no hay tareas",
 	"board.search": "Buscar en el tablero",
 	"board.searchClear": "Borrar búsqueda",

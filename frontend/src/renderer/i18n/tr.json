@@ -668,6 +668,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "Korumalı alan yanıt vermeyi durdurdu",
 	"cloud.startupError.providerUnavailableTitle": "Korumalı alan sağlayıcısı yanıt vermedi",
 	"board.empty.body": "Başlattığınız görevler burada görünür.",
+	"board.empty.startOrchestrator": "Düzenleyiciyi başlat",
 	"board.empty.title": "Henüz görev yok",
 	"board.search": "Panoda ara",
 	"board.searchClear": "Aramayı temizle",

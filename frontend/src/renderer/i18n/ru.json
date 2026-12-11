@@ -686,6 +686,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "Песочница перестала отвечать",
 	"cloud.startupError.providerUnavailableTitle": "Провайдер песочницы не ответил",
 	"board.empty.body": "Задачи, которые вы запустите, появятся здесь.",
+	"board.empty.startOrchestrator": "Запустить оркестратор",
 	"board.empty.title": "Задач пока нет",
 	"board.search": "Поиск по доске",
 	"board.searchClear": "Очистить поиск",
