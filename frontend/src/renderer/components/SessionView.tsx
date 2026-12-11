@@ -1857,13 +1857,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => {
 		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
 	}, [draftRisks, sessionId, t]);
-	// Leaving this session for another page asks about its own draft, as
-	// before; a reload or quit asks about every chat mounted here.
+	// Leaving this session for another page, reloading or quitting asks about
+	// every chat mounted here: its own and its split panes'.
 	useBlocker({
 		disabled: quitDraftBoundaries.length === 0,
 		enableBeforeUnload: quitDraftBoundaries.length > 0,
 		shouldBlockFn: async () => {
-			const decision = await confirmUnsafeDraftLeave();
+			// Leaving unmounts the panes too, and a draft whose save failed lives
+			// only in its composer, so their risks are asked about with this one's.
+			const decision = await confirmUnsafeDraftLeave(paneDraftSignature ? (parseChatDraftBoundaryKinds(paneDraftSignature.split(",")) ?? []) : []);
 			if (decision.kind === "cancelled") {
 				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
 				return true;
