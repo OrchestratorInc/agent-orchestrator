@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { seal } from "./browser-vault";
 import { VaultKeyLostError, VaultStore, type VaultKeyProtector } from "./browser-vault-store";
 
 // Stands in for Electron safeStorage: reversible, but not plaintext.
@@ -26,7 +27,7 @@ describe("VaultStore", () => {
   const addDemo = () =>
     store.save({
       label: "Demo",
-      origins: ["http://localhost:4173/login"],
+      origins: ["https://demo.example.test/login"],
       username: "alice",
       password: PASSWORD,
       totpSeed: SEED,
@@ -69,7 +70,7 @@ describe("VaultStore", () => {
     const secret = await store.resolveSecret({
       itemId: item.id,
       field: "password",
-      pageURL: "http://localhost:4173/login",
+      pageURL: "https://demo.example.test/login",
       projectId: "p",
     });
     expect(secret).toBe(PASSWORD);
@@ -118,13 +119,82 @@ describe("VaultStore", () => {
     expect((await store.list()).map((i) => i.username)).toEqual(["alice"]);
   });
 
-  it("refuses plain-HTTP sites other than this computer at save time", async () => {
+  it("refuses plain-HTTP and newly entered loopback sites at save time", async () => {
     await expect(
       store.save({ origins: ["http://intranet.example.test"], username: "u", password: "pw-1234-x", allowedProjects: [] }),
-    ).rejects.toThrow(/HTTPS/);
-    for (const origin of ["http://localhost:3000", "http://127.0.0.1:8080", "http://[::1]:9000", "http://app.localhost"]) {
-      await expect(store.save({ origins: [origin], username: "u", password: "pw-1234-x", allowedProjects: [] })).resolves.toMatchObject({ origins: [origin] });
+    ).rejects.toMatchObject({ code: "VAULT_INSECURE_SITE", message: expect.stringMatching(/HTTPS/) });
+    for (const origin of [
+      "http://localhost:4173",
+      "https://localhost:4173",
+      "localhost:4173",
+      "http://127.0.0.1:8080",
+      "https://127.0.0.1:8443",
+      "http://[::1]:9000",
+      "http://app.localhost",
+      "http://localhost.:3000",
+      "http://0.0.0.0:3000",
+      "http://[::]:3000",
+    ]) {
+      await expect(
+        store.save({ origins: [origin], username: "u", password: "pw-1234-x", allowedProjects: [] }),
+      ).rejects.toMatchObject({ code: "VAULT_LOOPBACK_SITE", message: expect.stringMatching(/loopback/i) });
     }
+  });
+
+  it("keeps pre-existing loopback entries editable and deletable while rejecting new loopback sites", async () => {
+    const key = Buffer.alloc(32, 7);
+    await writeFile(path.join(dir, "key.bin"), fakeProtector.encrypt(key));
+    await writeFile(
+      path.join(dir, "items.sealed"),
+      seal(key, {
+        items: [
+          {
+            id: "legacy-1",
+            label: "Local dev",
+            origins: ["http://localhost:4173"],
+            username: "alice",
+            password: PASSWORD,
+            allowedProjects: [],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    expect((await store.list()).map((item) => item.origins)).toEqual([["http://localhost:4173"]]);
+    await expect(
+      store.save({
+        id: "legacy-1",
+        label: "Local dev",
+        origins: ["http://localhost:4173"],
+        username: "bob",
+        password: "",
+        allowedProjects: ["proj-a"],
+      }),
+    ).resolves.toMatchObject({ id: "legacy-1", username: "bob", allowedProjects: ["proj-a"] });
+    await expect(
+      store.save({
+        id: "legacy-1",
+        label: "Local dev",
+        origins: ["http://localhost:4173", "http://localhost:5000"],
+        username: "bob",
+        password: "",
+        allowedProjects: [],
+      }),
+    ).rejects.toMatchObject({ code: "VAULT_LOOPBACK_SITE" });
+    await expect(
+      store.save({
+        id: "legacy-1",
+        label: "Staging",
+        origins: ["https://staging.example.test"],
+        username: "bob",
+        password: "",
+        allowedProjects: [],
+      }),
+    ).resolves.toMatchObject({ id: "legacy-1", origins: ["https://staging.example.test"] });
+    await store.delete("legacy-1");
+    expect(await store.list()).toEqual([]);
   });
 
   it("does not replace a lost key over existing items, and can be reset", async () => {
@@ -180,7 +250,7 @@ describe("VaultStore", () => {
 
   it("appends an audit trail without secrets, newest first", async () => {
     const item = await addDemo();
-    await store.audit({ origin: "http://localhost:4173", sessionId: "s1", itemId: item.id, field: "password", outcome: "filled" });
+    await store.audit({ origin: "https://demo.example.test", sessionId: "s1", itemId: item.id, field: "password", outcome: "filled" });
     await store.audit({ origin: "https://evil.test", sessionId: "s1", itemId: item.id, field: "password", outcome: "denied", reason: "origin mismatch" });
     const entries = await store.readAudit();
     expect(entries.map((e) => e.outcome)).toEqual(["denied", "filled"]);

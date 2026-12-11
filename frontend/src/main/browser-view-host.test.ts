@@ -7828,7 +7828,7 @@ describe("hidden browser background throttling", () => {
 
 describe("browser view host credential fills", () => {
 	const PASSWORD = "Host-Secret-42!";
-	const ORIGIN = "http://localhost:4173";
+	const ORIGIN = "https://demo.example.test";
 
 	async function setupVaultHost(nativeResults: Record<string, unknown>) {
 		const { mkdtemp } = await import("node:fs/promises");
@@ -8053,7 +8053,7 @@ describe("browser view host credential fills", () => {
 		};
 		const page = setupHost(runtime, { credentialFiller: filler as never });
 		await page.host.execute("sess-1", "tabs");
-		const fill = page.host.execute("sess-1", "fill-secret", { ref: "e2", itemId: "i1", field: "password", projectId: "p", approvedOrigin: "http://localhost:4173" });
+		const fill = page.host.execute("sess-1", "fill-secret", { ref: "e2", itemId: "i1", field: "password", projectId: "p", approvedOrigin: ORIGIN });
 		await vi.waitFor(() => expect(fillSecret).toHaveBeenCalled());
 		const click = page.host.execute("sess-1", "click", { ref: "e9" });
 		await new Promise((resolve) => setTimeout(resolve, 20));
