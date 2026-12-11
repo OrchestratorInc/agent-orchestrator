@@ -624,7 +624,6 @@ function DevicePicker({
 						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
 					</>
 				)}
-				{/* A phone without a cable pairs over Wireless debugging. */}
 				{platform === "android" ? (
 					<div>
 						<Button onClick={() => setPairing(true)} size="sm" type="button" variant="ghost">
