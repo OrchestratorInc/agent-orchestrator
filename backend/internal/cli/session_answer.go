@@ -14,6 +14,8 @@ import (
 )
 
 type pendingRequest struct {
+	// SessionID is the session that asks: this one, or one of its subagents.
+	SessionID string        `json:"sessionId"`
 	RequestID string        `json:"requestId"`
 	Kind      string        `json:"activityKind"`
 	Status    string        `json:"status"`
@@ -61,7 +63,8 @@ func newSessionAnswerCommand(ctx *commandContext) *cobra.Command {
 		Short: "Show what a session waits on, or answer it",
 		Long: `Show the approvals and questions a Chat session waits on, or answer one.
 
-With only a session id, print each and the answers it takes. A question that
+With only a session id, print each and the answers it takes. A session that
+waits while one of its subagents asks shows the subagent's. A question that
 asks several things takes one answer for each, in the order shown; give
 several choices for one of them as "a,b". An approval also takes --request,
 so that the answer goes to the one you read.`,
@@ -93,13 +96,13 @@ so that the answer goes to the one you read.`,
 			case request == "" && (len(pending) > 1 || pending[0].Kind == "approval"):
 				return usageError{fmt.Errorf("say which one with --request; `ao session answer %s` shows what it waits on", id)}
 			}
-			if err := ctx.answerPending(cmd, id, pending[0], args[1:], decline); err != nil {
+			if err := ctx.answerPending(cmd, pending[0], args[1:], decline); err != nil {
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]string{"sessionId": id, "requestId": pending[0].RequestID})
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"sessionId": pending[0].SessionID, "requestId": pending[0].RequestID})
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "answered %s\n", id)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "answered %s\n", pending[0].SessionID)
 			return err
 		},
 	}
@@ -119,13 +122,33 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 	pending := []pendingRequest{}
 	for _, activity := range conversation.Activities {
 		if activity.Status == "pending" && (activity.Kind == "approval" || activity.Kind == "user_input") {
+			activity.SessionID = id
 			pending = append(pending, activity)
 		}
+	}
+	if len(pending) > 0 {
+		return pending, nil
+	}
+	// A session reads as waiting while one of its subagents does. A daemon too old for subagents refuses the filter.
+	var subagents sessionListResponse
+	if err := c.getJSON(cmd.Context(), apiPath("sessions", url.Values{"kind": {"subagent"}, "parentSessionId": {id}, "active": {"true"}}), &subagents); err != nil {
+		return pending, nil //nolint:nilerr // Its own requests are the answer.
+	}
+	for _, subagent := range subagents.Sessions {
+		if subagentState(subagent) != "needs_input" {
+			continue
+		}
+		asked, err := c.pendingRequests(cmd, subagent.ID)
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, asked...)
 	}
 	return pending, nil
 }
 
-func (c *commandContext) answerPending(cmd *cobra.Command, id string, request pendingRequest, answers []string, decline bool) error {
+func (c *commandContext) answerPending(cmd *cobra.Command, request pendingRequest, answers []string, decline bool) error {
+	id := request.SessionID
 	path := "sessions/" + url.PathEscape(id) + "/conversation/"
 	requestID := url.PathEscape(request.RequestID)
 	if request.Kind == "approval" {
@@ -268,10 +291,14 @@ func writePending(out io.Writer, id string, pending []pendingRequest) error {
 		return err
 	}
 	for _, request := range pending {
+		asker := request.SessionID
+		if asker != id {
+			asker += ", a subagent of " + id + ","
+		}
 		text := &strings.Builder{}
 		names, ownWords := request.Detail.questions()
 		if request.Kind == "approval" {
-			_, _ = fmt.Fprintf(text, "%s asks to run: %s\n  request  %s\n", id, request.Summary, request.RequestID)
+			_, _ = fmt.Fprintf(text, "%s asks to run: %s\n  request  %s\n", asker, request.Summary, request.RequestID)
 			if command := request.Detail.Command; command != "" && command != request.Summary {
 				_, _ = fmt.Fprintf(text, "  command  %s\n", command)
 			}
@@ -283,7 +310,7 @@ func writePending(out io.Writer, id string, pending []pendingRequest) error {
 			if message == "" {
 				message = request.Summary
 			}
-			_, _ = fmt.Fprintf(text, "%s asks: %s\n", id, message)
+			_, _ = fmt.Fprintf(text, "%s asks: %s\n", asker, message)
 			if len(pending) > 1 {
 				_, _ = fmt.Fprintf(text, "  request  %s\n", request.RequestID)
 			}

@@ -36,6 +36,7 @@ Read JSON with `python3 -c 'import json,sys; ...'`. Build JSON input with `pytho
 | Message a session | `ao send --session <id> --message "$(cat <file>)"` (`--wait --json` waits for its reply; `--steer` changes the running turn) | |
 | Wait | `ao session wait <id> --json --timeout 10m` | `state`, `timedOut` |
 | Waiting requests | `ao call session.conversation --input '{"sessionId":"<id>"}'` | `activities[]` |
+| A session's subagents | `ao call session.list --input '{"kind":"subagent","parentSessionId":"<id>","active":true}'`. A session shows as waiting while one of its subagents asks | `sessions[]` |
 | Answer an approval | `ao call chat.approval.resolve --input '{"sessionId":..,"requestId":..,"decisionId":..}'` | |
 | Answer a question | `ao call chat.input.resolve --input '{"sessionId":..,"requestId":..,"action":"accept","content":{..}}'` | |
 | PRs of a session | `ao call session.prs --input '{"sessionId":"<id>"}'` | `prs[]`: `number`, `htmlUrl`, `headSha`, `ci`, `review`, `mergeability` |

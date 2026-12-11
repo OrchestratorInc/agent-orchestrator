@@ -150,3 +150,34 @@ func TestSessionAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A session waits while its subagent asks, so the question is found, and answered, through the session.
+func TestSessionAnswerFindsASubagentsQuestion(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	cfg := setConfigEnv(t)
+	var answered string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/sessions/mer-1/conversation":
+			_, _ = io.WriteString(w, `{"activities":[]}`)
+		case r.URL.Path == "/api/v1/sessions" && r.URL.Query().Get("parentSessionId") == "mer-1":
+			_, _ = io.WriteString(w, `{"sessions":[{"id":"mer-2","kind":"subagent","activity":{"state":"idle"}},{"id":"mer-3","kind":"subagent","activity":{"state":"waiting_input"}}]}`)
+		case r.URL.Path == "/api/v1/sessions/mer-3/conversation":
+			_, _ = io.WriteString(w, `{"activities":[{"activityKind":"user_input","status":"pending","requestId":"q","detail":{"message":"Which?","schema":{"properties":{"pick":{"type":"string"}}}}}]}`)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/"):
+			answered = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	if out, _, err := executeCLI(t, deps, "session", "answer", "mer-1"); err != nil || !strings.HasPrefix(out, "mer-3, a subagent of mer-1, asks: Which?") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if _, _, err := executeCLI(t, deps, "session", "answer", "mer-1", "Blue"); err != nil || answered != "/api/v1/sessions/mer-3/conversation/inputs/q/resolve" {
+		t.Fatalf("answered %q, err = %v; want it sent to the subagent", answered, err)
+	}
+}

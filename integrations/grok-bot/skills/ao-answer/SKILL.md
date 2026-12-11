@@ -24,14 +24,24 @@ for s in json.load(sys.stdin)["data"]:
     if [ "$k" = W ] && [ "$H" = cloud ]; then
       echo "{\"session\":\"$id\",\"kind\":\"cloud\",\"at\":\"$at\",\"url\":\"$url\"}"
     elif [ "$k" = W ]; then
-      ao call session.conversation --host "$H" --input "{\"sessionId\":\"$id\"}" | python3 -c '
-import json,sys
-found=False
-for a in json.load(sys.stdin).get("activities") or []:
-    if a.get("activityKind") in ("approval","user_input") and a.get("status")=="pending":
-        found=True; print(json.dumps({"session":sys.argv[1],"kind":a["activityKind"],"requestId":a.get("requestId"),
-            "summary":a.get("summary"),"decisions":a.get("decisions") or (a.get("detail") or {}).get("decisions"),"detail":a.get("detail")}))
-if not found: print(json.dumps({"session":sys.argv[1],"kind":"reply","at":sys.argv[2]}))' "$id" "$at" 2>/dev/null
+      python3 -c '
+import json,subprocess,sys
+host,root,at=sys.argv[1:4]
+def call(action,arg):
+    r=subprocess.run(["ao","call",action,"--host",host,"--input",json.dumps(arg)],capture_output=True,text=True,stdin=subprocess.DEVNULL)
+    return json.loads(r.stdout or "{}") if r.returncode==0 else {}
+def asks(sid):
+    found=[a for a in call("session.conversation",{"sessionId":sid}).get("activities") or []
+           if a.get("activityKind") in ("approval","user_input") and a.get("status")=="pending"]
+    if found: return [(sid,a) for a in found]
+    # A session also waits while one of its subagents asks: look in those.
+    subs=call("session.list",{"kind":"subagent","parentSessionId":sid,"active":True}).get("sessions") or []
+    return [x for s in subs if (s.get("activity") or {}).get("state") in ("waiting_input","blocked") for x in asks(s["id"])]
+found=asks(root)
+for sid,a in found:
+    print(json.dumps({"session":sid,"for":root,"kind":a["activityKind"],"requestId":a.get("requestId"),
+        "summary":a.get("summary"),"decisions":a.get("decisions") or (a.get("detail") or {}).get("decisions"),"detail":a.get("detail")}))
+if not found: print(json.dumps({"session":root,"kind":"reply","at":at}))' "$H" "$id" "$at" 2>/dev/null
     else
       ao session history "$id" --host "$H" --json --limit 1 | python3 -c '
 import json,sys,re
@@ -40,7 +50,7 @@ if re.search(r"\?[\s*_`)\]]*$", r): print(json.dumps({"session":sys.argv[1],"kin
     fi
   done; }; f
 ```
-Each line is one thing waiting:
+Each line is one thing waiting. `session` is the session that asks and the one to answer. When it differs from `for`, it is a subagent of `for`, the session that shows as waiting: name both.
 
 | `kind` | What it is |
 |---|---|
