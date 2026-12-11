@@ -3450,6 +3450,10 @@ type MergePRRequest struct {
 	// confirms nothing has started checking its head for a couple of minutes.
 	// Without it, a PR with no checks waits as it always has.
 	AllowNoChecks bool `json:"allowNoChecks,omitempty"`
+	// Admin merges now, as `gh pr merge --admin` does: it skips AO's readiness
+	// guard and the merge queue and leaves the provider to decide whether this
+	// account may bypass the branch's protection. The head pin still holds.
+	Admin bool `json:"admin,omitempty"`
 }
 
 // MergePRResponse is the body of POST /api/v1/prs/{id}/merge (200). Where the
@@ -3611,6 +3615,18 @@ type PostPRCommentResponse struct {
 	ID        string    `json:"id"`
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+// PRMergeAccessQuery is the query of GET /api/v1/prs/{id}/merge-access.
+type PRMergeAccessQuery struct {
+	PRURL string `query:"prUrl" required:"true" description:"The pull request's URL."`
+}
+
+// PRMergeAccessResponse is the body of GET /api/v1/prs/{id}/merge-access
+// (200): whether the signed-in account may merge the PR past its branch's
+// rules (an admin merge). False when the provider can't tell.
+type PRMergeAccessResponse struct {
+	CanMergeAsAdmin bool `json:"canMergeAsAdmin"`
 }
 
 // PRAttachmentAccessQuery is the query of GET /api/v1/prs/{id}/attachment-access.
@@ -6038,7 +6054,7 @@ type ResolveCanvasCommentsRequest struct {
 type CanvasFrameInput struct {
 	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
 	Title  *string `json:"title,omitempty"`
-	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid."`
 	Y      *int    `json:"y,omitempty"`
 	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
 	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
@@ -6050,6 +6066,8 @@ type CanvasFrameInput struct {
 // PutCanvasFramesRequest creates or updates frames in one change.
 type PutCanvasFramesRequest struct {
 	Frames []CanvasFrameInput `json:"frames"`
+	// PlaceNew lets the canvas place every frame this change creates.
+	PlaceNew bool `json:"placeNew,omitempty" description:"Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created."`
 }
 
 // PutCanvasFramesResponse is the canvas after the change and the frames it wrote.

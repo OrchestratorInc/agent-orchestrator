@@ -13,6 +13,7 @@ const cloud = vi.hoisted(() => ({
 	switchSessionAgentAccount: vi.fn(),
 	getSession: vi.fn(),
 	getInterfaceTransition: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 const setup = vi.hoisted(() => ({ agentAccounts: true, meUserId: "user-1" }));
 
@@ -52,6 +53,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		cloud.getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
 		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat" });
 		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: { id: "t-1", phase: "requested" } });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [] });
 	});
 
 	it("moves its creator's session to another of their accounts", async () => {
@@ -62,8 +64,20 @@ describe("SessionAccountSummary on a Cloud session", () => {
 
 		await user.click(picker);
 		expect(screen.getByRole("option", { name: "old@example.com" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("option", { name: "me@example.com" }).querySelector("[role='img']")).toHaveAttribute("aria-label", "me@example.com");
 		await user.click(screen.getByRole("option", { name: "me@example.com" }));
 		expect(cloud.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", "s-1", { accountId: "a-2" });
+	});
+
+	it("shows the current account's usage limits", async () => {
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
+			{ accountId: "a-1", agent: "codex", source: "response_headers", observedAt: "2026-12-01T00:00:00Z",
+				windows: [{ id: "five-hour", label: "5h", usedPercent: 40, resetsAt: "2099-01-01T00:00:00Z", durationMinutes: 300 }] },
+		] });
+		renderSummary(session());
+		const bar = await screen.findByRole("progressbar", { name: /5-hour/i });
+		expect(bar).toHaveAttribute("aria-valuenow", "40");
+		expect(bar).toHaveAccessibleName(/40%/);
 	});
 
 	it("shows a single account as text, not a picker", async () => {

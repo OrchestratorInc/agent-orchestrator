@@ -461,7 +461,6 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
-				<NewDesktopUiRow />
 				<PointerCursorRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
@@ -712,18 +711,6 @@ function CommitAttributionRow() {
 				disabled={saving || !settings}
 				onCheckedChange={update}
 			/>
-		</SettingsRow>
-	);
-}
-
-/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
-function NewDesktopUiRow() {
-	const { t } = useTranslation();
-	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
-	const setNewDesktopUi = useUiStore((state) => state.setNewDesktopUi);
-	return (
-		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
-			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
 		</SettingsRow>
 	);
 }

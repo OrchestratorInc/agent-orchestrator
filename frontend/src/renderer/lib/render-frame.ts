@@ -270,6 +270,47 @@ export function readRenderImageRequest(data: unknown): { src: string; alt: strin
 	return { src, alt: typeof params?.alt === "string" ? params.alt : "" };
 }
 
+const MAX_CLIPBOARD_TEXT_LENGTH = 1_048_576;
+
+export function readRenderClipboardWriteRequest(data: unknown): { id: string; text: string } | undefined {
+	const params = rpc(data, "ao/clipboard-write");
+	if (!params) return undefined;
+	const id = (data as Record<string, unknown>).id;
+	const text = params.text;
+	if (typeof id !== "string" || !id || typeof text !== "string" || text.length > MAX_CLIPBOARD_TEXT_LENGTH) return undefined;
+	return { id, text };
+}
+
+function canWriteHostClipboard(): boolean {
+	return Boolean(
+		(typeof window !== "undefined" && window.ao?.clipboard?.writeText)
+		|| (typeof navigator !== "undefined" && navigator.clipboard?.writeText),
+	);
+}
+
+export function handleRenderClipboardWrite(
+	data: unknown,
+	frame: HTMLIFrameElement,
+	active: boolean,
+	writeText: (text: string) => Promise<void>,
+): boolean {
+	const clipboard = readRenderClipboardWriteRequest(data);
+	if (!clipboard) return false;
+	if (!active) {
+		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write denied" } }, "*");
+		return true;
+	}
+	if (!canWriteHostClipboard()) {
+		frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write failed" } }, "*");
+		return true;
+	}
+	void writeText(clipboard.text).then(
+		() => frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, result: {} }, "*"),
+		() => frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: clipboard.id, error: { code: -32000, message: "Clipboard write failed" } }, "*"),
+	);
+	return true;
+}
+
 export interface RenderRect {
 	left: number;
 	top: number;

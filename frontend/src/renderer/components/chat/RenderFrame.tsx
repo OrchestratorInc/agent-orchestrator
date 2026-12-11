@@ -6,6 +6,7 @@ import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-cli
 import { aoBridge } from "../../lib/bridge";
 import {
 	clampRenderHeight,
+	handleRenderClipboardWrite,
 	measuredRenderHeight,
 	readRenderContentHeight,
 	readRenderImageRequest,
@@ -134,7 +135,9 @@ function RenderDocument({
 				return;
 			}
 			// Only while the reader is using this frame: a page can post on load.
-			if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
+			const active = document.activeElement === frame && navigator.userActivation?.isActive !== false;
+			if (handleRenderClipboardWrite(event.data, frame, active && document.hasFocus(), (text) => aoBridge.clipboard.writeText(text))) return;
+			if (!active) return;
 			const url = readRenderLinkRequest(event.data);
 			if (url) window.open(url, "_blank", "noopener,noreferrer");
 			const image = readRenderImageRequest(event.data);
@@ -148,6 +151,7 @@ function RenderDocument({
 			ref={frameRef}
 			src={src}
 			title={page.title}
+			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
 			loading="lazy"
 			onLoad={postTheme}
