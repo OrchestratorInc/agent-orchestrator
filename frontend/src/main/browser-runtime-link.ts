@@ -25,6 +25,8 @@ type CommandJob = {
 	target: net.Socket;
 	epoch: number;
 	enqueued: number;
+	/** Wall-clock arrival, before the job waited behind its session's earlier commands. */
+	receivedAt: number;
 	started?: number;
 	settled?: number;
 	queueLimit?: number;
@@ -79,6 +81,8 @@ export type BrowserRuntimeApprovalRequester = (
 
 export type BrowserRuntimeExecuteContext = {
 	requestApproval: BrowserRuntimeApprovalRequester;
+	/** When the command arrived, before it waited behind its session's earlier commands. */
+	receivedAt?: number;
 };
 
 type BrowserRuntimeApprovalReplyFrame = BrowserRuntimeApprovalReply & {
@@ -362,7 +366,7 @@ export function connectBrowserRuntime(
 		try {
 			controller.signal.throwIfAborted();
 			const requestApproval = createApprovalRequester(job);
-			result = await options.execute(command, controller.signal, { requestApproval });
+			result = await options.execute(command, controller.signal, { requestApproval, receivedAt: job.receivedAt });
 			controller.signal.throwIfAborted();
 			job.settled = performance.now();
 			await send({ type: "result", requestId: command.requestId, ok: true, result }, target, epoch);
@@ -444,7 +448,7 @@ export function connectBrowserRuntime(
 		const existing = lanes.get(sessionId);
 		const lane = existing ?? { jobs: new Set<CommandJob>(), closing: false };
 		const job: CommandJob = {
-			command, target, epoch, controller: new AbortController(), enqueued: performance.now(),
+			command, target, epoch, controller: new AbortController(), enqueued: performance.now(), receivedAt: Date.now(),
 			approvalChecks: 0, pendingChecks: 0, approvalSince: 0, approvalMs: 0,
 		};
 		activeCommands.set(requestId, job);

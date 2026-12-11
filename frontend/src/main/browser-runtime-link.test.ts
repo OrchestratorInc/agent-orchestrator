@@ -320,6 +320,42 @@ describe("browser runtime link", () => {
 		expect(executed).not.toContain("queued");
 	});
 
+	it("tells execute when a queued command arrived, not when its turn came", async () => {
+		let serverSocket: net.Socket | null = null;
+		const seen: Array<{ id: string; receivedAt?: number; startedAt: number }> = [];
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		servers.push(server);
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as net.AddressInfo;
+		const handle = connectBrowserRuntime(
+			{ host: address.address, port: address.port },
+			{
+				execute: async (command, _signal, context) => {
+					seen.push({ id: command.requestId, receivedAt: context?.receivedAt, startedAt: Date.now() });
+					if (command.requestId === "first") await new Promise((resolve) => setTimeout(resolve, 120));
+					return {};
+				},
+			},
+		);
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+		serverSocket!.write(
+			[
+				{ type: "command", requestId: "first", sessionId: "s1", action: "run" },
+				{ type: "command", requestId: "queued", sessionId: "s1", action: "click" },
+			]
+				.map((message) => JSON.stringify(message))
+				.join("\n") + "\n",
+		);
+		await vi.waitFor(() => expect(seen.map((entry) => entry.id)).toEqual(["first", "queued"]));
+		const queued = seen[1]!;
+		expect(queued.receivedAt).toBeTypeOf("number");
+		expect(queued.startedAt - queued.receivedAt!).toBeGreaterThanOrEqual(80);
+	});
+
 	it("returns structured cancellation errors before disposing the link", async () => {
 		let serverSocket: net.Socket | null = null;
 		const messages: Array<Record<string, unknown>> = [];

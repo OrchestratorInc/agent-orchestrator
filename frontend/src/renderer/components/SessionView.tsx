@@ -79,6 +79,7 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { ComposerBrowserControl } from "./chat/ComposerBrowserControl";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
@@ -266,7 +267,7 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run", "handoff"]);
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -3394,6 +3395,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 	}, [browserPoppedOut, hasInspector, inspectorView, browserInspectorOpen, uiSessionId, setBrowserUnseen]);
 
+	// A cloud or remote-host session's browser is not this app's panel to hand over.
+	const browserHandoff = useMemo(
+		() =>
+			hasInspector && !terminated && !hostId && !session?.cloud ? (
+				<ComposerBrowserControl
+					viewId={browserView.viewId}
+					personControl={browserView.agentBrowserActivity?.personControl}
+					agentActive={browserView.agentBrowserActive}
+					onReveal={revealBrowserPanel}
+				/>
+			) : null,
+		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, browserView.agentBrowserActive, revealBrowserPanel],
+	);
+
 	const navigate = useNavigate();
 	const terminateSession = useTerminateSession();
 	const [quickDetailsArchiveOpen, setQuickDetailsArchiveOpen] = useState(false);
@@ -3937,6 +3952,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
+									browserHandoff={browserHandoff}
 								/>
 								</SessionTopbarScope>
 							) : null}

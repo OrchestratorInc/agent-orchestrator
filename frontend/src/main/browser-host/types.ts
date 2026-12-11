@@ -19,7 +19,7 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
-import type { BrowserAutomationRuntime } from "./engine-contract";
+import type { AgentBrowserDebugger, BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
 import type { BrowserHistoryStore } from "../browser-history-store";
@@ -107,6 +107,12 @@ export type BrowserAgentActivityState = {
   phase?: "started" | "finished";
   commandId?: string;
   tabId?: string;
+  /**
+   * A person has the browser; the agent waits. `holdId` names this hold so a
+   * stale Give back cannot end a newer one; `reason` is the agent's (sanitized)
+   * when it asked for the handoff.
+   */
+  personControl?: { holdId: string; reason?: string };
 };
 
 export type BrowserRuntimeState = {
@@ -483,6 +489,8 @@ export type BrowserEntry = {
   sessionId: string;
   tabId: string;
   view: BrowserViewLike;
+  // What the agent drives this tab through (watchPersonInput).
+  agentDebugger?: AgentBrowserDebugger;
   // This tab's driver (tabDriver), picked on each call: a tab is bound to an
   // agent page after it is made.
   driver: () => TabDriver;
@@ -791,6 +799,9 @@ export const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost
 export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
+// How long an agent command waits for a person to give the browser back. The
+// daemon must allow more than this plus the longest script (BrowserCommandBudget).
+export const PERSON_CONTROL_WAIT_MS = 6 * 60_000;
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;
 // A screencast keeps Chromium drawing a view parked outside the window, so CDP
 // screenshots of it stay fresh. At this size and rate it delivers next to

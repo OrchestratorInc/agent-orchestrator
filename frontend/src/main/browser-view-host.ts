@@ -66,6 +66,7 @@ import {
   BROWSER_NO_DRAG_CSS,
   BROWSER_VIEW_BORDER_RADIUS,
   DEFAULT_AGENT_IDLE_RELEASE_MS,
+  PERSON_CONTROL_WAIT_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
@@ -153,8 +154,11 @@ import {
   ensureDebugger,
 } from "./browser-host/network-capture";
 import { createAgentCommandExecutor } from "./browser-host/agent-commands";
+import { gateAgentCommands } from "./browser-host/agent-gate";
+import { createBrowserControl } from "./browser-host/browser-control";
 import { createReplSessionManager } from "./browser-host/repl-sessions";
 import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
+import { watchPersonInput } from "./browser-host/person-input";
 import {
   initAgentTabZoom,
   markUserZoomOverride,
@@ -451,6 +455,21 @@ export function createBrowserViewHost(
     }
     return undefined;
   };
+  const sessionById = (sessionId: string): BrowserSessionEntry | undefined =>
+    entries.get(viewIdsBySessionId.get(sessionId) ?? "");
+  // A new hold is announced like a command start (`handoff` reveals the
+  // routed session's Browser once); every other change is a passive update.
+  const control = createBrowserControl((sessionId, fresh) => {
+    const session = sessionById(sessionId);
+    if (!session || options.mainWindow.isDestroyed?.()) return;
+    const hold = control.hold(sessionId);
+    if (fresh && hold?.reason) emitAgentBrowserActivity(session, "handoff", hold.id, "started");
+    else emitAgentBrowserActivity(session, "person-control");
+  });
+  const personControlState = (sessionId: string): Pick<BrowserAgentActivityState, "personControl"> => {
+    const hold = control.hold(sessionId);
+    return hold ? { personControl: { holdId: hold.id, ...(hold.reason ? { reason: hold.reason } : {}) } } : {};
+  };
   const emitAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
@@ -468,6 +487,7 @@ export function createBrowserViewHost(
       viewId: session.viewId,
       active: session.agentBrowserCommands > 0,
       action,
+      ...personControlState(session.sessionId),
       ...(phase ? { phase } : {}),
       ...(commandId ? { commandId } : {}),
       ...(tabId ? { tabId } : {}),
@@ -986,6 +1006,9 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
+    entry.agentDebugger = watchPersonInput(view.webContents, () => {
+      if (agentCommandOnTab(session, entry)) control.take(session.sessionId);
+    });
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
       () =>
@@ -2396,7 +2419,7 @@ export function createBrowserViewHost(
         url: wc.getURL() || "about:blank",
         title: wc.getTitle(),
         viewportSize,
-        debugger: wc.debugger,
+        debugger: entry.agentDebugger ?? wc.debugger,
       };
     };
     return {
@@ -2408,7 +2431,7 @@ export function createBrowserViewHost(
       withScreenshotTarget: async (id, expected, signal, capture) => {
         throwIfAborted(signal);
         const entry = session.tabs.get(id);
-        if (!entry || entry.agentTab !== undefined || entry.view.webContents.debugger !== expected)
+        if (!entry || entry.agentTab !== undefined || (entry.agentDebugger ?? entry.view.webContents.debugger) !== expected)
           throw browserError("BROWSER_TARGET_MISMATCH", "Screenshot target changed");
         if (isTabOnScreen(session, entry) || entry.stopKeepalive || session.live?.tabId === id)
           return capture();
@@ -2434,7 +2457,7 @@ export function createBrowserViewHost(
               "Parked tab did not produce an offscreen frame")), 1500);
           })]), signal);
           throwIfAborted(signal);
-          if (session.tabs.get(id) !== entry || entry.view.webContents.debugger !== expected ||
+          if (session.tabs.get(id) !== entry || (entry.agentDebugger ?? entry.view.webContents.debugger) !== expected ||
               entry.view.webContents.isDestroyed?.())
             throw browserError("BROWSER_TARGET_MISMATCH", "Screenshot target closed");
           return await capture();
@@ -3060,6 +3083,7 @@ export function createBrowserViewHost(
     if (!session) return;
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
+    control.close(session.sessionId);
     // Every teardown path below, including a window that already closed.
     for (const entry of session.tabs.values()) clearSiteChallenge(entry);
 		const live = session.live;
@@ -3488,6 +3512,7 @@ export function createBrowserViewHost(
     const session = viewId ? entries.get(viewId) : undefined;
     if (!session?.tabs.size) return;
     const entry = activeEntry(session);
+    if (agentCommandOnTab(session, entry)) control.take(session.sessionId);
     personIntent((entry.navigationUsage ??= newNavigationUsage()));
   };
 
@@ -3760,6 +3785,13 @@ export function createBrowserViewHost(
     forwardAnnotationCancel,
     updateAnnotationState,
     discardAnnotationFromPage,
+    setPersonControl: (session, person, holdId) => {
+      if (person) control.take(session.sessionId);
+      else control.giveBack(session.sessionId, holdId);
+    },
+    pushPersonControl: (session) => {
+      if (control.hold(session.sessionId)) emitAgentBrowserActivity(session, "person-control");
+    },
   });
 
 	// CSS-pixel size the streamed page is laid out at. Remote pointer and wheel
@@ -4062,7 +4094,7 @@ export function createBrowserViewHost(
 	}
 
   return {
-    execute: createAgentCommandExecutor({
+    execute: gateAgentCommands(createAgentCommandExecutor({
       options,
       replSessions,
       sessionTeardowns,
@@ -4082,6 +4114,17 @@ export function createBrowserViewHost(
       devtoolsAction,
       captureScreenshotFallback,
       syncBackgroundThrottling,
+    }), {
+      control,
+      pageUrl: (sessionId) => {
+        const session = sessionById(sessionId);
+        const entry = session && liveAgentTargetTab(session);
+        return entry ? sanitizeBrowserURL(entry.view.webContents.getURL()) : "";
+      },
+      prepare: async (sessionId, signal) => {
+        await ensureSessionReady(sessionId, undefined, undefined, true, signal);
+      },
+      maxWaitMs: PERSON_CONTROL_WAIT_MS,
     }),
     dispose: () => {
       if (disposePromise) return disposePromise;

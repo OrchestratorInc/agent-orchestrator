@@ -112,6 +112,8 @@ export type BrowserIpcContext = {
     input: BrowserAnnotationModeInput,
   ) => void;
   destroy: (viewId: string) => void;
+  setPersonControl: (session: BrowserSessionEntry, person: boolean, holdId?: string) => void;
+  pushPersonControl: (session: BrowserSessionEntry) => void;
   forwardAnnotationSubmit: (
     event: IpcMainInvokeEvent,
     payload: BrowserAnnotationPageSubmitPayload,
@@ -170,6 +172,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     openUserTab,
     setAnnotationMode,
     destroy,
+    setPersonControl,
+    pushPersonControl,
     forwardAnnotationSubmit,
     captureAnnotation,
     completeAnnotation,
@@ -204,6 +208,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
+    // After the reply, so a renderer that only learns its viewId from it still hears.
+    setImmediate(() => pushPersonControl(session));
     return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
@@ -471,6 +477,12 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       return emptyTabsState(input.viewId);
     // A renderer can still show a tab removed by another close or by its page.
     return closeUserTab(session, input.tabId);
+  });
+  handle("browser:personControl", (event, input: { viewId: string; person: boolean; holdId?: string }) => {
+    const session = entries.get(input?.viewId);
+    if (!session || !isRendererOwned(event, input.viewId)) return;
+    const holdId = typeof input.holdId === "string" ? input.holdId : undefined;
+    setPersonControl(session, input.person === true, holdId);
   });
   handle("browser:muteTab", (event, input: BrowserMuteTabInput) => {
     const session = entries.get(input.viewId);

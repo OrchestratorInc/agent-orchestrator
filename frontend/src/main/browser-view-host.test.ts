@@ -1819,7 +1819,7 @@ describe("browser:act", () => {
 			"click",
 			{ ref: "e3" },
 			expect.objectContaining({ listTargets: expect.any(Function) }),
-			undefined,
+			expect.any(AbortSignal),
 		);
 	});
 
@@ -1963,7 +1963,7 @@ describe("browser:act", () => {
 			{ instruction: "submit", postcondition: { kind: "navigation", timeoutMs: 10_000 } },
 			controller.signal,
 		);
-		await vi.waitFor(() => expect(page.runAction).toHaveBeenCalledWith("sess-1", "click", expect.anything(), expect.anything(), controller.signal));
+		await vi.waitFor(() => expect(page.runAction).toHaveBeenCalledWith("sess-1", "click", expect.anything(), expect.anything(), expect.any(AbortSignal)));
 		controller.abort();
 
 		await expect(pending).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
@@ -3248,7 +3248,7 @@ describe("browser profile partitions and replacement", () => {
 			"tab-select",
 			{ tabId: "t2" },
 			expect.anything(),
-			undefined,
+			expect.any(AbortSignal),
 		);
 
 		const sentBeforeStaleEvent = sent.length;
@@ -3963,7 +3963,7 @@ describe("agent browser runtime", () => {
 			"snapshot",
 			{ interactive: true },
 			expect.objectContaining({ listTargets: expect.any(Function) }),
-			undefined,
+			expect.any(AbortSignal),
 		);
 		expect(result).toMatchObject({ text: "t1" });
 	});
@@ -6113,7 +6113,7 @@ describe("agent browser screenshot", () => {
 		expect(runtime.screenshot).toHaveBeenCalledWith(
 			"sess-1",
 			expect.objectContaining({ listTargets: expect.any(Function) }),
-			undefined,
+			expect.any(AbortSignal),
 			{ annotate: false },
 		);
 		expect(result).toMatchObject({
@@ -7578,7 +7578,7 @@ describe("browser snapshot deltas", () => {
 			"snapshot",
 			{ interactive: true },
 			expect.anything(),
-			undefined,
+			expect.any(AbortSignal),
 		);
 		expect(result).toEqual({
 			text: '- button "Save" [ref=e1]',
@@ -7816,8 +7816,8 @@ describe("browser human pointer and annotated screenshots", () => {
 		const plain = await host.execute("sess-1", "screenshot", {});
 		const annotated = await host.execute("sess-1", "screenshot", { annotate: true });
 
-		expect(runtime.screenshot).toHaveBeenNthCalledWith(1, "sess-1", expect.anything(), undefined, { annotate: false });
-		expect(runtime.screenshot).toHaveBeenNthCalledWith(2, "sess-1", expect.anything(), undefined, { annotate: true });
+		expect(runtime.screenshot).toHaveBeenNthCalledWith(1, "sess-1", expect.anything(), expect.any(AbortSignal), { annotate: false });
+		expect(runtime.screenshot).toHaveBeenNthCalledWith(2, "sess-1", expect.anything(), expect.any(AbortSignal), { annotate: true });
 		expect(plain).toMatchObject({ width: 1, height: 1 });
 		expect(annotated).toMatchObject({ annotations: [{ number: 1, ref: "e1", role: "button", name: "Save" }] });
 	});

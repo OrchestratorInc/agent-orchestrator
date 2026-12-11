@@ -373,11 +373,11 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       const created = await targets.createTarget(url, lifetime);
       const entry = liveSession.tabs.get(created.id);
       if (lifetime.aborted || run !== managed.activeRun || managed.disposed) {
-        if (background && entry?.openedByAgent && entry.view.webContents.debugger === created.debugger)
+        if (background && entry?.openedByAgent && (entry.agentDebugger ?? entry.view.webContents.debugger) === created.debugger)
           await targets.closeTarget(created.id);
         throw browserError("BROWSER_COMMAND_CANCELED", "Browser run ended during tab creation");
       }
-      if (!entry || entry.view.webContents.debugger !== created.debugger)
+      if (!entry || (entry.agentDebugger ?? entry.view.webContents.debugger) !== created.debugger)
         throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while opening it");
       if (url !== "about:blank" && created.url === "about:blank")
         run.notes.push(`[system] openTab: ${sanitizeBrowserURL(url)} did not respond within 15 s, so its tab was returned still loading`);
