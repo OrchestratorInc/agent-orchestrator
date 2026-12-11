@@ -579,8 +579,6 @@ function DevicePicker({
 	const devices = status.devices
 		.filter((device) => device.platform === platform)
 		.sort((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
-	// Phones plugged into this machine are a group of their own above the
-	// emulators: a phone and an AVD can share a name.
 	const phones = devices.filter((device) => device.physical);
 	const virtual = devices.filter((device) => !device.physical);
 	const { name } = platformMeta[platform];
