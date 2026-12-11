@@ -82,7 +82,7 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 		hostId: job.hostId,
 	};
 	quietMs = /\.pdf$/i.test(job.path) ? QUIET_PDF_MS : QUIET_MS;
-	const { width, height, pageHeight } = artifactSnapshotDimensions(job);
+	const { pageHeight } = artifactSnapshotDimensions(job);
 	const root = document.getElementById("root") as HTMLElement;
 	// Anything that changes the preview, or finishes loading into it, restarts the quiet period.
 	const observer = new MutationObserver(bump);
@@ -96,7 +96,9 @@ async function start(job: ArtifactSnapshotJob): Promise<void> {
 			<QueryClientProvider client={queryClient}>
 				{/* A thumbnail is inert, but anything it draws may carry a tooltip. */}
 				<TooltipProvider>
-					<div className="relative overflow-hidden bg-[var(--solid-muted,var(--muted))]" style={{ width, height }}>
+					{/* The window's size, not the snapshot's in CSS pixels: the app's zoom reaches this window too,
+					    and a fixed box would then cover only part of the frame, or run past it. */}
+					<div className="relative h-screen w-screen overflow-hidden bg-[var(--solid-muted,var(--muted))]">
 						<ArtifactThumbnail pageHeight={pageHeight} row={row} />
 					</div>
 				</TooltipProvider>
