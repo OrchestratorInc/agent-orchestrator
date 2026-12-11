@@ -38,7 +38,11 @@ Commit and push important work to the repository. A provider failure or missing 
 
 When your Cloud deployment keeps artifacts, the agent writes deliverables that are not part of a pull request (a report, plan, or HTML page) to the session's artifacts folder, and the files in that folder are copied to Cloud as they are written. Files elsewhere in the workspace are not copied. Open them from the session's **Artifacts** tab or the **Artifacts** page in the sidebar. Cloud keeps them when the session is paused or archived; to open an archived session's files, restore it from the project's **Archived sessions**. To start a session whose goal is a file rather than a pull request, choose **New artifact** on the Artifacts page and pick a Cloud project.
 
-HTML artifacts open in a sandboxed view: their scripts run, but they cannot fetch data, open windows, or use your account, so a page that loads data at runtime may not work and its links do not open. Markdown and text open in the file viewer, read-only. A file can be up to 25 MiB, and a session can keep 200 files or 500 MiB. If a file says it is no longer available, ask the agent to write it again.
+HTML artifacts open in a sandboxed view: their scripts run, but they cannot fetch data, open windows, or use your account, so a page that loads data at runtime may not work and its links do not open. Markdown and text open in the file viewer, read-only. Orchestrator Cloud doesn't limit how many files a session keeps or how large they are, but the app opens files of up to 100 MiB in its viewer. Copying files to a folder has no size limit, as long as the disk has room for them. If a file says it is no longer available, ask the agent to write it again.
+
+When you share an HTML page as a link, the files it uses go with it, along with the other pages it links to. A link to any other file, such as `<a href="report.pdf">` or `<a href="notes.md">`, doesn't bring that file along, so sharing a page never publishes a file you didn't mean to share; show it in the page instead, or share it as its own link. A shared page can't download files: a `download` attribute on its links is ignored.
+
+The page's videos play inside it, can go fullscreen, and show their `<track>` captions when the `<video>` has a `crossorigin` attribute. MP4, MOV and WebM files up to 1 GiB are included. A video in HEVC or ProRes is included too, but some browsers can't play it, so the share popover names it: export it as an H.264 MP4 to play everywhere. Streaming playlists (`.m3u8`, `.mpd`) are left out.
 
 ## Costs and limits
 

@@ -22,8 +22,22 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const READ_CHUNK = 1 << 20;
 /** Parts presigned per request; the control plane allows up to 100. */
 const PRESIGN_BATCH = 8;
-/** Parts uploaded at once. */
+/** Parts of one file uploaded at once. */
 const UPLOAD_CONCURRENCY = 2;
+/** A page's files uploaded at once, each with its own parts. */
+export const PAGE_FILE_UPLOADS = 4;
+/**
+ * The most bytes of upload parts held in memory at once by one publish,
+ * across the page and every file it uploads at once (PartBudget).
+ */
+export const MAX_BUFFERED_PART_BYTES = 256 * 1024 * 1024;
+/** A page's files named in one attach or keep request: the control plane's limit. */
+export const PAGE_FILE_BATCH = 1000;
+/**
+ * Free space left over once a page and its files are copied for sharing:
+ * a publish that would leave less stops before it copies anything.
+ */
+const SNAPSHOT_SPACE_MARGIN = 256 * 1024 * 1024;
 /**
  * Headers Chromium sets itself: net.fetch refuses a request that names them
  * (net::ERR_INVALID_ARGUMENT). The body's own length is the signed one.
@@ -42,6 +56,70 @@ export class CloudShareError extends Error {
 	) {
 		super(message);
 		this.name = "CloudShareError";
+	}
+}
+
+/**
+ * Stops a publish before it copies anything when its page and files, bytes
+ * in all, would not fit in snapshotDir's free space with a margin left:
+ * several copies made at once would otherwise pass each file's own check
+ * together and fill the disk.
+ */
+export async function ensureSnapshotRoom(snapshotDir: string, bytes: number): Promise<void> {
+	await fs.mkdir(snapshotDir, { recursive: true, mode: 0o700 });
+	const free = await fs.statfs(snapshotDir).then((stats) => stats.bavail * stats.bsize, () => Number.POSITIVE_INFINITY);
+	if (free < bytes + SNAPSHOT_SPACE_MARGIN) {
+		throw new CloudShareError("disk_full", "There is not enough free disk space to prepare this page and its files for sharing.");
+	}
+}
+
+/**
+ * The bytes of upload parts one publish holds in memory at once: each part
+ * takes its length before it is read and gives it back once it is sent, and
+ * waits while the rest would pass the limit. A part larger than the limit
+ * still goes, alone, so no file is refused for its size.
+ */
+export class PartBudget {
+	private used = 0;
+	private most = 0;
+	private readonly waiting = new Set<() => void>();
+
+	constructor(readonly limit: number = MAX_BUFFERED_PART_BYTES) {}
+
+	/** The most bytes held at once so far. */
+	get peak(): number {
+		return this.most;
+	}
+
+	/** Takes bytes, waiting for room; resolves to the release. Throws the signal's reason once it aborts. */
+	async take(bytes: number, signal?: AbortSignal): Promise<() => void> {
+		while (this.used > 0 && this.used + bytes > this.limit) {
+			signal?.throwIfAborted();
+			await new Promise<void>((resolve, reject) => {
+				const wake = () => {
+					signal?.removeEventListener("abort", stop);
+					resolve();
+				};
+				const stop = () => {
+					this.waiting.delete(wake);
+					reject(signal?.reason);
+				};
+				this.waiting.add(wake);
+				signal?.addEventListener("abort", stop, { once: true });
+			});
+		}
+		signal?.throwIfAborted();
+		this.used += bytes;
+		this.most = Math.max(this.most, this.used);
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.used -= bytes;
+			const waiting = [...this.waiting];
+			this.waiting.clear();
+			for (const wake of waiting) wake();
+		};
 	}
 }
 
@@ -384,8 +462,71 @@ export async function snapshotHostShareFile(
 	}
 }
 
-/** The largest page whose files are looked for; a larger one is shared alone. */
-export const MAX_SCANNED_PAGE = 32 << 20;
+export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
+
+/**
+ * A remote host's file's text, read to find what a page's stylesheet, script
+ * or other page uses, or null when it is larger than limit bytes: the body is
+ * stopped there, never held whole.
+ */
+export async function readHostShareFileText(
+	fetchHost: HostFetch,
+	file: { url: string },
+	limit: number,
+	signal?: AbortSignal,
+): Promise<{ text: string; fingerprint?: string; resolvedPath?: string } | null> {
+	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => undefined);
+		throw hostFileError(response);
+	}
+	// The version the host names for these bytes, compared with the copy published.
+	const fingerprint = hostShareFingerprint(response.headers)?.fingerprint;
+	// And the file the host read them from, once its symlinks were followed.
+	const resolvedPath = hostResolvedPath(response.headers);
+	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }), ...(resolvedPath === undefined ? {} : { resolvedPath }) });
+	if (!response.body) return read("");
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > limit) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch (error) {
+		await reader.cancel().catch(() => undefined);
+		// A connection that dropped mid-read reads as the host being away, not as a bug.
+		if (error instanceof CloudShareError || signal?.aborted) throw error;
+		throw new CloudShareError("host_unavailable", "The machine this file is on stopped answering. Check that it is online and try again.");
+	}
+	return read(Buffer.concat(chunks).toString("utf8"));
+}
+
+/**
+ * At most limit bytes of an open file, read a chunk at a time, or null once
+ * it holds more: a file that grew since its size was read is still read no
+ * further than the limit.
+ */
+async function readWithin(handle: fs.FileHandle, limit: number): Promise<Buffer | null> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for (;;) {
+		const chunk = Buffer.alloc(Math.min(READ_CHUNK, limit + 1 - total));
+		const { bytesRead } = await handle.read(chunk, 0, chunk.length, total);
+		if (bytesRead === 0) break;
+		total += bytesRead;
+		if (total > limit) return null;
+		chunks.push(chunk.subarray(0, bytesRead));
+	}
+	return Buffer.concat(chunks, total);
+}
 
 /**
  * A resolved file's text, read the way a snapshot reads it (see
@@ -395,7 +536,28 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
 	const handle = await openResolved(file);
 	try {
 		if ((await handle.stat()).size > limit) return null;
-		return await handle.readFile("utf8");
+		return (await readWithin(handle, limit))?.toString("utf8") ?? null;
+	} finally {
+		await handle.close();
+	}
+}
+
+/**
+ * readShareFileText with the version read: a page file's text, read to find
+ * what it uses, and its fingerprint then (see shareFileFingerprint). One
+ * written to while it was read has no version (""): the copy published
+ * never matches it, so the publish is offered again.
+ */
+export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string } | null> {
+	const handle = await openResolved(file);
+	try {
+		const stat = await handle.stat();
+		if (stat.size > limit) return null;
+		const bytes = await readWithin(handle, limit);
+		if (bytes === null) return null;
+		const before = shareFileFingerprint(stat);
+		const after = shareFileFingerprint(await handle.stat());
+		return { text: bytes.toString("utf8"), fingerprint: before === after && bytes.length === stat.size ? before : "" };
 	} finally {
 		await handle.close();
 	}
@@ -510,11 +672,23 @@ async function callApi<T>(
 		if (response.status === 401) throw new CloudShareError("signed_out", "Sign in to share.", 401);
 		if (!response.ok) {
 			const envelope = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
-			throw new CloudShareError(envelope.code || `http_${response.status}`, envelope.message || `Request failed (${response.status})`, response.status);
+			const message = (response.status === 429 && retryAfterMessage(response.headers.get("retry-after"))) || envelope.message || `Request failed (${response.status})`;
+			throw new CloudShareError(envelope.code || `http_${response.status}`, message, response.status);
 		}
 		if (response.status === 204) return undefined as T;
 		return (await response.json()) as T;
 	});
+}
+
+/**
+ * What a 429 over the hourly allowance of shared files tells the person:
+ * when to try again, from its Retry-After seconds. Undefined without one.
+ */
+function retryAfterMessage(header: string | null): string | undefined {
+	const seconds = Number(header);
+	if (!header || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+	const minutes = Math.ceil(seconds / 60);
+	return `Too many files shared in the last hour. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`;
 }
 
 /**
@@ -545,7 +719,44 @@ export function listShareLinks(api: CloudShareApi, baseUrl: string): Promise<Clo
 		...links,
 		unlimited: Boolean(links.unlimited),
 		privateLinks: Boolean(links.privateLinks),
+		pageEntries: Boolean(links.pageEntries),
+		pageFileBatches: Boolean(links.pageFileBatches),
+		pageLibraries: Boolean(links.pageLibraries),
 	}));
+}
+
+/** What a control plane does with a page's files (CloudShareLinks). */
+export interface SharePageFeatures {
+	/** It serves a page at its own path, beside files from outside its folder. */
+	entries: boolean;
+	/** It takes any number of files, in batches, and keeps unchanged ones. */
+	batches: boolean;
+	/** It takes copies of the libraries a page loads from known CDNs, under ~lib/. */
+	libraries: boolean;
+}
+
+/**
+ * What the control plane does with a page's files, from one list of the
+ * person's links. One that cannot say, or predates both, gets neither: the
+ * page's folder alone, at most MAX_PAGE_FILES files in one list.
+ */
+export async function sharePageFeatures(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<SharePageFeatures> {
+	try {
+		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
+		return { entries: links.pageEntries === true, batches: links.pageFileBatches === true, libraries: links.pageLibraries === true };
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return { entries: false, batches: false, libraries: false };
+	}
+}
+
+/**
+ * Whether the control plane serves a page at its own path (entryPath), so a
+ * page can include files from outside its folder. One that cannot say, or
+ * predates it, gets the page's folder alone.
+ */
+export async function pageEntriesServed(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<boolean> {
+	return (await sharePageFeatures(api, baseUrl, signal)).entries;
 }
 
 function shareLinkPath(shareId: string): string {
@@ -743,15 +954,47 @@ export interface CloudSessionPageFilesResult {
 export function shareCloudSessionArtifact(
 	api: CloudShareApi,
 	baseUrl: string,
-	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[] },
+	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[]; stageToken?: string; entryPath?: string },
 	signal?: AbortSignal,
 ): Promise<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }> {
+	// Files staged in batches (stageCloudSessionShareFiles) in place of a list.
+	const withFiles = Boolean(ref.files || ref.stageToken);
 	return callApi<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }>(api, baseUrl, "POST", `${sessionApiPath(ref)}/artifacts/share`, {
 		path: ref.path,
 		sha256: ref.sha256,
 		...(ref.shareId ? { shareId: ref.shareId } : {}),
 		...accessFields(ref),
-		...(ref.files ? { files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })) } : {}),
+		...(ref.stageToken
+			? { stageToken: ref.stageToken }
+			: ref.files ? { files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })) } : {}),
+		...(withFiles && ref.entryPath ? { entryPath: ref.entryPath } : {}),
+	}, signal, SHARE_TIMEOUTS.publish);
+}
+
+/**
+ * The files of a cloud session's page sent in one batch to
+ * stageCloudSessionShareFiles: fewer than the control plane takes (1,000),
+ * so a batch of large files is copied well within a request's time.
+ */
+export const SESSION_PAGE_FILE_BATCH = 200;
+
+/**
+ * Has the control plane copy one batch of a cloud session page's files for
+ * the link it will be shared to, keeping those the link already serves
+ * unchanged, and answers the stage token every later batch and the share
+ * send, with what it did with this batch's files.
+ */
+export function stageCloudSessionShareFiles(
+	api: CloudShareApi,
+	baseUrl: string,
+	ref: CloudSessionArtifactRef & { sha256: string; shareId?: string; stageToken?: string; files: CloudSessionShareFileRef[] },
+	signal?: AbortSignal,
+): Promise<{ stageToken: string; pageFiles: CloudSessionPageFilesResult }> {
+	return callApi<{ stageToken: string; pageFiles: CloudSessionPageFilesResult }>(api, baseUrl, "POST", `${sessionApiPath(ref)}/artifacts/share/files`, {
+		path: ref.path,
+		sha256: ref.sha256,
+		...(ref.stageToken ? { stageToken: ref.stageToken } : ref.shareId ? { shareId: ref.shareId } : {}),
+		files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })),
 	}, signal, SHARE_TIMEOUTS.publish);
 }
 
@@ -767,15 +1010,22 @@ export interface ShareUploadInput extends ShareAccessInput {
 	/**
 	 * The snapshot is an HTML page: files are the files it uses, uploaded with
 	 * it, and from now on the only files its link serves beside it (none when
-	 * empty). See cloud-share-page-files.ts.
+	 * empty). See cloud-share-page-files.ts. With batches (the control plane's
+	 * pageFileBatches), they are attached in batches, any number of them, and
+	 * an update keeps those its link already serves unchanged.
 	 */
-	page?: { files: PageFileSnapshot[] };
+	page?: { files: PageFileSnapshot[]; entryPath?: string; batches?: boolean };
 }
 
 /** One file a page uses, as it was copied, and where its link serves it. */
 export interface PageFileSnapshot {
 	path: string;
 	snapshot: ShareSnapshot;
+	/**
+	 * For a copy of a library the page loads from a CDN (served under ~lib/),
+	 * the https URL it was downloaded from; the control plane records it.
+	 */
+	sourceUrl?: string;
 }
 
 /** What publishing a page did with the files it uses. */
@@ -788,8 +1038,8 @@ export interface PageFilesOutcome {
 	 */
 	unsupported: boolean;
 	/**
-	 * The paths of the videos the control plane refused to include (it does
-	 * not serve videos yet): left out, as a page's missing files are.
+	 * The paths of the videos the control plane refused to include (it serves
+	 * none while its video CDN is off): left out, as a page's missing files are.
 	 */
 	refusedVideos: string[];
 	/** The paths of the videos over the control plane's size limit: left out too. */
@@ -836,19 +1086,23 @@ async function hashRange(handle: fs.FileHandle, range: { offset: number; length:
 /**
  * Presigns and puts every part of one started upload of snapshot, and returns
  * the parts in order, ready to finish it. One failed part stops the others
- * before this throws. onSent gets the bytes of each part as it is sent.
+ * before this throws. onSent gets the bytes of each part as it is sent. Each
+ * part is read only as it is sent, holding its length of budget meanwhile,
+ * which every file of the publish shares.
  */
 async function putSnapshotParts(
 	api: CloudShareApi,
 	baseUrl: string,
 	start: UploadStart,
 	snapshot: ShareSnapshot,
+	budget: PartBudget,
 	onSent: (bytes: number) => void,
 	signal?: AbortSignal,
 ): Promise<CompletedPart[]> {
 	const handle = await fs.open(snapshot.path, "r");
 	const batch = new AbortController();
 	const stop = () => batch.abort();
+	if (signal?.aborted) batch.abort();
 	signal?.addEventListener("abort", stop, { once: true });
 	const running: Array<Promise<void>> = [];
 	try {
@@ -863,25 +1117,32 @@ async function putSnapshotParts(
 				{ uploadToken: start.uploadToken, parts }, signal);
 			const queue = [...presigned.parts];
 			// The snapshot does not change, so each part is read again only as it
-			// is sent: at most UPLOAD_CONCURRENCY parts are in memory.
+			// is sent: at most UPLOAD_CONCURRENCY parts of this file are in
+			// memory, and no more than the budget across the publish.
 			const worker = async () => {
 				for (let part = queue.shift(); part && !batch.signal.aborted; part = queue.shift()) {
 					const signed = parts.find((candidate) => candidate.partNumber === part!.partNumber);
 					if (!signed) throw new CloudShareError("upload_failed", "The upload was signed for another part.");
 					const range = partRange(start, snapshot.size, part.partNumber);
-					const body = Buffer.alloc(range.length);
-					await handle.read(body, 0, range.length, range.offset);
-					const response = await fetchWithin(SHARE_TIMEOUTS.transfer, batch.signal, (signal) =>
-						api.fetch(part.url, { method: part.method, headers: partHeaders(part.headers), body, signal }));
-					const etag = response.headers.get("etag");
-					if (!response.ok || !etag) throw new CloudShareError("upload_failed", `Uploading part ${part.partNumber} failed (${response.status}).`, response.status);
-					completed.push({ partNumber: part.partNumber, sha256: signed.sha256, etag });
-					onSent(body.byteLength);
+					const release = await budget.take(range.length, batch.signal);
+					try {
+						const body = Buffer.alloc(range.length);
+						await handle.read(body, 0, range.length, range.offset);
+						const response = await fetchWithin(SHARE_TIMEOUTS.transfer, batch.signal, (signal) =>
+							api.fetch(part.url, { method: part.method, headers: partHeaders(part.headers), body, signal }));
+						const etag = response.headers.get("etag");
+						if (!response.ok || !etag) throw new CloudShareError("upload_failed", `Uploading part ${part.partNumber} failed (${response.status}).`, response.status);
+						completed.push({ partNumber: part.partNumber, sha256: signed.sha256, etag });
+						onSent(body.byteLength);
+					} finally {
+						release();
+					}
 				}
 			};
 			const workers = Array.from({ length: UPLOAD_CONCURRENCY }, worker);
 			running.push(...workers);
 			await Promise.all(workers);
+			signal?.throwIfAborted();
 		}
 		return completed.sort((a, b) => a.partNumber - b.partNumber);
 	} catch (error) {
@@ -911,29 +1172,42 @@ function isVideoTooLarge(error: unknown): boolean {
 
 /** The file tokens of a page's uploaded files, and the videos the control plane refused. */
 interface UploadedPageFiles {
+	/** In the order the files were given, so finalizing lists them as the page found them. */
 	tokens: string[];
 	refusedVideos: string[];
 	tooLargeVideos: string[];
 }
 
+/** items in runs of size. */
+function inBatches<T>(items: readonly T[], size: number): T[][] {
+	const batches: T[][] = [];
+	for (let first = 0; first < items.length; first += size) batches.push(items.slice(first, first + size));
+	return batches;
+}
+
 /**
- * Uploads the files a page uses under the page's upload (pageToken) and
- * returns their file tokens for finalizing, or null when the control plane
- * predates included files: it then cannot take a files list either, since it
- * refuses fields it does not know. With no files, one request that is refused
- * either way tells which: an unknown route (404) or a path it checks (400).
- * A video the control plane refuses (415: it serves no videos yet) is left
- * out and the page is published without it.
+ * Uploads the files a page uses under the page's upload (pageToken),
+ * PAGE_FILE_UPLOADS at a time, and returns their file tokens, or null when
+ * the control plane predates included files: it then cannot take a files
+ * list either, since it refuses fields it does not know. With no files, one
+ * request that is refused either way tells which: an unknown route (404) or
+ * a path it checks (400), unless probe is false. A video the control plane
+ * refuses (415: its video CDN is off) is left out and the page is published
+ * without it. The first failure, or a cancel, stops every upload under way
+ * and aborts each, so its parts are discarded, before this throws.
  */
 async function uploadPageFiles(
 	api: CloudShareApi,
 	baseUrl: string,
 	pageToken: string,
 	files: PageFileSnapshot[],
+	budget: PartBudget,
 	onSent: (bytes: number) => void,
 	signal?: AbortSignal,
+	probe = true,
 ): Promise<UploadedPageFiles | null> {
 	if (files.length === 0) {
+		if (!probe) return { tokens: [], refusedVideos: [], tooLargeVideos: [] };
 		try {
 			await callApi<unknown>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
 				{ uploadToken: pageToken, path: "", size: 0, sha256: "0".repeat(64) }, signal);
@@ -944,47 +1218,138 @@ async function uploadPageFiles(
 		}
 		return { tokens: [], refusedVideos: [], tooLargeVideos: [] };
 	}
-	const tokens: string[] = [];
-	const refusedVideos: string[] = [];
-	const tooLargeVideos: string[] = [];
-	for (const [index, file] of files.entries()) {
-		let start: UploadStart;
-		try {
-			start = await callApi<UploadStart>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
-				{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256 }, signal);
-		} catch (error) {
-			if (index === 0 && isMissingRoute(error)) return null;
-			if (isRefusedType(error) || isVideoTooLarge(error)) {
-				(isRefusedType(error) ? refusedVideos : tooLargeVideos).push(file.path);
-				onSent(file.snapshot.size);
-				continue;
+	const results = new Array<{ token: string } | { refused: "type" | "size" } | undefined>(files.length);
+	const uploads = new AbortController();
+	const stop = () => uploads.abort(signal?.reason);
+	if (signal?.aborted) stop();
+	signal?.addEventListener("abort", stop, { once: true });
+	let next = 0;
+	let predates = false;
+	let failure: { error: unknown } | undefined;
+	// The first failure is the one thrown: the uploads it stops fail as aborted.
+	const fail = (error: unknown) => {
+		if (!uploads.signal.aborted) failure = { error };
+		uploads.abort();
+	};
+	const worker = async () => {
+		while (!uploads.signal.aborted && next < files.length) {
+			const index = next++;
+			const file = files[index];
+			let start: UploadStart;
+			try {
+				start = await callApi<UploadStart>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
+					{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256, ...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}) }, uploads.signal);
+			} catch (error) {
+				if (isMissingRoute(error)) {
+					predates = true;
+					uploads.abort();
+					return;
+				}
+				if (isRefusedType(error) || isVideoTooLarge(error)) {
+					results[index] = { refused: isRefusedType(error) ? "type" : "size" };
+					onSent(file.snapshot.size);
+					continue;
+				}
+				fail(error);
+				return;
 			}
-			throw error;
+			try {
+				const parts = await putSnapshotParts(api, baseUrl, start, file.snapshot, budget, onSent, uploads.signal);
+				const done = await callApi<{ fileToken: string }>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files/complete",
+					{ uploadToken: start.uploadToken, parts }, uploads.signal, SHARE_TIMEOUTS.publish);
+				results[index] = { token: done.fileToken };
+			} catch (error) {
+				fail(error);
+				// Not under the stopped signal: the abort must still reach the control plane.
+				await callApi<void>(api, baseUrl, "POST", "/me/artifact-shares/uploads/abort", { uploadToken: start.uploadToken }).catch(() => undefined);
+				return;
+			}
 		}
-		try {
-			const parts = await putSnapshotParts(api, baseUrl, start, file.snapshot, onSent, signal);
-			const done = await callApi<{ fileToken: string }>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files/complete",
-				{ uploadToken: start.uploadToken, parts }, signal, SHARE_TIMEOUTS.publish);
-			tokens.push(done.fileToken);
-		} catch (error) {
-			await callApi<void>(api, baseUrl, "POST", "/me/artifact-shares/uploads/abort", { uploadToken: start.uploadToken }).catch(() => undefined);
-			throw error;
-		}
+	};
+	try {
+		await Promise.all(Array.from({ length: Math.min(PAGE_FILE_UPLOADS, files.length) }, worker));
+	} finally {
+		signal?.removeEventListener("abort", stop);
 	}
-	return { tokens, refusedVideos, tooLargeVideos };
+	if (predates && !failure) return null;
+	if (failure) throw failure.error;
+	signal?.throwIfAborted();
+	const uploaded: UploadedPageFiles = { tokens: [], refusedVideos: [], tooLargeVideos: [] };
+	files.forEach((file, index) => {
+		const result = results[index];
+		if (!result) return;
+		if ("token" in result) uploaded.tokens.push(result.token);
+		else (result.refused === "type" ? uploaded.refusedVideos : uploaded.tooLargeVideos).push(file.path);
+	});
+	return uploaded;
+}
+
+/**
+ * Asks the control plane which of a republished page's files its link
+ * already serves unchanged (same path, size and SHA-256), PAGE_FILE_BATCH
+ * at a time, and returns their paths: they are attached to the upload as
+ * they are, not uploaded again.
+ */
+async function keepPageFiles(api: CloudShareApi, baseUrl: string, pageToken: string, files: PageFileSnapshot[], signal?: AbortSignal): Promise<Set<string>> {
+	const kept = new Set<string>();
+	for (const batch of inBatches(files, PAGE_FILE_BATCH)) {
+		const answer = await callApi<{ kept: string[] }>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files/keep", {
+			uploadToken: pageToken,
+			files: batch.map((file) => ({ path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256 })),
+		}, signal);
+		for (const keptPath of answer.kept) kept.add(keptPath);
+	}
+	return kept;
+}
+
+/** Attaches uploaded files to the page's upload, PAGE_FILE_BATCH at a time, for finalizing with stagedFiles. */
+async function attachPageFiles(api: CloudShareApi, baseUrl: string, pageToken: string, tokens: string[], signal?: AbortSignal): Promise<void> {
+	for (const batch of inBatches(tokens, PAGE_FILE_BATCH)) {
+		await callApi<unknown>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files/attach",
+			{ uploadToken: pageToken, files: batch.map((fileToken) => ({ fileToken })) }, signal);
+	}
 }
 
 /**
  * Uploads a snapshot as a share link's file: starts the upload, presigns and
  * puts its parts, and finalizes it. A page's files go first, under the same
- * upload, and finalizing lists them. A failure or cancel before finalizing
- * aborts the upload so its parts are discarded; a file uploaded but never
- * listed is deleted by the control plane in time. onProgress gets the bytes
- * sent so far, the page's files included.
+ * upload, and finalizing lists them, or publishes those attached in batches.
+ * A failure or cancel before finalizing aborts the upload so its parts are
+ * discarded; a file uploaded but never listed is deleted by the control plane
+ * in time. onProgress gets the bytes sent so far, the page's files included,
+ * and never goes back.
+ *
+ * An update that kept files its link served fails to finalize when another
+ * publish of the link replaced one of them meanwhile
+ * (artifact_share_upload_gone): it is published once more, uploading every file.
  */
 export async function uploadShare(
 	api: CloudShareApi,
 	input: ShareUploadInput,
+	onProgress: (sentBytes: number) => void,
+	signal?: AbortSignal,
+): Promise<{ share: CloudShareLink; replaced: boolean; pageFiles?: PageFilesOutcome }> {
+	let reported = 0;
+	const report = (sent: number) => {
+		if (sent <= reported) return;
+		reported = sent;
+		onProgress(sent);
+	};
+	const keep = Boolean(input.page?.batches && input.shareId && input.page.files.length > 0);
+	const attempt = { kept: 0 };
+	try {
+		return await uploadShareOnce(api, input, keep, attempt, report, signal);
+	} catch (error) {
+		if (!(attempt.kept > 0 && error instanceof CloudShareError && error.code === "artifact_share_upload_gone")) throw error;
+		return await uploadShareOnce(api, input, false, { kept: 0 }, report, signal);
+	}
+}
+
+async function uploadShareOnce(
+	api: CloudShareApi,
+	input: ShareUploadInput,
+	keep: boolean,
+	attempt: { kept: number },
 	onProgress: (sentBytes: number) => void,
 	signal?: AbortSignal,
 ): Promise<{ share: CloudShareLink; replaced: boolean; pageFiles?: PageFilesOutcome }> {
@@ -1000,18 +1365,43 @@ export async function uploadShare(
 		sent += bytes;
 		onProgress(sent);
 	};
+	const budget = new PartBudget();
 	try {
-		const uploaded = input.page ? await uploadPageFiles(api, baseUrl, start.uploadToken, input.page.files, onSent, signal) : null;
+		const batches = input.page?.batches === true;
+		let uploaded: UploadedPageFiles | null = null;
+		let kept = new Set<string>();
+		if (input.page && batches) {
+			if (keep) kept = await keepPageFiles(api, baseUrl, start.uploadToken, input.page.files, signal);
+			attempt.kept = kept.size;
+			// A kept file is as good as sent.
+			for (const file of input.page.files) if (kept.has(file.path)) onSent(file.snapshot.size);
+			const rest = input.page.files.filter((file) => !kept.has(file.path));
+			uploaded = await uploadPageFiles(api, baseUrl, start.uploadToken, rest, budget, onSent, signal, false);
+			if (uploaded === null) throw new CloudShareError("upload_failed", "Orchestrator Cloud stopped taking a page's files. Try again.");
+			await attachPageFiles(api, baseUrl, start.uploadToken, uploaded.tokens, signal);
+		} else if (input.page) {
+			uploaded = await uploadPageFiles(api, baseUrl, start.uploadToken, input.page.files, budget, onSent, signal);
+		}
 		const fileTokens = uploaded?.tokens ?? null;
-		const parts = await putSnapshotParts(api, baseUrl, start, snapshot, onSent, signal);
+		const parts = await putSnapshotParts(api, baseUrl, start, snapshot, budget, onSent, signal);
 		const result = await callApi<{ share: CloudShareLink; replaced: boolean }>(api, baseUrl, "POST", "/me/artifact-shares/finalize", {
 			uploadToken: start.uploadToken,
 			parts,
 			...accessFields(input),
-			...(fileTokens ? { files: fileTokens.map((fileToken) => ({ fileToken })) } : {}),
+			...(batches ? { stagedFiles: true } : fileTokens ? { files: fileTokens.map((fileToken) => ({ fileToken })) } : {}),
+			// Where the page is served beside its files: only with them, which it lays out.
+			...((batches || fileTokens) && input.page?.entryPath ? { entryPath: input.page.entryPath } : {}),
 		}, signal, SHARE_TIMEOUTS.publish);
 		if (!input.page) return result;
-		return { ...result, pageFiles: { included: fileTokens?.length ?? 0, unsupported: uploaded === null, refusedVideos: uploaded?.refusedVideos ?? [], tooLargeVideos: uploaded?.tooLargeVideos ?? [] } };
+		return {
+			...result,
+			pageFiles: {
+				included: kept.size + (fileTokens?.length ?? 0),
+				unsupported: uploaded === null,
+				refusedVideos: uploaded?.refusedVideos ?? [],
+				tooLargeVideos: uploaded?.tooLargeVideos ?? [],
+			},
+		};
 	} catch (error) {
 		// The upload was never finalized: discard its parts. Finalize itself
 		// failing leaves nothing to discard but aborting is harmless.

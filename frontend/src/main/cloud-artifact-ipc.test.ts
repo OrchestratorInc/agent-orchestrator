@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
-import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_BYTES, readLimitedBody, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_FETCH_BYTES, readLimitedBody, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
 
 const FILE_URL = "https://cp.test/api/cloud/v1/artifact-files/token/report.pdf?v=1";
 
@@ -25,7 +25,7 @@ describe("fetchCloudArtifact", () => {
 
 	it("refuses failures and oversized files", async () => {
 		await expect(fetchCloudArtifact(session(new Response("", { status: 401 })), FILE_URL)).rejects.toThrow("401");
-		const huge = new Response("x", { headers: { "content-length": String(MAX_CLOUD_ARTIFACT_BYTES + 1) } });
+		const huge = new Response("x", { headers: { "content-length": String(MAX_CLOUD_ARTIFACT_FETCH_BYTES + 1) } });
 		await expect(fetchCloudArtifact(session(huge), FILE_URL)).rejects.toThrow("too large");
 	});
 
@@ -103,12 +103,21 @@ describe("fetchSharedArtifact", () => {
 
 describe("copyCloudArtifactsToFolder", () => {
 	const SESSION = "11111111-2222-3333-4444-555555555555";
+	// Every data directory a test made, removed after it: one holds a file over 100 MiB.
+	const made: string[] = [];
+
+	afterEach(async () => {
+		const { rm } = await import("node:fs/promises");
+		await Promise.all(made.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+	});
 
 	async function dataDir() {
 		const { mkdtemp } = await import("node:fs/promises");
 		const { tmpdir } = await import("node:os");
 		const { join } = await import("node:path");
-		return mkdtemp(join(tmpdir(), "ao-cloud-artifacts-"));
+		const root = await mkdtemp(join(tmpdir(), "ao-cloud-artifacts-"));
+		made.push(root);
+		return root;
 	}
 
 	/** A response whose body can only be streamed, never buffered whole. */
@@ -158,7 +167,7 @@ describe("copyCloudArtifactsToFolder", () => {
 		expect((await readdir(cloudArtifactsFolder(SESSION, env))).sort()).toEqual(files.map((file) => file.path).sort());
 	});
 
-	it("keeps the earlier copy when a file fails or grows past the limit", async () => {
+	it("keeps the earlier copy when a file fails or does not fit on disk", async () => {
 		const { readFile, readdir } = await import("node:fs/promises");
 		const { join } = await import("node:path");
 		const { copyCloudArtifactsToFolder } = await import("./cloud-artifact-ipc");
@@ -167,11 +176,44 @@ describe("copyCloudArtifactsToFolder", () => {
 		const folder = await copyCloudArtifactsToFolder({ fetch: vi.fn(async () => streamedResponse("kept")) }, { sessionId: SESSION, files: [{ path: "a.md", url: FILE_URL }] }, env);
 		const failing = { fetch: vi.fn(async () => new Response("", { status: 403 })) };
 		await expect(copyCloudArtifactsToFolder(failing, { sessionId: SESSION, files: [{ path: "b.md", url: FILE_URL }] }, env)).rejects.toThrow("403");
-		// A body with no declared length is cut off once it passes the limit.
-		const oversized = { fetch: vi.fn(async () => new Response(new Uint8Array(MAX_CLOUD_ARTIFACT_BYTES + 1))) };
-		await expect(copyCloudArtifactsToFolder(oversized, { sessionId: SESSION, files: [{ path: "big.bin", url: FILE_URL }] }, env)).rejects.toThrow("too large");
+		// One declared larger than the free space is refused before it is written.
+		const enormous = { fetch: vi.fn(async () => new Response("x", { headers: { "content-length": String(Number.MAX_SAFE_INTEGER) } })) };
+		await expect(copyCloudArtifactsToFolder(enormous, { sessionId: SESSION, files: [{ path: "huge.bin", url: FILE_URL }] }, env)).rejects.toThrow("free disk space");
 		expect(await readFile(join(folder, "a.md"), "utf8")).toBe("kept");
 		expect(await readdir(join(dir, "cloud-artifacts"))).toEqual([SESSION]);
+	});
+
+	it("leaves no staging folder when one file fails while another still downloads", async () => {
+		const { readdir } = await import("node:fs/promises");
+		const { join } = await import("node:path");
+		const { copyCloudArtifactsToFolder } = await import("./cloud-artifact-ipc");
+		const dir = await dataDir();
+		const env = { AO_DATA_DIR: dir };
+		let finished = false;
+		const source = {
+			fetch: vi.fn(async (url: string) => {
+				if (url.endsWith("&bad")) return new Response("", { status: 403 });
+				await new Promise((resolve) => setTimeout(resolve, 30));
+				finished = true;
+				return streamedResponse("slow");
+			}),
+		};
+		const files = [{ path: "slow.txt", url: `${FILE_URL}&slow` }, { path: "bad.txt", url: `${FILE_URL}&bad` }];
+		await expect(copyCloudArtifactsToFolder(source, { sessionId: SESSION, files }, env)).rejects.toThrow("403");
+		// The slower download had stopped before the copy failed, so it wrote nowhere afterwards.
+		expect(finished).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(await readdir(join(dir, "cloud-artifacts")).catch(() => [])).toEqual([]);
+	});
+
+	it("copies a file larger than the app reads into memory", async () => {
+		const { stat } = await import("node:fs/promises");
+		const { join } = await import("node:path");
+		const { copyCloudArtifactsToFolder } = await import("./cloud-artifact-ipc");
+		const env = { AO_DATA_DIR: await dataDir() };
+		const large = { fetch: vi.fn(async () => new Response(new Uint8Array(MAX_CLOUD_ARTIFACT_FETCH_BYTES + 1))) };
+		const folder = await copyCloudArtifactsToFolder(large, { sessionId: SESSION, files: [{ path: "big.bin", url: FILE_URL }] }, env);
+		expect((await stat(join(folder, "big.bin"))).size).toBe(MAX_CLOUD_ARTIFACT_FETCH_BYTES + 1);
 	});
 
 	it("lets two copies of one session finish one after the other", async () => {
