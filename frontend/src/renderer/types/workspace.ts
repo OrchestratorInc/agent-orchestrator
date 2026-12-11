@@ -115,6 +115,7 @@ export type SessionProvisionStep = {
 
 /** The daemon's observed branch facts. `unpushed` equals `commits` until the branch reaches its remote. */
 export type SessionBranchState = {
+	branch?: string;
 	commits: number;
 	remoteBranch?: string;
 	/** The commit the remote branch points at, as last read. */
@@ -159,6 +160,8 @@ export type WorkspaceSession = {
 	botHome?: boolean;
 	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
 	botWorker?: boolean;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	title: string;

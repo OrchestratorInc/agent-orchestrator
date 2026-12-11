@@ -7,8 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -16,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 )
@@ -55,7 +55,7 @@ func realDir(dir string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", fmt.Errorf("nativetransfer: resolve %s: %w", dir, err)
+		return "", errors.Errorf("nativetransfer: resolve %s: %w", dir, err)
 	}
 	return resolved, nil
 }
@@ -105,7 +105,7 @@ func ExportClaude(ctx context.Context, w io.Writer, opts ClaudeExportOptions) (M
 func canonicalUUID(value string) (string, error) {
 	parsed, err := uuid.Parse(strings.TrimSpace(value))
 	if err != nil {
-		return "", fmt.Errorf("nativetransfer: invalid native session id: %w", err)
+		return "", errors.Errorf("nativetransfer: invalid native session id: %w", err)
 	}
 	return parsed.String(), nil
 }
@@ -124,7 +124,7 @@ func locateClaudeTranscript(ctx context.Context, configDir, id, cwd string) (str
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return "", fmt.Errorf("nativetransfer: read %s: %w", projectsDir, err)
+		return "", errors.Errorf("nativetransfer: read %s: %w", projectsDir, err)
 	}
 	var newest string
 	var newestTime time.Time
@@ -143,7 +143,7 @@ func locateClaudeTranscript(ctx context.Context, configDir, id, cwd string) (str
 	if newest != "" {
 		return newest, nil
 	}
-	return "", fmt.Errorf("nativetransfer: no Claude Code transcript for session %s under %s", id, projectsDir)
+	return "", errors.Errorf("nativetransfer: no Claude Code transcript for session %s under %s", id, projectsDir)
 }
 
 // claudeTranscriptFacts reads the recorded working directory and the newest
@@ -193,7 +193,7 @@ func listClaudeFiles(projectDir, id string) ([]File, error) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			return fmt.Errorf("nativetransfer: %s is not a regular file", p)
+			return errors.Errorf("nativetransfer: %s is not a regular file", p)
 		}
 		rel, err := filepath.Rel(projectDir, p)
 		if err != nil {
@@ -248,7 +248,7 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 	}
 	defer func() { _ = closeArchive() }()
 	if m.Harness != HarnessClaudeCode {
-		return ImportResult{}, fmt.Errorf("nativetransfer: archive is for %q, not %q", m.Harness, HarnessClaudeCode)
+		return ImportResult{}, errors.Errorf("nativetransfer: archive is for %q, not %q", m.Harness, HarnessClaudeCode)
 	}
 	id, err := canonicalUUID(m.NativeID)
 	if err != nil {
@@ -257,7 +257,7 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 	transcriptRel := id + ".jsonl"
 	for _, f := range m.Files {
 		if f.Path != transcriptRel && !strings.HasPrefix(f.Path, id+"/") {
-			return ImportResult{}, fmt.Errorf("nativetransfer: %q does not belong to session %s", f.Path, id)
+			return ImportResult{}, errors.Errorf("nativetransfer: %q does not belong to session %s", f.Path, id)
 		}
 	}
 	launchCwd, err := realDir(opts.LaunchCwd)
@@ -298,12 +298,12 @@ func ImportClaude(ctx context.Context, r io.Reader, opts ClaudeImportOptions) (I
 			break
 		}
 		if err != nil {
-			return ImportResult{}, fmt.Errorf("nativetransfer: read archive: %w", err)
+			return ImportResult{}, errors.Errorf("nativetransfer: read archive: %w", err)
 		}
 		rel := strings.TrimPrefix(hdr.Name, filesPrefix)
 		f, ok := want[rel]
 		if !strings.HasPrefix(hdr.Name, filesPrefix) || !ok || staged[rel] != "" || hdr.Typeflag != tar.TypeReg || hdr.Size != f.Size {
-			return ImportResult{}, fmt.Errorf("nativetransfer: unexpected archive entry %q", hdr.Name)
+			return ImportResult{}, errors.Errorf("nativetransfer: unexpected archive entry %q", hdr.Name)
 		}
 		tmp, rewritten, err := stageFile(projectDir, rel, tr, f, paths)
 		if tmp != "" {
@@ -361,10 +361,10 @@ func stageFile(projectDir, rel string, src io.Reader, f File, paths pathMap) (st
 		err = closeErr
 	}
 	if err != nil {
-		return tmp, 0, fmt.Errorf("nativetransfer: stage %s: %w", rel, err)
+		return tmp, 0, errors.Errorf("nativetransfer: stage %s: %w", rel, err)
 	}
 	if hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
-		return tmp, 0, fmt.Errorf("nativetransfer: %s does not match its manifest checksum", rel)
+		return tmp, 0, errors.Errorf("nativetransfer: %s does not match its manifest checksum", rel)
 	}
 	return tmp, rewritten, nil
 }

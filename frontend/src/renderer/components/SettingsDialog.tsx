@@ -2,11 +2,10 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
 import { Bot, Box, FolderGit2, KeyRound, Loader2, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
-import * as Dialog from "@radix-ui/react-dialog";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -32,7 +31,7 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
-import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, settingsDialogSurfaceClass } from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle, settingsDialogBodyClass, settingsDialogContentClass, settingsDialogHeaderClass } from "./ui/dialog";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -167,7 +166,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
 		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
 	const canShowInstructions = isCloudProjectSettings || (!remoteHostId && localProjectInstructions) || keepDirtyInstructions;
-	const activeProjectSection: ProjectSettingsSection =
+	const requestedProjectSection: ProjectSettingsSection =
 		projectHistory.current === "instructions" && !canShowInstructions ? "general" : projectHistory.current;
 
 	const projectSections: Array<{
@@ -198,6 +197,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
 	if (canShareProject) projectSections.push({ id: "sharing", label: t("settings.project.sharing"), icon: Share2 });
+	// A page this project does not offer (an in-app link to Sharing on a project
+	// that cannot share) shows General, not another page's form under its name.
+	// The list is final only once the Cloud lookup and, for a Cloud project, its
+	// offering (Sharing) have loaded; until then the requested page stands, so a
+	// Cloud page never flashes General while it loads.
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();
@@ -443,22 +449,102 @@ type SettingsLayer = ReturnType<typeof useSettingsLayer>;
 
 type SettingsPageValue = { active: SettingsLayer; layers: SettingsLayer[] };
 
-const SettingsPageContext = createContext<SettingsPageValue | null>(null);
+type SettingsPageStore = {
+	get: () => SettingsPageValue | null;
+	set: (next: SettingsPageValue | null) => void;
+	subscribe: (listener: () => void) => () => void;
+};
+
+function createSettingsPageStore(): SettingsPageStore {
+	let current: SettingsPageValue | null = null;
+	const listeners = new Set<() => void>();
+	return {
+		get: () => current,
+		set: (next) => {
+			if (current === next) return;
+			current = next;
+			for (const listener of listeners) listener();
+		},
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	};
+}
+
+const SettingsPageStoreContext = createContext<SettingsPageStore | null>(null);
+
+const noopSubscribe = () => () => undefined;
+const getNullSettingsPage = () => null;
+const useStaticFalse = () => false;
+
+function useSettingsPageValue(): SettingsPageValue | null {
+	const store = useContext(SettingsPageStoreContext);
+	return useSyncExternalStore(
+		store ? store.subscribe : noopSubscribe,
+		store ? store.get : getNullSettingsPage,
+		getNullSettingsPage,
+	);
+}
 
 /** The settings layer currently on top, or null while settings is closed. */
 export function useSettingsPage() {
-	return useContext(SettingsPageContext)?.active ?? null;
+	return useSettingsPageValue()?.active ?? null;
 }
 
 /**
  * Owns settings state for the shell so the sidebar (section list, Back) and the
  * center pane (page body) stay in sync. A recovery settings page opened above a
  * project form keeps the project layer's state alive underneath.
+ *
+ * While closed (`settingsModal === null`), only this thin shell stays mounted;
+ * `ActiveSettingsBridge` mounts as a sibling of `children` when opened so
+ * workspace/cloud queries never re-render the closed settings layer or shell.
  */
-export function SettingsProvider({ children, routedProjectIsCloud = false }: { children: ReactNode; routedProjectIsCloud?: boolean }) {
+export function SettingsProvider({
+	children,
+	routedProjectIsCloud = false,
+	useRoutedProjectIsCloud,
+}: {
+	children: ReactNode;
+	routedProjectIsCloud?: boolean;
+	useRoutedProjectIsCloud?: () => boolean;
+}) {
 	const settingsModal = useUiStore((state) => state.settingsModal);
-	const projectModal = settingsModal?.scope === "project" ? settingsModal : settingsModal?.returnTo ?? null;
-	const globalModal = settingsModal?.scope === "global" ? settingsModal : null;
+	const [store] = useState(createSettingsPageStore);
+	useLayoutEffect(() => {
+		if (!settingsModal) store.set(null);
+	}, [settingsModal, store]);
+	return (
+		<SettingsPageStoreContext.Provider value={store}>
+			{children}
+			{settingsModal ? (
+				<ActiveSettingsBridge
+					settingsModal={settingsModal}
+					routedProjectIsCloud={routedProjectIsCloud}
+					useRoutedProjectIsCloud={useRoutedProjectIsCloud}
+					store={store}
+				/>
+			) : null}
+		</SettingsPageStoreContext.Provider>
+	);
+}
+
+function ActiveSettingsBridge({
+	settingsModal,
+	routedProjectIsCloud: staticRoutedProjectIsCloud,
+	useRoutedProjectIsCloud,
+	store,
+}: {
+	settingsModal: NonNullable<ReturnType<typeof useUiStore.getState>["settingsModal"]>;
+	routedProjectIsCloud: boolean;
+	useRoutedProjectIsCloud?: () => boolean;
+	store: SettingsPageStore;
+}) {
+	const dynamicRoutedProjectIsCloud = (useRoutedProjectIsCloud ?? useStaticFalse)();
+	const routedProjectIsCloud = useRoutedProjectIsCloud ? dynamicRoutedProjectIsCloud : staticRoutedProjectIsCloud;
+	const projectModal = settingsModal.scope === "project" ? settingsModal : settingsModal.returnTo ?? null;
+	const globalModal = settingsModal.scope === "global" ? settingsModal : null;
 	const projectLayer = useSettingsLayer(projectModal);
 	// Agent management opened from a Cloud project, or from a Cloud project's
 	// settings, shows the Cloud agents unless the opener asked for a view. Over
@@ -472,6 +558,10 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 	const activeRef = useRef(active);
 	activeRef.current = active;
 	const isOpen = active !== null;
+	useLayoutEffect(() => {
+		store.set(active ? { active, layers: [globalLayer] } : null);
+	}, [active, globalLayer, store]);
+	useLayoutEffect(() => () => store.set(null), [store]);
 	// Hand focus back to whatever opened settings once the page closes.
 	useEffect(() => {
 		if (!isOpen) return;
@@ -531,12 +621,7 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 		document.addEventListener("keydown", onKeyDown, true);
 		return () => document.removeEventListener("keydown", onKeyDown, true);
 	}, [isOpen]);
-	return (
-		<SettingsPageContext.Provider value={active ? { active, layers: [globalLayer] } : null}>
-			{children}
-			{projectModal && <ProjectSettingsModal key={projectLayer.bodyKey} layer={projectLayer} covered={globalModal !== null} />}
-		</SettingsPageContext.Provider>
-	);
+	return projectModal ? <ProjectSettingsModal key={projectLayer.bodyKey} layer={projectLayer} covered={globalModal !== null} /> : null;
 }
 
 /**
@@ -546,7 +631,7 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 let nextSettingsBrowserRequestId = 0;
 
 export function SettingsPane() {
-	const page = useContext(SettingsPageContext);
+	const page = useSettingsPageValue();
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const [browserRequest, setBrowserRequest] = useState<{ id: number; url: string } | null>(null);
 	const openSettingsBrowser = useCallback((url: string) => {
@@ -608,7 +693,7 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 		<div className="mt-2 border-t border-(--color-border-settings-dialog-header) px-2 py-3 text-xs" role="status" aria-live="polite">
 			{projectSaveState.phase === "failed" || (remoteHostId && projectSaveState.replacementError) ? (
 				<div className="space-y-2 text-error">
-					<p className="flex items-start gap-2" role="alert"><TriangleAlert className="size-4 shrink-0" aria-hidden="true" />{projectSaveState.error ?? projectSaveState.replacementError ?? t("settings.project.saveFailed")}</p>
+					<p className="flex items-start gap-2" role="alert"><TriangleAlert className="size-icon-md shrink-0" aria-hidden="true" />{projectSaveState.error ?? projectSaveState.replacementError ?? t("settings.project.saveFailed")}</p>
 					<Button className="text-settings-label" variant="link" onClick={() => {
 						if (projectSaveState.retry) projectSaveState.retry();
 						else (document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
@@ -616,7 +701,7 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 				</div>
 			) : (
 				<p className="flex items-center gap-2 text-settings-muted">
-					<><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
+					<><Loader2 className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />{t("settings.project.saving")}</>
 				</p>
 			)}
 		</div>
@@ -649,97 +734,89 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 			<div className="contents" data-telemetry-surface={layer.telemetrySurface} onPointerDownCapture={(event) => { bodyPointerDown.current = event.nativeEvent; }}>{layer.body()}</div>,
 			bodyHost,
 		)}
-		<Dialog.Root open={!covered} onOpenChange={(open) => { if (!open) layer.close(); }}>
-			<Dialog.Portal>
-				<Dialog.Overlay
-					className="dialog-overlay z-[calc(var(--z-overlay)-1)] animate-overlay-in motion-reduce:animate-none"
-					data-testid="settings-dialog-overlay"
-					onWheel={(event) => event.preventDefault()}
-				/>
-				<Dialog.Content
-					aria-modal="true"
-					className={cn(
-						settingsDialogSurfaceClass,
-						"fixed left-1/2 top-1/2 z-overlay h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
-					)}
-					onOpenAutoFocus={(event) => {
-						// Land on the current section (or the first field), not the close button.
-						const root = contentRef.current;
-						const target = root?.querySelector<HTMLElement>('nav button[aria-current="page"]:not(:disabled)')
-							?? root?.querySelector<HTMLElement>('.settings-dialog-body :is(input, textarea, select, button):not(:disabled)');
-						if (!target) return;
+		<Dialog open={!covered} onOpenChange={(open) => { if (!open) layer.close(); }}>
+			<DialogContent
+				aria-modal="true"
+				className={cn(settingsDialogContentClass, "h-[min(40rem,calc(100vh-3rem))] w-(--size-settings-dialog-wide) max-h-none origin-center")}
+				overlay={<DialogOverlay className="z-[calc(var(--z-overlay)-1)]" data-testid="settings-dialog-overlay" onWheel={(event) => event.preventDefault()} />}
+				showCloseButton={false}
+				onOpenAutoFocus={(event) => {
+					// Land on the current section (or the first field), not the close button.
+					const root = contentRef.current;
+					const target = root?.querySelector<HTMLElement>('nav button[aria-current="page"]:not(:disabled)')
+						?? root?.querySelector<HTMLElement>('.settings-dialog-body :is(input, textarea, select, button):not(:disabled)');
+					if (!target) return;
+					event.preventDefault();
+					target.focus({ preventScroll: true });
+				}}
+				onCloseAutoFocus={restoreFocusOnClose}
+				onPointerDownOutside={(event) => {
+					if (event.detail.originalEvent === bodyPointerDown.current) {
 						event.preventDefault();
-						target.focus({ preventScroll: true });
-					}}
-					onCloseAutoFocus={restoreFocusOnClose}
-					onPointerDownOutside={(event) => {
-						if (event.detail.originalEvent === bodyPointerDown.current) {
-							event.preventDefault();
-							return;
-						}
-						// An open picker or menu takes the first outside click to close
-						// itself, as Escape does; the dialog closes on the next one. A
-						// tooltip is not a popup that holds the click, and neither is a
-						// picker still playing its exit animation.
-						const openPopup = Array.from(document.querySelectorAll("[data-radix-popper-content-wrapper]")).some((wrapper) =>
-							!contentRef.current?.contains(wrapper)
-							&& wrapper.firstElementChild?.getAttribute("data-state") !== "closed"
-							&& wrapper.querySelector('[role="dialog"], [role="menu"], [role="listbox"]'));
-						if (openPopup) event.preventDefault();
-					}}
-					onEscapeKeyDown={(event) => {
-						const target = event.target instanceof Element ? event.target : null;
-						// In-place edits and login flows take Escape themselves.
-						if (target?.closest("[data-settings-inline-edit]")) {
-							event.preventDefault();
-							return;
-						}
-						if (contentRef.current?.contains(event.target as Node)) return;
-						const activeElement = document.activeElement instanceof Element ? document.activeElement : null;
-						const nestedPopup = [target, activeElement].some((element) => element?.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'));
-						if (nestedPopup) event.preventDefault();
-					}}
-					ref={contentRef}
-				>
-					<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
-					<div className="flex h-full min-h-0">
-						<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card">
-							<p className="px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60">{t("shell.projectSettings")}</p>
-							<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
-								{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-									<Pressable
-										aria-current={active ? "page" : undefined}
-										className={cn(
-											NAV_ROW_HIGHLIGHT_HOST_CLASS,
-											"flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
-										)}
-										data-active={active}
-										disabled={disabled}
-										key={id}
-										onClick={onSelect}
-									>
-										<NavRowHighlight active={active} disabled={disabled} />
-										<Icon aria-hidden="true" className="relative z-[1] size-icon-md shrink-0" />
-										<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
-									</Pressable>
-								))}
-							</nav>
-							<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
-						</aside>
-						<div className="flex min-w-0 flex-1 flex-col bg-card">
-							<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
-								<Dialog.Title className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</Dialog.Title>
-								<Dialog.Description className="sr-only">{t("settings.project.dialogDescription")}</Dialog.Description>
-								<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
-							</DialogHeader>
-							<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
-								<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
-							</div>
+						return;
+					}
+					// An open picker or menu takes the first outside click to close
+					// itself, as Escape does; the dialog closes on the next one. A
+					// tooltip is not a popup that holds the click, and neither is a
+					// picker still playing its exit animation.
+					const openPopup = Array.from(document.querySelectorAll("[data-radix-popper-content-wrapper]")).some((wrapper) =>
+						!contentRef.current?.contains(wrapper)
+						&& wrapper.firstElementChild?.getAttribute("data-state") !== "closed"
+						&& wrapper.querySelector('[role="dialog"], [role="menu"], [role="listbox"]'));
+					if (openPopup) event.preventDefault();
+				}}
+				onEscapeKeyDown={(event) => {
+					const target = event.target instanceof Element ? event.target : null;
+					// In-place edits and login flows take Escape themselves.
+					if (target?.closest("[data-settings-inline-edit]")) {
+						event.preventDefault();
+						return;
+					}
+					if (contentRef.current?.contains(event.target as Node)) return;
+					const activeElement = document.activeElement instanceof Element ? document.activeElement : null;
+					const nestedPopup = [target, activeElement].some((element) => element?.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'));
+					if (nestedPopup) event.preventDefault();
+				}}
+				ref={contentRef}
+			>
+				<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
+				<div className="flex h-full min-h-0">
+					<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header)">
+						<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-passive">{t("shell.projectSettings")}</p>
+						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
+							{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
+								<Pressable
+									aria-current={active ? "page" : undefined}
+									className={cn(
+										NAV_ROW_HIGHLIGHT_HOST_CLASS,
+										"flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground disabled:opacity-50",
+									)}
+									data-active={active}
+									disabled={disabled}
+									key={id}
+									onClick={onSelect}
+								>
+									<NavRowHighlight active={active} disabled={disabled} />
+									<Icon aria-hidden="true" className="relative z-[1] size-icon-sm shrink-0" />
+									<span className="relative z-[1] min-w-0 flex-1 truncate">{label}</span>
+								</Pressable>
+							))}
+						</nav>
+						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
+					</aside>
+					<div className="flex min-w-0 flex-1 flex-col">
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
+							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
+							<DialogDescription className="sr-only">{t("settings.project.dialogDescription")}</DialogDescription>
+							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
+						</DialogHeader>
+						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
+							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+				</div>
+			</DialogContent>
+		</Dialog>
 		</>
 	);
 }

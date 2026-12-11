@@ -46,6 +46,7 @@ type Store interface {
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
+	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
@@ -280,6 +281,9 @@ type Service struct {
 	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
+	// createdPRClaims holds the session and URL of each created PR being
+	// claimed in the background, so one PR reported twice is claimed once.
+	createdPRClaims sync.Map
 	// signalCapable reports whether a harness has a hook pipeline that can
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
@@ -734,6 +738,8 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		s.firstSession.begin(firstSession)
 	}
 	createdBy := s.spawnCreatedBy(ctx, cfg)
+	// The first controller start reads it before recordCreatedBy below stores it.
+	cfg.CreatedBy = createdBy
 	// An asynchronous Chat start answers before it is usable; the provision
 	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
 	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, firstExempt: exempt, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
@@ -1748,6 +1754,19 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return s.Get(ctx, id)
+}
+
+// SetOwner records the outside bot that owns a session, or clears it with
+// empty values.
+func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
+	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
+	if err != nil {
+		return errors.Errorf("set owner %s: %w", id, err)
+	}
+	if !updated {
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return nil
 }
 
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -814,7 +815,6 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
-	RunPromptSuggestionTask(context.Context, domain.SessionID, string, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
@@ -910,10 +910,6 @@ func (c chatLauncher) StartChat(ctx context.Context, cfg sessionmanager.ChatStar
 
 func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-
-func (c chatLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turnID string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunPromptSuggestionTask(ctx, id, turnID, harness, cfg, prompt)
 }
 
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
@@ -1024,6 +1020,23 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
+}
+
+// createdPRClaimer hands the pull requests an agent just opened to the session
+// service, which claims them in the background. The chat service starts before
+// the session service exists, so it holds this late-bound handle; a report that
+// arrives before Bind is dropped, leaving the PR to branch attribution and the
+// agent's own claim.
+type createdPRClaimer struct {
+	sessions atomic.Pointer[sessionsvc.Service]
+}
+
+func (c *createdPRClaimer) Bind(svc *sessionsvc.Service) { c.sessions.Store(svc) }
+
+func (c *createdPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if svc := c.sessions.Load(); svc != nil {
+		svc.ClaimCreatedPRs(id, urls)
+	}
 }
 
 // reviewPRRefresher lets a review trigger fetch a worker's PR fresh from the

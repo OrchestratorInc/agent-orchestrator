@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
 import type { CloudCpBillingSummary, CloudCpBillingUsage } from "./cloud-cp/types";

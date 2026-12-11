@@ -5,8 +5,6 @@ package hostupdate
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -154,7 +154,7 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	out, err := process.CommandContext(ctx, name, args...).Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
-		return out, fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+		return out, errors.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
 	}
 	return out, err
 }
