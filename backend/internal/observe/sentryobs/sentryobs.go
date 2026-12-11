@@ -308,6 +308,8 @@ var safeErrorCodes = map[string]struct{}{
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
+	"TRANSFER_FAILED":                     {},
+	"TRANSFER_UNAVAILABLE":                {},
 }
 
 // Config configures the daemon Sentry client.
