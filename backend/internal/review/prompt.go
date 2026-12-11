@@ -97,7 +97,13 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 		postCommand := "ao review post-github --session " + string(spec.WorkerID)
 		const markdown = "<one-paragraph review Markdown>"
 		if goos == "windows" {
-			const pipeline = "& {\n    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n@'\n%s\n'@ | %s\n}"
+			const pipeline = `& {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+%s
+'@ | %s
+    if (-not $?) { throw 'AO review command failed. See its error output.' }
+}`
 			post = fmt.Sprintf(pipeline, body, postCommand)
 			record = fmt.Sprintf(pipeline, markdown, ao)
 			rules = `Run each PowerShell block as shown, with the here-string delimiters starting at the first column. Leave the UTF-8 setting in each block. Paste the JSON and Markdown literally inside the here-strings. Do not shell-escape quotes, dollar signs, or backticks, and do not include a payload line starting with the closing delimiter '@. Encode newlines in JSON strings as \n.`
