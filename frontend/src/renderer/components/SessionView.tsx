@@ -158,7 +158,7 @@ import { canResumeAgent, resumeAgentOnOpen, resumeMayRecover, resumeOpenElsewher
 import { trackImportFirstOpen, useImportedAgentBlock } from "../lib/session-import";
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey } from "../hooks/useConversation";
-import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
+import { capturePendingFileAttachmentsForSession, discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { CloudCpError, type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
@@ -1401,12 +1401,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Until this session and the session list load, a session pane is unknown
 	// rather than gone, so a saved split keeps it.
 	const sessionPanesKnown = localWorkspaces !== undefined && Boolean(session);
+	// Each pane chat's last unsafe draft state while its split is off screen (see below).
+	const heldPaneDraftRisksRef = useRef(new Map<string, string>());
 	const sessionPaneKeysSignature = storedGroups
 		.flatMap((group) => leafKeys(group.root))
 		.filter((key) => {
 			const id = sessionPaneId(key);
 			if (!id) return false;
-			return sessionPanesKnown ? canShowSessionPane(id) : id !== sessionId;
+			if (!sessionPanesKnown) return id !== sessionId;
+			// A session that ended while its pane holds a draft that is not safely
+			// saved keeps the pane, so the text is not lost; its close asks first.
+			return canShowSessionPane(id) ||
+				(localSessionsById.has(id) && (getChatDraftBoundaries(id).length > 0 || Boolean(heldPaneDraftRisksRef.current.get(id))));
 		})
 		.join("\n");
 	// A Cloud session shows one file view at a time, so its files are never split.
@@ -1491,8 +1497,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			.map((id) => `${id}=${getChatDraftBoundaries(id).join("+")}`)
 			.join(" "),
 	);
-	const heldPaneDraftRisksRef = useRef(new Map<string, string>());
-	const [paneDraftClose, setPaneDraftClose] = useState<{ key: string; boundaries: readonly ChatDraftBoundaryKind[] } | null>(null);
+	// Session panes a layout change would unmount, while one of them holds a
+	// draft that is not safely saved: the change waits for the person's answer.
+	const [paneDraftClose, setPaneDraftClose] = useState<{ keys: string[]; boundaries: readonly ChatDraftBoundaryKind[]; proceed: () => void } | null>(null);
 	/** The unsafe draft state of the session a pane key shows, live or held while hidden. */
 	const paneDraftRisks = (key: string): readonly ChatDraftBoundaryKind[] => {
 		const id = sessionPaneId(key);
@@ -1503,6 +1510,21 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// An agent never discards a draft: closing that pane is left to the user.
 	const unsavedPaneDraft = (key: string) =>
 		new PaneCommandError("UNSAVED_DRAFT", `The chat in pane "${key}" has a draft that is not safely saved. Leave that pane for the user to close.`);
+	/** The session panes with an unsafe draft that going from this layout to `next` unmounts. */
+	const departingUnsafePanes = (next: readonly TabGroup[]): string[] => {
+		const staying = new Set(next.flatMap((group) => leafKeys(group.root)));
+		return groups.flatMap((group) => leafKeys(group.root)).filter((key) => !staying.has(key) && paneDraftRisks(key).length > 0);
+	};
+	/** Runs `proceed` now, or once the person agrees to drop the unsafe drafts of `departing`. */
+	const askBeforeDropping = (departing: string[], proceed: () => void) => {
+		if (departing.length === 0) return proceed();
+		setPaneDraftClose({ keys: departing, boundaries: parseChatDraftBoundaryKinds(departing.flatMap(paneDraftRisks)) ?? [], proceed });
+	};
+	/** `updateGroups` for the person's own layout changes: one that unmounts an unsafe pane asks first. */
+	const changeLayout = (update: (current: TabGroup[]) => TabGroup[]) =>
+		askBeforeDropping(departingUnsafePanes(update(groups)), () => updateGroups(update));
+	const changeLayoutRef = useRef(changeLayout);
+	changeLayoutRef.current = changeLayout;
 	const paneDraftSignature = useMemo(() => {
 		const held = heldPaneDraftRisksRef.current;
 		const mounted = new Set(paneSessionIdsSignature ? paneSessionIdsSignature.split(" ") : []);
@@ -2471,7 +2493,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		selectedTabKey,
 		splittableKeys,
 		selectTab,
-		updateGroups,
+		// A drop that would unmount a pane with an unsafe draft asks first.
+		updateGroups: changeLayout,
 		labels: { split: t("splitPane.dropSplit"), join: t("splitPane.dropJoin"), unsplit: t("splitPane.dropUnsplit") },
 	};
 	useEffect(
@@ -2617,10 +2640,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!group) return;
 		// Closing another session's pane unmounts its composer, and a draft whose
 		// save failed lives only there: ask first, as leaving the chat would.
+		// Closing one pane can dissolve the split and take the others with it.
 		if (!discardDraft) {
-			const risks = paneDraftRisks(key);
-			if (risks.length > 0) {
-				setPaneDraftClose({ key, boundaries: risks });
+			const departing = departingUnsafePanes(withoutTab(groups, key));
+			if (departing.length > 0) {
+				askBeforeDropping(departing, () => void closePaneRef.current(key, true).catch(() => undefined));
 				return;
 			}
 		}
@@ -2774,7 +2798,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					members={leafKeys(group.root).map(groupMember)}
 					menu={{
 						kind: "group",
-						onUngroup: () => updateGroups((current) => ungroupById(current, group.id)),
+						onUngroup: () => changeLayoutRef.current((current) => ungroupById(current, group.id)),
 						member: memberMenu(group === shownGroup ? focusedPaneKey : groupFocus(group), group === shownGroup),
 					}}
 				/>
@@ -2800,7 +2824,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		shownGroup,
 		t,
 		uiSessionId,
-		updateGroups,
 	]);
 
 
@@ -3052,16 +3075,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		} else if (request.action === "remove") {
 			if (!groupContaining(groups, tab)) throw new PaneCommandError("NOT_IN_SPLIT", `"${tab}" is not in a split.`);
-			if (paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
+			const [departing] = departingUnsafePanes(withoutTab(groups, tab));
+			if (departing) throw unsavedPaneDraft(departing);
 			updateGroups((current) => withoutTab(current, tab, Boolean(sessionPaneId(tab))));
 		} else if (request.action === "ungroup") {
 			const groupId = request.group?.trim() || shownGroup?.id;
 			if (!groupId || !groups.some((group) => group.id === groupId)) {
 				throw new PaneCommandError("NO_SPLIT", groupId ? `This session has no split "${groupId}".` : "No split is on screen.");
 			}
-			const group = groups.find((candidate) => candidate.id === groupId);
-			const unsafe = group ? leafKeys(group.root).find((key) => paneDraftRisks(key).length > 0) : undefined;
-			if (unsafe) throw unsavedPaneDraft(unsafe);
+			const [departing] = departingUnsafePanes(ungroupById(groups, groupId));
+			if (departing) throw unsavedPaneDraft(departing);
 			updateGroups((current) => ungroupById(current, groupId));
 		} else if (request.action === "close") {
 			// Close a terminal as its tab's ✕ does, so the strip, the split and
@@ -3071,6 +3094,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 			// Wait for the daemon, so a refused close is the agent's error and the
 			// layout it gets back no longer lists the terminal.
+			const [departing] = departingUnsafePanes(withoutTab(groups, tab));
+			if (departing) throw unsavedPaneDraft(departing);
 			if (groupContaining(groups, tab)) await closePaneRef.current(tab);
 			else await closeShellTerminalAsync(tab);
 		} else if (request.action === "focus") {
@@ -4408,7 +4433,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										focused={key === focusedPaneKey}
 										key={`header:${key}`}
 										member={groupMember(key)}
-										menu={{ kind: "group", onUngroup: () => updateGroups((current) => ungroupById(current, shownGroup.id)) }}
+										menu={{ kind: "group", onUngroup: () => changeLayout((current) => ungroupById(current, shownGroup.id)) }}
 										onPress={() => {
 											setPaneFocusRequests((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
 											// A terminal or chat composer only autofocuses when it becomes
@@ -4615,9 +4640,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				confirmLabel={t("chat.draftDiscard.leave")}
 				destructive
 				onConfirm={() => {
-					const key = paneDraftClose?.key;
+					const request = paneDraftClose;
 					setPaneDraftClose(null);
-					if (key) void closePaneRef.current(key, true).catch(() => undefined);
+					if (!request) return;
+					// The warning promises unfinished files are dropped, so their writes stop here.
+					for (const key of request.keys) {
+						const id = sessionPaneId(key);
+						if (id) discardCapturedPendingFileAttachments(capturePendingFileAttachmentsForSession(id));
+					}
+					request.proceed();
 				}}
 				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
 			/>

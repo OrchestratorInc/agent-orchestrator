@@ -70,7 +70,8 @@ ao pane remove session:<worker-1>                              # take one out ag
 - Only sessions on this computer can be shown; Cloud and remote sessions,
   archived or ended sessions, and your own session, are refused. An ended
   session's pane leaves the split, the rest even out, and the user gets a
-  notice with a way to open it.
+  notice with a way to open it. A pane whose chat holds a draft that is not
+  safely saved stays until the user closes it.
 - Panes split their row evenly, and even out again when one leaves. One that
   would be under 160px (below its title bar) is refused with `NO_ROOM`:
   remove a pane or split the other way (`--side`). Shrinking the window later
@@ -119,7 +120,8 @@ ao pane remove session:<worker-1>                              # take one out ag
   `PANE_TERMINAL_EXITED`, `UNSAVED_DRAFT`. Report them to the user instead of
   looping. `UNSAVED_DRAFT` means a session pane's chat holds a draft that is not
   safely saved yet: either its save failed, or an attachment in it is still
-  being saved (nothing has failed then). `remove` and `ungroup` leave that pane
-  for the user to close.
+  being saved (nothing has failed then). `remove`, `ungroup` and `close` refuse
+  any change that would take that pane off screen, including one that dissolves
+  its split, and leave it for the user to close.
 - `run`, `read`, `send` and `interrupt` work without the window. They need only
   the terminal tab's key.
