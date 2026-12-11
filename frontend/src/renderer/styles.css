@@ -4167,7 +4167,8 @@ html[data-new-desktop-ui] .subagent-thread {
 	/* A suggested next message shows two lines rather than filling a narrow
 	   pane; the rest scrolls, and Tab still takes all of it. */
 	.composer-field:has([data-testid="prompt-suggestion"]) {
-		max-height: calc(var(--spacing) * 15);
+		/* Its top padding and two lines of the suggestion (the field's size, relaxed leading). */
+		max-height: calc(var(--spacing) + 3.2em);
 	}
 
 	[data-composer-placeholder] > .grid > * {
