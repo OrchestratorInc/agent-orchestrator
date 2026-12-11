@@ -1821,6 +1821,10 @@ export function createBrowserViewHost(
       applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
     if (previous && previous !== next) {
+      if (next.agentTab !== undefined && previous.findState.query) {
+        previous.view.webContents.stopFindInPage("clearSelection");
+        resetFindState(previous, false);
+      }
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
       // leaving the app does; the final wording still reaches the page.
@@ -2082,12 +2086,22 @@ export function createBrowserViewHost(
   };
   const focusFind = (session: BrowserSessionEntry): void => {
     lastUsedViewId = session.viewId;
+    const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) {
+      const contents = entry.view.webContents;
+      if (!options.isAgentBrowserUrl?.(contents.getURL())) return;
+      contents.focus();
+      const modifier = options.isMac ? "metaKey" : "ctrlKey";
+      void contents.executeJavaScript(
+        `document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ${modifier}: true, bubbles: true, cancelable: true }))`,
+      ).catch(() => undefined);
+      return;
+    }
     if (typeof shellWebContents.isFocused === "function") {
       if (!shellWebContents.isFocused()) shellWebContents.focus();
     } else {
       shellWebContents.focus();
     }
-    const entry = activeEntry(session);
     shellWebContents.send("browser:findOpen", publicFindState(entry));
   };
   function attachBrowserShortcuts(

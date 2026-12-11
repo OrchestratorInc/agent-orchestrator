@@ -320,6 +320,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       throw browserError("INVALID_ARGUMENT", "Invalid find-in-page request");
     }
     const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) return publicFindState(entry);
     if (!input.query) {
       entry.view.webContents.stopFindInPage("clearSelection");
       return resetFindState(entry);
@@ -363,6 +364,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       );
     }
     const entry = activeEntry(session);
+    if (entry.agentTab !== undefined) return publicFindState(entry);
     entry.view.webContents.stopFindInPage("clearSelection");
     const state = resetFindState(entry);
     if (input.focusPage) {

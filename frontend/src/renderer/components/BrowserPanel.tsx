@@ -663,6 +663,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (!findOpen || findState.tabId !== activeTabId) return;
 		setFindQuery(findState.query);
 	}, [activeTabId, findOpen, findState.query, findState.tabId]);
+	useEffect(() => {
+		if (!onAgentTab || !findOpen) return;
+		setFindOpen(false);
+		setFindQuery("");
+	}, [findOpen, onAgentTab]);
 	const closeFind = useCallback(() => {
 		setFindOpen(false);
 		setFindQuery("");
@@ -1818,7 +1823,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</motion.div>
 				) : null}
 			</AnimatePresence>
-			{findOpen ? (
+			{findOpen && !onAgentTab ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
 					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
