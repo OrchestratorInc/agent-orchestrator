@@ -33,6 +33,13 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 	if err := os.WriteFile(appAO, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	retainedAO := filepath.Join(home, ".ao", "host", "releases", "20261210000000-1", "resources", "daemon", "ao")
+	if err := os.MkdirAll(filepath.Dir(retainedAO), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(retainedAO, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	hostAO := filepath.Join(current, "resources", "daemon", "ao")
 
 	service := filepath.Join(home, ".config", "systemd", "user", "ao-self-hosted.service")
@@ -48,14 +55,12 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 	}{
 		{"stable", hostAO, "0.15.20", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}, ""},
 		{"nightly", hostAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
+		{"retained release of a nightly", retainedAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
 		{"app", appAO, "0.15.20", false, nil, "update the app"},
 		{"self-hosted", hostAO, "0.15.20", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}, ""},
 		{"self-hosted nightly", hostAO, "0.15.20-nightly.202612110641", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade", "--nightly"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			old := Version
-			Version = tc.version
-			t.Cleanup(func() { Version = old })
 			if tc.selfHosted {
 				if err := os.MkdirAll(filepath.Dir(service), 0o750); err != nil {
 					t.Fatal(err)
@@ -70,6 +75,12 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 				Out:        io.Discard,
 				Err:        io.Discard,
 				Executable: func() (string, error) { return tc.exe, nil },
+				CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+					if name != hostAO {
+						t.Errorf("read the version of %q, want %q", name, hostAO)
+					}
+					return []byte(tc.version), nil
+				},
 				RunInteractiveCommand: func(_ context.Context, name, _ string, args []string, _ io.Reader, _, _ io.Writer) error {
 					if name != "sh" {
 						t.Errorf("ran %q, want sh", name)

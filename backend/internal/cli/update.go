@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,19 +25,24 @@ func newUpdateCommand(ctx *commandContext) *cobra.Command {
 		Use:   "update",
 		Short: "Update ao to the newest release",
 		Long: "Run the CLI installer again: it downloads the newest release (the newest nightly\n" +
-			"when this ao is a nightly), checks it, and switches ao to it. On a self-hosted\n" +
+			"when the installed ao is one), checks it, and switches ao to it. On a self-hosted\n" +
 			"host it runs the host's upgrade, which also restarts the service. An ao that\n" +
 			"comes with the Orchestrator app updates with the app instead.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !ctx.installedByScript() {
+			current, ok := ctx.installedByScript()
+			if !ok {
 				return errors.New("the CLI installer did not install this ao. If it came with the Orchestrator app, update the app")
+			}
+			version, err := ctx.deps.CommandOutput(cmd.Context(), current, "version")
+			if err != nil {
+				return fmt.Errorf("read the version of %s: %w", current, err)
 			}
 			args := []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}
 			if selfHostedServiceInstalled() {
 				args = []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}
 			}
-			if strings.Contains(Version, "-nightly.") {
+			if strings.Contains(string(version), "-nightly.") {
 				args = append(args, "--nightly")
 			}
 			return ctx.deps.RunInteractiveCommand(cmd.Context(), "sh", "", args, ctx.deps.In, cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -57,18 +63,19 @@ func selfHostedServiceInstalled() bool {
 	return err == nil
 }
 
-func (c *commandContext) installedByScript() bool {
+func (c *commandContext) installedByScript() (current string, ok bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return false
+		return "", false
 	}
-	releases, err := filepath.EvalSymlinks(filepath.Join(home, ".ao", "host", "releases"))
+	root := filepath.Join(home, ".ao", "host")
+	releases, err := filepath.EvalSymlinks(filepath.Join(root, "releases"))
 	if err != nil {
-		return false
+		return "", false
 	}
 	exe, err := c.deps.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
 	}
-	return err == nil && strings.HasPrefix(exe, releases+string(filepath.Separator))
+	return filepath.Join(root, "current", "resources", "daemon", "ao"), err == nil && strings.HasPrefix(exe, releases+string(filepath.Separator))
 }
