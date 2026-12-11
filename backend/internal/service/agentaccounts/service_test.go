@@ -1970,13 +1970,14 @@ func TestAccountRemovalWaitsForPendingHistory(t *testing.T) {
 
 type directResultWaitContext struct {
 	context.Context
+	blockAt int32
 	calls   atomic.Int32
 	blocked chan struct{}
 	release chan struct{}
 }
 
 func (c *directResultWaitContext) Done() <-chan struct{} {
-	if c.calls.Add(1) == 2 {
+	if c.calls.Add(1) == c.blockAt {
 		close(c.blocked)
 		<-c.release
 	}
@@ -1985,92 +1986,99 @@ func (c *directResultWaitContext) Done() <-chan struct{} {
 
 func TestDirectRefreshCallerCancellation(t *testing.T) {
 	for _, beforeCompletion := range []bool{false, true} {
-		t.Run(fmt.Sprint("before completion=", beforeCompletion), func(t *testing.T) {
-			started := make(chan struct{})
-			oldRelease, directRelease := make(chan struct{}), make(chan struct{})
-			gate := &directResultWaitContext{Context: context.Background(), blocked: make(chan struct{}), release: make(chan struct{})}
-			var oldOnce, directOnce, gateOnce sync.Once
-			releaseOld := func() { oldOnce.Do(func() { close(oldRelease) }) }
-			releaseDirect := func() { directOnce.Do(func() { close(directRelease) }) }
-			releaseWaiter := func() { gateOnce.Do(func() { close(gate.release) }) }
-			t.Cleanup(releaseOld)
-			t.Cleanup(releaseDirect)
-			t.Cleanup(releaseWaiter)
-			var calls atomic.Int32
-			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
-			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
-				switch calls.Add(1) {
-				case 1:
-					close(started)
-					<-oldRelease
-				case 2:
-					<-directRelease
-					if beforeCompletion {
-						return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+		for _, beforeJoin := range []bool{false, true} {
+			t.Run(fmt.Sprintf("before completion=%t/before join=%t", beforeCompletion, beforeJoin), func(t *testing.T) {
+				started, directStarted := make(chan struct{}), make(chan struct{})
+				oldRelease, directRelease := make(chan struct{}), make(chan struct{})
+				gate := &directResultWaitContext{Context: context.Background(), blockAt: 2, blocked: make(chan struct{}), release: make(chan struct{})}
+				if beforeJoin {
+					gate.blockAt = 1
+				}
+				var oldOnce, directOnce, gateOnce sync.Once
+				releaseOld := func() { oldOnce.Do(func() { close(oldRelease) }) }
+				releaseDirect := func() { directOnce.Do(func() { close(directRelease) }) }
+				releaseWaiter := func() { gateOnce.Do(func() { close(gate.release) }) }
+				t.Cleanup(releaseOld)
+				t.Cleanup(releaseDirect)
+				t.Cleanup(releaseWaiter)
+				var calls atomic.Int32
+				provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+				provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+					switch calls.Add(1) {
+					case 1:
+						close(started)
+						<-oldRelease
+					case 2:
+						close(directStarted)
+						<-directRelease
+						if beforeCompletion {
+							return ports.AgentAccountProbe{IdentityErr: ctx.Err()}
+						}
+					default:
+						if beforeCompletion {
+							return refreshProbe(42)
+						}
+						result := refreshProbe(0)
+						result.Limits, result.LimitsErr = nil, context.DeadlineExceeded
+						return result
 					}
-				default:
-					if beforeCompletion {
-						return refreshProbe(42)
+					return refreshProbe(42)
+				}
+				id := domain.DeviceAgentAccountID(provider.Provider())
+				store := &memStore{bindings: map[domain.SessionID]string{"session": id}}
+				svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+				listed := make(chan []AccountView, 1)
+				go func() {
+					views, err := svc.List(gate, true)
+					if err != nil {
+						t.Error(err)
 					}
-					result := refreshProbe(0)
-					result.Limits, result.LimitsErr = nil, context.DeadlineExceeded
-					return result
-				}
-				return refreshProbe(42)
-			}
-			id := domain.DeviceAgentAccountID(provider.Provider())
-			store := &memStore{bindings: map[domain.SessionID]string{"session": id}}
-			svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
-			listed := make(chan []AccountView, 1)
-			go func() {
-				views, err := svc.List(gate, true)
-				if err != nil {
-					t.Error(err)
-				}
-				listed <- views
-			}()
-			waitRefreshSignal(t, started)
-			directCtx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			directDone := make(chan error, 1)
-			go func() {
-				_, limits, err := svc.SessionLimits(directCtx, "session", domain.HarnessAgy, true)
-				cancel()
-				if err == nil && (len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42) {
-					err = fmt.Errorf("direct limits = %+v", limits)
-				}
-				directDone <- err
-			}()
-			waitRefreshSignal(t, gate.blocked)
-			if beforeCompletion {
-				cancel()
-			}
-			releaseDirect()
-			select {
-			case err := <-directDone:
+					listed <- views
+				}()
+				waitRefreshSignal(t, started)
+				directCtx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				directDone := make(chan error, 1)
+				go func() {
+					_, limits, err := svc.SessionLimits(directCtx, "session", domain.HarnessAgy, true)
+					cancel()
+					if err == nil && (len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42) {
+						err = fmt.Errorf("direct limits = %+v", limits)
+					}
+					directDone <- err
+				}()
+				waitRefreshSignal(t, directStarted)
+				waitRefreshSignal(t, gate.blocked)
 				if beforeCompletion {
-					if !errors.Is(err, context.Canceled) {
-						t.Fatalf("direct error = %v, want cancellation", err)
-					}
-				} else if err != nil {
-					t.Fatal(err)
+					cancel()
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("direct refresh did not finish")
-			}
-			releaseWaiter()
-			views := refreshListResult(t, listed)
-			want := int32(2)
-			if beforeCompletion {
-				want = 3
-			}
-			if calls.Load() != want {
-				t.Fatalf("provider calls = %d, want %d", calls.Load(), want)
-			}
-			if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil || views[0].LimitsErr != "" || views[0].Limits.Windows[0].UsedPercent != 42 {
-				t.Fatalf("completed direct reading = %+v", views)
-			}
-			releaseOld()
-		})
+				releaseDirect()
+				select {
+				case err := <-directDone:
+					if beforeCompletion {
+						if !errors.Is(err, context.Canceled) {
+							t.Fatalf("direct error = %v, want cancellation", err)
+						}
+					} else if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("direct refresh did not finish")
+				}
+				releaseWaiter()
+				views := refreshListResult(t, listed)
+				want := int32(2)
+				if beforeCompletion {
+					want = 3
+				}
+				if calls.Load() != want {
+					t.Fatalf("provider calls = %d, want %d", calls.Load(), want)
+				}
+				if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil || views[0].LimitsErr != "" || views[0].Limits.Windows[0].UsedPercent != 42 {
+					t.Fatalf("completed direct reading = %+v", views)
+				}
+				releaseOld()
+			})
+		}
 	}
 }

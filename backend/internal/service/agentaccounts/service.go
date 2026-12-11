@@ -323,14 +323,15 @@ type AccountView struct {
 type seenOrg struct{ id, name string }
 
 type accountRefresh struct {
-	account   domain.AgentAccount
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	waiters   int
-	result    *reading
-	retry     bool
-	published bool
+	account     domain.AgentAccount
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	waiters     int
+	result      *reading
+	retry       bool
+	published   bool
+	replacement *accountRefresh
 }
 
 // List returns every account, the computer's own first per provider. refresh
@@ -430,44 +431,48 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 }
 
 func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
+	var replacement *accountRefresh
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		if s.removing[account.ID] {
 			s.mu.Unlock()
 			return nil
 		}
-		if !s.needsReadingLocked(account.ID, refresh) {
-			r := s.readings[account.ID]
-			s.mu.Unlock()
-			return r
-		}
-		f := s.refreshes[account.ID]
-		if f != nil && f.ctx.Err() != nil {
-			delete(s.refreshes, account.ID)
-			f = nil
-		}
-		if f != nil && (f.account.Provider != account.Provider || f.account.Home != account.Home ||
-			f.account.Email != account.Email || f.account.Plan != account.Plan || f.account.Kind != account.Kind) {
-			s.cancelRefreshLocked(account.ID)
-			f = nil
-		}
+		f := replacement
 		if f == nil {
-			shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
-			f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
-			if s.refreshes == nil {
-				s.refreshes = make(map[string]*accountRefresh)
-			}
-			s.refreshes[account.ID] = f
-			go func() {
-				r := s.probe(shared, account)
-				s.mu.Lock()
-				f.result = r
-				if s.refreshes[account.ID] == f {
-					delete(s.refreshes, account.ID)
-				}
-				close(f.done)
+			if !s.needsReadingLocked(account.ID, refresh) {
+				r := s.readings[account.ID]
 				s.mu.Unlock()
-			}()
+				return r
+			}
+			f = s.refreshes[account.ID]
+			if f != nil && f.ctx.Err() != nil {
+				delete(s.refreshes, account.ID)
+				f = nil
+			}
+			if f != nil && (f.account.Provider != account.Provider || f.account.Home != account.Home ||
+				f.account.Email != account.Email || f.account.Plan != account.Plan || f.account.Kind != account.Kind) {
+				s.cancelRefreshLocked(account.ID)
+				f = nil
+			}
+			if f == nil {
+				shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+				f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
+				if s.refreshes == nil {
+					s.refreshes = make(map[string]*accountRefresh)
+				}
+				s.refreshes[account.ID] = f
+				go func() {
+					r := s.probe(shared, account)
+					s.mu.Lock()
+					f.result = r
+					if s.refreshes[account.ID] == f {
+						delete(s.refreshes, account.ID)
+					}
+					close(f.done)
+					s.mu.Unlock()
+				}()
+			}
 		}
 		f.waiters++
 		s.mu.Unlock()
@@ -483,6 +488,7 @@ func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccoun
 			result = f.result
 		}
 		retry := f.retry && f.ctx.Err() != nil && !f.published
+		replacement = f.replacement
 		f.waiters--
 		if f.waiters == 0 {
 			f.cancel()
@@ -491,7 +497,7 @@ func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccoun
 			}
 		}
 		s.mu.Unlock()
-		if !retry {
+		if replacement == nil && !retry {
 			return result
 		}
 	}
@@ -514,12 +520,15 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		s.mu.Unlock()
 		return r
 	}
-	if previous := s.refreshes[account.ID]; previous != nil {
+	previous := s.refreshes[account.ID]
+	if previous != nil {
 		s.cancelRefreshLocked(account.ID)
-		previous.retry = true
 	}
 	waitCtx, cancel := context.WithCancel(ctx)
 	f := &accountRefresh{account: account, ctx: waitCtx, cancel: cancel, done: make(chan struct{}), waiters: 1, retry: true}
+	if previous != nil {
+		previous.replacement = f
+	}
 	if s.refreshes == nil {
 		s.refreshes = make(map[string]*accountRefresh)
 	}
