@@ -474,7 +474,7 @@ export function TurnSettingsBar({
 				<div className="flex h-7 min-w-0 flex-1 items-center gap-0.5">
 					{unified && agentSwitch && harness ? (
 						<>
-							{beforePicker ? <span data-composer-optional="" className="contents">{beforePicker}</span> : null}
+							{beforePicker}
 							<AgentModelPicker
 								currentHarness={harness}
 								current={current}
