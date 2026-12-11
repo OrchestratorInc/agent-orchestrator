@@ -114,6 +114,11 @@ export function featureChipId(value: string): ComposerFeatureId | undefined {
 	return BY_ID.has(id as ComposerFeatureId) ? (id as ComposerFeatureId) : undefined;
 }
 
+/** What a feature does, as its `/` menu row says it: its chip's hover card. */
+export function featureDescription(id: ComposerFeatureId, t: TFunction): string | undefined {
+	return BY_ID.get(id)?.description(t);
+}
+
 export function ComposerFeatureIcon({ id, className }: { id: ComposerFeatureId; className?: string }) {
 	const feature = BY_ID.get(id);
 	if (!feature) return null;
