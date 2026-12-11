@@ -784,6 +784,8 @@ export function useCloudConversation(input: {
 				signal.addEventListener("abort", done);
 			});
 		}
+		// A chat closed during the last pause ends the wait as closed, not as unconfirmed.
+		if (signal.aborted) throw chatClosed();
 		return undefined;
 	}, [loadEvents]);
 
