@@ -166,7 +166,7 @@ export function createCredentialSecretGuard(
 
 export type ReplSessionManagerDeps = {
   options: BrowserViewHostOptions;
-  agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
+  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent" | "background") => AgentBrowserTargetProvider;
   keepAgentTabPainted: (session: BrowserSessionEntry, entry: BrowserEntry) => Promise<void>;
   reconcileZoom: (session: BrowserSessionEntry, entry: BrowserEntry) => number | null;
   setExplicitViewport: (session: BrowserSessionEntry, entry: BrowserEntry, active: boolean) => void;
@@ -318,10 +318,16 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       }
     };
     const focusAgentTab = async (liveSession: BrowserSessionEntry, entry: BrowserEntry) => {
+      const run = managed.activeRun;
+      throwIfAborted(run?.signal);
+      await prepareEntryForRepl(liveSession, entry, frameManager);
+      assertOpen();
+      throwIfAborted(run?.signal);
+      if (managed.activeRun !== run || liveSession.tabs.get(entry.tabId) !== entry)
+        throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while selecting it");
       liveSession.agentTargetTabId = entry.tabId;
       liveSession.nativeActiveTabId = entry.tabId;
       onAgentActivityTabChange?.(liveSession, entry.tabId);
-      await prepareEntryForRepl(liveSession, entry, frameManager);
     };
     const forgetAgentTab = (liveSession: BrowserSessionEntry, targetId: string) => {
       if (liveSession.agentTargetTabId === targetId) {
@@ -331,6 +337,29 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       if (liveSession.nativeActiveTabId === targetId) {
         liveSession.nativeActiveTabId = undefined;
       }
+    };
+
+    const createOwned = async (url: string, background: boolean, signal?: AbortSignal) => {
+      assertOpen();
+      const run = managed.activeRun;
+      if (!run) throw browserError("BROWSER_COMMAND_CANCELED", "No active browser run");
+      const lifetime = signal ? AbortSignal.any([run.signal, signal]) : run.signal;
+      throwIfAborted(lifetime);
+      const liveSession = run.session;
+      const targets = agentBrowserTargets(liveSession, background ? "background" : "agent");
+      const created = await targets.createTarget(url, lifetime);
+      const entry = liveSession.tabs.get(created.id);
+      if (lifetime.aborted || run !== managed.activeRun || managed.disposed) {
+        if (background && entry?.openedByAgent && entry.view.webContents.debugger === created.debugger)
+          await targets.closeTarget(created.id);
+        throw browserError("BROWSER_COMMAND_CANCELED", "Browser run ended during tab creation");
+      }
+      if (!entry || entry.view.webContents.debugger !== created.debugger)
+        throw browserError("BROWSER_TARGET_MISMATCH", "Tab closed while opening it");
+      if (url !== "about:blank" && created.url === "about:blank")
+        run.notes.push(`[system] openTab: ${sanitizeBrowserURL(url)} did not respond within 15 s, so its tab was returned still loading`);
+      liveSession.snapshotDeltaBaseline = undefined;
+      return created;
     };
 
     const targetProvider: AgentBrowserTargetProvider = {
@@ -355,34 +384,19 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         return out;
       },
       createTarget: async (url) => {
-        assertOpen();
-        const liveSession = currentSession();
-        const run = managed.activeRun;
-        liveSession.agentOpeningTab = true;
-        try {
-          const created = await agentBrowserTargets(liveSession).createTarget(url, run?.signal);
-          if (url !== "about:blank" && created.url === "about:blank")
-            run?.notes.push(`[system] openTab: ${sanitizeBrowserURL(url)} did not respond within 15 s, so its tab was returned still loading`);
-          liveSession.snapshotDeltaBaseline = undefined;
-          const entry = liveSession.tabs.get(created.id);
-          if (entry) {
-            await focusAgentTab(liveSession, entry);
-          } else {
-            liveSession.agentTargetTabId = created.id;
-            liveSession.nativeActiveTabId = created.id;
-            onAgentActivityTabChange?.(liveSession, created.id);
-          }
-          return created;
-        } finally {
-          liveSession.agentOpeningTab = false;
-        }
+        const created = await createOwned(url, false);
+        const entry = currentSession().tabs.get(created.id);
+        if (entry) await focusAgentTab(currentSession(), entry);
+        return created;
       },
+      createBackgroundTarget: (url, signal) => createOwned(url, true, signal),
       activateTarget: async (targetId) => {
         assertOpen();
         const liveSession = currentSession();
-        await agentBrowserTargets(liveSession).activateTarget(targetId);
         const entry = liveSession.tabs.get(targetId);
-        if (entry && entry.agentTab === undefined) await focusAgentTab(liveSession, entry);
+        if (!entry || entry.agentTab !== undefined)
+          throw browserError("BROWSER_TARGET_MISMATCH", "Tab is no longer available");
+        await focusAgentTab(liveSession, entry);
       },
       attachTab: async (targetId) => {
         assertOpen();
@@ -428,7 +442,6 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         managed.explicitViewportTabs.delete(targetId);
         agentBrowserTargets(liveSession).closeTarget(targetId);
         forgetAgentTab(liveSession, targetId);
-        liveSession.nativeActiveTabId = undefined;
         liveSession.snapshotDeltaBaseline = undefined;
         return "closed";
       },
@@ -440,7 +453,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       const activeRun = managed.activeRun;
       const stale = () =>
         managed.activeRun !== activeRun || request.signal?.aborted || activeRun?.signal?.aborted;
-      if (!activeRun || stale()) return { approved: false, reason: "no active run" };
+      if (!activeRun || request.sessionId !== sessionId || stale()) return { approved: false, reason: "no active run" };
       if (!activeRun.requestApproval) return { approved: true };
       const { sessionId: _sessionId, signal: _signal, ...prompt } = request;
       const reply = await activeRun.requestApproval(prompt, request.signal);

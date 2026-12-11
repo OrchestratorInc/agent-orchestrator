@@ -614,6 +614,12 @@ export function createBrowserViewHost(
     pushDevToolsState(session);
   };
 
+  // Per-entry rather than per-session: sibling opens can settle in any order.
+  const opening = new WeakMap<BrowserEntry, AbortController>();
+  const pendingPopups = new WeakMap<BrowserEntry, Set<BrowserEntry>>();
+  // One panel runtime indexes debugger and frame state by tab ID across all
+  // sessions. Never recycle an ID while an earlier session may be draining.
+  let nextRuntimeTabNumber = 1;
   const createTab = (
     session: BrowserSessionEntry,
     activate: boolean,
@@ -622,6 +628,10 @@ export function createBrowserViewHost(
     popupOptions?: BrowserPopupOptions,
   ): BrowserEntry => {
     if (session.tabs.size > 0) session.livePreviewPending = false;
+    if (!preferredTabId && options.agentBrowserRuntime) {
+      session.nextTabNumber = Math.max(session.nextTabNumber, nextRuntimeTabNumber);
+      nextRuntimeTabNumber = session.nextTabNumber + 1;
+    }
     const tabId = preferredTabId ?? `t${session.nextTabNumber++}`;
     if (session.tabs.has(tabId)) {
       throw browserError(
@@ -851,10 +861,18 @@ export function createBrowserViewHost(
           windowOptions.webContents ? windowOptions : undefined,
         );
         popup.isPopup = true;
+        // Capture this before setImmediate: the opener can finish in between.
+        const background = entry.openedByAgent === true &&
+          session.agentTargetTabId !== entry.tabId && session.activeTabId !== entry.tabId;
         const ownedByAgent =
           entry.openedByAgent === true ||
           (session.agentTargetTabId === entry.tabId && session.agentBrowserCommands > 0);
         if (ownedByAgent) {
+          const family = pendingPopups.get(entry);
+          if (family) {
+            family.add(popup);
+            pendingPopups.set(popup, family);
+          }
           popup.openedByAgent = true;
           initAgentTabZoom(popup);
         }
@@ -879,15 +897,15 @@ export function createBrowserViewHost(
           // A popup from the agent's tab becomes the agent's. It comes to the
           // front unless the agent opened it from a tab the person is not
           // looking at.
-          const fromAgent = session.agentTargetTabId === entry.tabId;
+          const fromAgent = !background && session.agentTargetTabId === entry.tabId;
           if (fromAgent) {
             session.agentTargetTabId = popup.tabId;
             updateAgentBrowserActivityTab(session, popup.tabId);
           }
-          if (!fromAgent || session.activeTabId === entry.tabId)
+          if (!background && (!fromAgent || session.activeTabId === entry.tabId))
             activateTab(session, popup.tabId, false);
           replSessions.onPopupCreated(session, entry, popup);
-          queueNativeActiveTabSync(session);
+          if (!background) queueNativeActiveTabSync(session);
           pushTabsState(options, session, { kind: "popup", tabId: popup.tabId });
         });
         return popup.view.webContents as WebContents;
@@ -1562,8 +1580,10 @@ export function createBrowserViewHost(
     forAgent = false,
     // `browser_run` only: wait for the page to arrive, not to fully load.
     runSignal?: AbortSignal,
+    background = false,
   ): Promise<BrowserEntry> => {
     assertTabsNotReplacing(session);
+    throwIfAborted(runSignal);
     return withBrowserOperation(session, async () => {
       let normalizedURL: string | undefined;
       if (url) {
@@ -1582,71 +1602,92 @@ export function createBrowserViewHost(
         entry.openedByAgent = true;
         initAgentTabZoom(entry);
       }
-      if (preview || forAgent) {
+      if (preview || (forAgent && !background)) {
         session.agentTargetTabId = entry.tabId;
         updateAgentBrowserActivityTab(session, entry.tabId);
       }
       registerBrowserSignalWatcher(session);
-      await entry.ready;
-      reconcileTabZoom(session, entry);
-      if (normalizedURL) {
-        const navigation = navigateEntry(entry, normalizedURL);
-        pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
-        // A failed load still yields a real, usable tab, exactly like
-        // navigating an *existing* tab to a dead URL — navigateEntry sets
-        // `.error` on the nav state (surfaced separately via
-        // browser:navState) and resolves normally rather than throwing.
-        // pushTabsState above already told the renderer this tab exists, so
-        // rejecting afterward corrupted every caller that inferred "tab
-        // exists" from "call succeeded": a dead localhost dev server (the
-        // overwhelmingly common case for Recently Closed entries — that's
-        // what ao preview produces) left reopenClosedTab's cap-failure
-        // rollback treating the failed load as "nothing happened," which
-        // resurrected the entry and restored it, forever, on every retry,
-        // while the tab it claimed didn't exist sat open with an error page.
-        if (!runSignal) {
-          await navigation;
-          return entry;
-        }
-        const contents = entry.view.webContents;
-        let arrive = (): void => undefined;
-        let timer: NodeJS.Timeout | undefined;
-        const arrival = new Promise<void>((resolve, reject) => {
-          const fail = (message: string) => reject(browserError("NAVIGATION_FAILED", message));
-          arrive = resolve;
-          contents.on("did-navigate", arrive);
-          timer = setTimeout(arrive, AGENT_PAGE_ARRIVAL_TIMEOUT_MS);
-          navigation.then(
-            ({ error }) => {
-              // Chromium ends a download or a 204 with a bare ERR_FAILED.
-              if (error && !error.startsWith("ERR_FAILED")) fail(`openTab failed: ${error}`);
-              else if (!isBlankBrowserEntry(entry)) resolve();
-              // Still loading: another navigation took over, so wait for its page.
-              else if (!contents.isLoading()) fail("openTab opened no page: it may be a download or an empty response");
-            },
-            () => fail("openTab failed: the tab was closed"),
-          );
-        });
-        arrival.catch(() => undefined); // It can still fail after a cancel.
-        try {
-          await abortableBrowserResult(arrival, runSignal);
-        } catch (error) {
-          if (session.agentTargetTabId === entry.tabId) {
-            session.agentTargetTabId = agentTabBefore;
-            updateAgentBrowserActivityTab(session, agentTabBefore);
-          }
-          // A failed tab closes, unless it is the one in front.
-          if (!runSignal.aborted && session.activeTabId !== entry.tabId && session.tabs.has(entry.tabId))
-            closeTab(session, entry.tabId);
-          throw error;
-        } finally {
-          clearTimeout(timer);
-          contents.removeListener?.("did-navigate", arrive);
-        }
-      } else {
-        pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+      const closed = background ? new AbortController() : undefined;
+      const children = new Set<BrowserEntry>();
+      if (closed) {
+        pendingPopups.set(entry, children);
+        opening.set(entry, closed);
+        runSignal = runSignal ? AbortSignal.any([runSignal, closed.signal]) : closed.signal;
       }
-      return entry;
+      try {
+        await abortableBrowserResult(entry.ready, runSignal);
+        throwIfAborted(runSignal);
+        if (session.tabs.get(entry.tabId) !== entry)
+          throw browserError("TAB_NOT_FOUND", "Tab closed during initialization");
+        reconcileTabZoom(session, entry);
+        if (normalizedURL) {
+          const navigation = navigateEntry(entry, normalizedURL);
+          pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+          // A failed load still yields a real, usable tab, exactly like
+          // navigating an *existing* tab to a dead URL — navigateEntry sets
+          // `.error` on the nav state (surfaced separately via
+          // browser:navState) and resolves normally rather than throwing.
+          // pushTabsState above already told the renderer this tab exists, so
+          // rejecting afterward corrupted every caller that inferred "tab
+          // exists" from "call succeeded": a dead localhost dev server (the
+          // overwhelmingly common case for Recently Closed entries — that's
+          // what ao preview produces) left reopenClosedTab's cap-failure
+          // rollback treating the failed load as "nothing happened," which
+          // resurrected the entry and restored it, forever, on every retry,
+          // while the tab it claimed didn't exist sat open with an error page.
+          if (!runSignal) {
+            await navigation;
+            return entry;
+          }
+          const contents = entry.view.webContents;
+          let arrive = (): void => undefined;
+          let timer: NodeJS.Timeout | undefined;
+          const arrival = new Promise<void>((resolve, reject) => {
+            const fail = (message: string) => reject(browserError("NAVIGATION_FAILED", message));
+            arrive = resolve;
+            contents.on("did-navigate", arrive);
+            timer = setTimeout(arrive, AGENT_PAGE_ARRIVAL_TIMEOUT_MS);
+            navigation.then(
+              ({ error }) => {
+                // Chromium ends a download or a 204 with a bare ERR_FAILED.
+                if (error && !error.startsWith("ERR_FAILED")) fail(`openTab failed: ${error}`);
+                else if (!isBlankBrowserEntry(entry)) resolve();
+                // Still loading: another navigation took over, so wait for its page.
+                else if (!contents.isLoading()) fail("openTab opened no page: it may be a download or an empty response");
+              },
+              () => fail("openTab failed: the tab was closed"),
+            );
+          });
+          arrival.catch(() => undefined); // It can still fail after a cancel.
+          try {
+            await abortableBrowserResult(arrival, runSignal);
+          } finally {
+            clearTimeout(timer);
+            contents.removeListener?.("did-navigate", arrive);
+          }
+        } else {
+          pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
+        }
+        throwIfAborted(runSignal);
+        return entry;
+      } catch (error) {
+        if (runSignal && session.agentTargetTabId === entry.tabId) {
+          session.agentTargetTabId = agentTabBefore;
+          updateAgentBrowserActivityTab(session, agentTabBefore);
+        }
+        for (const popup of children) {
+          if (session.tabs.get(popup.tabId) === popup && session.activeTabId !== popup.tabId)
+            closeTab(session, popup.tabId);
+        }
+        if (runSignal && (background || !runSignal.aborted) &&
+          session.tabs.get(entry.tabId) === entry && session.activeTabId !== entry.tabId)
+          closeTab(session, entry.tabId);
+        throw error;
+      } finally {
+        opening.delete(entry);
+        pendingPopups.delete(entry);
+        for (const popup of children) pendingPopups.delete(popup);
+      }
     });
   };
 
@@ -1976,6 +2017,7 @@ export function createBrowserViewHost(
             untrustedExternalContent: true as const,
           }
         : tabResult(tab, false);
+    opening.get(tab)?.abort();
     const wasActive = tabId === session.activeTabId;
     if (closedContents && session.devtools?.contents === closedContents.contents)
       destroyDevTools(session);
@@ -2302,6 +2344,7 @@ export function createBrowserViewHost(
 
   function agentBrowserTargets(
     session: BrowserSessionEntry,
+    creation?: "agent" | "background",
   ): AgentBrowserTargetProvider {
     const target = (entry: BrowserEntry): AgentBrowserTarget => {
       const wc = entry.view.webContents;
@@ -2333,16 +2376,17 @@ export function createBrowserViewHost(
         // The agent's own `tab new` opens behind the person's tab (in front
         // only when no tab is) and becomes the agent's; the person's "+"
         // opens in front.
-        const forAgent = session.agentOpeningTab === true;
+        const forAgent = creation !== undefined;
         const entry = await openTab(
           session,
           url === "about:blank" ? undefined : url,
-          !forAgent || !session.tabs.has(session.activeTabId),
+          creation !== "background" && (!forAgent || !session.tabs.has(session.activeTabId)),
           "opened",
           false,
           false,
           forAgent,
           runSignal,
+          creation === "background",
         );
         return target(entry);
       },
@@ -2981,6 +3025,7 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    opening.get(entry)?.abort();
     clearTabFreezeTimer(entry);
     entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);

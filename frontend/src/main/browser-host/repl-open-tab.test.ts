@@ -6,7 +6,7 @@ type Provider = import("./engine-contract").AgentBrowserTargetProvider;
 // Stands in for the optional engine: a run calls `script` with the host's
 // target provider. Both module names resolve to one stub file without the engine.
 const engine = vi.hoisted(() => {
-	const state = { script: async (_provider: Provider): Promise<unknown> => undefined };
+	const state = { prompt: undefined as import("./engine-contract").BrowserReplSessionOptions["approvalPrompt"], events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
 	class PanelBrowserRuntime {
 		getFrameManager = () => ({ getPendingDialog: () => undefined });
 		getActiveTargetId = () => undefined;
@@ -15,8 +15,8 @@ const engine = vi.hoisted(() => {
 		runAction = (_session: string, _action: "tab-new", { url }: { url: string }, provider: Provider) => provider.createTarget(url);
 	}
 	class BrowserReplSession {
-		constructor(private readonly options: { targetProvider: Provider }) {}
-		emitPageEvent = () => undefined;
+		constructor(private readonly options: import("./engine-contract").BrowserReplSessionOptions) { state.prompt = options.approvalPrompt; }
+		emitPageEvent = (...args: unknown[]) => state.events.push(args);
 		run = async () => {
 			await state.script(this.options.targetProvider);
 			return { output: "", logs: [] };
@@ -50,7 +50,10 @@ class FakeContents extends EventEmitter {
 	canGoForward = () => false;
 	isLoading = () => this.loading;
 	isAudioMuted = () => false;
-	setWindowOpenHandler = noop;
+	popup = () => {};
+	setWindowOpenHandler = (handler: (details: { url: string }) => { createWindow?: (opts: object) => unknown }) => {
+		this.popup = () => { handler({ url: "about:blank" }).createWindow?.({}); };
+	};
 	loadURL = async (url: string) => {
 		if (url === "about:blank") return;
 		this.loading = true;
@@ -108,6 +111,7 @@ describe("browser_run openTab", () => {
 	// The agent's earlier tab is t2, behind the person's blank t1; a test opens t3.
 	beforeEach(async () => {
 		vi.useFakeTimers();
+		engine.state.events.length = 0;
 		test = setup();
 		const { opened } = await test.open(FAST);
 		test.last().commit(FAST);
@@ -116,6 +120,117 @@ describe("browser_run openTab", () => {
 		expect(opened.value).toMatchObject({ url: FAST });
 	});
 	afterEach(() => void vi.useRealTimers());
+
+	it("allocates disjoint target IDs across live sessions sharing one runtime", async () => {
+		const targets: string[][] = [];
+		engine.state.script = async (provider) => {
+			targets.push(provider.listTargets().map((target) => target.id));
+		};
+		await Promise.all(["sess-1", "sess-2"].map((id) => test.host.execute(id, "run", { code: "ids" })));
+		expect(targets).toHaveLength(2);
+		expect(targets.every((ids) => ids.length > 0)).toBe(true);
+		expect(new Set(targets.flat()).size).toBe(targets.flat().length);
+	});
+
+	it("keeps ownership and popup routing without moving either selection during background opens", async () => {
+		const { viewId } = (await test.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		let tabs!: Provider;
+		let first!: FakeContents;
+		let last!: FakeContents;
+		let firstId = "";
+		engine.state.script = async (provider) => {
+			tabs = provider;
+			const a = provider.createBackgroundTarget!(SLOW);
+			first = test.last();
+			const b = provider.createBackgroundTarget!(FAST);
+			last = test.last();
+			const ready = await b;
+			await provider.activateTarget(ready.id);
+			firstId = (await a).id;
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "parallel" }));
+		await tick();
+		expect(tabs.getTabOwnership!("t3")).toBe("owned");
+		expect(tabs.getTabOwnership!("t4")).toBe("owned");
+		first.popup();
+		await tick();
+		expect(tabs.getTabOwnership!("t5")).toBe("owned");
+		expect(engine.state.events).toContainEqual(["t3", "popup", expect.objectContaining({ targetId: "t5" })]);
+		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t1" });
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" });
+		last.commit(FAST);
+		await tick();
+		first.commit(SLOW);
+		await tick();
+		expect(run.error).toBeUndefined();
+		expect(run.value).toBeDefined();
+		expect(firstId).toBe("t3");
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t4" });
+		expect(await test.invoke("browser:getTabs", viewId)).toMatchObject({ activeTabId: "t1" });
+	});
+
+	it("keeps approval context on the original action and rejects late replies after the run", async () => {
+		let approve!: (reply: { approved: boolean }) => void;
+		const requestApproval = vi.fn(() => new Promise<{ approved: boolean }>((resolve) => { approve = resolve; }));
+		let answer: ReturnType<typeof track> = {};
+		let wrongSession: ReturnType<typeof track> = {};
+		engine.state.script = async (provider) => {
+			const pending = provider.createBackgroundTarget!(SLOW);
+			const request = { sessionId: "sess-1", site: "fast.example.test", url: FAST,
+				action: "click", category: "submit", reason: "test" };
+			answer = track(Promise.resolve(engine.state.prompt!(request)));
+			wrongSession = track(Promise.resolve(engine.state.prompt!({ ...request, sessionId: "other" })));
+			await pending;
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "approval" }, undefined, { requestApproval }));
+		await tick();
+		expect(requestApproval).toHaveBeenCalledTimes(1);
+		expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ url: FAST, site: "fast.example.test" }), undefined);
+		expect(wrongSession.value).toMatchObject({ approved: false });
+		test.last().commit(SLOW);
+		await tick();
+		expect(run.value).toBeDefined();
+		const next = await test.open(FAST);
+		approve({ approved: true });
+		await tick();
+		expect(answer.value).toMatchObject({ approved: false });
+		test.last().commit(FAST);
+		await tick();
+		expect(next.opened.value).toBeDefined();
+	});
+
+	it.each(["cancel", "close", "fail"])("cleans pending background tabs on %s and ignores late commits", async (how) => {
+		const cancel = new AbortController();
+		let opening: ReturnType<typeof track> = {};
+		let page!: FakeContents;
+		engine.state.script = async (provider) => {
+			const pending = provider.createBackgroundTarget!(SLOW, cancel.signal);
+			page = test.last();
+			opening = track(pending);
+			await pending.catch(noop);
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "background" }));
+		await tick();
+		const listeners = page.listenerCount("did-navigate");
+		page.popup();
+		await tick();
+		if (how === "cancel") cancel.abort();
+		if (how === "close") page.emit("destroyed");
+		if (how === "fail") page.load.reject(new Error("ERR_CONNECTION_REFUSED"));
+		await tick();
+		expect(opening.error).toMatchObject({ code: how === "fail" ? "NAVIGATION_FAILED" : "BROWSER_COMMAND_CANCELED" });
+		expect(page.listenerCount("did-navigate")).toBeLessThan(listeners);
+		expect(run.value).toBeDefined();
+		const next = await test.open(FAST);
+		test.last().commit(FAST);
+		await tick();
+		page.commit(SLOW);
+		await tick();
+		expect(next.opened.value).toMatchObject({ url: FAST });
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({
+			activeTabId: "t5", tabs: [{ id: "t1" }, { id: "t2" }, { id: "t5" }],
+		});
+	});
 
 	it.each([
 		["a refused load", "ERR_CONNECTION_REFUSED (-102)", "openTab failed: ERR_CONNECTION_REFUSED (-102)"],

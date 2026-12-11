@@ -126,7 +126,7 @@ export type AgentCommandContext = {
     session: BrowserSessionEntry,
     entry: BrowserEntry,
   ) => Promise<void>;
-  agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
+  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent") => AgentBrowserTargetProvider;
   devtoolsAction: (
     session: BrowserSessionEntry,
     operation: BrowserDevToolsInput["operation"],
@@ -330,13 +330,12 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           }
           // The tab agent-browser creates for the agent's `tab new` is
           // the agent's: createTarget opens it behind the person's tab.
-          if (nativeAction === "tab-new") session.agentOpeningTab = true;
           try {
             result = await options.agentBrowserRuntime!.runAction(
               sessionId,
               nativeAction,
               nativeArgs,
-              agentBrowserTargets(session),
+              agentBrowserTargets(session, nativeAction === "tab-new" ? "agent" : undefined),
               nativeSignal,
             );
           } catch (error) {
@@ -354,8 +353,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               );
             }
             throw error;
-          } finally {
-            session.agentOpeningTab = false;
           }
           if (pressGuarded) {
             // An Enter that opened a dialog leaves the page unable to

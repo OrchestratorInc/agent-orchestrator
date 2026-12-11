@@ -41,6 +41,8 @@ export type AgentBrowserTargetProvider = {
 	listTargets(): AgentBrowserTarget[];
 	/** The host's own `runSignal` (browser_run): return once the page arrives, or throw if none does. */
 	createTarget(url: string, runSignal?: AbortSignal): Promise<AgentBrowserTarget>;
+	/** Concurrent REPL opens leave selection to activateTarget. */
+	createBackgroundTarget?(url: string, signal?: AbortSignal): Promise<AgentBrowserTarget>;
 	activateTarget(targetId: string): MaybePromise<void>;
 	closeTarget(targetId: string): MaybePromise<"closed" | "outside-agent-tabs" | void>;
 	listOpenTabs?(): MaybePromise<OpenBrowserTab[]>;
