@@ -114,6 +114,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	// Moves on whenever the in-app sign-in opens or closes, so a start that
 	// resolves after the user moved on never writes the newer sign-in's refs.
 	const signInGeneration = useRef(0);
+	// The row the CLI's own sign-in opened under, once the list loaded; null for none.
+	const cliAnchor = useRef<string | null | undefined>(undefined);
 	const harness = providerHarness[provider];
 	const tokensByAccount = new Map((usage.data ?? []).map((row) => [row.accountId, row.inputTokens + row.outputTokens]));
 	const providerAccounts = (accounts.data ?? []).filter((account) => account.provider === provider);
@@ -361,11 +363,17 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
 	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
 	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
-	const underRow = (account: AgentAccount) => <>
-		{account.id === cliRowId ? cliLoginPanel : null}
-		{signInTarget?.id === account.id ? signInPanel : null}
-		{hasTerminal(login) && login.accountId === account.id ? loginTerminal : null}
-	</>;
+	// Pinned from open to close, and keyed among the rows, so a row hidden or
+	// shown mid sign-in moves the panel instead of remounting and losing it.
+	if (!cliLoginPanel) cliAnchor.current = undefined;
+	else if (cliAnchor.current === undefined && !accounts.isLoading) cliAnchor.current = cliRowId ?? null;
+	const pinned = cliAnchor.current;
+	const signIns = [
+		{ id: pinned === null ? undefined : pinned && onRow(pinned) ? pinned : cliRowId, node: cliLoginPanel ? <Fragment key="panel:cli-login">{cliLoginPanel}</Fragment> : null },
+		{ id: signInTarget?.id, node: signInTarget ? <Fragment key="panel:sign-in">{signInPanel}</Fragment> : null },
+		{ id: login?.accountId, node: hasTerminal(login) && login.accountId ? <Fragment key="panel:login-terminal">{loginTerminal}</Fragment> : null },
+	].filter((item) => item.node).map((item) => ({ ...item, id: onRow(item.id) ? item.id : undefined }));
+	const under = (id?: string) => signIns.filter((item) => item.id === id).map((item) => item.node);
 
 	return <>
 		<HarnessDetailGroup
@@ -390,8 +398,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 					</Tooltip> : null}
 				</span>
 			</p> : null}
-			{signIn && !onRow(signInTarget?.id) ? signInPanel : null}
-			{hasTerminal(login) && !onRow(login.accountId) ? loginTerminal : null}
+			{signIn && !signInTarget ? signInPanel : null}
+			{hasTerminal(login) && !login.accountId ? loginTerminal : null}
 			{accounts.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{accounts.error.message}</p> : null}
 			{accounts.isLoading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
 			{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
@@ -399,9 +407,9 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 				<p className="truncate text-sm font-medium text-foreground">{t("settings.agentAccounts.cliLoginOf", { provider: providerNames[provider] })}</p>
 				<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
 			</div> : null}
-			{cliRowId ? null : cliLoginPanel}
 			{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
-			{rows.map((account) => { const cliTwin = cliTwinOf(account); return <Fragment key={account.id}><AccountRow
+			{[...under(undefined), ...rows.flatMap((account) => { const cliTwin = cliTwinOf(account); return [<AccountRow
+				key={account.id}
 				account={account}
 				name={agentAccountLabel(account, rows, t)}
 				aoTokens={(tokensByAccount.get(account.id) ?? 0) + (cliTwin ? tokensByAccount.get(cliTwin.id) ?? 0 : 0) || undefined}
@@ -415,7 +423,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 				onEdit={() => setEditing(account)}
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
-			/>{underRow(account)}</Fragment>; })}
+			/>, ...under(account.id)]; })]}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog
