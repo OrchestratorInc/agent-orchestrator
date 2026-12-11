@@ -4568,7 +4568,7 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationMessage) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationMessage, error) {
 				rows, err := s.qr.SelectConversationMessagesPage(ctx, gen.SelectConversationMessagesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfter,
+					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfterSequence,
 					PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
@@ -4582,7 +4582,7 @@ func (s *Store) conversationPage(
 			sequence: func(row gen.ConversationActivity) int64 { return row.Sequence },
 			read: func(before, n int64) ([]gen.ConversationActivity, error) {
 				rows, err := s.qr.SelectConversationActivitiesPage(ctx, gen.SelectConversationActivitiesPageParams{
-					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfter,
+					ConversationID: conversationID, BeforeSequence: before, AfterSequence: visibleAfterSequence,
 					PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
