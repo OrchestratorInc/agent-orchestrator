@@ -86,7 +86,8 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 		refetchInterval: open ? 3000 : false,
 		staleTime: 30_000,
 	});
-	const inventory = useAgentMcpServers("codex", hostId, { enabled: agentId === "codex", retry: false });
+	const isCodex = agentId === "codex";
+	const inventory = useAgentMcpServers("codex", hostId, { enabled: isCodex, retry: false });
 	const serverCount = servers.length;
 	const { refetch } = query;
 	useEffect(() => {
@@ -95,7 +96,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 	if (!query.data) return null;
 	const connectors = query.data;
 	const keys = new Set(connectors.map((connector) => connector.key));
-	const inventorySource = new Map(agentId === "codex" ? inventory.data?.map((server) => [server.name, server.source]) : []);
+	const inventorySource = new Map(isCodex ? inventory.data?.map((server) => [server.name, server.source]) : []);
 	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"))
 		.map((server) => ({ ...server, source: inventorySource.get(server.name) ?? serverSource(server.name) }));
 	const toggleOwn = (name: string, enabled: boolean) => {
@@ -127,7 +128,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 	return (
 		<>
 		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenuTrigger asChild disabled={inventory.isLoading}>
+			<DropdownMenuTrigger asChild disabled={isCodex && inventory.isLoading}>
 				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
 					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
 					<span className="tabular-nums">{total}</span>

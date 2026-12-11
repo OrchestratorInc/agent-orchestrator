@@ -236,12 +236,17 @@ describe("ChatConnectorsMenu", () => {
 		const forHost = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: get } as never);
 		const user = userEvent.setup();
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(
+		const menu = (agentId: string, agentName: string) => (
 			<QueryClientProvider client={client}>
-				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentId="codex" agentName="Codex" servers={[{ name: "repl", status: "failed" }, { name: "tracker", status: "ready" }]} />
-			</QueryClientProvider>,
+				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentId={agentId} agentName={agentName} servers={[{ name: "repl", status: "failed" }, { name: "tracker", status: "ready" }]} />
+			</QueryClientProvider>
 		);
+		const view = render(menu("codex", "Codex"));
 		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
+		expect(chip).toBeDisabled();
+		view.rerender(menu("claude-code", "Claude Code"));
+		expect(chip).toBeEnabled();
+		view.rerender(menu("codex", "Codex"));
 		expect(chip).toBeDisabled();
 		await user.click(chip);
 		answer({ data: { servers: [{ name: "repl", source: "plugin", status: "on" }, { name: "tracker", source: "user", status: "on" }] } });
