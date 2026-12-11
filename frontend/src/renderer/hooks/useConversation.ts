@@ -1003,7 +1003,7 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// The tail holds only rows above the live page's floor. A turn long enough to
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
-	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	if (!tailCoversHistory(loaded, prior, floor)) return false;
 	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
@@ -1136,7 +1136,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const tailCovered = Boolean(
 					before &&
 					floor >= 1 &&
-					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+					tailCoversHistory(loaded, before, floor),
 				);
 				let latest: ConversationSnapshot | undefined;
 				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
@@ -3176,6 +3176,36 @@ function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): Conversatio
 	const merged = mergePagesList(olderPages);
 	olderAggregateCache.set(newestOlder, { tailPages: olderPages, merged });
 	return merged;
+}
+
+// Older pages retain identity across live updates. Index them once so each
+// streaming refresh need not concatenate and rescan the entire transcript.
+const settledHistory = new WeakMap<ConversationSnapshot, Set<string> | null>();
+
+function tailCoversHistory(pages: ConversationSnapshot[], live: ConversationSnapshot, floor: number): boolean {
+	if (pages.length === 1) return true;
+	const older = getOlderPagesAggregate(pages.slice(1));
+	let ids = settledHistory.get(older);
+	if (ids === undefined) {
+		ids = older.turns.some((turn) => turn.state === "running" || turn.state === "queued") ? null : new Set<string>();
+		if (ids) {
+			for (const item of older.items) {
+				if (item.kind === "activity" && (item.status === "running" || item.status === "pending")) {
+					ids = null;
+					break;
+				}
+				if (item.turnId) ids.add(item.turnId);
+			}
+		}
+		settledHistory.set(older, ids);
+	}
+	const newest = live.items.findLast((item) => item.turnId)?.turnId;
+	if (ids && newest && !ids.has(newest) && (older.items.at(-1)?.sequence ?? -Infinity) < live.oldestSequence &&
+		!live.turns.some((turn) => (turn.state === "queued" || turn.state === "running") && ids.has(turn.id))) {
+		return floor >= live.oldestSequence - 1;
+	}
+	// Overlapping pages, cross-page turns and corrections need the merged view.
+	return remoteConversationFloor(mergeConversationPages(pages) ?? live) >= live.oldestSequence - 1;
 }
 
 /** Merge the newest live page with any older pages loaded on demand. */
