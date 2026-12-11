@@ -474,3 +474,22 @@ func TestWirelessPairingCodeLastsTenMinutes(t *testing.T) {
 		t.Fatalf("code lasts %v, want ten minutes", left)
 	}
 }
+
+// adb without the emulator tools still pairs a phone: pairing needs adb alone.
+func TestWirelessPairingNeedsOnlyAdb(t *testing.T) {
+	fleet := phoneFleet()
+	fleet.platforms = []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformIOS}, {Platform: ports.DevicePlatformAndroid, Reason: "missing avdmanager", Phones: true}}
+	svc := pairingService(t, &pairingProvider{fakeProvider: fleet, scanned: func(int) bool { return false }})
+	pairing, err := svc.StartWirelessPairing(context.Background())
+	if err != nil {
+		t.Fatalf("start pairing: %v", err)
+	}
+	if pairing.State != PairingWaiting {
+		t.Fatalf("pairing = %+v, want waiting for a scan", pairing)
+	}
+
+	fleet.platforms = []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Reason: "no adb"}}
+	if _, err := svc.StartWirelessPairing(context.Background()); apiCode(err) != "DEVICE_PAIRING_UNSUPPORTED" {
+		t.Fatalf("without adb err = %v, want DEVICE_PAIRING_UNSUPPORTED", err)
+	}
+}
