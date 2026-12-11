@@ -777,6 +777,12 @@ describe("NewChatPage", () => {
 		again = useUiStore.getState().globalToast;
 		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
 		expect(readChatSessionDraft(draftScope).composer.text).toBe("");
+		// So does a file still being read, which would land in the restored brief.
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => true, hasPendingAttachments: () => true, setDraft: vi.fn(), takeDraft: vi.fn() };
+		act(() => again?.action?.run());
+		again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("");
 		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => true, setDraft: vi.fn(), takeDraft: vi.fn() };
 		const token = beginChatComposerMutation(draftScope)!;
 		act(() => again?.action?.run());

@@ -826,8 +826,9 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	const reason = uncertain ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart"));
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
+		const open = openNewChatComposers.get(hostId ?? "local")?.current;
 		// The action closes its toast, so a box that is not free yet brings it back with the reason.
-		if (composer.text.trim() || composer.attachments.length > 0 || openNewChatComposers.get(hostId ?? "local")?.current?.isEmpty() === false || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
+		if (composer.text.trim() || composer.attachments.length > 0 || open?.isEmpty() === false || open?.hasPendingAttachments?.() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
 			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}

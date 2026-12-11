@@ -299,6 +299,8 @@ export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?:
 export type ChatComposerHandle = {
 	focus(): void;
 	isEmpty(): boolean;
+	/** Files still being read or prepared, which land in the draft once done. */
+	hasPendingAttachments?(): boolean;
 	/** Replaces the draft with text, saved like typed input, and focuses the editor. */
 	setDraft(text: string): void;
 	/**
@@ -2113,6 +2115,7 @@ export const ChatComposer = memo(function ChatComposer({
 		() => ({
 			focus: focusEditor,
 			isEmpty: () => !hasDraft,
+			hasPendingAttachments: () => fileAttachments.preparing || fileAttachments.hasPendingReads(),
 			setDraft: (text: string) => {
 				editor.current?.setText(text);
 				const snapshot = editor.current?.getSnapshot();
@@ -2132,7 +2135,7 @@ export const ChatComposer = memo(function ChatComposer({
 				return { text, send: held?.text === text };
 			},
 		}),
-		[draftScope, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
+		[draftScope, fileAttachments.hasPendingReads, fileAttachments.preparing, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
 	);
 
 	const mentionFromAddMenu = useRef(false);
