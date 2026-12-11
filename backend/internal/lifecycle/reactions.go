@@ -251,7 +251,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if hasUnresolvedComments(o.Comments) {
+		if rec.AutoInjectReview && hasUnresolvedComments(o.Comments) {
 			comments := unresolvedReviewComments(o.Comments)
 			for _, comment := range comments {
 				if !comment.AutoInjectReview {
@@ -275,7 +275,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if o.Review == domain.ReviewChangesRequest {
+		if rec.AutoInjectReview && o.Review == domain.ReviewChangesRequest {
 			for _, review := range reviews {
 				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
 					continue
@@ -1161,12 +1161,28 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if err != nil {
 		return sendOnceAccounted, err
 	}
-	if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") {
+	if strings.HasPrefix(key, "comment:") || strings.HasPrefix(key, "review:") {
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
 			return sendOnceSuppressed, err
 		}
-		if found && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if !found {
+			return sendOnceSuppressed, nil
+		}
+		if !rec.AutoInjectReview {
+			// Settle the key as seen so re-enabling AutoInjectReview later does
+			// not retro-inject suppressed comments or reviews in bulk.
+			m.react.mu.Lock()
+			defer m.react.mu.Unlock()
+			m.react.seen[key] = sig
+			if prURL != "" {
+				if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+					return sendOnceAccounted, err
+				}
+			}
+			return sendOnceAccounted, nil
+		}
+		if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			// A Chat relay queues a turn rather than pasting into a pane, and
 			// it settles a queued attempt before deciding to send. The key
 			// lock held above serializes that span; mu guards only the maps.

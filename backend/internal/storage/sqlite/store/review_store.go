@@ -571,6 +571,18 @@ func (s *Store) MarkReviewRunNoticeSent(ctx context.Context, id string) (bool, e
 	return n > 0, nil
 }
 
+// ClearReviewRunNotice settles a pending "review done" notice without sending
+// it (for example when AutoInjectReview is disabled on the reviewed session).
+func (s *Store) ClearReviewRunNotice(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ClearReviewRunNotice(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ReviewNoticeChatDelivery returns the state, error and whether the Chat turn
 // carrying clientMessageID started. found=false means no such message exists
 // in the worker's conversation.

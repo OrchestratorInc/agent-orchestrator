@@ -36,6 +36,7 @@ type reviewNoticeStore interface {
 	ListPendingReviewRunNotices(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	ListSessionsWithPendingReviewRunNotices(ctx context.Context) ([]domain.SessionID, error)
 	MarkReviewRunNoticeSent(ctx context.Context, id string) (bool, error)
+	ClearReviewRunNotice(ctx context.Context, id string) (bool, error)
 	RecordReviewRunNoticeFailure(ctx context.Context, id, sendErr string, at time.Time) (bool, error)
 }
 
@@ -118,6 +119,22 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	chat, chatOK := m.store.(reviewNoticeChatStore)
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
+		if !run.AutoInjectReview {
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		reviewed, reviewedOK, err := m.store.GetSession(ctx, run.SessionID)
+		if err != nil {
+			return err
+		}
+		if !reviewedOK || !reviewed.AutoInjectReview {
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		// Keep notices in the order the passes were requested: a later pass
 		// waits for earlier deliveries in retry backoff or a sleeping Chat session.
 		if !m.reviewNoticeRetryDue(run) {
@@ -135,6 +152,16 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 		msg, ready, err := m.reviewDoneMessage(ctx, run)
 		if err != nil || !ready {
 			return err
+		}
+		latest, latestOK, err := m.store.GetSession(ctx, run.SessionID)
+		if err != nil {
+			return err
+		}
+		if !latestOK || !latest.AutoInjectReview {
+			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
+				return err
+			}
+			continue
 		}
 		sendCtx := ctx
 		if isChat {

@@ -2580,6 +2580,84 @@ func TestPRObservation_MixedPersistedCommentDecisions(t *testing.T) {
 	}
 }
 
+func TestPRObservation_AutoInjectReviewRequiresSessionAndFeedbackPolicy(t *testing.T) {
+	t.Run("captured enabled then session toggle off before delivery is not injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when session AutoInjectReview is false", msg.msgs)
+		}
+	})
+
+	t.Run("captured disabled then session toggle on later is not injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "captured while off", AutoInjectReview: false}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "review while off", AutoInjectReview: false}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero when feedback was captured while disabled", msg.msgs)
+		}
+	})
+
+	t.Run("captured enabled and session enabled is injected", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
+		st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "alice", State: domain.ReviewChangesRequest, Body: "change this too", AutoInjectReview: true}}
+
+		if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 2 {
+			t.Fatalf("messages = %d (%v), want comment and review nudges", len(msg.msgs), msg.msgs)
+		}
+	})
+
+	t.Run("session toggle off before sendOnce settles key without retro-injecting on re-enable", func(t *testing.T) {
+		m, st, msg := newManager()
+		rec := working("mer-1")
+		rec.AutoInjectReview = false
+		st.sessions[rec.ID] = rec
+
+		outcome, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome != sendOnceAccounted {
+			t.Fatalf("outcome = %v, want sendOnceAccounted", outcome)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero", msg.msgs)
+		}
+
+		// Re-enabling AutoInjectReview later must not retro-deliver the suppressed key.
+		rec.AutoInjectReview = true
+		st.sessions[rec.ID] = rec
+		if _, err := m.sendOnce(ctx, rec.ID, "pr1", "comment:pr1:1", "sig", "fix this", reviewMaxNudge, false); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.msgs) != 0 {
+			t.Fatalf("messages = %v, want zero after re-enabling AutoInjectReview", msg.msgs)
+		}
+	})
+}
+
 func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")

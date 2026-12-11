@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -99,5 +100,58 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 				t.Fatalf("follower: state=%s started=%v, want failed started=%v; found=%v err=%v", state, started, want, found, err)
 			}
 		})
+	}
+}
+
+func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+
+	// Start with AutoInjectReview enabled before queueing review turns.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+
+	// Start an active turn so subsequent sends are queued.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "active", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:            "queued review feedback",
+		ClientMessageID: "review-feedback:abc:0",
+		Origin:          domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:   "queued human follow-up",
+		Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disable AutoInjectReview while the review turn is still queued.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, false, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+
+	// Complete the active turn so drainLockedWithLimit runs.
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		cancelled := 0
+		for _, turn := range s.Turns {
+			if turn.State == domain.TurnStateCancelled {
+				cancelled++
+			}
+		}
+		states := turnStateByText(t, s)
+		return cancelled == 1 &&
+			(states["queued human follow-up"] == domain.TurnStateRunning || states["queued human follow-up"] == domain.TurnStateCompleted)
+	})
+	for _, sent := range h.conv.sentTexts() {
+		if strings.Contains(sent, "queued review") {
+			t.Fatalf("disabled review turn was dispatched to provider: %q", sent)
+		}
 	}
 }
