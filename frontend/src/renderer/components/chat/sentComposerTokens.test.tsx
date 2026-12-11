@@ -20,6 +20,11 @@ describe("sent composer tokens", () => {
 		const token = container.querySelector('[data-message-token="file"]');
 		expect(token?.querySelector("[data-chip-label]")).toHaveTextContent(/^example\.ts$/);
 		expect(token).toHaveAttribute("title", "src/example.ts");
+		// The sent path covers the whole chip and is selected as one piece, so a drag
+		// that ends (or starts) on the chip copies all of it.
+		const sent = token?.querySelector("[data-chip-text]");
+		expect(sent).toHaveTextContent(/^src\/example\.ts$/);
+		expect(sent).toHaveClass("absolute", "inset-0", "select-all");
 		expect(token).toHaveClass("bg-interactive-active", "text-foreground");
 		expect(token?.querySelector("svg")).not.toBeNull();
 		// Find and excerpts read the message as it was sent, so their offsets stay the source's.

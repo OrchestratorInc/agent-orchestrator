@@ -49,8 +49,8 @@ export const ComposerChipSourcesContext = createContext<ComposerChipSources>({})
 /**
  * The chip's mark and label, inside whatever element is the chip. A sent chip
  * passes `text`, what the message itself says there (`src/app.ts`, a feature's
- * instruction): it stays in the page, visually hidden, so find, excerpts and
- * copy read the message as it was sent, while the label shows and is skipped.
+ * instruction): it lies invisibly over the chip, so find, excerpts and copy
+ * read the message as it was sent, while the label shows and is skipped.
  */
 export function ComposerChipFace({ kind, value, label, text, provider }: { kind: ComposerChipKind; value: string; label: string; text?: string; provider?: string }) {
 	const feature = kind === "skill" ? featureChipId(value) : undefined;
@@ -65,7 +65,9 @@ export function ComposerChipFace({ kind, value, label, text, provider }: { kind:
 			{text !== undefined && text !== label ? (
 				<>
 					<span aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
-					<span className="sr-only">{text}</span>
+					{/* The sent text lies over the whole chip, invisible like the PDF text layer:
+					    any selection that touches the chip takes all of it, whichever way it runs. */}
+					<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all selection:bg-(--color-term-selection-light) selection:text-transparent">{text}</span>
 				</>
 			) : <span className="min-w-0 overflow-clip text-ellipsis">{label}</span>}
 		</>
