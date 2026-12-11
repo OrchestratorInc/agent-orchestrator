@@ -63,6 +63,7 @@ export const OptionMenuTrigger = forwardRef<
 					<ChevronDown
 						className="size-icon-sm shrink-0 group-data-[state=open]/option-menu-trigger:rotate-180"
 						aria-hidden="true"
+						data-option-caret=""
 					/>
 				) : null}
 			</button>

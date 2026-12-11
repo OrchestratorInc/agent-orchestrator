@@ -4124,14 +4124,12 @@ html[data-new-desktop-ui] .subagent-thread {
 	}
 }
 
+/* The permission picker never drops: its icon shows the mode, and a risky
+   one keeps its warning tint. The model and mode stay one click away. */
 @container composer-footer (max-width: 280px) {
-	.chat-composer-footer [data-composer-model] {
-		display: none;
-	}
-}
-
-@container composer-footer (max-width: 220px) {
-	.chat-composer-footer [data-composer-end] {
+	.chat-composer-footer [data-composer-model],
+	.chat-composer-footer [data-composer-mic],
+	.chat-composer-footer [data-option-caret] {
 		display: none;
 	}
 }
