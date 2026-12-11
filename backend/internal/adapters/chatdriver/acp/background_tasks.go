@@ -12,6 +12,33 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func (c *conversation) SetBackgroundTasksChanged(fn func()) {
+	c.mu.Lock()
+	c.backgroundChanged = fn
+	c.mu.Unlock()
+}
+
+func (c *conversation) WatchesBackgroundTasks() bool {
+	return c.backgroundWatching.Load()
+}
+
+func (c *conversation) handleBackgroundTasksChanged(params json.RawMessage) error {
+	var msg struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(params, &msg); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	valid := !c.closed && msg.SessionID != "" && msg.SessionID == c.sessionID
+	changed := c.backgroundChanged
+	c.mu.Unlock()
+	if valid && changed != nil {
+		changed()
+	}
+	return nil
+}
+
 // BackgroundTasks prefers a provider's native inventory. Every ACP binding also
 // tracks explicitly backgrounded tools, without requiring a provider-specific
 // callback. That fallback is partial: ACP v1 cannot enumerate all native jobs.
@@ -79,7 +106,11 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 			return tasks, err
 		}
 	}
-	return c.backgroundObserved.Snapshot(time.Now()), ports.ErrBackgroundTasksPartial
+	tasks := c.backgroundObserved.Snapshot(time.Now())
+	if len(tasks) != 0 && c.awaitingNativeTasks.Swap(false) {
+		c.backgroundWatching.Store(false)
+	}
+	return tasks, ports.ErrBackgroundTasksPartial
 }
 
 var _ ports.ChatBackgroundTaskStopper = (*conversation)(nil)
@@ -113,6 +144,19 @@ func (c *conversation) BackgroundTaskOutput(ctx context.Context, taskID string) 
 		return ports.ChatBackgroundTaskOutput{}, ports.ErrBackgroundTaskOutputUnavailable
 	}
 	return c.backgroundTaskOutput(ctx, c.conn, acpsdk.SessionId(id), taskID)
+}
+
+// Before the first native snapshot, an observed launch can change an empty reading.
+func (c *conversation) observedTaskStarted() {
+	if !c.awaitingNativeTasks.Swap(false) {
+		return
+	}
+	c.mu.Lock()
+	changed := c.backgroundChanged
+	c.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
 }
 
 func (c *conversation) observeBackgroundTool(tool *toolState) {
@@ -203,6 +247,7 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 		startPtr = &tool.startedAt
 	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: id, RunID: tool.id, Kind: kind, Description: description, Command: command, State: state, StartedAt: startPtr}, now)
+	c.observedTaskStarted()
 	if kind == "agent" {
 		if session := stringField(output, "sessionId", "sessionID", "session_id"); session != "" {
 			c.mu.Lock()
@@ -328,6 +373,7 @@ func (c *conversation) observeAsyncTaskNotification(raw json.RawMessage) bool {
 			startPtr = &now
 		}
 		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: update.ID, RunID: update.ToolCallID, Kind: update.TaskType, Description: description, State: "running", StartedAt: startPtr}, now)
+		c.observedTaskStarted()
 	case "async_task_state_update":
 		switch update.State {
 		case "running", "paused", "completed", "failed", "stopped":

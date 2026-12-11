@@ -16,7 +16,7 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name, response       string
 		wantErr, unsupported bool
-		partial              bool
+		partial, watching    bool
 		count                int
 	}{
 		{name: "empty", response: `{"tasks":[]}`},
@@ -27,7 +27,7 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 		{name: "missing id", response: `{"tasks":[{"state":"running"}]}`, wantErr: true},
 		{name: "unknown state", response: `{"tasks":[{"id":"s","state":"unknown"}]}`, wantErr: true},
 		{name: "unsupported", unsupported: true, wantErr: true},
-		{name: "not ready", response: `{"ready":false}`, wantErr: true, partial: true},
+		{name: "not ready", response: `{"ready":false,"watching":true}`, wantErr: true, partial: true, watching: true},
 		{name: "not ready from an older adapter", response: "older adapter", wantErr: true, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,8 +36,8 @@ func TestClaudeBackgroundTasksRequiresNativeSnapshot(t *testing.T) {
 			defer server.Close()
 			acpsdk.NewAgentSideConnection(backgroundTaskAgent{t: t, response: tc.response}, server, server)
 			conn := acpsdk.NewClientSideConnection(nil, client, client)
-			tasks, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
-			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
+			tasks, watching, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
+			if watching != tc.watching || (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
 				t.Fatalf("tasks=%+v err=%v", tasks, err)
 			}
 		})
@@ -75,7 +75,7 @@ func TestClaudeBackgroundTasksCarryStartTimeAndStopOnlyLiveTasks(t *testing.T) {
 		{"id":"done","kind":"shell","description":"lint","state":"failed","startedAt":"2026-11-13T09:58:00Z","endedAt":"2026-11-13T10:00:00Z","stoppable":true}
 	]}`}, server, server)
 	conn := acpsdk.NewClientSideConnection(nil, client, client)
-	tasks, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
+	tasks, _, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
 	if err != nil || len(tasks) != 2 {
 		t.Fatalf("tasks=%+v err=%v", tasks, err)
 	}
@@ -142,7 +142,7 @@ func TestClaudeBackgroundTasksReportTheCommand(t *testing.T) {
 		{"id":"agent","kind":"agent","description":"Review","state":"running"}
 	]}`}, server, server)
 	conn := acpsdk.NewClientSideConnection(nil, client, client)
-	tasks, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
+	tasks, _, err := claudeBackgroundTasks(context.Background(), conn, "native-session")
 	if err != nil || len(tasks) != 2 || tasks[0].Command != "npm run dev" || tasks[0].Description != "Start the dev server" || tasks[1].Command != "" {
 		t.Fatalf("tasks=%+v err=%v", tasks, err)
 	}

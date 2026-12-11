@@ -702,3 +702,34 @@ func TestBackgroundTasksACPReplayWithoutStoredTimeDoesNotSetNow(t *testing.T) {
 		t.Fatalf("expected StartedAt to remain nil when no start time was known, got %v", tasks[0].StartedAt)
 	}
 }
+
+func TestBackgroundTasksObservedLaunchBeforeNativeSnapshot(t *testing.T) {
+	c := &conversation{}
+	changes := 0
+	c.SetBackgroundTasksChanged(func() { changes++ })
+	c.backgroundTasks = func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		c.backgroundWatching.Store(true)
+		c.awaitingNativeTasks.Store(true)
+		return nil, ports.ErrBackgroundTasksPartial
+	}
+	_, _ = c.BackgroundTasks(t.Context())
+	c.observeBackgroundTool(&toolState{id: "shell", status: acpsdk.ToolCallStatusInProgress, rawInput: map[string]any{"run_in_background": true}})
+	tasks, err := c.BackgroundTasks(t.Context())
+	if changes != 1 || c.WatchesBackgroundTasks() || !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 {
+		t.Fatalf("changes=%d tasks=%v err=%v", changes, tasks, err)
+	}
+}
+
+func TestBackgroundTasksOnlyWatchCurrentSession(t *testing.T) {
+	c := &conversation{sessionID: "live"}
+	changes := 0
+	c.SetBackgroundTasksChanged(func() { changes++ })
+	notify := func(params string) { c.handleNotification("_ao/session/background_tasks_changed", []byte(params)) }
+	notify(`{"sessionId":"other"}`)
+	notify(`{"sessionId":"live"}`)
+	c.closed = true
+	notify(`{"sessionId":"live"}`)
+	if changes != 1 {
+		t.Fatalf("changes=%d", changes)
+	}
+}

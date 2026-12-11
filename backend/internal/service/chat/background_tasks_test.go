@@ -1190,3 +1190,65 @@ func TestBackgroundTaskOutputKeepsTheRunOfASparseUpdateThatOmitsItsIdentity(t *t
 		t.Fatalf("output=%+v err=%v", got, err)
 	}
 }
+
+type watchedConversation struct {
+	*backgroundConversation
+	changed func()
+}
+
+func (c *watchedConversation) SetBackgroundTasksChanged(fn func()) { c.changed = fn }
+func (c *watchedConversation) WatchesBackgroundTasks() bool        { return true }
+
+func TestBackgroundTasksChangeInvalidatesInFlightRead(t *testing.T) {
+	conv := &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: newFakeConversation(), err: ports.ErrBackgroundTasksPartial}}
+	h := newHarnessWithConversation(t, conv)
+	changes, unsubscribe := h.svc.SubscribeBackgroundTasks()
+	defer unsubscribe()
+	read := func(want int) {
+		t.Helper()
+		got, err := h.svc.BackgroundTasks(t.Context(), testSession)
+		if err != nil || !got.Watching || len(got.Tasks) != want {
+			t.Fatalf("reading=%+v err=%v", got, err)
+		}
+	}
+	read(0)
+	h.advance(5 * time.Second)
+	read(0)
+	if conv.calls != 1 {
+		t.Fatal("repeated the idle inventory read")
+	}
+	conv.changed()
+	select {
+	case id := <-changes:
+		if id != testSession {
+			t.Fatal(id)
+		}
+	default:
+		t.Fatal("missing change")
+	}
+	conv.duringRead = func() {
+		conv.duringRead = nil
+		conv.changed()
+		conv.err = nil
+		conv.tasks = []ports.ChatBackgroundTask{{ID: "shell", State: "running"}}
+	}
+	read(1)
+	if conv.calls != 3 {
+		t.Fatalf("kept a stale read, calls=%d", conv.calls)
+	}
+	unsubscribe()
+	select {
+	case <-changes:
+	default:
+		t.Fatal("missing change during read")
+	}
+	conv.tasks = nil
+	h.advance(20 * time.Second)
+	read(0)
+	conv.changed()
+	select {
+	case <-changes:
+		t.Fatal("change after unsubscribe")
+	default:
+	}
+}
