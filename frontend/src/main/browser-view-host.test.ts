@@ -316,7 +316,6 @@ function setupHost(
 	const mainContentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
 	const isWindowVisible = vi.fn(() => true);
 	const host = createBrowserViewHost({
-		agentTabPrimeMs: 0,
 		mainWindow: {
 			isVisible: isWindowVisible,
 			contentView: mainContentView,
@@ -1245,7 +1244,6 @@ function setupTabHost(
 	overrides?: {
 		entryReadyTimeoutMs?: number;
 		isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
-		agentTabPrimeMs?: number;
 		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -1506,7 +1504,6 @@ function setupTabHost(
 		openInUserBrowser: overrides?.openInUserBrowser,
 		routeBrowserPartition: overrides?.routeBrowserPartition,
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
-		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
 		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
 		onNativeViewAdded,
 		onTabCloseFailure,
@@ -4199,11 +4196,10 @@ describe("agent browser runtime", () => {
 			expect.objectContaining({ id: "t2", url: "http://localhost:4173/", active: true }),
 		]);
 		expect(views).toHaveLength(2);
-		// With no panel on screen to hide behind, the agent's never-shown tab was
-		// shown once under the app's own window layer (the bottom of the stack),
-		// then parked visible outside the window so it keeps drawing.
-		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 720 });
-		expect(addChildView).toHaveBeenCalledWith(views[1], 0);
+		// The agent's never-shown tab draws parked outside the window. It never
+		// enters it, not even under the app, whose see-through shell would show it.
+		expect(views[1].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 0 }));
+		expect(addChildView).not.toHaveBeenCalledWith(views[1], 0);
 		expect(childViews.at(-1)).toBe(views[1]);
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
@@ -4488,7 +4484,7 @@ describe("agent browser runtime", () => {
 	});
 
 	it("parks the tab the agent left and keeps only its new tab drawing", async () => {
-		const { childViews, debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
@@ -4500,12 +4496,8 @@ describe("agent browser runtime", () => {
 
 		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
-		// The new tab was never on screen: shown for a moment right behind the
-		// person's tab, where they cannot see it, then parked visible outside
-		// the window. Never as a sliver at the window's edge.
-		expect(childViews.indexOf(views[2])).toBe(childViews.indexOf(views[1]) - 1);
-		expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
-		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 799 }));
+		// The new tab draws parked outside the window, and never enters it.
+		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 10 }));
 		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
 	});
@@ -4804,58 +4796,6 @@ describe("agent browser runtime", () => {
 		expect(debuggerCommands.slice(liveStart).some(({ method }) => method === "Page.stopScreencast")).toBe(false);
 	});
 
-	it("primes a new agent tab under the app, not behind a blank tab whose view is hidden", async () => {
-		const { addChildView, emit, host, invoke, views } = setupTabHost();
-		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		// The person's + opens a blank tab: AO draws its own empty page instead.
-		await invoke("browser:openTab", { viewId });
-
-		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
-
-		expect(addChildView).toHaveBeenCalledWith(views[2], 0);
-		expect(views[2].setBounds).not.toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
-	});
-
-	it("parks a priming agent tab at once when the person picks another tab", async () => {
-		const { emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
-		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		// The panel draws the agent's first page, so only the new tab primes.
-		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
-
-		let primed = false;
-		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" }).finally(() => { primed = true; });
-		// Behind the person's t2, at its bounds, for the prime.
-		await vi.waitFor(() => expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 }), { interval: 1, timeout: 900 });
-		await invoke("browser:selectTab", { viewId, tabId: "t1" });
-
-		// Parked by the selection itself, while the prime is still running.
-		expect(primed).toBe(false);
-		expect(views[2].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
-		await opening;
-	});
-
-	it("puts a priming agent tab back above the app when the person brings it forward", async () => {
-		const { childViews, emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
-		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		// A blank tab in front: the new agent tab primes under the app's shell.
-		await invoke("browser:openTab", { viewId });
-
-		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
-		await vi.waitFor(() => expect(childViews[0]).toBe(views[2]), { interval: 1, timeout: 900 });
-		await invoke("browser:selectTab", { viewId, tabId: "t3" });
-		await opening;
-
-		expect(childViews.at(-1)).toBe(views[2]);
-	});
-
 	it("makes the agent's new tab its own before the page loads", async () => {
 		let release: (() => void) | undefined;
 		const held = new Promise<void>((resolve) => { release = resolve; });
@@ -4909,6 +4849,26 @@ describe("agent browser runtime", () => {
 
 		const result = (await host.host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string } };
 		expect(result.target.tabId).toBe("t1");
+	});
+
+	// Focus emulation is all that makes clicks reach a tab that was never on screen.
+	it("emulates focus before the agent acts on a tab that was never on screen, and keeps it outside the window", async () => {
+		const { debuggerCommands, emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://person.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "tab-new", { url: "https://agent.example.test/" });
+		attachDebugger(views[1]);
+
+		const { started, release } = holdAgentGet(runtime);
+		const acting = host.execute("sess-1", "get", { property: "url" });
+		await started;
+
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } });
+		const positions = vi.mocked(views[1].setBounds).mock.calls.map(([{ x, y }]) => [x, y]);
+		expect(new Set(positions.map(String))).toEqual(new Set(["-10000,-10000"]));
+		release();
+		await acting;
 	});
 
 	it("emulates focus for the agent's tab while it works in the background", async () => {
@@ -7241,7 +7201,6 @@ describe("dispose after the window is destroyed", () => {
 			throw new Error("Object has been destroyed");
 		});
 		const host = createBrowserViewHost({
-		agentTabPrimeMs: 0,
 			mainWindow: {
 				get contentView() {
 					if (destroyed) throw new Error("Object has been destroyed");
@@ -7332,7 +7291,6 @@ describe("getLastFocusedPanelContents", () => {
 		const handlers = new Map<string, InvokeHandler>();
 		const record = (channel: string, fn: InvokeHandler) => handlers.set(channel, fn);
 		const host = createBrowserViewHost({
-		agentTabPrimeMs: 0,
 			mainWindow: {
 				contentView: { addChildView: () => undefined, removeChildView: () => undefined },
 				getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),

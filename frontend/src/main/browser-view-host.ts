@@ -66,7 +66,6 @@ import {
   BROWSER_NO_DRAG_CSS,
   BROWSER_VIEW_BORDER_RADIUS,
   DEFAULT_AGENT_IDLE_RELEASE_MS,
-  DEFAULT_AGENT_TAB_PRIME_MS,
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
@@ -211,7 +210,6 @@ export function createBrowserViewHost(
 ): BrowserViewHost {
   const entryReadyTimeoutMs =
     options.entryReadyTimeoutMs ?? DEFAULT_ENTRY_READY_TIMEOUT_MS;
-  const agentTabPrimeMs = options.agentTabPrimeMs ?? DEFAULT_AGENT_TAB_PRIME_MS;
   const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
   const historyFaviconCache = new WeakMap<
@@ -752,7 +750,6 @@ export function createBrowserViewHost(
     });
     view.webContents.on("render-process-gone", () => {
       if (!isCurrentEntry()) return;
-      clearPaintedSurface(entry);
       replSessions.onTabCrashed(session, entry);
     });
     view.webContents.on("found-in-page", (_event, result) => {
@@ -792,9 +789,6 @@ export function createBrowserViewHost(
     });
     view.webContents.on("did-navigate", () => {
       if (isCurrentEntry()) {
-        if (hasSwappedPaintedSurface(entry)) {
-          clearPaintedSurface(entry);
-        }
         reconcileTabZoom(session, entry);
       }
       if (entry.agentTab !== undefined) return;
@@ -1385,47 +1379,7 @@ export function createBrowserViewHost(
   const isAgentsDrawnTab = (session: BrowserSessionEntry, entry: BrowserEntry): boolean =>
     Boolean(options.agentBrowserRuntime) &&
     session.agentTargetTabId === entry.tabId &&
-    entry.agentTab === undefined &&
-    entry.painted === true;
-
-  const paintedSurfaceOrigin = (rawUrl: string | undefined): string | undefined => {
-    if (!rawUrl || rawUrl === "about:blank") return undefined;
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return parsed.origin;
-      }
-    } catch {
-      // Ignore malformed URLs while the guest is transitioning.
-    }
-    return undefined;
-  };
-  const recordPaintedSurface = (entry: BrowserEntry): void => {
-    entry.painted = true;
-    const wc = entry.view.webContents;
-    entry.paintedOrigin = paintedSurfaceOrigin(wc?.getURL?.());
-    entry.paintedProcessId = typeof wc?.getOSProcessId === "function" ? wc.getOSProcessId() : undefined;
-  };
-  const clearPaintedSurface = (entry: BrowserEntry): void => {
-    entry.painted = false;
-    entry.paintedOrigin = undefined;
-    entry.paintedProcessId = undefined;
-  };
-  const hasSwappedPaintedSurface = (entry: BrowserEntry): boolean => {
-    if (!entry.painted) return false;
-    const wc = entry.view.webContents;
-    const currentOrigin = paintedSurfaceOrigin(wc?.getURL?.());
-    const currentPid = typeof wc?.getOSProcessId === "function" ? wc.getOSProcessId() : undefined;
-    if (
-      entry.paintedProcessId !== undefined &&
-      currentPid !== undefined &&
-      currentPid > 0 &&
-      currentPid !== entry.paintedProcessId
-    ) {
-      return true;
-    }
-    return Boolean(entry.paintedOrigin && currentOrigin && currentOrigin !== entry.paintedOrigin);
-  };
+    entry.agentTab === undefined;
 
   // Visible, at its size, outside the window, with keepalive running.
   const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
@@ -1455,48 +1409,14 @@ export function createBrowserViewHost(
     }
   };
 
-  // Puts a never-drawn tab on screen where the person cannot see it, so
-  // Chromium sets it up for input. Right behind the tab they have in front, at
-  // its bounds, while that tab's page shows (a blank tab, or one that failed to
-  // load, has its view hidden). Otherwise under the app's own window layer: the
-  // shell sits at the bottom of the stack and draws the app over this spot.
-  // Only this hidden view moves in the stack, never the person's live page, so
-  // their page does not flash. Returns whether it went under the shell.
-  const primeOutOfSight = (
-    session: BrowserSessionEntry,
-    entry: BrowserEntry,
-    size: BrowserRect,
-  ): boolean => {
-    const content = options.mainWindow.contentView;
-    const front = session.tabs.get(session.activeTabId);
-    const frontIndex =
-      front &&
-      front !== entry &&
-      isTabOnScreen(session, front) &&
-      front.view.getVisible?.() !== false &&
-      !isBlankBrowserEntry(front)
-        ? content.children?.indexOf(front.view) ?? -1
-        : -1;
-    if (front && frontIndex >= 0) {
-      const ownIndex = content.children?.indexOf(entry.view) ?? -1;
-      if (ownIndex > frontIndex) content.addChildView(entry.view, frontIndex);
-      // Exactly where the person's tab is, so no edge of it shows.
-      entry.view.setBounds(front.view.getBounds?.() ?? session.bounds);
-      return false;
-    }
-    content.addChildView(entry.view, 0);
-    entry.view.setBounds({ x: 0, y: 0, width: size.width, height: size.height });
-    return true;
-  };
-
   // The agent's tab, when the person is not looking at it, stays drawing where
   // they cannot see it: visible, at the panel's size, moved outside the window.
   // Chromium draws nothing for a view outside its window (CDP screenshots time
-  // out), so a keepalive screencast keeps it drawing; and CDP clicks reach a
-  // view only once it has been on screen, so a tab that never was is first
-  // shown for a moment where it cannot be seen (primeOutOfSight). Measured on
-  // Electron 44.7 / macOS (spike 7): screenshots, clicks, navigation and idle
-  // all work this way; without either step they do not.
+  // out), so a keepalive screencast keeps it drawing; and Chromium drops CDP
+  // clicks on a page that was never on screen, unless the tab has focus
+  // emulation (emulateAgentFocus), which every agent command out of sight turns
+  // on. So it never needs to enter the window: the shell is see-through, and a
+  // page put under it shows. Measured on Electron 44.7 / macOS.
   const keepAgentTabPainted = async (
     session: BrowserSessionEntry,
     entry: BrowserEntry,
@@ -1524,37 +1444,6 @@ export function createBrowserViewHost(
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
     reconcileTabZoom(session, entry, { parked: true });
-    if (hasSwappedPaintedSurface(entry)) {
-      clearPaintedSurface(entry);
-    }
-    if (!entry.painted) {
-      const underShell = primeOutOfSight(session, entry, parked);
-      session.primingTabId = entry.tabId;
-      try {
-        if (agentTabPrimeMs > 0)
-          await new Promise((resolve) => setTimeout(resolve, agentTabPrimeMs));
-      } finally {
-        if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
-      }
-      recordPaintedSurface(entry);
-      const open = session.tabs.get(entry.tabId) === entry;
-      // Move offscreen BEFORE bringing the view back above the shell so it
-      // never flashes over the app chrome when re-added to the top of the stack.
-      if (open && !isTabOnScreen(session, entry)) {
-        entry.view.setBounds(parked);
-      }
-      // Back above the shell, where every tab's view lives, also when the
-      // person brought it forward meanwhile.
-      if (underShell && open) {
-        options.mainWindow.contentView.addChildView(entry.view);
-        options.onNativeViewAdded?.();
-      }
-      // The person may have brought it forward, or closed it, meanwhile.
-      if (!open || isTabOnScreen(session, entry)) {
-        if (open) reconcileTabZoom(session, entry);
-        return;
-      }
-    }
     entry.view.setBounds(parked);
     startKeepalive(entry);
   };
@@ -2015,9 +1904,6 @@ export function createBrowserViewHost(
         parkAgentTabDrawing(session, previous);
       else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
     }
-    const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
-    if (priming && priming !== next && priming !== previous)
-      applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
     if (previous && previous !== next) {
       previous.driver().show(false);
@@ -2712,7 +2598,6 @@ export function createBrowserViewHost(
     reconcileTabZoom(session, entry);
     applyBrowserViewBounds(entry.view, session.bounds, drawn);
     if (drawn) {
-      recordPaintedSurface(entry);
       // In the panel it draws anyway, and reports its real focus; the live
       // stream may run its own screencast on this tab.
       releaseAgentTab(entry);

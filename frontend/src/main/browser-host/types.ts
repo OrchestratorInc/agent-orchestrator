@@ -393,9 +393,6 @@ export type BrowserViewHostOptions = {
   // True when the session's project opts every session into Temporary. Asked
   // once before a session's browser is created; a failure counts as false.
   isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
-  // Test hook: how long a never-shown agent tab is put on screen (1px at the
-  // window edge) before it is parked offscreen. See keepAgentTabPainted.
-  agentTabPrimeMs?: number;
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
@@ -490,12 +487,6 @@ export type BrowserEntry = {
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
-  // Drawn on screen at least once for its current renderer/origin. Chromium
-  // routes CDP input to a RenderWidgetHostView only after that, so an agent
-  // tab that never was (or swapped processes offscreen) is shown briefly first.
-  painted?: boolean;
-  paintedOrigin?: string;
-  paintedProcessId?: number;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
@@ -601,10 +592,6 @@ export type BrowserSessionEntry = {
   // Stops the agent's tab drawing once its command queue has been idle a while
   // (releaseIdleAgentTabs).
   agentIdleTimer?: ReturnType<typeof setTimeout>;
-  // The never-drawn agent tab being primed (keepAgentTabPainted): a
-  // selection during those moments parks it, so it cannot cover the tab the
-  // person picked.
-  primingTabId?: string;
   nextTabNumber: number;
   // Automatic mobile preview selection only owns the initial unused tab.
   // Keep this across reconnects so user-created blank tabs stay blank.
@@ -805,7 +792,6 @@ export const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost
 // entire command queue (#5369 wedge family). The default sits above the 55s
 // wait-action ceiling, so only a genuinely stuck load trips it.
 export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
-export const DEFAULT_AGENT_TAB_PRIME_MS = 300;
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;

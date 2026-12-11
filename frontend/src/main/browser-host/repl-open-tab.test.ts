@@ -79,7 +79,6 @@ function setup() {
 		annotatePreloadPath: "/preload.js",
 		rendererOrigin: "http://localhost:5173",
 		agentBrowserRuntime: new (engine.module().PanelBrowserRuntime)() as never,
-		agentTabPrimeMs: 0,
 	});
 	const invoke = (channel: string, input: unknown) => handlers.get(channel)!({ sender: { id: 1 } }, input);
 	// A run's openTab: what has come of the call, and of the run, by now.
