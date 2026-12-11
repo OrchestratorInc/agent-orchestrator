@@ -43,6 +43,10 @@ export type AgentBrowserTargetProvider = {
 	createTarget(url: string, runSignal?: AbortSignal): Promise<AgentBrowserTarget>;
 	/** Concurrent REPL opens leave selection to activateTarget. */
 	createBackgroundTarget?(url: string, signal?: AbortSignal): Promise<AgentBrowserTarget>;
+	/** Temporarily paint a parked target without changing selection or focus. */
+	withScreenshotTarget?<T>(
+		targetId: string, expectedDebugger: AgentBrowserDebugger, signal: AbortSignal, capture: () => Promise<T>,
+	): Promise<T>;
 	activateTarget(targetId: string): MaybePromise<void>;
 	closeTarget(targetId: string): MaybePromise<"closed" | "outside-agent-tabs" | void>;
 	listOpenTabs?(): MaybePromise<OpenBrowserTab[]>;

@@ -389,6 +389,18 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         if (entry) await focusAgentTab(currentSession(), entry);
         return created;
       },
+      withScreenshotTarget: (id, expected, signal, capture) => {
+        assertOpen();
+        const run = managed.activeRun;
+        if (!run) throw browserError("BROWSER_COMMAND_CANCELED", "No active browser run");
+        const paint = agentBrowserTargets(run.session).withScreenshotTarget;
+        if (!paint) throw browserError("SCREENSHOT_UNAVAILABLE", "Offscreen capture is unavailable");
+        return paint(id, expected, AbortSignal.any([run.signal, signal]), async () => {
+          assertOpen();
+          if (run !== managed.activeRun) throw browserError("BROWSER_COMMAND_CANCELED", "Run ended");
+          return capture();
+        });
+      },
       createBackgroundTarget: (url, signal) => createOwned(url, true, signal),
       activateTarget: async (targetId) => {
         assertOpen();

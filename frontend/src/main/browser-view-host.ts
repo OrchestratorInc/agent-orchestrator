@@ -2372,6 +2372,49 @@ export function createBrowserViewHost(
         [...session.tabs.values()]
           .filter((entry) => entry.agentTab === undefined && !entry.view.webContents.isDestroyed?.())
           .map(target),
+      withScreenshotTarget: async (id, expected, signal, capture) => {
+        throwIfAborted(signal);
+        const entry = session.tabs.get(id);
+        if (!entry || entry.agentTab !== undefined || entry.view.webContents.debugger !== expected)
+          throw browserError("BROWSER_TARGET_MISMATCH", "Screenshot target changed");
+        if (isTabOnScreen(session, entry) || entry.stopKeepalive || session.live?.tabId === id)
+          return capture();
+        const debug = entry.view.webContents.debugger;
+        if (!debug?.isAttached())
+          throw browserError("SCREENSHOT_UNAVAILABLE", "Parked tab debugger is unavailable");
+
+        // Draw only outside the window. Never activate the view, emulate focus,
+        // move it under the translucent shell or interrupt the selected tab.
+        let ready!: () => void;
+        const frame = new Promise<void>((resolve) => { ready = resolve; });
+        const listener = (_event: unknown, method: string) => {
+          if (method === "Page.screencastFrame") ready();
+        };
+        debug.on("message", listener);
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, true);
+          reconcileTabZoom(session, entry, { parked: true });
+          startKeepalive(entry);
+          await abortableBrowserResult(Promise.race([frame, new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(browserError("SCREENSHOT_UNAVAILABLE",
+              "Parked tab did not produce an offscreen frame")), 1500);
+          })]), signal);
+          throwIfAborted(signal);
+          if (session.tabs.get(id) !== entry || entry.view.webContents.debugger !== expected ||
+              entry.view.webContents.isDestroyed?.())
+            throw browserError("BROWSER_TARGET_MISMATCH", "Screenshot target closed");
+          return await capture();
+        } finally {
+          clearTimeout(timer);
+          debug.removeListener("message", listener);
+          if (session.tabs.get(id) === entry && !isTabOnScreen(session, entry) &&
+              session.live?.tabId !== id && session.agentTargetTabId !== id) {
+            releaseAgentTab(entry);
+            applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+          }
+        }
+      },
       createTarget: async (url, runSignal) => {
         // The agent's own `tab new` opens behind the person's tab (in front
         // only when no tab is) and becomes the agent's; the person's "+"

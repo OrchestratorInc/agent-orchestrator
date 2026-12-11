@@ -121,6 +121,45 @@ describe("browser_run openTab", () => {
 	});
 	afterEach(() => void vi.useRealTimers());
 
+	it("paints only the parked target and cleans up after success or missing frames", async () => {
+		const selected = test.last();
+		const calls: string[] = [];
+		const capture = vi.fn(async () => "image");
+		engine.state.script = async (provider) => {
+			const pending = provider.createBackgroundTarget!(FAST);
+			const parked = test.last();
+			const bus = new EventEmitter();
+			let frames = true;
+			Object.assign(parked.debugger, {
+				on: bus.on.bind(bus), removeListener: bus.removeListener.bind(bus),
+				sendCommand: async (method: string) => {
+					calls.push(method);
+					if (frames && method === "Page.startScreencast")
+						bus.emit("message", {}, "Page.screencastFrame", { sessionId: 1 });
+				},
+			});
+			const tab = await pending;
+			const signal = new AbortController().signal;
+			const take = () => provider.withScreenshotTarget!(tab.id, tab.debugger, signal, capture);
+			await expect(provider.withScreenshotTarget!(tab.id, selected.debugger, signal, capture))
+				.rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
+			await expect(take()).resolves.toBe("image");
+			frames = false;
+			await expect(take()).rejects.toMatchObject({ code: "SCREENSHOT_UNAVAILABLE" });
+			expect(bus.listenerCount("message")).toBe(0);
+		};
+		const running = track(test.host.execute("sess-1", "run", { code: "capture" }));
+		await tick();
+		test.last().commit(FAST);
+		await tick(1600);
+		expect(running.error).toBeUndefined();
+		expect(running.value).toBeDefined();
+		expect(capture).toHaveBeenCalledTimes(1);
+		expect(calls.filter(method => method === "Page.stopScreencast")).toHaveLength(2);
+		expect(calls.includes("Emulation.setFocusEmulationEnabled")).toBe(false);
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" });
+	});
+
 	it("allocates disjoint target IDs across live sessions sharing one runtime", async () => {
 		const targets: string[][] = [];
 		engine.state.script = async (provider) => {
