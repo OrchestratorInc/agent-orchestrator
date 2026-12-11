@@ -23,7 +23,6 @@ import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
-import { ErrorIdNote } from "./ErrorIdNote";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -52,8 +51,6 @@ export type SessionLinkPreview = {
 	align?: "start" | "center";
 	/** A line the link's own surface has no room for, clamped to two lines. */
 	detail?: string;
-	/** The error ID of the failure that line explains, shown under it. */
-	errorId?: string;
 };
 
 type CardPlacement = Pick<SessionLinkPreview, "side" | "align">;
@@ -120,7 +117,7 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail, errorId }: { session: WorkspaceSession; detail?: string; errorId?: string }) {
+function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
 	const { t } = useTranslation();
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
@@ -147,8 +144,6 @@ function SessionCardBody({ session, detail, errorId }: { session: WorkspaceSessi
 				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
 			</div>
 			{detail ? <p className="line-clamp-2 text-xs leading-[1.45] text-muted-foreground">{detail}</p> : null}
-			{/* The whole card is one click target, so the ID has no copy button here. */}
-			<ErrorIdNote errorId={errorId} copyable={false} />
 			{prs.length > 0 && (
 				<div className="border-t border-border pt-1.5">
 					<p className="sr-only">{t("pr.count", { count: prs.length })}</p>
@@ -184,7 +179,6 @@ export function SessionLinkPreviewCard({
 	side,
 	align,
 	detail,
-	errorId,
 }: {
 	href: string;
 	sourceHostId?: string;
@@ -205,13 +199,14 @@ export function SessionLinkPreviewCard({
 				sideOffset={6}
 				side={side}
 				align={align}
-				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
+				data-pointer-control={onOpen ? "" : undefined}
+				className={cn(SESSION_CARD_CLASS, onOpen && "transition-colors hover:bg-accent")}
 				onClick={onOpen ? () => {
 					dismiss();
 					onOpen();
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} errorId={errorId} />
+				<SessionCardBody session={session} detail={detail} />
 			</HoverCardContent>
 		);
 	}

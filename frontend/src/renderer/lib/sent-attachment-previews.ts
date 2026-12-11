@@ -25,9 +25,28 @@ const MAX_HELD_BYTES = 256 * 1024 * 1024;
 /** Base64 bigger than this is not decoded on the send path; the daemon's copy is used. */
 const MAX_DECODE_CHARS = 24 * 1024 * 1024;
 
-type Entry = { url: string; bytes: number; users: number; retired: boolean; timer?: ReturnType<typeof setTimeout> };
+type Entry = {
+	url: string;
+	bytes: number;
+	users: number;
+	retired: boolean;
+	/** Every key it is handed out under; one file can show in two places, such as a new chat's page and then its session. */
+	keys: Set<string>;
+	/** The bytes it was made from, so the same file registered again shares this URL instead of loading anew. */
+	blob: Blob;
+	timer?: ReturnType<typeof setTimeout>;
+};
 
 const entries = new Map<string, Entry>();
+
+/**
+ * A scoped entry belongs to one session's tiles. A new chat's files are named
+ * attachment-1.png, attachment-2.png… in every session, so they are kept per
+ * session; staged chat files have unique names and stay unscoped.
+ */
+function entryKey(path: string, scope?: string): string {
+	return scope === undefined ? path : `${scope}\u0000${path}`;
+}
 
 export type SentAttachmentSource = {
 	path: string;
@@ -39,7 +58,8 @@ export type SentAttachmentSource = {
 	data?: string;
 };
 
-function decode(data: string, mimeType: string): Blob | undefined {
+/** The bytes of a file the composer holds as base64, or undefined when too big to decode on the send path. */
+export function decodeSentAttachment(data: string, mimeType: string): Blob | undefined {
 	if (data.length > MAX_DECODE_CHARS) return undefined;
 	try {
 		const binary = atob(data);
@@ -51,56 +71,91 @@ function decode(data: string, mimeType: string): Blob | undefined {
 	}
 }
 
-function drop(path: string, entry: Entry): void {
+function drop(entry: Entry): void {
 	if (entry.timer !== undefined) clearTimeout(entry.timer);
-	if (entries.get(path) === entry) entries.delete(path);
+	for (const key of entry.keys) if (entries.get(key) === entry) entries.delete(key);
+	entry.keys.clear();
 	URL.revokeObjectURL(entry.url);
 }
 
-function retire(path: string, entry: Entry): void {
+function retire(entry: Entry): void {
 	entry.retired = true;
-	if (entry.users === 0) drop(path, entry);
+	if (entry.users === 0) drop(entry);
 }
 
-/** Keep local copies of these files for the message about to show them. */
-export function rememberSentAttachments(sources: readonly SentAttachmentSource[]): void {
+/** Stop handing this entry out under one key; with no key left it retires. */
+function unbind(key: string, entry: Entry): void {
+	if (entries.get(key) === entry) entries.delete(key);
+	entry.keys.delete(key);
+	if (entry.keys.size === 0) retire(entry);
+}
+
+function liveEntries(): Entry[] {
+	return [...new Set(entries.values())].filter((entry) => !entry.retired);
+}
+
+/**
+ * Keep local copies of these files for the message about to show them. With a
+ * `scope` (the session whose tiles show them) a newer copy replaces an older one
+ * under the same name, since that name is reused from session to session. A
+ * file already held (the same Blob) shares its URL, so its picture never reloads.
+ */
+export function rememberSentAttachments(sources: readonly SentAttachmentSource[], scope?: string): void {
 	// Test DOMs have no object URLs; the tiles then read the daemon's copy as before.
 	if (typeof URL.createObjectURL !== "function") return;
 	for (const source of sources) {
-		const existing = entries.get(source.path);
-		if (existing && !existing.retired) continue;
-		const blob = source.file ?? (source.data ? decode(source.data, source.mimeType) : undefined);
+		const key = entryKey(source.path, scope);
+		const existing = entries.get(key);
+		// An unscoped name is unique, so one already held is this file: no need to decode it again.
+		if (existing && !existing.retired && scope === undefined) continue;
+		const blob = source.file ?? (source.data ? decodeSentAttachment(source.data, source.mimeType) : undefined);
+		if (existing && !existing.retired) {
+			if (existing.blob === blob) continue;
+			unbind(key, existing);
+		}
 		if (!blob) continue;
-		const entry: Entry = { url: URL.createObjectURL(blob), bytes: blob.size || source.bytes, users: 0, retired: false };
-		entry.timer = setTimeout(() => retire(source.path, entry), HANDOUT_MS);
-		entries.set(source.path, entry);
+		const shared = liveEntries().find((entry) => entry.blob === blob);
+		if (shared) {
+			shared.keys.add(key);
+			entries.set(key, shared);
+			continue;
+		}
+		const entry: Entry = { url: URL.createObjectURL(blob), bytes: blob.size || source.bytes, users: 0, retired: false, keys: new Set([key]), blob };
+		entry.timer = setTimeout(() => retire(entry), HANDOUT_MS);
+		entries.set(key, entry);
 	}
-	let held = 0;
-	for (const entry of entries.values()) if (!entry.retired) held += entry.bytes;
+	const live = liveEntries();
+	let held = live.reduce((total, entry) => total + entry.bytes, 0);
 	// Map order is insertion order, so this retires the oldest first.
-	for (const [path, entry] of entries) {
+	for (const entry of live) {
 		if (held <= MAX_HELD_BYTES) break;
-		if (entry.retired) continue;
 		held -= entry.bytes;
-		retire(path, entry);
+		retire(entry);
 	}
 }
 
-/** The local copy of a staged file, while one is handed out. */
-export function sentAttachmentPreview(path: string | undefined): string | undefined {
+function liveEntry(path: string | undefined, scope?: string): { key: string; url: string } | undefined {
 	if (!path) return undefined;
-	const entry = entries.get(path);
-	return entry && !entry.retired ? entry.url : undefined;
+	for (const key of scope === undefined ? [path] : [entryKey(path, scope), path]) {
+		const entry = entries.get(key);
+		if (entry && !entry.retired) return { key, url: entry.url };
+	}
+	return undefined;
+}
+
+/** The local copy of a staged file, while one is handed out: this session's own first, then a shared one. */
+export function sentAttachmentPreview(path: string | undefined, scope?: string): string | undefined {
+	return liveEntry(path, scope)?.url;
 }
 
 /** Count a tile as showing this URL; undefined when the URL is no longer live. */
-function hold(path: string, url: string): (() => void) | undefined {
-	const entry = entries.get(path);
+function hold(key: string, url: string): (() => void) | undefined {
+	const entry = entries.get(key);
 	if (!entry || entry.url !== url) return undefined;
 	entry.users++;
 	return () => {
 		entry.users--;
-		if (entry.retired && entry.users === 0) drop(path, entry);
+		if (entry.retired && entry.users === 0) drop(entry);
 	};
 }
 
@@ -116,19 +171,21 @@ export type SentAttachmentPreview = {
  * mounted. Read once per path, so the source never swaps under a drawn tile,
  * except once, to the daemon's copy, if the local one fails.
  */
-export function useSentAttachmentPreview(path: string | undefined): SentAttachmentPreview {
-	const url = useMemo(() => sentAttachmentPreview(path), [path]);
+export function useSentAttachmentPreview(path: string | undefined, scope?: string): SentAttachmentPreview {
+	const found = useMemo(() => liveEntry(path, scope), [path, scope]);
+	const url = found?.url;
+	const key = found?.key;
 	// The URL that failed rather than a flag, so a new path gets its own attempt.
 	const [failed, setFailed] = useState<string>();
 	const live = url !== undefined && url !== failed ? url : undefined;
 	// Keyed on the live URL, so a tile that gave up its local copy also lets it go.
 	useEffect(() => {
-		if (!path || !live) return undefined;
-		const release = hold(path, live);
+		if (!key || !live) return undefined;
+		const release = hold(key, live);
 		// Revoked between this render and now (retired with no other tile holding it).
 		if (!release) setFailed(live);
 		return release;
-	}, [path, live]);
+	}, [key, live]);
 	const onError = useCallback(() => {
 		if (url) setFailed(url);
 	}, [url]);
@@ -137,5 +194,5 @@ export function useSentAttachmentPreview(path: string | undefined): SentAttachme
 
 /** Test seam: forget every entry. */
 export function resetSentAttachmentPreviewsForTest(): void {
-	for (const [path, entry] of entries) drop(path, entry);
+	for (const entry of new Set(entries.values())) drop(entry);
 }

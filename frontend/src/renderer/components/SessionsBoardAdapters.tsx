@@ -28,6 +28,7 @@ import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
+import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -44,6 +45,7 @@ import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -169,9 +171,17 @@ export function BoardSessionCardAdapter({
 }
 
 /** The board card for a session, rendered static for a sidebar hover preview. */
-export function SessionPreviewCardAdapter({ session }: { session: WorkspaceSession }) {
-	return <DesktopSessionCard interactive={false} session={session} still />;
+export function SessionPreviewCardAdapter({
+	onOpenPR,
+	session,
+}: {
+	/** Opens one of the session's PRs in the app's PR view instead of the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return <DesktopSessionCard interactive={false} live={false} onOpenPR={onOpenPR} session={session} still />;
 }
+
 
 export function ArchivedSessionCardAdapter({
 	compact = false,
@@ -273,6 +283,7 @@ function DesktopSessionCard({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onOpenPR,
 	onShare,
 	onTerminate,
 	selected,
@@ -293,6 +304,8 @@ function DesktopSessionCard({
 	onOpen?: () => void;
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	/** Opens a PR in the app's PR view; without it the card's PR links open in the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
@@ -313,6 +326,13 @@ function DesktopSessionCard({
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
+	const openPRFor = onOpenPR
+		? (href: string) => {
+			const pr = summaries.find((candidate) => prBrowserUrl(candidate) === href);
+			return pr ? (section?: PRTabSection) => onOpenPR(pr.url, section) : undefined;
+		}
+		: null;
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
@@ -396,7 +416,7 @@ function DesktopSessionCard({
 	) : null;
 	const people = participants && participants.length > 0 ? participants : undefined;
 
-	const card = (
+	const sessionCard = (
 		<SessionCardView
 			action={action}
 			artifacts={
@@ -406,10 +426,10 @@ function DesktopSessionCard({
 			}
 			branchAction={branchAction}
 			branchLabel={sessionBranchPresentation(session).naming ? <BranchNamingLabel /> : undefined}
-			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
+			branchIcon={<GitBranch aria-hidden="true" className="size-icon-xs shrink-0" />}
 			compact={compact}
 			error={termination.error ?? undefined}
-			externalLink={ProductExternalLink}
+			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
 			footer={
 				<>
 					{footer}
@@ -460,6 +480,7 @@ function DesktopSessionCard({
 			translate={translate}
 		/>
 	);
+	const card = openPRFor ? <CardPRLinkContext.Provider value={openPRFor}>{sessionCard}</CardPRLinkContext.Provider> : sessionCard;
 	if (!interactive) return card;
 	return (
 		<>
@@ -555,8 +576,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */
@@ -599,7 +620,7 @@ function BoardArtifactLinks({
 	const latest = sorted.slice(0, expanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	return (
 		<div
-			className="flex min-w-0 flex-col gap-0.5 font-sans text-2xs"
+			className="flex min-w-0 flex-col gap-0.5 font-sans text-caption"
 			data-testid="board-session-artifacts"
 			onPointerLeave={() => {
 				cancelPendingPreview();
@@ -628,6 +649,7 @@ function BoardArtifactLinks({
 								<HoverCardTrigger asChild>
 									<Pressable
 										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -651,8 +673,8 @@ function BoardArtifactLinks({
 										}}
 										type="button"
 									>
-										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
-										<span className="truncate leading-none">{artifact.name}</span>
+										<File aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />
@@ -664,6 +686,7 @@ function BoardArtifactLinks({
 			{artifacts.length > BOARD_ARTIFACT_LIMIT ? (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 					<Pressable
+						data-telemetry-id="board.artifact_list_toggle"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						className="self-start rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
@@ -680,6 +703,7 @@ function BoardArtifactLinks({
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
+							data-telemetry-id="board.open_artifacts"
 							className="rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
 							onClick={(event) => {
 								event.stopPropagation();
@@ -823,7 +847,7 @@ function ArchiveDeleteButton({
 							}}
 							type="button"
 						>
-							<Trash2 className="size-icon-md" aria-hidden="true" />
+							<Trash2 className="size-icon-sm" aria-hidden="true" />
 						</Button>
 					</span>
 				</TooltipTrigger>
@@ -966,7 +990,7 @@ function ArchiveRestoreButton({
 						onClick={onClick}
 						type="button"
 					>
-						<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
+						<RotateCcw className={cn("size-icon-sm", isRestoring && "animate-spin")} aria-hidden="true" />
 					</Button>
 				</span>
 			</TooltipTrigger>
@@ -979,7 +1003,7 @@ function ArchiveRestoreButton({
 
 function ArchiveRestoreError({ message }: { message?: string }) {
 	return message ? (
-		<div className="border-t border-border px-2 py-1.5 text-2xs text-destructive" role="alert">
+		<div className="border-t border-border px-2 py-1.5 text-caption text-destructive" role="alert">
 			{message}
 		</div>
 	) : null;
@@ -1029,9 +1053,9 @@ function CopyActionButton({
 					type="button"
 				>
 					{copied ? (
-						<Check className="size-icon-2xs text-success" aria-hidden="true" />
+						<Check className="size-icon-xs text-success" aria-hidden="true" />
 					) : (
-						<Copy className="size-icon-2xs" aria-hidden="true" />
+						<Copy className="size-icon-xs" aria-hidden="true" />
 					)}
 				</Button>
 			</TooltipTrigger>

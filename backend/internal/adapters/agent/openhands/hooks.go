@@ -3,14 +3,13 @@ package openhands
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -73,7 +72,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	if strings.TrimSpace(cfg.WorkspacePath) != "" {
 		if err := normalizeHooksFile(hooksPath(cfg.WorkspacePath)); err != nil {
-			return fmt.Errorf("%s.GetAgentHooks: %w", adapterID, err)
+			return errors.Errorf("%s.GetAgentHooks: %w", adapterID, err)
 		}
 	}
 	return hooks.Install(ctx, cfg.WorkspacePath)
@@ -107,14 +106,14 @@ func normalizeHooksFile(path string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return errors.Errorf("read %s: %w", path, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return nil
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
+		return errors.Errorf("parse %s: %w", path, err)
 	}
 
 	events := top
@@ -123,7 +122,7 @@ func normalizeHooksFile(path string) error {
 		wrapped = true
 		events = map[string]json.RawMessage{}
 		if err := json.Unmarshal(raw, &events); err != nil {
-			return fmt.Errorf("parse hooks in %s: %w", path, err)
+			return errors.Errorf("parse hooks in %s: %w", path, err)
 		}
 	}
 
@@ -147,7 +146,7 @@ func normalizeHooksFile(path string) error {
 			}
 			var more []json.RawMessage
 			if err := json.Unmarshal(raw, &more); err != nil {
-				return fmt.Errorf("parse %s in %s: %w", key, path, err)
+				return errors.Errorf("parse %s in %s: %w", key, path, err)
 			}
 			groups = append(groups, more...)
 		}
@@ -156,7 +155,7 @@ func normalizeHooksFile(path string) error {
 		}
 		raw, err := json.Marshal(groups)
 		if err != nil {
-			return fmt.Errorf("encode %s: %w", pascal, err)
+			return errors.Errorf("encode %s: %w", pascal, err)
 		}
 		wrappedEvents[pascal] = raw
 	}
@@ -173,16 +172,16 @@ func normalizeHooksFile(path string) error {
 	}
 	eventsJSON, err := json.Marshal(wrappedEvents)
 	if err != nil {
-		return fmt.Errorf("encode hooks: %w", err)
+		return errors.Errorf("encode hooks: %w", err)
 	}
 	out["hooks"] = eventsJSON
 	encoded, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", path, err)
+		return errors.Errorf("encode %s: %w", path, err)
 	}
 	encoded = append(encoded, '\n')
 	if err := hookutil.AtomicWriteFile(path, encoded, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return errors.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

@@ -2,13 +2,12 @@ package agentlaunch
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A login shell runs the user's startup files after AO pins its ao first on
@@ -38,21 +37,20 @@ const bashEnvWrapper = "# Written by Orchestrator: runs your BASH_ENV, then keep
 // pinned PATH first in zsh and bash once the user's startup files have run.
 // configured and getenv supply the user's own ZDOTDIR, BASH_ENV and
 // PROMPT_COMMAND, which still run. It returns nil on Windows.
-func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (_ map[string]string, err error) {
-	defer func() { err = atPlace(errid.AgentlaunchLoginShellEnvBuildCauses, err) }()
+func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (map[string]string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, nil
 	}
 	pin, _, _ := strings.Cut(path, string(os.PathListSeparator))
 	if !filepath.IsAbs(pin) {
-		return nil, fmt.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
+		return nil, errors.Errorf("pinned PATH must start with an absolute directory, got %q", pin)
 	}
 	if !filepath.IsAbs(dataDir) {
-		return nil, fmt.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
+		return nil, errors.Errorf("the Orchestrator login-shell data directory must be absolute, got %q", dataDir)
 	}
 	dir := filepath.Join(dataDir, "runtime", "login-shell")
 	if err := writeLoginShellFiles(dir); err != nil {
-		return nil, fmt.Errorf("write Orchestrator login-shell wrappers: %w", err)
+		return nil, errors.Errorf("write Orchestrator login-shell wrappers: %w", err)
 	}
 	bashEnv := filepath.Join(dir, "bash_env")
 	lookup := func(key string) string {

@@ -262,12 +262,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
-    provision_state, provision_error, provision_error_id, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE id = ?
 `
 
@@ -333,7 +333,6 @@ type GetSessionRow struct {
 	RequestedOutput                  string
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
-	ProvisionErrorID                 string
 	ProvisionSteps                   string
 	BranchState                      string
 	BranchNaming                     bool
@@ -360,6 +359,8 @@ type GetSessionRow struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -427,7 +428,6 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.RequestedOutput,
 		&i.ProvisionState,
 		&i.ProvisionError,
-		&i.ProvisionErrorID,
 		&i.ProvisionSteps,
 		&i.BranchState,
 		&i.BranchNaming,
@@ -454,6 +454,8 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.BotID,
 		&i.BotRepoID,
 		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -473,12 +475,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
-    provision_state, provision_error, provision_error_id, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -544,7 +546,6 @@ type GetSessionByAutomationRunIDRow struct {
 	RequestedOutput                  string
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
-	ProvisionErrorID                 string
 	ProvisionSteps                   string
 	BranchState                      string
 	BranchNaming                     bool
@@ -571,6 +572,8 @@ type GetSessionByAutomationRunIDRow struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -638,7 +641,6 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.RequestedOutput,
 		&i.ProvisionState,
 		&i.ProvisionError,
-		&i.ProvisionErrorID,
 		&i.ProvisionSteps,
 		&i.BranchState,
 		&i.BranchNaming,
@@ -665,6 +667,8 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.BotID,
 		&i.BotRepoID,
 		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
 	)
 	return i, err
 }
@@ -697,7 +701,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    provision_error_id, bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -705,7 +709,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -776,7 +780,6 @@ type InsertSessionParams struct {
 	ImportSource                     string
 	DisplayNameExplicit              bool
 	RoleAgent                        string
-	ProvisionErrorID                 string
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
@@ -850,7 +853,6 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.ImportSource,
 		arg.DisplayNameExplicit,
 		arg.RoleAgent,
-		arg.ProvisionErrorID,
 		arg.BotID,
 		arg.BotRepoID,
 		arg.ParentSessionID,
@@ -873,12 +875,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
-    provision_state, provision_error, provision_error_id, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions ORDER BY project_id, num
 `
 
@@ -944,7 +946,6 @@ type ListAllSessionsRow struct {
 	RequestedOutput                  string
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
-	ProvisionErrorID                 string
 	ProvisionSteps                   string
 	BranchState                      string
 	BranchNaming                     bool
@@ -971,6 +972,8 @@ type ListAllSessionsRow struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1044,7 +1047,6 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.RequestedOutput,
 			&i.ProvisionState,
 			&i.ProvisionError,
-			&i.ProvisionErrorID,
 			&i.ProvisionSteps,
 			&i.BranchState,
 			&i.BranchNaming,
@@ -1071,6 +1073,8 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.BotID,
 			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1235,12 +1239,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
-    provision_state, provision_error, provision_error_id, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions
 WHERE bot_id = ?1 AND is_task_preparation = 0
 ORDER BY created_at, id
@@ -1308,7 +1312,6 @@ type ListSessionsByBotRow struct {
 	RequestedOutput                  string
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
-	ProvisionErrorID                 string
 	ProvisionSteps                   string
 	BranchState                      string
 	BranchNaming                     bool
@@ -1335,6 +1338,8 @@ type ListSessionsByBotRow struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 // Every session one bot started, including its home session, oldest first.
@@ -1410,7 +1415,6 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.RequestedOutput,
 			&i.ProvisionState,
 			&i.ProvisionError,
-			&i.ProvisionErrorID,
 			&i.ProvisionSteps,
 			&i.BranchState,
 			&i.BranchNaming,
@@ -1437,6 +1441,8 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.BotID,
 			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1466,12 +1472,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
     requested_output,
-    provision_state, provision_error, provision_error_id, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1537,7 +1543,6 @@ type ListSessionsByProjectRow struct {
 	RequestedOutput                  string
 	ProvisionState                   domain.SessionProvisionState
 	ProvisionError                   string
-	ProvisionErrorID                 string
 	ProvisionSteps                   string
 	BranchState                      string
 	BranchNaming                     bool
@@ -1564,6 +1569,8 @@ type ListSessionsByProjectRow struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1637,7 +1644,6 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.RequestedOutput,
 			&i.ProvisionState,
 			&i.ProvisionError,
-			&i.ProvisionErrorID,
 			&i.ProvisionSteps,
 			&i.BranchState,
 			&i.BranchNaming,
@@ -1664,6 +1670,8 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.BotID,
 			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1910,7 +1918,6 @@ UPDATE sessions SET
     terminate_on_pr_merge = ?18,
     provision_state = ?19,
     provision_error = '',
-    provision_error_id = '',
     client_request_id = ?20,
     client_request_hash = ?21,
     is_task_preparation = 0
@@ -2338,6 +2345,30 @@ func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveS
 	return result.RowsAffected()
 }
 
+const setSessionOwner = `-- name: SetSessionOwner :execrows
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0
+`
+
+type SetSessionOwnerParams struct {
+	OwnerID   string
+	OwnerName string
+	UpdatedAt time.Time
+	ID        domain.SessionID
+}
+
+func (q *Queries) SetSessionOwner(ctx context.Context, arg SetSessionOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionOwner,
+		arg.OwnerID,
+		arg.OwnerName,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setSessionPinned = `-- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?
 `
@@ -2387,17 +2418,15 @@ const setSessionProvisionState = `-- name: SetSessionProvisionState :execrows
 UPDATE sessions SET
     provision_state = ?1,
     provision_error = ?2,
-    provision_error_id = ?3,
-    updated_at = ?4
-WHERE id = ?5
+    updated_at = ?3
+WHERE id = ?4
 `
 
 type SetSessionProvisionStateParams struct {
-	ProvisionState   domain.SessionProvisionState
-	ProvisionError   string
-	ProvisionErrorID string
-	UpdatedAt        time.Time
-	ID               domain.SessionID
+	ProvisionState domain.SessionProvisionState
+	ProvisionError string
+	UpdatedAt      time.Time
+	ID             domain.SessionID
 }
 
 // Publish start-up progress for an asynchronous Chat spawn. Deliberately narrow:
@@ -2407,7 +2436,6 @@ func (q *Queries) SetSessionProvisionState(ctx context.Context, arg SetSessionPr
 	result, err := q.db.ExecContext(ctx, setSessionProvisionState,
 		arg.ProvisionState,
 		arg.ProvisionError,
-		arg.ProvisionErrorID,
 		arg.UpdatedAt,
 		arg.ID,
 	)

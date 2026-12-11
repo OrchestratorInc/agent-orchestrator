@@ -1,5 +1,5 @@
 import { ArrowUpRight, ExternalLink, MessageSquarePlus } from "@/components/app-icons";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
@@ -20,7 +20,8 @@ import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopove
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
-import { SharedArtifactFrame } from "./SharedArtifactFrame";
+import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
+import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -29,10 +30,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 import { ArtifactFindScope } from "./ArtifactFindScope";
 
-export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
+export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedFailed, onSharedViewed, sharedUnavailableAction }: {
 	artifact: ArtifactRow | null;
 	projectName: string;
 	onClose: () => void;
+	/** Someone else's link opened for this account (see SharedArtifactFrame's onViewed). */
+	onSharedViewed?: (view: CloudCpArtifactShareView, account: SharedViewAccount) => void;
+	/** Someone else's link did not open. */
+	onSharedFailed?: (reason: "not_found" | "error") => void;
+	/** Shown when someone else's link is no longer shared. */
+	sharedUnavailableAction?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
@@ -125,7 +132,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 					<div className="min-h-0 flex-1 overflow-hidden">
 						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
 							{artifact.shared
-								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} title={artifact.name} />
+								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} onFailed={onSharedFailed} onViewed={onSharedViewed} title={artifact.name} unavailableAction={sharedUnavailableAction} />
 								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
 						</ArtifactFindScope>
 					</div>
@@ -155,15 +162,15 @@ function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRow }) {
 			pinned.repin();
 			void access.refetch();
 		};
-		if (artifact.kind === "html") return <CloudArtifactFrame onAccessRefused={accessRefused} title={artifact.name} url={pinned.url} />;
+		if (artifact.kind === "html") return <CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />;
 		return <ArtifactFileView artifactName={artifact.name} artifactRoot={pinned.root} cloud noFeedback={artifact.archived} onAccessRefused={accessRefused} path={artifact.path} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
 	}
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
-		return <CloudArtifactFrame key={`${artifact.rawUrl}:${artifact.updatedAt}`} source="host" title={artifact.name} url={artifact.rawUrl} />;
+		return <CloudArtifactFrame cacheGroup={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}`} cacheKey={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${artifact.rawUrl}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path, hostId: artifact.hostId }} source="host" title={artifact.name} url={artifact.rawUrl} />;
 	}
 	if (page) {
-		return <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />;
+		return <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />;
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
 	return <ArtifactFileView artifactName={artifact.name} hostId={artifact.hostId} path={artifact.path} rawUrl={artifact.rawUrl} noFeedback={artifact.archived} readOnly sessionId={artifact.sessionId} />;

@@ -1,11 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionInspectorRail, inspectorSizing } from "./SessionInspectorRail";
 
-vi.mock("motion/react", () => ({ useReducedMotion: () => false }));
-
-describe("SessionInspectorRail session navigation", () => {
+describe("SessionInspectorRail", () => {
 	const splitRef = createRef<HTMLDivElement>();
 	const rail = (sessionKey: string, isOpen: boolean) => <SessionInspectorRail
 		sessionKey={sessionKey}
@@ -25,26 +23,35 @@ describe("SessionInspectorRail session navigation", () => {
 			expect(container.querySelector('[data-slot="inspector-gap"]')).toHaveAttribute("data-motion", "instant");
 			expect(screen.getByLabelText("Inspector draft")).toBe(draft);
 			expect(draft).toHaveValue("preserved");
-			// Background updates must not re-enable the route transition.
 			rerender(rail("second", to));
 			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 		},
 	);
 
-	it("animates explicit toggles in the current session, then snaps on navigation", () => {
+	it("toggles open and closed instantly within the current session and across navigation", () => {
 		const { rerender, container } = render(rail("first", false));
+		const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
+		const panel = screen.getByTestId("panel-inspector");
+		expect(gap.style.width).toBe("0px");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+
 		rerender(rail("first", true));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
-		expect(container.querySelector('[data-slot="inspector-gap"]')).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("var(--ao-inspector-w, 500px)");
+		expect(panel.style.clipPath).toBe("");
+		expect(panel.style.transform).toBe("");
+
 		rerender(rail("first", false));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("0px");
+
 		rerender(rail("second", true));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
-		rerender(rail("second", false));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("var(--ao-inspector-w, 500px)");
 	});
 
-	it("settles a close from session navigation before paint", () => {
+	it("settles a close before paint for both navigation and in-session toggles", () => {
 		const onClose = vi.fn();
 		const closing = (sessionKey: string, isOpen: boolean) => <SessionInspectorRail
 			sessionKey={sessionKey}
@@ -55,199 +62,64 @@ describe("SessionInspectorRail session navigation", () => {
 			splitRef={splitRef}
 		>content</SessionInspectorRail>;
 		const { rerender } = render(closing("first", true));
-		rerender(closing("second", false));
+		rerender(closing("first", false));
 		expect(onClose).toHaveBeenCalledTimes(1);
+
+		rerender(closing("second", true));
+		rerender(closing("third", false));
+		expect(onClose).toHaveBeenCalledTimes(2);
 	});
 
-	// Frames run only when the test flushes them, each 1/60 s after the last.
-	function manualFrames() {
-		let queue: FrameRequestCallback[] = [];
-		let now = 0;
-		const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-			queue.push(callback);
-			return queue.length;
-		});
-		const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => { queue = []; });
-		return {
-			flush(count: number) {
-				for (let i = 0; i < count && queue.length > 0; i += 1) {
-					const run = queue;
-					queue = [];
-					now += 1000 / 60;
-					act(() => { for (const callback of run) callback(now); });
-				}
-			},
-			restore() {
-				request.mockRestore();
-				cancel.mockRestore();
-			},
-		};
-	}
-	const sized = (gap: HTMLElement, panel: HTMLElement) => {
-		const rect = (width: number) => ({ width, height: 0, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 0, toJSON: () => ({}) }) as DOMRect;
-		panel.getBoundingClientRect = () => rect(500);
-		gap.getBoundingClientRect = () => rect(Number.parseFloat(gap.style.width) || 0);
-	};
-	const toggling = (isOpen: boolean, onClose = vi.fn()) => <SessionInspectorRail
-		sessionKey="first"
-		isOpen={isOpen}
-		settledClosed={false}
-		onCloseAnimationComplete={onClose}
-		sizing={inspectorSizing("summary")}
-		splitRef={splitRef}
-	><span data-testid="inspector-child">content</span></SessionInspectorRail>;
+	it("applies the width cap while open and drops it immediately when closed", () => {
+		const cap = "max-w-(--session-inspector-max-width)";
+		const { rerender, container } = render(rail("first", true));
+		const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
+		const panel = screen.getByTestId("panel-inspector");
+		expect(gap).toHaveClass(cap);
+		expect(panel).toHaveClass(cap);
 
-	it("sweeps a clip with the gap while a toggle animates, never moving the panel", () => {
-		const frames = manualFrames();
-		try {
-			const { rerender, container } = render(rail("first", false));
-			const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
-			const panel = screen.getByTestId("panel-inspector");
-			sized(gap, panel);
-			rerender(rail("first", true));
-			expect(gap.style.width).toBe("0px");
-			expect(panel.style.clipPath).toBe("inset(0 0 0 500px)");
-			frames.flush(6);
-			const opened = Number.parseFloat(gap.style.width);
-			expect(opened).toBeGreaterThan(0);
-			expect(opened).toBeLessThan(500);
-			expect(panel.style.clipPath).toBe(`inset(0 0 0 ${500 - opened}px)`);
-			expect(panel.style.transform).toBe("");
-			frames.flush(120);
-			expect(panel).toHaveAttribute("data-motion", "instant");
-			expect(panel.style.clipPath).toBe("");
-			expect(gap.style.width).toBe("var(--ao-inspector-w, 500px)");
-		} finally {
-			frames.restore();
-		}
+		rerender(rail("first", false));
+		expect(gap).not.toHaveClass(cap);
+		expect(panel).not.toHaveClass(cap);
 	});
 
-	it("turns a sweep around smoothly when toggled back mid-flight", () => {
-		const frames = manualFrames();
-		try {
-			const { rerender, container } = render(toggling(false));
-			const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
-			sized(gap, screen.getByTestId("panel-inspector"));
-			rerender(toggling(true));
-			frames.flush(5);
-			const turnAt = Number.parseFloat(gap.style.width);
-			rerender(toggling(false));
-			// It keeps opening for a moment as it slows, instead of jumping back.
-			expect(Number.parseFloat(gap.style.width)).toBe(turnAt);
-			frames.flush(1);
-			expect(Number.parseFloat(gap.style.width)).toBeGreaterThan(turnAt);
-			frames.flush(120);
-			expect(gap.style.width).toBe("0px");
-		} finally {
-			frames.restore();
-		}
-	});
+	it("renders Quick Details under the rail and switches open/closed immediately", () => {
+		const onClose = vi.fn();
+		const renderRail = (isOpen: boolean, settledClosed: boolean) => (
+			<SessionInspectorRail
+				sessionKey="first"
+				isOpen={isOpen}
+				onCloseAnimationComplete={onClose}
+				quickDetails={<aside data-testid="qd-card">Quick details</aside>}
+				settledClosed={settledClosed}
+				sizing={inspectorSizing("summary")}
+				splitRef={splitRef}
+			>
+				<div>Inspector body</div>
+			</SessionInspectorRail>
+		);
 
-	it("settles an in-session close when its sweep lands", () => {
-		const frames = manualFrames();
-		try {
-			const onClose = vi.fn();
-			const { rerender, container } = render(toggling(true, onClose));
-			sized(container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!, screen.getByTestId("panel-inspector"));
-			rerender(toggling(false, onClose));
-			frames.flush(3);
-			// A child's transition is not the rail's sweep.
-			const childEnd = new Event("transitionend", { bubbles: true });
-			Object.defineProperty(childEnd, "propertyName", { value: "width" });
-			fireEvent(screen.getByTestId("inspector-child"), childEnd);
-			expect(onClose).not.toHaveBeenCalled();
-			frames.flush(120);
-			expect(onClose).toHaveBeenCalledTimes(1);
-		} finally {
-			frames.restore();
-		}
-	});
+		const { rerender, container } = render(renderRail(false, true));
+		const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
+		const panel = screen.getByTestId("panel-inspector");
+		const card = screen.getByTestId("qd-card");
+		expect(panel.contains(card)).toBe(false);
+		expect(card.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(gap.style.width).toBe("0px");
+		expect(panel).toHaveAttribute("hidden");
+		expect(panel).toHaveAttribute("data-rail-mode", "closed");
 
-	it("settles an in-session close when no frames run (a hidden window)", () => {
-		vi.useFakeTimers();
-		const frames = manualFrames();
-		try {
-			const onClose = vi.fn();
-			const { rerender, container } = render(toggling(true, onClose));
-			sized(container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!, screen.getByTestId("panel-inspector"));
-			rerender(toggling(false, onClose));
-			expect(onClose).not.toHaveBeenCalled();
-			act(() => vi.advanceTimersByTime(1_000));
-			expect(onClose).toHaveBeenCalledTimes(1);
-			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
-		} finally {
-			frames.restore();
-			vi.useRealTimers();
-		}
-	});
+		rerender(renderRail(true, false));
+		expect(panel).not.toHaveAttribute("hidden");
+		expect(panel).toHaveAttribute("data-rail-mode", "inspector");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toContain("var(--ao-inspector-w");
+		expect(screen.getByTestId("qd-card")).toBe(card);
 
-	it("shares a single gap and container between Quick Details and the full right sidebar", () => {
-		const frames = manualFrames();
-		try {
-			const onClose = vi.fn();
-			const renderShared = (isOpen: boolean, quickDetailsOpen: boolean, settledClosed: boolean) => (
-				<SessionInspectorRail
-					sessionKey="first"
-					isOpen={isOpen}
-					onCloseAnimationComplete={onClose}
-					quickDetails={<div data-testid="qd-body">Quick details</div>}
-					quickDetailsDocked={quickDetailsOpen}
-					quickDetailsOpen={quickDetailsOpen}
-					quickDetailsWidthPx={316}
-					settledClosed={settledClosed}
-					sizing={inspectorSizing("summary")}
-					splitRef={splitRef}
-				>
-					<div>Inspector body</div>
-				</SessionInspectorRail>
-			);
-
-			const { rerender, container } = render(renderShared(false, true, true));
-			const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
-			const panel = screen.getByTestId("panel-inspector");
-			sized(gap, panel);
-			// Quick Details floats: the gap (which also narrows the topbar) stays 0.
-			expect(gap.style.width).toBe("0px");
-			expect(panel.style.width).toBe("316px");
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			expect(panel).toHaveAttribute("data-rail-state", "expanded");
-			expect(panel).not.toHaveAttribute("hidden");
-
-			// Opening the right sidebar keeps the same container and springs its column open.
-			rerender(renderShared(true, false, false));
-			expect(panel).toHaveAttribute("data-rail-mode", "inspector");
-			expect(panel).toHaveAttribute("data-rail-state", "expanded");
-			expect(panel).toHaveAttribute("data-motion", "animated");
-			frames.flush(4);
-			const opening = Number.parseFloat(gap.style.width);
-			expect(opening).toBeGreaterThan(0);
-			expect(opening).toBeLessThan(500);
-			frames.flush(120);
-			expect(gap.style.width).toContain("var(--ao-inspector-w");
-			expect(panel).toHaveAttribute("data-motion", "instant");
-
-			// Back to Quick Details: the box stays the inspector's while its column
-			// closes and the reveal narrows onto the card, then settles at the card's width.
-			rerender(renderShared(false, true, false));
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			expect(panel.style.width).toContain("var(--ao-inspector-w");
-			frames.flush(4);
-			expect(panel.style.clipPath).toMatch(/^inset\(0 0 0 \d/);
-			expect(onClose).not.toHaveBeenCalled();
-			frames.flush(120);
-			expect(gap.style.width).toBe("0px");
-			expect(panel.style.width).toBe("316px");
-			expect(panel.style.clipPath).toBe("");
-			expect(onClose).toHaveBeenCalledTimes(1);
-
-			// Closing Quick Details keeps its transparent chrome until the sweep lands.
-			rerender(renderShared(false, false, true));
-			expect(panel).toHaveAttribute("data-rail-state", "collapsed");
-			expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
-			frames.flush(120);
-			expect(panel).toHaveAttribute("data-rail-mode", "closed");
-		} finally {
-			frames.restore();
-		}
+		rerender(renderRail(false, false));
+		expect(gap.style.width).toBe("0px");
+		expect(onClose).toHaveBeenCalledTimes(1);
+		rerender(renderRail(false, true));
+		expect(panel).toHaveAttribute("hidden");
 	});
 });

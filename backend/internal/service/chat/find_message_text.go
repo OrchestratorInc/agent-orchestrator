@@ -10,6 +10,9 @@ import (
 )
 
 var findAttachmentSuffix = regexp.MustCompile(`(?:\n\n|^)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$`)
+
+const findReferenceBlocksPerMessage = 2
+
 var findStagedPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var findInlineImage = regexp.MustCompile(`\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?i:png|jpe?g|gif|webp|bmp)`)
 
@@ -65,17 +68,43 @@ func findMessageBlocks(message domain.ConversationMessage) []string {
 	return blocks
 }
 
+// The bot-settings envelope an earlier build appended to a user's message to a
+// bot. Nothing writes it any more; messages stored by that build (the
+// 2026-12-04 nightly) still end with it, so readers keep dropping it.
+const (
+	turnContextOpen  = "<ao-bot-context>"
+	turnContextClose = "</ao-bot-context>"
+)
+
+// withoutTurnContext drops that legacy envelope from the end of a user's
+// message, like the desktop humanVisibleText rule. Read-only: remove it once
+// no supported build can have stored one.
+func withoutTurnContext(text string) string {
+	if !strings.HasSuffix(text, turnContextClose) {
+		return text
+	}
+	if index := strings.LastIndex(text, "\n\n"+turnContextOpen+"\n"); index >= 0 {
+		return text[:index]
+	}
+	return text
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
 		return source
 	}
+	source = withoutTurnContext(source)
 	if strings.HasSuffix(source, "</ao-worker-reports>") {
 		if index := strings.LastIndex(source, "\n\n<ao-worker-reports>\n"); index >= 0 {
 			source = source[:index]
 		}
 	}
-	if match := findAttachmentSuffix.FindStringSubmatchIndex(source); match != nil {
+	for block := 0; block < findReferenceBlocksPerMessage; block++ {
+		match := findAttachmentSuffix.FindStringSubmatchIndex(source)
+		if match == nil {
+			break
+		}
 		valid := true
 		for _, line := range strings.Split(strings.TrimRight(source[match[2]:match[3]], "\n"), "\n") {
 			if !findStagedPath.MatchString(strings.TrimPrefix(line, "- ")) {
@@ -83,9 +112,10 @@ func findMessageText(message domain.ConversationMessage) string {
 				break
 			}
 		}
-		if valid {
-			source = source[:match[0]]
+		if !valid {
+			break
 		}
+		source = source[:match[0]]
 	}
 	// Inline image paths are removed per block by FindUserBlocks, which knows
 	// which ones the bubble draws as image chips and which it shows as code.

@@ -15,6 +15,7 @@ import type {
 } from "../chat/types";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
+import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -208,7 +209,20 @@ export type CloudSnapshotOptions = {
 	 * demand), so the first of them is not the session's first.
 	 */
 	partial?: boolean;
+	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
+	viewerUserId?: string;
 };
+
+function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
+	const name = promptAuthorName(payload as Record<string, unknown>, viewerUserId);
+	return name ? { authorName: name } : {};
+}
+
+/** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
+export function promptAuthorName(payload: Record<string, unknown>, viewerUserId: string | undefined): string | undefined {
+	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
+	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
+}
 
 /**
  * The model a cloud session runs now, for its chat to name with nothing picked
@@ -455,6 +469,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
+		if (event.type === "chat.agent_switched") {
+			// The session's agent changed: the "Switched" line, above a message held for the new agent.
+			const activity = agentSwitchedActivity(payload, event.sequence, event.createdAt);
+			if (activity) placeAgentSwitched(items, activity, (id) => turns.get(id)?.state === "queued");
+			continue;
+		}
 
 		const text = str(payload.text);
 		if (event.type === "chat.user_message") {
@@ -473,6 +493,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				...(quotes ? { content: quotes } : {}),
 				...(files.length ? { files } : {}),
 				senderLabel: automation ? str(payload.senderLabel) : undefined,
+				...(automation ? {} : authorOf(payload, options.viewerUserId)),
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,

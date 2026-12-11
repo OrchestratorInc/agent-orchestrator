@@ -41,11 +41,11 @@ const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_D
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
 const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
+const initialExposedBridge = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao")?.[1] as AoBridge | undefined;
 
 function exposedBridge(): AoBridge {
-	const call = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao");
-	if (!call) throw new Error("preload bridge was not exposed");
-	return call[1] as AoBridge;
+	if (!initialExposedBridge) throw new Error("preload bridge was not exposed");
+	return initialExposedBridge;
 }
 
 beforeEach(() => {
@@ -290,6 +290,27 @@ describe("preload cloud sign-in bridge", () => {
 		expect(electronMocks.off).toHaveBeenCalledWith("cloud:sessionChanged", wrapped);
 	});
 
+	it("delivers sign-in progress and sends a pasted return link to main", async () => {
+		const listener = vi.fn();
+		const dispose = exposedBridge().cloud.onSignInState(listener);
+		const wrapped = electronMocks.listeners.get("cloud:signInState");
+		wrapped?.({}, { phase: "waiting", startedAt: 1, linkPrompt: true });
+		wrapped?.({}, { phase: "failed", reason: "expired", source: "browser" });
+		expect(listener.mock.calls).toEqual([
+			[{ phase: "waiting", startedAt: 1, linkPrompt: true }],
+			[{ phase: "failed", reason: "expired", source: "browser" }],
+		]);
+		dispose();
+		expect(electronMocks.off).toHaveBeenCalledWith("cloud:signInState", wrapped);
+
+		electronMocks.invoke.mockResolvedValueOnce({ ok: true });
+		await expect(exposedBridge().cloud.completeSignInLink("ao-app://callback?code=c&state=s")).resolves.toEqual({ ok: true });
+		expect(electronMocks.invoke).toHaveBeenLastCalledWith("cloud:completeSignInLink", "ao-app://callback?code=c&state=s");
+
+		exposedBridge().cloud.setSignInLinkPromptOpen(true);
+		expect(electronMocks.send).toHaveBeenLastCalledWith("cloud:signInLinkPromptOpen", true);
+	});
+
 	it("takes the pending sign-in's context from main and hands back what main returns", async () => {
 		const pending = { account: { authProvider: "workos", user: { id: "user_1", email: "a@example.com", displayName: "A" }, storedAt: "2026-11-04T00:00:00Z" }, signIn: { webDistinctId: "019a3f5e-8c2b" } };
 		electronMocks.invoke.mockResolvedValueOnce(pending).mockResolvedValueOnce(null);
@@ -437,6 +458,15 @@ describe("preload uiSettings bridge", () => {
 
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "uiSettings:get");
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, "uiSettings:set", { locale: "zh-CN" });
+	});
+});
+
+describe("preload system load bridge", () => {
+	it("reads this computer's load over IPC", async () => {
+		const reading = { memory: { usedPct: 86, source: "pressure" }, onBattery: true, readAt: 1 };
+		electronMocks.invoke.mockResolvedValueOnce(reading);
+		await expect(exposedBridge().systemLoad.read()).resolves.toEqual(reading);
+		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "systemLoad:read");
 	});
 });
 

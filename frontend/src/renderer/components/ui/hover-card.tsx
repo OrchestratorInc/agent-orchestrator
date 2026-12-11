@@ -265,9 +265,13 @@ function HoverCardContent({
 				align={align}
 				sideOffset={sideOffset}
 				// Capture, so a link that stops its click still closes the card it leaves.
+				// The close waits for the click to finish: React commits it in a
+				// microtask, which a real click runs between the capture and bubble
+				// phases, so closing now would unmount the link before its own onClick
+				// (an in-app PR link's) could prevent the browser from opening it.
 				onClickCapture={(event) => {
 					onClickCapture?.(event);
-					if (event.target instanceof Element && event.target.closest("a[href]")) card?.close();
+					if (event.target instanceof Element && event.target.closest("a[href]")) setTimeout(() => card?.close(), 0);
 				}}
 				className={cn(
 					"z-overlay w-72 rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) outline-none",

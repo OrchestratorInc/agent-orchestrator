@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
@@ -215,7 +216,7 @@ func (c *readinessCoordinator) Force(ctx context.Context, agentIDs []string, pur
 		return nil, err
 	}
 	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
+		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
 	}
 	ids, err := c.normalizeIDs(agentIDs)
 	if err != nil {
@@ -323,7 +324,7 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		return nil, err
 	}
 	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
+		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
 	}
 	ids, err := c.normalizeIDs(agentIDs)
 	if err != nil {
