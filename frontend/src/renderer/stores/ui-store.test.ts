@@ -506,6 +506,28 @@ describe("chat send key preference", () => {
 	});
 });
 
+describe("chat follow-up mode preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ chatFollowUpMode: "queue" });
+	});
+
+	it("defaults to queue, including for an invalid saved value", async () => {
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+		vi.resetModules();
+		window.localStorage.setItem("ao.chatFollowUpMode", "invalid");
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+	});
+
+	it.each(["queue", "steer"] as const)("persists %s across a renderer restart", async (mode) => {
+		useUiStore.getState().setChatFollowUpMode(mode);
+		expect(useUiStore.getState().chatFollowUpMode).toBe(mode);
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe(mode);
+		expect((await bootStore()).getState().chatFollowUpMode).toBe(mode);
+	});
+});
+
 describe("bot chat style preference", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -883,30 +905,67 @@ describe("palette search requests", () => {
 	});
 });
 
-describe("Interface v2 default", () => {
+describe("Modular sidebar default", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		vi.resetModules();
 	});
 
-	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+	it("is on in Developer mode for someone who never touched the switch", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
 
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
-		expect(readStoredNewDesktopUi()).toBe(true);
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(true);
+	});
+
+	it("stays off outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
+
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
 	});
 
 	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		window.localStorage.setItem("ao.newDesktopUi", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
-
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
-		expect(readStoredNewDesktopUi()).toBe(false);
-
 		window.localStorage.setItem("ao.developerMode", "true");
-		expect(readStoredNewDesktopUi()).toBe(false);
+		window.localStorage.setItem("ao.modularSidebar", "false");
+		const { modularSidebarEnabled } = await import("../lib/modular-sidebar");
+
+		expect(modularSidebarEnabled((await bootStore()).getState())).toBe(false);
+	});
+});
+
+describe("Pointer cursor preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		delete document.documentElement.dataset.pointerCursor;
+		vi.resetModules();
+	});
+
+	it("defaults to off, persists toggles, and syncs the document attribute", async () => {
+		const { pointerCursorStorageKey, readStoredPointerCursor } = await import("../lib/pointer-cursor");
+		const store = await bootStore();
+
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(readStoredPointerCursor()).toBe(false);
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
+
+		store.getState().setPointerCursor(true);
+		expect(store.getState().pointerCursor).toBe(true);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("true");
+		expect(document.documentElement.dataset.pointerCursor).toBe("true");
+
+		store.getState().setPointerCursor(false);
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("false");
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
+	});
+
+	it("restores an enabled preference on boot", async () => {
+		window.localStorage.setItem("ao.pointerCursor", "true");
+		const { readStoredPointerCursor } = await import("../lib/pointer-cursor");
+
+		expect(readStoredPointerCursor()).toBe(true);
+		expect((await bootStore()).getState().pointerCursor).toBe(true);
 	});
 });
 

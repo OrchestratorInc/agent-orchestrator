@@ -3,14 +3,13 @@ package agy
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -52,18 +51,18 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	hooksPath := agyHooksPath(cfg.WorkspacePath)
 	topLevel, err := readAgyHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("agy.GetAgentHooks: %w", err)
+		return errors.Errorf("agy.GetAgentHooks: %w", err)
 	}
 	managedJSON, err := json.Marshal(managedAgyHook())
 	if err != nil {
-		return fmt.Errorf("agy.GetAgentHooks: encode managed hook: %w", err)
+		return errors.Errorf("agy.GetAgentHooks: encode managed hook: %w", err)
 	}
 	topLevel[agyManagedHookName] = managedJSON
 	if err := writeAgyHooks(hooksPath, topLevel); err != nil {
-		return fmt.Errorf("agy.GetAgentHooks: %w", err)
+		return errors.Errorf("agy.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), agyHooksFileName); err != nil {
-		return fmt.Errorf("agy.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("agy.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -81,15 +80,15 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("agy.UninstallHooks: stat %s: %w", hooksPath, err)
+		return errors.Errorf("agy.UninstallHooks: stat %s: %w", hooksPath, err)
 	}
 	topLevel, err := readAgyHooks(hooksPath)
 	if err != nil {
-		return fmt.Errorf("agy.UninstallHooks: %w", err)
+		return errors.Errorf("agy.UninstallHooks: %w", err)
 	}
 	delete(topLevel, agyManagedHookName)
 	if err := writeAgyHooks(hooksPath, topLevel); err != nil {
-		return fmt.Errorf("agy.UninstallHooks: %w", err)
+		return errors.Errorf("agy.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -107,11 +106,11 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
-		return false, fmt.Errorf("agy.AreHooksInstalled: stat %s: %w", hooksPath, err)
+		return false, errors.Errorf("agy.AreHooksInstalled: stat %s: %w", hooksPath, err)
 	}
 	topLevel, err := readAgyHooks(hooksPath)
 	if err != nil {
-		return false, fmt.Errorf("agy.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("agy.AreHooksInstalled: %w", err)
 	}
 	raw, ok := topLevel[agyManagedHookName]
 	if !ok {
@@ -119,7 +118,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	var installed agyNamedHook
 	if err := json.Unmarshal(raw, &installed); err != nil {
-		return false, fmt.Errorf("agy.AreHooksInstalled: unmarshal hook: %w", err)
+		return false, errors.Errorf("agy.AreHooksInstalled: unmarshal hook: %w", err)
 	}
 	return reflect.DeepEqual(installed, managedAgyHook()), nil
 }
@@ -152,31 +151,31 @@ func readAgyHooks(hooksPath string) (map[string]json.RawMessage, error) {
 		return topLevel, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", hooksPath, err)
+		return nil, errors.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return topLevel, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return nil, errors.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if topLevel == nil {
-		return nil, fmt.Errorf("parse %s: top-level value must be an object", hooksPath)
+		return nil, errors.Errorf("parse %s: top-level value must be an object", hooksPath)
 	}
 	return topLevel, nil
 }
 
 func writeAgyHooks(hooksPath string, topLevel map[string]json.RawMessage) error {
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o750); err != nil {
-		return fmt.Errorf("create hook dir: %w", err)
+		return errors.Errorf("create hook dir: %w", err)
 	}
 	data, err := json.MarshalIndent(topLevel, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode %s: %w", hooksPath, err)
+		return errors.Errorf("encode %s: %w", hooksPath, err)
 	}
 	data = append(data, '\n')
 	if err := hookutil.AtomicWriteFile(hooksPath, data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", hooksPath, err)
+		return errors.Errorf("write %s: %w", hooksPath, err)
 	}
 	return nil
 }

@@ -4,13 +4,12 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -59,11 +58,11 @@ func ensureTool(ctx context.Context, root, npm string, t tool) error {
 	}
 	dir := t.dir(root)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
-		return fmt.Errorf("create %s tool dir: %w", t.pkg, err)
+		return errors.Errorf("create %s tool dir: %w", t.pkg, err)
 	}
 	staging, err := os.MkdirTemp(filepath.Dir(dir), ".install-*")
 	if err != nil {
-		return fmt.Errorf("stage %s install: %w", t.pkg, err)
+		return errors.Errorf("stage %s install: %w", t.pkg, err)
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	// Installed from a lockfile shipped with AO (npm ci), so every machine gets
@@ -78,16 +77,16 @@ func ensureTool(ctx context.Context, root, npm string, t tool) error {
 	cmd.Dir = staging
 	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false")
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		return fmt.Errorf("npm ci %s@%s: %w: %s", t.pkg, t.version, runErr, lastLines(string(out), 6))
+		return errors.Errorf("npm ci %s@%s: %w: %s", t.pkg, t.version, runErr, lastLines(string(out), 6))
 	}
 	if err := os.WriteFile(filepath.Join(staging, installedSentinel), []byte(t.version+"\n"), 0o600); err != nil {
-		return fmt.Errorf("mark %s installed: %w", t.pkg, err)
+		return errors.Errorf("mark %s installed: %w", t.pkg, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("replace %s install: %w", t.pkg, err)
+		return errors.Errorf("replace %s install: %w", t.pkg, err)
 	}
 	if err := os.Rename(staging, dir); err != nil {
-		return fmt.Errorf("publish %s install: %w", t.pkg, err)
+		return errors.Errorf("publish %s install: %w", t.pkg, err)
 	}
 	return nil
 }
@@ -105,7 +104,7 @@ const toolManifestName = "ao-device-tool"
 func writeToolManifest(dir string, t tool) error {
 	lock, err := toolLocks.ReadFile("locks/" + t.pkg + ".package-lock.json")
 	if err != nil {
-		return fmt.Errorf("no lockfile for %s: %w", t.pkg, err)
+		return errors.Errorf("no lockfile for %s: %w", t.pkg, err)
 	}
 	manifest, err := json.MarshalIndent(map[string]any{
 		"name":         toolManifestName,
@@ -116,10 +115,10 @@ func writeToolManifest(dir string, t tool) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), append(manifest, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write %s manifest: %w", t.pkg, err)
+		return errors.Errorf("write %s manifest: %w", t.pkg, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), lock, 0o600); err != nil {
-		return fmt.Errorf("write %s lockfile: %w", t.pkg, err)
+		return errors.Errorf("write %s lockfile: %w", t.pkg, err)
 	}
 	return nil
 }
@@ -132,7 +131,7 @@ func writeAgentDeviceShim(path, nodePath, entryPath, stateDir string) error {
 		return errors.New("agent-device shim paths must not contain quotes or newlines")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("create agent-device shim dir: %w", err)
+		return errors.Errorf("create agent-device shim dir: %w", err)
 	}
 	script := "#!/bin/sh\n" +
 		"# Written by AO: runs the pinned agent-device with AO's device state.\n" +
@@ -210,7 +209,7 @@ func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID s
 		}
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create lease dir: %w", err)
+		return errors.Errorf("create lease dir: %w", err)
 	}
 	quoted := make([]string, len(flags))
 	for i, f := range flags {

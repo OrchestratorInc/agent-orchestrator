@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -48,6 +49,10 @@ type Spec struct {
 	DefaultAuthStyle AuthStyle
 	// ModelEnv optionally receives a model override; empty means unsupported.
 	ModelEnv string
+	// ModelListEnv carries the model IDs the user added for an endpoint that
+	// does not list its own, comma-separated, to model discovery and chat
+	// launches. It is AO's own variable; the harness ignores it.
+	ModelListEnv string
 	// ClearEnv are variables blanked while the endpoint is in use: competing
 	// credentials the harness would prefer over KeyEnv, and switches that route
 	// it away from BaseURLEnv. Without this a subscription token from a bound
@@ -60,6 +65,21 @@ type Spec struct {
 	ModelsPath string
 	// ModelsHeaders are sent with the model listing beside the key.
 	ModelsHeaders map[string]string
+	// ReservedModelIDs are names the harness resolves as its own model
+	// aliases, compared without case. One can never name an endpoint model:
+	// the harness would pick its own model for it, so a save refuses it and
+	// ModelList leaves it out, as the harness's launch does.
+	ReservedModelIDs []string
+}
+
+// reservedModel reports whether id is one of the harness's own model aliases.
+func (s Spec) reservedModel(id string) bool {
+	for _, reserved := range s.ReservedModelIDs {
+		if strings.EqualFold(id, reserved) {
+			return true
+		}
+	}
+	return false
 }
 
 // apiVersionSegment is the leading path segment the harness puts before every
@@ -94,6 +114,15 @@ const (
 	CodexModelEnv   = "AO_CODEX_ENDPOINT_MODEL"
 )
 
+// The model IDs a user added for an endpoint that does not list its own.
+const (
+	ClaudeModelListEnv = "AO_CLAUDE_ENDPOINT_MODELS"
+	CodexModelListEnv  = "AO_CODEX_ENDPOINT_MODELS"
+)
+
+// MaxModels caps the model IDs one endpoint keeps.
+const MaxModels = 50
+
 // specs is the reviewed registry. Variable names come from each harness's own
 // documentation; clients can never supply variable names.
 var specs = map[string]Spec{
@@ -112,9 +141,12 @@ var specs = map[string]Spec{
 		},
 		DefaultAuthStyle: AuthBearer,
 		ModelEnv:         "ANTHROPIC_MODEL",
+		ModelListEnv:     ClaudeModelListEnv,
 		// Claude Code's gateway check lists models the same way.
 		ModelsPath:    "/v1/models",
 		ModelsHeaders: map[string]string{"anthropic-version": "2023-06-01"},
+		// Claude Code's model aliases, as its chat driver lists them.
+		ReservedModelIDs: []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]"},
 	},
 	"codex": {
 		AgentID:    "codex",
@@ -133,6 +165,7 @@ var specs = map[string]Spec{
 		},
 		DefaultAuthStyle: AuthBearer,
 		ModelEnv:         CodexModelEnv,
+		ModelListEnv:     CodexModelListEnv,
 		// The base URL carries the API version, as Codex expects, so the
 		// OpenAI-compatible listing sits right under it.
 		ModelsPath: "/models",
@@ -238,6 +271,9 @@ type Config struct {
 	AuthStyle AuthStyle `json:"authStyle"`
 	APIKey    string    `json:"apiKey"`
 	Model     string    `json:"model,omitempty"`
+	// Models are model IDs the user added for an endpoint that does not list
+	// its own. The default Model need not be among them.
+	Models    []string  `json:"models,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -248,6 +284,7 @@ type Input struct {
 	AuthStyle AuthStyle `json:"authStyle,omitempty" enum:"bearer,api-key" description:"Credential form; defaults per harness."`
 	APIKey    string    `json:"apiKey,omitempty" description:"API key; omit to keep the stored key."`
 	Model     string    `json:"model,omitempty" description:"Default model. Omit it to keep the saved model or use the first model the endpoint lists."`
+	Models    []string  `json:"models,omitempty" description:"Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it."`
 }
 
 // Status is the display-safe view of one harness's endpoint support.
@@ -256,6 +293,7 @@ type Status struct {
 	BaseURL          string      `json:"baseUrl,omitempty"`
 	AuthStyle        AuthStyle   `json:"authStyle,omitempty" enum:"bearer,api-key"`
 	Model            string      `json:"model,omitempty"`
+	Models           []string    `json:"models,omitempty"`
 	HasAPIKey        bool        `json:"hasApiKey"`
 	AuthStyles       []AuthStyle `json:"authStyles"`
 	DefaultAuthStyle AuthStyle   `json:"defaultAuthStyle" enum:"bearer,api-key"`
@@ -356,6 +394,7 @@ func (s *Store) Status(agentID string) (Status, bool, error) {
 		status.BaseURL = cfg.BaseURL
 		status.AuthStyle = cfg.AuthStyle
 		status.Model = cfg.Model
+		status.Models = cfg.Models
 		status.HasAPIKey = true
 		if !secureEndpoint(cfg.BaseURL) {
 			status.Error = UnusableMessage
@@ -460,6 +499,11 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 		}
 		cfg.APIKey = existing.APIKey
 	}
+	// A save that leaves the list out keeps it while the base URL stays: the
+	// IDs name models of that endpoint.
+	if in.Models == nil && found && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL {
+		cfg.Models = existing.Models
+	}
 	cfg.UpdatedAt = now.UTC()
 	data, err := json.MarshalIndent(cfg, "", "  ") //nolint:gosec // G117: Config intentionally persists the user's API key to an owner-only 0600 file so launches can pass it to the harness.
 	if err != nil {
@@ -532,7 +576,36 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 	if spec.ModelEnv != "" && cfg.Model != "" {
 		env[spec.ModelEnv] = cfg.Model
 	}
+	if spec.ModelListEnv != "" && len(cfg.Models) > 0 {
+		env[spec.ModelListEnv] = strings.Join(cfg.Models, ",")
+	}
 	return env, nil
+}
+
+// ModelList returns the model IDs an endpoint offers when it lists none of
+// its own: the default model first, then the IDs the user added, without
+// duplicates or the harness's own aliases. env is the endpoint's launch
+// environment.
+func (s Spec) ModelList(env map[string]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || s.reservedModel(id) {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if s.ModelEnv != "" {
+		add(env[s.ModelEnv])
+	}
+	if s.ModelListEnv != "" {
+		for _, id := range strings.Split(env[s.ModelListEnv], ",") {
+			add(id)
+		}
+	}
+	return out
 }
 
 // ErrIncompleteOverride reports a project that points a harness at a different
@@ -601,6 +674,14 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 		if spec.ModelEnv != "" {
 			delete(env, spec.ModelEnv)
 		}
+		if spec.ModelListEnv != "" {
+			delete(env, spec.ModelListEnv)
+		}
+	}
+	// The added model IDs name models of the saved base URL, so another path
+	// on the same host drops them too, as Save does; the key may still go there.
+	if urlSet && spec.ModelListEnv != "" && strings.TrimRight(strings.TrimSpace(projectURL), "/") != strings.TrimRight(env[spec.BaseURLEnv], "/") {
+		delete(env, spec.ModelListEnv)
 	}
 	for name, value := range keys {
 		env[name] = value
@@ -705,12 +786,51 @@ func normalize(spec Spec, in Input) (Config, error) {
 	if strings.ContainsAny(model, " \t") {
 		return Config{}, &ValidationError{Message: "The model name must not contain spaces."}
 	}
+	models, err := normalizeModels(spec, in.Models)
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
 		BaseURL:   strings.TrimRight(baseURL, "/"),
 		AuthStyle: style,
 		APIKey:    apiKey,
 		Model:     model,
+		Models:    models,
 	}, nil
+}
+
+// normalizeModels trims and de-duplicates the added model IDs, keeping their
+// order. nil stays nil, so a save that leaves the list out keeps the saved one.
+func normalizeModels(spec Spec, in []string) ([]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(in))
+	if len(in) > 0 && spec.ModelListEnv == "" {
+		return nil, &ValidationError{Message: "This harness does not support a model list here."}
+	}
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		if strings.IndexFunc(id, unicode.IsSpace) >= 0 || strings.ContainsAny(id, "\x00,") {
+			return nil, &ValidationError{Message: "A model ID must be one word, without spaces or commas."}
+		}
+		if len(id) > 256 {
+			return nil, &ValidationError{Message: "A model ID must be at most 256 characters."}
+		}
+		if spec.reservedModel(id) {
+			return nil, &ValidationError{Message: fmt.Sprintf("%q is the harness's own model alias. Add the endpoint's model ID instead.", id)}
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) > MaxModels {
+		return nil, &ValidationError{Message: fmt.Sprintf("Add at most %d model IDs.", MaxModels)}
+	}
+	return out, nil
 }
 
 // secureEndpoint reports whether baseURL keeps a key off the network in

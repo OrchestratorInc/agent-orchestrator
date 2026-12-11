@@ -43,9 +43,15 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
-	cmd := NewRootCommand(deps)
+	cmd, cmdCtx := newRootCommand(deps)
+	if err := findUnknownCommand(cmd, args); err != nil {
+		return err
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
+	if hint, fromDaemon := findHint(err); fromDaemon {
+		err = hintedError{err, cmdCtx.onHost(hint)}
+	}
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -155,6 +161,10 @@ type Deps struct {
 	// DoctorGitLabRESTBase lets tests point the doctor GitLab token probe at
 	// httptest without mutating package-global state.
 	DoctorGitLabRESTBase string
+	// DoctorGitLabHostRESTBase derives the GitLab API base for a self-managed
+	// host from AO_GITLAB_ALLOWED_HOSTS. Tests replace it to point per-host
+	// probes at httptest.
+	DoctorGitLabHostRESTBase func(host string) string
 	// OpenAIRESTBase lets tests point the Codex API key check at httptest.
 	OpenAIRESTBase string
 	Now            func() time.Time
@@ -171,25 +181,26 @@ type Deps struct {
 // DefaultDeps returns production dependencies.
 func DefaultDeps() Deps {
 	return Deps{
-		In:                    os.Stdin,
-		Out:                   os.Stdout,
-		Err:                   os.Stderr,
-		HTTPClient:            &http.Client{Timeout: 2 * time.Second},
-		Executable:            os.Executable,
-		StartProcess:          startProcess,
-		StartDetached:         startDetachedProcess,
-		ProcessAlive:          processalive.Alive,
-		PIDMayBeHidden:        pidMayBeHidden,
-		LookPath:              exec.LookPath,
-		CommandOutput:         commandOutput,
-		CommandOutputInDir:    commandOutputInDir,
-		RunInteractiveCommand: runInteractiveCommand,
-		ReadSecret:            readSecret,
-		DoctorGitHubRESTBase:  defaultDoctorGitHubRESTBase,
-		DoctorGitLabRESTBase:  defaultDoctorGitLabRESTBase,
-		OpenAIRESTBase:        defaultOpenAIRESTBase,
-		Now:                   time.Now,
-		Sleep:                 time.Sleep,
+		In:                       os.Stdin,
+		Out:                      os.Stdout,
+		Err:                      os.Stderr,
+		HTTPClient:               &http.Client{Timeout: 2 * time.Second},
+		Executable:               os.Executable,
+		StartProcess:             startProcess,
+		StartDetached:            startDetachedProcess,
+		ProcessAlive:             processalive.Alive,
+		PIDMayBeHidden:           pidMayBeHidden,
+		LookPath:                 exec.LookPath,
+		CommandOutput:            commandOutput,
+		CommandOutputInDir:       commandOutputInDir,
+		RunInteractiveCommand:    runInteractiveCommand,
+		ReadSecret:               readSecret,
+		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
+		DoctorGitLabRESTBase:     defaultDoctorGitLabRESTBase,
+		DoctorGitLabHostRESTBase: defaultDoctorGitLabHostRESTBase,
+		OpenAIRESTBase:           defaultOpenAIRESTBase,
+		Now:                      time.Now,
+		Sleep:                    time.Sleep,
 
 		ResolveAgentBinary: func(ctx context.Context, name string) (string, error) {
 			if name == "claude" {
@@ -268,6 +279,9 @@ func (d Deps) withDefaults() Deps {
 	if d.DoctorGitLabRESTBase == "" {
 		d.DoctorGitLabRESTBase = def.DoctorGitLabRESTBase
 	}
+	if d.DoctorGitLabHostRESTBase == nil {
+		d.DoctorGitLabHostRESTBase = def.DoctorGitLabHostRESTBase
+	}
 	if d.OpenAIRESTBase == "" {
 		d.OpenAIRESTBase = def.OpenAIRESTBase
 	}
@@ -287,6 +301,11 @@ var hostCommands = map[string]bool{
 
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
+	root, _ := newRootCommand(deps)
+	return root
+}
+
+func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	deps = deps.withDefaults()
 	ctx := &commandContext{deps: deps}
 
@@ -330,8 +349,8 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.CompletionOptions.DisableDefaultCmd = true
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return usageError{err}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return usageError{unknownFlagError(cmd, err)}
 	})
 
 	root.AddCommand(newDaemonCommand())
@@ -340,6 +359,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newStatusCommand(ctx))
 	root.AddCommand(newServeCommand(ctx))
 	root.AddCommand(newServiceCommand(ctx))
+	root.AddCommand(newUpdateCommand(ctx))
 	root.AddCommand(newSetupCommand(ctx))
 	root.AddCommand(newLoginCommand(ctx))
 	root.AddCommand(newLogoutCommand(ctx))
@@ -400,7 +420,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		}
 	}
 
-	return root
+	return root, ctx
 }
 
 type commandContext struct {

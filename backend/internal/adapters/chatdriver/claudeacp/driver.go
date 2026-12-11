@@ -27,6 +27,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -157,13 +158,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			authDuration := time.Since(authStarted)
 			var models []ports.AgentModelInfo
+			configuredOnly := false
 			modelsStarted := time.Now()
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
 				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
 				cancel()
-				if modelErr != nil && log != nil {
+				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					configuredOnly = len(models) > 0
+				}
+				if modelErr != nil && len(models) == 0 && log != nil {
 					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
 				}
 			}
@@ -172,7 +178,14 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
 			aliases.record(cfg.SessionID, models)
-			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, cfg.Model, models)
+			selected := cfg.Model
+			if selected == "" && configuredOnly && models[0].IsDefault {
+				// The configured model of a gateway that lists none is the
+				// model the session runs; name it as such so Claude Code can
+				// select an ID outside its own catalog.
+				selected = models[0].ID
+			}
+			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
 			return acpdriver.Launch{
 				Command: runtimeLaunch.command,
 				Args:    runtimeLaunch.args,
@@ -374,6 +387,30 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 	return value
 }
 
+// claudeConfiguredModels is the model list of a Claude provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or
+// ANTHROPIC_MODEL in Claude settings), marked as the default, then the model
+// IDs the user added to the endpoint. Offering Claude Code's own aliases there
+// would let a session pick a model the gateway does not serve, so a native
+// alias is left out; with no other model the list is nil and Claude Code
+// keeps its own picker.
+func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
+	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
+	ids := append([]string{configured}, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
+	var models []ports.AgentModelInfo
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || isClaudeNativeModelAlias(id) {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == configured})
+	}
+	return models
+}
+
 // claudeACPLaunchEnv gives claude-agent-acp the same provider model IDs AO
 // exposes in its pre-launch picker. The adapter turns availableModels into its
 // authoritative ACP model choices, so a raw first-party ID selected in AO is
@@ -519,7 +556,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		}
 		standing += claudePlanGuidance
 	}
-	if standing != "" {
+	if standing != "" && cfg.DisableTools {
+		meta["systemPrompt"] = standing
+	} else if standing != "" {
 		// Append AO's standing instructions to Claude Code's own prompt. Replacing
 		// the preset would discard Claude's native coding/tool instructions.
 		meta["systemPrompt"] = map[string]any{
@@ -529,16 +568,24 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// Claude Code starts cycles on its own after an AO turn, for example to answer
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
-	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}},
-	}
-	meta["claudeCode"] = claudeCode
+	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
 	options := map[string]any{}
+	if cfg.PromptSuggestions && !cfg.DisableTools {
+		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
+		// the adapter drops it unless it is forwarded raw.
+		options["promptSuggestions"] = true
+		rawMessages = append(rawMessages, map[string]string{"type": "prompt_suggestion"})
+	}
+	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
+	meta["claudeCode"] = claudeCode
+	env := map[string]string{}
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
-		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
+		env[claudeAutoCompactWindowEnv] = window
 	}
 	if cfg.DisableTools {
+		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+		env["DISABLE_PROMPT_CACHING"] = "1"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -547,6 +594,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	}
+	if len(env) > 0 {
+		options["env"] = env
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
