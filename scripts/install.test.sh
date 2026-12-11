@@ -728,6 +728,55 @@ try:
         os.chmod(space_unreadable, 0o600)
         space_out = p_space.stdout + p_space.stderr
         assert p_space.returncode != 0 and "curl exited 37" in space_out, (p_space.returncode, space_out)
+
+        os.chmod(space_unreadable, 0o000)
+        for auth in ("127.0.0.1", "LOCALHOST"):
+            h_auth = os.path.join(root, f"nightly-file-{auth}")
+            os.makedirs(h_auth, exist_ok=True)
+            p_auth = subprocess.run(
+                ["sh", installer, "--nightly"],
+                env={
+                    "HOME": h_auth,
+                    "PATH": os.environ["PATH"],
+                    "AO_INSTALL_BASE_URL": f"file://{auth}{space_rel.replace(' ', '%20')}",
+                    "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+                    "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+                    "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+                },
+                capture_output=True,
+                text=True,
+            )
+            auth_out = p_auth.stdout + p_auth.stderr
+            assert p_auth.returncode != 0 and "curl exited 37" in auth_out, (auth, p_auth.returncode, auth_out)
+        os.chmod(space_unreadable, 0o600)
+
+    eloop_rel = os.path.join(root, "file-eloop")
+    eloop_tag1 = os.path.join(eloop_rel, "download", "v0.1.0-nightly.1")
+    os.makedirs(eloop_tag1, exist_ok=True)
+    os.symlink(asset_name, os.path.join(eloop_tag1, asset_name))
+    eloop_tag2 = os.path.join(eloop_rel, "download", "v0.1.0-nightly.2")
+    os.makedirs(eloop_tag2, exist_ok=True)
+    with open(os.path.join(eloop_tag2, asset_name), "wb") as f:
+        f.write(bundle_bytes)
+    with open(os.path.join(eloop_tag2, asset_name + ".sha256"), "w") as f:
+        f.write(f"{digest}  {asset_name}\n")
+    h_eloop = os.path.join(root, "nightly-file-eloop")
+    os.makedirs(h_eloop, exist_ok=True)
+    p_eloop = subprocess.run(
+        ["sh", installer, "--nightly"],
+        env={
+            "HOME": h_eloop,
+            "PATH": os.environ["PATH"],
+            "AO_INSTALL_BASE_URL": f"file://{eloop_rel}",
+            "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+            "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+            "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+        },
+        capture_output=True,
+        text=True,
+    )
+    eloop_out = p_eloop.stdout + p_eloop.stderr
+    assert p_eloop.returncode != 0 and "curl exited 37" in eloop_out, (p_eloop.returncode, eloop_out)
 finally:
     srv.shutdown()
 PY
