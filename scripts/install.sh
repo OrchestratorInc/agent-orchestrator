@@ -152,7 +152,15 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 				0) return 0 ;;
 				37)
 					file_path="${1#file://}"
-					case "$file_path" in localhost/*) file_path="${file_path#localhost}" ;; esac
+					case "$file_path" in
+						/*) ;;
+						*)
+							file_auth="$(printf '%s' "${file_path%%/*}" | tr '[:upper:]' '[:lower:]')"
+							case "$file_auth" in
+								localhost|127.0.0.1) file_path="/${file_path#*/}" ;;
+							esac
+							;;
+					esac
 					case "$file_path" in
 						*%*)
 							file_path="$(printf '%s' "$file_path" | awk 'BEGIN { hex_chars = "0123456789abcdef" } {
@@ -175,9 +183,12 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 							}')"
 							;;
 					esac
-					[ ! -e "$file_path" ] || return "$probe_rc"
+					[ ! -e "$file_path" ] && [ ! -L "$file_path" ] || return "$probe_rc"
 					probe_dir="$(dirname "$file_path")"
 					while [ "$probe_dir" != / ] && [ "$probe_dir" != . ]; do
+						if [ -L "$probe_dir" ]; then
+							return "$probe_rc"
+						fi
 						if [ -e "$probe_dir" ]; then
 							if [ -d "$probe_dir" ] && [ -x "$probe_dir" ]; then
 								return 22
