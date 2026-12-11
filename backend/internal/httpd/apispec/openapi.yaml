@@ -28561,6 +28561,11 @@ components:
           type:
           - "null"
           - string
+        latestMessage:
+          description: 'One plain line of the session''s newest transcript text: the
+            agent''s latest reply, or the latest prompt before a reply.'
+          maxLength: 160
+          type: string
         mode:
           enum:
           - chat

@@ -4253,7 +4253,7 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	session: WorkspaceSession;
 	project?: SessionRowProject;
 	cloud: boolean;
-	/** Listed under its project's (or Projectless') label, which already says where it belongs. */
+	/** Listed under its project's (or No project's) label, which already says where it belongs. */
 	grouped: boolean;
 	hostLabel?: string;
 }) {
@@ -4264,15 +4264,19 @@ function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? (grouped ? "" : t("shell.noProject"));
+	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("shell.noProject"));
+	// Only the bare "No project" fallback takes the dashed mark; a transcript line reads on its own.
+	const projectless = !project && !prLine && !session.branch && !session.latestMessage && !grouped;
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || prLine || grouped ? null : (
+			) : projectless ? (
 				<ProjectlessMark className="size-icon-sm" />
-			)}
-			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
+			) : null}
+			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
+				{label}
+			</span>
 			{cloud ? (
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark className="opacity-70" />

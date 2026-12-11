@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -696,6 +696,23 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
 		expect(detail).not.toHaveTextContent("No project");
 		expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+	});
+
+	it("shows a chat's latest reply on its second line when nothing else would fill it", () => {
+		const replied: WorkspaceSummary = {
+			...adhoc,
+			sessions: adhoc.sessions.map((s) => ({ ...s, latestMessage: "The build is green now." })),
+		};
+		for (const groupBy of ["projects", "none"] as const) {
+			useSidebarViewStore.setState({ groupBy, density: "detailed" });
+			renderSidebar({ workspaces: [project, replied] });
+
+			const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
+			expect(detail).toHaveTextContent("The build is green now.");
+			expect(detail).not.toHaveTextContent("No project");
+			expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+			cleanup();
+		}
 	});
 
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
