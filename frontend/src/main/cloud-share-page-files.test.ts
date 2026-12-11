@@ -53,14 +53,14 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
 	});
 
-	it("finds the stylesheets, scripts, frames, and the pages and files its links open", () => {
+	it("finds the stylesheets, scripts, frames, and the pages its links open, not other files they open", () => {
 		const html = `<link rel="stylesheet" href="css/site.css"><link rel="modulepreload" href="js/util.mjs"><link rel="preload" href="fonts/a.woff2" as="font"><link rel="canonical" href="https://x.test/">
 <script src="js/app.js"></script><script type="module">import { a } from "./js/a.mjs"; import lib from "lodash"; fetch("data/rows.json");</script>
 <!-- <script src="js/old.js"></script> -->
 <iframe src="embed/chart.html"></iframe><a href="about.html#team">About</a><a href="docs/guide.htm?x=1">Guide</a><a href="report.pdf">PDF</a><a href="#top">Top</a><area href="map.html">`;
 		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual([
 			"js/app.js", "./js/a.mjs", "lodash", "data/rows.json",
-			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "report.pdf", "map.html",
+			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "map.html",
 		]);
 	});
 
@@ -74,14 +74,13 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual(["./lib/helper.js", "/abs.js", "../lib/helper-v2.js", "helper"]);
 		expect(pageFileReferences(html).filter((reference) => reference.bare).map((reference) => reference.url)).toEqual(["helper"]);
 	});
-	it("finds every file a link opens or saves, with its download attribute", () => {
+	it("finds every file a link saves, with its download attribute, and no other file a link opens", () => {
 		const html = `<a href="data.csv" download="Q3 data.csv">CSV</a><a href="report.pdf#page=3">PDF</a><a download href="bundle.zip">Zip</a>
 <area href="map.png" download="">
 <a href="https://x.test/file.zip" download>Away</a><a href="//cdn.test/a.zip">Away</a><a href="mailto:a@b.test">Mail</a><a href="javascript:void(0)">JS</a>
 <a href="#top">Top</a><a href="?tab=2">Tab</a><a>Anchor</a><a href="">Here</a>`;
 		expect(pageFileReferences(html)).toEqual([
 			{ url: "data.csv", download: "Q3 data.csv" },
-			{ url: "report.pdf#page=3" },
 			{ url: "bundle.zip", download: "" },
 			{ url: "map.png", download: "" },
 		]);
@@ -256,7 +255,7 @@ describe("collectPageFiles", () => {
 
 	it("includes the files beside the page once each and says what it leaves out", async () => {
 		const html = `<img src="images/a.png"><img src="./images/a.png"><img src="b.jpg"><img src="report.html">
-<video src="clip.mp4" poster="b.jpg"></video><video src="take.mkv"></video><video src="theora.ogv"></video><video><source src="live.m3u8"></video><a href="live.mpd">DASH</a><img src="../top.png"><img src="missing.png"><img src="link.png">
+<video src="clip.mp4" poster="b.jpg"></video><video src="take.mkv"></video><video src="theora.ogv"></video><video><source src="live.m3u8"></video><video src="live.mpd"></video><img src="../top.png"><img src="missing.png"><img src="link.png">
 <img src="https://cdn.test/x.png"><img src="_ao/x.png">`;
 		const { files, skipped } = await collectPageFiles(dataDir, "sess-1", "docs/report.html", html);
 		expect(files.map((file) => [file.path, file.file.relativePath, file.file.size])).toEqual([
@@ -369,7 +368,8 @@ describe("findPageFiles following what the page's files use", () => {
 		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath], fingerprint: `v:${file.relativePath}` } : null));
 		const { files, skipped } = await findPageFiles("site/index.html", html, resolve, read);
 		expect(files.map((file) => file.path)).toEqual([
-			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html", "report.zip",
+			// A plain link to report.zip is left alone: only pages and files a link saves go along.
+			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html",
 			"js/util.mjs",
 			// A script's fetch() resolves from the page, not from js/.
 			"data/rows.json",
@@ -453,7 +453,7 @@ describe("findPageFiles following what the page's files use", () => {
 
 	it("reads only the page without a way to read its files", async () => {
 		const { files } = await findPageFiles("site/index.html", html, resolve);
-		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html", "report.zip"]);
+		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html"]);
 	});
 
 	it("takes a script's fetch() paths from every page that loads it, reading it once", async () => {
@@ -740,7 +740,7 @@ describe("findPageFiles with the files the page's links save", () => {
 	it("names each file a link saves by the first name the page gives it, wherever else it is used", async () => {
 		const html = `<img src="img/chart.png"><a href="img/chart.png" download="Chart.png">Save chart</a>
 <a href="data.csv?v=2" download="Q3/data.csv">CSV</a><a href="data.csv" download="Other.csv">Again</a>
-<a href="report.pdf">Report</a><a href="about.html">About</a><a href="gone.zip" download>Gone</a><a href="files/">Folder</a>`;
+<a href="report.pdf">Report</a><a href="about.html">About</a><a href="gone.zip" download>Gone</a><a href="files/" download>Folder</a><a href="notes/">Plain folder</a>`;
 		const found = await findPageFiles("site/index.html", html, resolve, read);
 		const names = Object.fromEntries(found.files.map((file) => [file.path, file.downloadName]));
 		expect(names).toEqual({
@@ -748,14 +748,14 @@ describe("findPageFiles with the files the page's links save", () => {
 			"img/chart.png": "Chart.png",
 			// The query names the same file; the first name, made one file name, wins.
 			"data.csv": "Q3_data.csv",
-			// A plain link opens.
-			"report.pdf": undefined,
+			// A plain link brings along a page, which opens. report.pdf, linked the same way, stays behind.
 			"about.html": undefined,
 			// A linked page's own download links count too.
 			"files/notes.txt": "notes.txt",
 		});
 		expect(found.skipped).toEqual([
 			{ reference: "gone.zip", reason: "missing", relativePath: "site/gone.zip" },
+			// A folder can't be saved; a plain link to one is left alone, as any plain link to a file that isn't a page.
 			{ reference: "files/", reason: "unservable" },
 		]);
 	});

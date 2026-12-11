@@ -379,6 +379,11 @@ export function scriptReferences(js: string): PageReference[] {
 	return found.sort((a, b) => a.index - b.index).map((entry) => entry.reference);
 }
 
+/** Whether a link's target path is a page (.html or .htm). */
+function linksPage(href: string): boolean {
+	return /\.html?$/i.test(href.trim().split(/[?#]/)[0]);
+}
+
 /**
  * Whether a link opens or saves one of the page's files: a relative path,
  * not another site, a mailto: or javascript: link, or the page itself (a
@@ -456,8 +461,8 @@ export function importMapFiles(json: string): string[] {
  * <svg> <image> or <use>), a <video>'s poster, <audio>, <track>, icons,
  * stylesheets and preloads, scripts (their src, and what an inline script
  * loads by a fixed path; see scriptReferences), the files an import map
- * names (importMapFiles), frames, the files its links
- * open or save (with their download attribute),
+ * names (importMapFiles), frames, the pages its links open and the files
+ * they save (with their download attribute),
  * a legacy background attribute, and url() and @import in its style blocks
  * and style attributes. URLs a script builds are not found, nor what an HTML
  * comment holds.
@@ -526,7 +531,11 @@ export function pageFileReferences(html: string): PageReference[] {
 			case "area": {
 				const href = attrs.get("href");
 				const download = attrs.get("download") ?? (hasBareAttribute(match[2], "download") ? "" : undefined);
-				if (href && linksFile(href)) found.push({ url: href, ...(download === undefined ? {} : { download }) });
+				// A link brings along a page, or a file it saves (download): its author
+				// meant that file to be handed out. A plain link to any other file, such
+				// as notes.md beside the page, is left alone, so sharing a page never
+				// publishes a file nobody chose to share.
+				if (href && linksFile(href) && (download !== undefined || linksPage(href))) found.push({ url: href, ...(download === undefined ? {} : { download }) });
 				break;
 			}
 		}

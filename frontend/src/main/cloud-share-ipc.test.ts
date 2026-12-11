@@ -769,14 +769,14 @@ describe("cloudShare IPC", () => {
 		const starts = (posted: Map<string, unknown[]>) => (posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; downloadName?: string }>)
 			.map(({ path: at, downloadName }) => [at, downloadName]);
 
-		it("uploads every linked file, naming those it saves, once the control plane takes names", async () => {
+		it("uploads the files its links save, by name, once the control plane takes names, and leaves a plainly linked file behind", async () => {
 			await writePage();
 			const { publish, posted } = setup({ files: true, pageDownloads: true });
 			await expect(publish()).resolves.toMatchObject({
 				status: "published",
-				pageFiles: { included: 2, skipped: 0, downloads: { count: 1, files: ["docs/data.csv"] } },
+				pageFiles: { included: 1, skipped: 0, downloads: { count: 1, files: ["docs/data.csv"] } },
 			});
-			expect(starts(posted)).toEqual([["data.csv", "Q3 data.csv"], ["report.pdf", undefined]]);
+			expect(starts(posted)).toEqual([["data.csv", "Q3 data.csv"]]);
 			expect(await snapshots()).toEqual([]);
 		});
 
@@ -784,9 +784,9 @@ describe("cloudShare IPC", () => {
 			await writePage();
 			const { publish, posted } = setup({ files: true });
 			const result = await publish();
-			expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0 } });
+			expect(result).toMatchObject({ status: "published", pageFiles: { included: 1, skipped: 0 } });
 			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("downloads");
-			expect(starts(posted)).toEqual([["data.csv", undefined], ["report.pdf", undefined]]);
+			expect(starts(posted)).toEqual([["data.csv", undefined]]);
 		});
 
 		it("keeps an unchanged file under the name the page gives it now", async () => {
@@ -795,7 +795,7 @@ describe("cloudShare IPC", () => {
 			const { fingerprint } = (await invoke("cloudShare:inspect", file)) as { fingerprint: string };
 			await expect(invoke("cloudShare:publish", { ...file, fingerprint, shareId: SHARE_ID })).resolves.toMatchObject({ status: "published" });
 			const keep = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files/keep") as Array<{ files: Array<{ path: string; downloadName?: string }> }>;
-			expect(keep[0].files.map(({ path: at, downloadName }) => [at, downloadName])).toEqual([["data.csv", "Q3 data.csv"], ["report.pdf", undefined]]);
+			expect(keep[0].files.map(({ path: at, downloadName }) => [at, downloadName])).toEqual([["data.csv", "Q3 data.csv"]]);
 		});
 	});
 
