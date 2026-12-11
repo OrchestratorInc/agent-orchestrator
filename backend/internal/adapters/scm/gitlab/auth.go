@@ -2,13 +2,19 @@ package gitlab
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"gopkg.in/yaml.v3"
 )
 
 // TokenSource yields a GitLab private token on demand. Production wires this
@@ -168,21 +174,147 @@ func (s *GLabTokenSource) ttl() time.Duration {
 //
 //	✓ Token found: glpat-xxxxxxxxxxxxxxxx
 //
-// If glab is not installed, not authenticated, or exits non-zero for any other
-// reason, ErrNoToken is returned so the GitLab provider is silently disabled
-// rather than erroring on every poll.
+// If glab is not installed or explicitly reports no configured credentials,
+// ErrNoToken is returned so the GitLab provider is silently disabled.
+// Transient failures (timeouts, network/CLI errors) fall back to a bounded
+// local glab config lookup and otherwise return a non-ErrNoToken error so the
+// observer retries instead of permanently disabling.
 func glabAuthToken(ctx context.Context) (string, error) {
-	// glab writes auth status output to stderr, not stdout — use CombinedOutput
-	// to capture both streams so the token is not lost.
-	out, err := aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token").CombinedOutput()
-	if err != nil {
-		return "", ErrNoToken
-	}
+	return glabAuthTokenWith(ctx, func(ctx context.Context) ([]byte, error) {
+		// glab writes auth status output to stderr, not stdout — use CombinedOutput
+		// to capture both streams so the token is not lost.
+		return aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token").CombinedOutput()
+	}, glabConfigToken)
+}
+
+func glabAuthTokenWith(
+	ctx context.Context,
+	run func(context.Context) ([]byte, error),
+	localFallback func() string,
+) (string, error) {
+	out, err := run(ctx)
 	token := parseGLabTokenLine(string(out))
-	if token == "" {
+	if token != "" {
+		return token, nil
+	}
+	if err == nil {
 		return "", ErrNoToken
 	}
-	return token, nil
+	if isGLabConfirmedNoToken(ctx, out, err) {
+		return "", ErrNoToken
+	}
+	if localFallback != nil {
+		if fallbackToken := strings.TrimSpace(localFallback()); fallbackToken != "" {
+			return fallbackToken, nil
+		}
+	}
+	return "", fmt.Errorf("gitlab scm: glab auth status probe failed: %w", err)
+}
+
+func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	lower := strings.ToLower(string(out))
+	for _, marker := range []string{
+		"not logged in",
+		"no token",
+		"no accounts",
+		"no hosts",
+		"none of the git hosts",
+		"not authenticated",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+const maxGLabConfigBytes = 64 * 1024
+
+func glabConfigToken() string {
+	for _, path := range glabConfigPaths() {
+		if tok := readGLabConfigToken(path); tok != "" {
+			return tok
+		}
+	}
+	return ""
+}
+
+func glabConfigPaths() []string {
+	var paths []string
+	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
+		paths = append(paths, filepath.Join(dir, "config.yml"))
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		paths = append(paths, filepath.Join(xdg, "glab-cli", "config.yml"))
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		paths = append(paths, filepath.Join(cfgDir, "glab-cli", "config.yml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		paths = append(paths, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+	}
+	return paths
+}
+
+func readGLabConfigToken(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxGLabConfigBytes))
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Hosts map[string]struct {
+			Token      string `yaml:"token"`
+			OAuthToken string `yaml:"oauth_token"`
+		} `yaml:"hosts"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil || len(cfg.Hosts) == 0 {
+		return ""
+	}
+
+	pick := func(host string) string {
+		entry, ok := cfg.Hosts[host]
+		if !ok {
+			return ""
+		}
+		if tok := strings.TrimSpace(entry.Token); tok != "" {
+			return tok
+		}
+		return strings.TrimSpace(entry.OAuthToken)
+	}
+
+	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
+		if host := strings.TrimSpace(os.Getenv(envKey)); host != "" {
+			if tok := pick(host); tok != "" {
+				return tok
+			}
+		}
+	}
+	if tok := pick("gitlab.com"); tok != "" {
+		return tok
+	}
+	hosts := make([]string, 0, len(cfg.Hosts))
+	for h := range cfg.Hosts {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	for _, h := range hosts {
+		if tok := pick(h); tok != "" {
+			return tok
+		}
+	}
+	return ""
 }
 
 // parseGLabTokenLine extracts the token value from `glab auth status --show-token`
