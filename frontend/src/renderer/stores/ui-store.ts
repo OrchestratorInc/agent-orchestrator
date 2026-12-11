@@ -420,6 +420,10 @@ export type UiState = {
 	newChatDraftRevision: number;
 	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
 	newChatResetNonce: number;
+	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
+	newChatPageKey: number;
+	// Sends left to start their sessions in the background, shown on the new chat page of their host.
+	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -863,6 +867,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	archiveModal: null,
 	newChatDraftRevision: 0,
 	newChatResetNonce: 0,
+	newChatPageKey: 0,
+	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,

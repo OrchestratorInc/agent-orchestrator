@@ -5,6 +5,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -13,7 +14,7 @@ import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFi
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
-import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
+import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -250,11 +251,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// A send whose response was lost is retried with the same request id. It is saved
 	// with its project and request, so the retry repeats exactly that request, even
 	// after a reload; the page returns to that project until it is resolved.
-	// Bumped when a New Task request leaves a starting send to finish in the background.
-	const pageGeneration = useRef(0);
-	const detachedSends = useRef(new Set<string>());
-	const savedLaunch = readPendingLaunch(hostKey, draftScope);
-	const pendingLaunch = savedLaunch && !detachedSends.current.has(savedLaunch.clientMessageId) ? savedLaunch : undefined;
+	const pendingLaunch = readPendingLaunch(hostKey, draftScope);
 	useEffect(() => {
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
@@ -324,7 +321,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		settings: LaunchSettings,
 		interfaceMode: "chat" | "tui",
 		target: { projectId: string; hostId?: string },
-		generation: number,
+		detached?: () => boolean,
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
@@ -342,7 +339,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			if (!mounted.current || pageGeneration.current !== generation) return;
+			if (!mounted.current || detached?.()) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
 				// What was typed meanwhile, sent or not, waits in the session's composer.
@@ -384,10 +381,31 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		};
 	};
 
-	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
+	// The send the composer is waiting on. A New Task request while its session starts
+	// releases the composer and leaves the launch to finish in the background.
+	const liveSend = useRef<LiveSend | null>(null);
+	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => { release = resolve; });
+		const live: LiveSend = { id: clientMessageId, name: briefName(text), inFlight: false, resetRequested: false, detached: false, release };
+		liveSend.current = live;
+		return Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
+			if (liveSend.current === live) liveSend.current = null;
+		});
+	};
+	const detach = (live: LiveSend) => {
+		if (live.detached) return;
+		live.detached = true;
+		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
+		live.release();
+		setEcho(undefined);
+		setLaunched(undefined);
+		// Once the composer has settled the released send, a fresh page takes over.
+		setTimeout(() => useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 })), 0);
+	};
+
+	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
-		const generation = pageGeneration.current;
-		const showing = () => pageGeneration.current === generation;
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
@@ -400,7 +418,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || (taskRef.current.canSubmit && !taskRef.current.isSubmitting) || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
@@ -414,15 +432,23 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const launch = taskRef.current;
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
-			if (showing()) setLaunched(settings);
+			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
-			const sessionId = await launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
+			live.inFlight = true;
+			if (live.resetRequested) detach(live);
+			const sessionId = await launching;
 			opening.showInSession(sessionId);
 			resolveLaunch(clientMessageId);
-			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, generation);
+			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, () => live.detached);
 		} catch (error) {
-			if (showing()) setEcho(undefined);
+			if (live.detached) {
+				clearPendingLaunch(hostKey, clientMessageId);
+				reportBackgroundStartFailure(t, hostId, live.name, text, error);
+				return;
+			}
+			setEcho(undefined);
 			// Only a refusal from the daemon is final: it returns the brief with the
 			// reason. A lost response, or a failure after the session may have started,
 			// stays uncertain, so the composer retries with the same request id. A refused
@@ -436,7 +462,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			setReportedSendError(refused.message);
 			throw refused;
 		} finally {
-			if (detachedSends.current.delete(clientMessageId)) setLaunchRevision((revision) => revision + 1);
+			if (live.detached) useUiStore.setState((state) => ({ newChatBackgroundStarts: state.newChatBackgroundStarts.filter((start) => start.id !== clientMessageId) }));
 		}
 	};
 
@@ -461,7 +487,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		if (!text || fallbackInFlight.current || attachmentsPreparing) return;
 		fallbackInFlight.current = true;
 		const target = { ...targetRef.current };
-		const generation = pageGeneration.current;
 		fallbackRequest.current ??= crypto.randomUUID();
 		const clientMessageId = fallbackRequest.current;
 		const opening = openingAttachments(text, heldAttachments);
@@ -482,12 +507,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			writeChatComposerText(draftScope, "");
 			writeChatAttachments(draftScope, []);
 			purgeFileAttachments(chatDraftScopeKey(draftScope));
-			await openSession(sessionId, brief, settings, fallback === "tui" ? "tui" : task.effectiveInterface, target, generation);
+			await openSession(sessionId, brief, settings, fallback === "tui" ? "tui" : task.effectiveInterface, target);
 		} catch (error) {
 			if (!sendIsUncertain(error)) fallbackRequest.current = undefined;
 			// The hook keeps the reason; the notice below shows it.
 			setFallbackFailed(true);
-			if (pageGeneration.current === generation) setEcho(undefined);
+			setEcho(undefined);
 		} finally {
 			fallbackInFlight.current = false;
 			setFallbackStarting(false);
@@ -500,13 +525,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	useEffect(() => {
 		if (seenResetNonce.current === resetNonce) return;
 		seenResetNonce.current = resetNonce;
-		// A fallback start still shows its brief in the box, so it keeps the page until it settles.
-		if (!echo || fallbackInFlight.current) return;
-		pageGeneration.current += 1;
-		detachedSends.current.add(echo.clientMessageId);
-		setEcho(undefined);
-		setLaunched(undefined);
-	}, [echo, resetNonce]);
+		const live = liveSend.current;
+		if (!live) return;
+		// Before its request is out the send still needs this page; it lets go once it is.
+		live.resetRequested = true;
+		if (live.inFlight) detach(live);
+	}, [resetNonce]);
+	const backgroundStart = useUiStore((state) => state.newChatBackgroundStarts.findLast((start) => start.hostKey === hostKey));
 	const frozen = pending || Boolean(pendingLaunch);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
 	// A saved send took a report page to its project; once settled, the report goes back.
@@ -545,6 +570,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		</div>
 	) : task.status ? (
 		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
+	) : backgroundStart ? (
+		<p role="status" className="truncate px-1 text-xs text-muted-foreground">{t("newTask.startingInBackground", { name: backgroundStart.name })}</p>
 	) : task.fallbackAction ? (
 		<div className="flex items-center justify-end">
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
@@ -740,6 +767,32 @@ function sendIsUncertain(error: unknown): boolean {
 	if (status === 429) return !(code && PLAN_REFUSAL_CODES.has(code));
 	if (code) return POST_START_ERRORS.has(code);
 	return error.name !== "TaskCreateError";
+}
+
+type LiveSend = { id: string; name: string; inFlight: boolean; resetRequested: boolean; detached: boolean; release: () => void };
+
+function briefName(text: string): string {
+	const name = sessionNameFromBrief(stagedAttachmentParts(text).body);
+	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
+}
+
+/** A send left to start in the background failed: say so, and put its brief back in the new chat box. */
+function reportBackgroundStartFailure(t: TFunction, hostId: string | undefined, name: string, text: string, error: unknown): void {
+	const scope = newChatDraftScope(hostId);
+	const restore = () => {
+		const { composer } = readChatSessionDraft(scope);
+		if (composer.delivery || getChatComposerMutation(scope).pending) return false;
+		const typed = composer.text.trim();
+		if (!writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) return false;
+		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
+		return true;
+	};
+	const restored = !readChatSessionDraft(scope).composer.text.trim() && restore();
+	useUiStore.getState().showGlobalToast(
+		t("newTask.backgroundStartFailed", { name }),
+		sendIsUncertain(error) ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart")),
+		{ tone: "error", ...(restored ? {} : { action: { label: t("newTask.restoreBrief"), run: () => void restore() } }) },
+	);
 }
 
 type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings };

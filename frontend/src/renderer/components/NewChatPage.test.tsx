@@ -643,33 +643,52 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.busy).toBe(false);
 	});
 
-	it("becomes a fresh new chat at once on a New Task request while the session starts, which finishes in the background", async () => {
-		useUiStore.setState({ newChatSending: false });
+	it("lets a starting send finish in the background on a New Task request, under a fresh page", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [] });
 		let resolve!: (sessionId: string) => void;
 		h.launch.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
 		const queryClient = renderPage();
 		let sent!: Promise<unknown>;
 		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
 		await waitFor(() => expect(h.launch).toHaveBeenCalled());
-		expect(useUiStore.getState().newChatSending).toBe(true);
+		const pageKey = useUiStore.getState().newChatPageKey;
 
-		// ⌘N for the same project changes no URL: the page starts over by itself.
+		// ⌘N for the same project changes no URL: the composer is let go now and the page remounts.
 		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
-		expect(h.workspace?.localEchos).toBeUndefined();
-		expect(h.workspace?.busy).toBe(false);
-		expect(useUiStore.getState().newChatSending).toBe(false);
+		await act(async () => { await sent; });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([{ id: "cid-1", hostKey: "local", name: "Fix the build" }]);
+		expect(screen.getByRole("status").textContent).toBe("Starting “Fix the build” in the background…");
+		await waitFor(() => expect(useUiStore.getState().newChatPageKey).toBe(pageKey + 1));
 
 		await act(async () => {
 			resolve("sess-1");
-			await sent;
 			await new Promise((done) => setTimeout(done, 0));
 		});
-		// The session was still created with its brief, and the page stays a new chat.
+		await waitFor(() => expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]));
 		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
 			"sess-1": [expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build", opening: true })],
 		});
 		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
-		expect(h.workspace?.localEchos).toBeUndefined();
+	});
+
+	it("says a background start failed and puts its brief back in the empty box", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValue(new Promise<string>((_, fail) => { refuse = fail; }));
+		renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		expect(useUiStore.getState().globalToast).toMatchObject({ title: "“Fix the build” didn't start", body: "Agent is not installed", tone: "error" });
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("Fix the build");
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
 	});
 
 	it("starts the fallback once when its button is clicked twice", async () => {
