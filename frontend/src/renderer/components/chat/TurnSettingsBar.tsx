@@ -561,7 +561,7 @@ export function TurnSettingsBar({
 				</div>
 
 				{showRightDropdown || children || (unified && planOn) ? (
-					<div data-composer-end="" className="flex h-7 shrink-0 items-center gap-1">
+					<div className="flex h-7 shrink-0 items-center gap-1">
 						{children}
 						{showPermissions && pending && agentSwitch ? (
 							<Picker
