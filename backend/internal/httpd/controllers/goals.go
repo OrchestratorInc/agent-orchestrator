@@ -169,7 +169,7 @@ func (c *GoalsController) setPlan(w http.ResponseWriter, r *http.Request) {
 	if !c.decode(w, r, &req) {
 		return
 	}
-	view, err := c.Svc.SetPlan(r.Context(), goalID(r), goalsvc.PlanInput{Summary: req.Summary, Steps: stepInputs(req.Steps)})
+	view, err := c.Svc.SetPlan(r.Context(), goalID(r), goalsvc.PlanInput{Summary: req.Summary, Steps: stepInputs(req.Steps), Request: req.Request})
 	c.reply(w, r, http.StatusOK, view, err)
 }
 
@@ -232,7 +232,7 @@ func goalResponse(view goalsvc.View) GoalResponse {
 		AcceptanceCriteria: view.AcceptanceCriteria, State: string(view.State), Status: string(view.Status),
 		RequireApproval: view.RequireApproval, PauseOnFailure: view.PauseOnFailure, MaxParallel: view.MaxParallel,
 		PlannerSessionID: string(view.PlannerSessionID), PlanSummary: view.PlanSummary, PlanRevision: view.PlanRevision,
-		PlanError:  view.PlanError,
+		PlanRequest: view.PlanRequest, PlanError: view.PlanError,
 		StepCounts: make(map[string]int, len(view.Counts)), Steps: make([]GoalStepResponse, len(view.Steps)),
 		CreatedAt: view.CreatedAt, UpdatedAt: view.UpdatedAt,
 	}

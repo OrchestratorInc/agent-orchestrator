@@ -54,6 +54,7 @@ type UpdateGoalRequest struct {
 type SetGoalPlanRequest struct {
 	Summary string          `json:"summary,omitempty"`
 	Steps   []GoalStepInput `json:"steps"`
+	Request *int            `json:"request,omitempty" description:"The plan request this plan answers (the goal's planRequest). A plan for an earlier request is refused with GOAL_PLAN_STALE. Omit it to edit the plan by hand."`
 }
 
 // UpdateGoalStepRequest edits a step or records its outcome. Absent fields are unchanged.
@@ -131,6 +132,8 @@ type GoalResponse struct {
 	PlannerSessionID   string `json:"plannerSessionId,omitempty"`
 	PlanSummary        string `json:"planSummary,omitempty"`
 	PlanRevision       int    `json:"planRevision"`
+	// PlanRequest numbers the plan requests; a replan asks with the next one.
+	PlanRequest int `json:"planRequest"`
 	// PlanError is why the orchestrator could not be asked for a plan yet. AO keeps trying.
 	PlanError  string             `json:"planError,omitempty"`
 	StepCounts map[string]int     `json:"stepCounts"`

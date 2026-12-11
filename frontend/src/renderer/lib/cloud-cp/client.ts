@@ -313,13 +313,10 @@ export interface CloudCpClient {
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
 	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
-	/** The organization's goals, newest first (offered when offering.features lists goals). */
 	listGoals(orgId: string, query?: { projectId?: string }, options?: CloudCpRequestOptions): Promise<CloudCpGoalList>;
-	/** Sets a goal for a project; its workers run as the caller, with their coding-agent credential. */
 	createGoal(orgId: string, body: CloudCpCreateGoalRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
 	updateGoal(orgId: string, goalId: string, body: CloudCpUpdateGoalRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
 	deleteGoal(orgId: string, goalId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/** Starts (or resumes), pauses, cancels or re-plans a goal. */
 	goalAction(orgId: string, goalId: string, action: CloudCpGoalAction, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
 	addGoalStep(orgId: string, goalId: string, body: CloudCpGoalStepInput, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;
 	updateGoalStep(orgId: string, goalId: string, stepId: string, body: CloudCpUpdateGoalStepRequest, options?: CloudCpRequestOptions): Promise<CloudCpGoalEnvelope>;

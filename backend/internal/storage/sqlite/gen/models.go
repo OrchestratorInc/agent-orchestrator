@@ -530,6 +530,7 @@ type Goal struct {
 	PlannerSessionID   sql.NullString
 	PlanSummary        string
 	PlanRevision       int64
+	PlanRequest        int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -548,6 +549,7 @@ type GoalStep struct {
 	ResolutionNote         string
 	Attempt                int64
 	ReplanRequestedAttempt int64
+	FailureSeenAttempt     int64
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 }

@@ -2897,8 +2897,11 @@ paths:
         Replace the goal's plan, matching steps by key. A started step the
         new plan omits is kept; an unstarted one is removed. A goal in
         planning moves to review, or straight to running when
-        requireApproval is false. 422 INVALID_PLAN for unknown or cyclic
-        dependencies, 409 GOAL_CANCELLED for a cancelled goal.
+        requireApproval is false, as does a goal created without a planner
+        that has no plan yet. 422 INVALID_PLAN for unknown or cyclic
+        dependencies, 409 GOAL_CANCELLED for a cancelled goal, 409
+        GOAL_PLAN_STALE when request names an earlier plan request than the
+        goal's planRequest.
       requestBody:
         required: true
         content:
@@ -2992,8 +2995,9 @@ paths:
       tags: [Goals]
       description: >-
         Give the step a new attempt: it forgets its worker and outcome, and a
-        new worker starts when the goal runs. The earlier worker is left as
-        it is.
+        new worker starts when the goal runs. 409 GOAL_STEP_ACTIVE while the
+        step's worker is still at work (working, needs input, in review or
+        ready to merge); a failed or terminated worker is left as it is.
       responses:
         "200":
           description: Step reset; the goal with its plan.
@@ -12140,8 +12144,8 @@ components:
         key:
           type: string
           maxLength: 64
-          pattern: "^[a-z0-9][a-z0-9._-]*$"
-          description: Stable slug for the step. Derived from the title when empty.
+          pattern: "^([a-z0-9][a-z0-9._-]*)?$"
+          description: Stable slug for the step. Derived from the title when empty or omitted.
         title:
           type: string
           minLength: 1
@@ -12230,6 +12234,13 @@ components:
         summary:
           type: string
           maxLength: 4000
+        request:
+          type: integer
+          minimum: 0
+          description: >-
+            The plan request this plan answers (the goal's planRequest, which
+            the plan request message names). A plan for an earlier request is
+            refused with 409 GOAL_PLAN_STALE. Omit it to edit the plan by hand.
         steps:
           type: array
           minItems: 1
@@ -12398,6 +12409,10 @@ components:
           type: string
         planRevision:
           type: integer
+        planRequest:
+          type: integer
+          description: >-
+            Numbers the goal's plan requests; a replan asks with the next one.
         planError:
           type: string
           description: >-

@@ -20,7 +20,7 @@ func (s *Store) InsertGoal(ctx context.Context, goal domain.Goal, steps []domain
 			AcceptanceCriteria: goal.AcceptanceCriteria, State: string(goal.State),
 			RequireApproval: boolInt(goal.RequireApproval), PauseOnFailure: boolInt(goal.PauseOnFailure),
 			MaxParallel: int64(goal.MaxParallel), PlannerSessionID: optionalSessionID(goal.PlannerSessionID),
-			PlanSummary: goal.PlanSummary, PlanRevision: int64(goal.PlanRevision),
+			PlanSummary: goal.PlanSummary, PlanRevision: int64(goal.PlanRevision), PlanRequest: int64(goal.PlanRequest),
 			CreatedAt: goal.CreatedAt, UpdatedAt: goal.UpdatedAt,
 		}); err != nil {
 			return err
@@ -101,7 +101,7 @@ func (s *Store) WriteGoal(ctx context.Context, goal domain.Goal, changes domain.
 			State: string(goal.State), RequireApproval: boolInt(goal.RequireApproval),
 			PauseOnFailure: boolInt(goal.PauseOnFailure), MaxParallel: int64(goal.MaxParallel),
 			PlannerSessionID: optionalSessionID(goal.PlannerSessionID), PlanSummary: goal.PlanSummary,
-			PlanRevision: int64(goal.PlanRevision), UpdatedAt: goal.UpdatedAt, ID: string(goal.ID),
+			PlanRevision: int64(goal.PlanRevision), PlanRequest: int64(goal.PlanRequest), UpdatedAt: goal.UpdatedAt, ID: string(goal.ID),
 		})
 		if err != nil {
 			return err
@@ -125,7 +125,7 @@ func (s *Store) WriteGoal(ctx context.Context, goal domain.Goal, changes domain.
 				AcceptanceCriteria: step.AcceptanceCriteria, DependsOn: string(deps),
 				SessionID: optionalSessionID(step.SessionID), Resolution: string(step.Resolution),
 				ResolutionNote: step.ResolutionNote, Attempt: int64(step.Attempt),
-				ReplanRequestedAttempt: int64(step.ReplanRequestedAttempt), UpdatedAt: step.UpdatedAt,
+				ReplanRequestedAttempt: int64(step.ReplanRequestedAttempt), FailureSeenAttempt: int64(step.FailureSeenAttempt), UpdatedAt: step.UpdatedAt,
 				ID: step.ID, GoalID: string(goal.ID),
 			}); err != nil {
 				return err
@@ -174,7 +174,7 @@ func insertGoalStep(ctx context.Context, q *gen.Queries, step domain.GoalStep) e
 		Title: step.Title, Detail: step.Detail, AcceptanceCriteria: step.AcceptanceCriteria,
 		DependsOn: string(deps), SessionID: optionalSessionID(step.SessionID),
 		Resolution: string(step.Resolution), ResolutionNote: step.ResolutionNote,
-		Attempt: int64(max(step.Attempt, 1)), ReplanRequestedAttempt: int64(step.ReplanRequestedAttempt),
+		Attempt: int64(max(step.Attempt, 1)), ReplanRequestedAttempt: int64(step.ReplanRequestedAttempt), FailureSeenAttempt: int64(step.FailureSeenAttempt),
 		CreatedAt: step.CreatedAt, UpdatedAt: step.UpdatedAt,
 	})
 }
@@ -185,7 +185,7 @@ func goalFromGen(row gen.Goal) domain.Goal {
 		Objective: row.Objective, AcceptanceCriteria: row.AcceptanceCriteria, State: domain.GoalState(row.State),
 		RequireApproval: row.RequireApproval != 0, PauseOnFailure: row.PauseOnFailure != 0,
 		MaxParallel: int(row.MaxParallel), PlannerSessionID: domain.SessionID(row.PlannerSessionID.String),
-		PlanSummary: row.PlanSummary, PlanRevision: int(row.PlanRevision),
+		PlanSummary: row.PlanSummary, PlanRevision: int(row.PlanRevision), PlanRequest: int(row.PlanRequest),
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }
@@ -200,7 +200,7 @@ func goalStepFromGen(row gen.GoalStep) (domain.GoalStep, error) {
 		Title: row.Title, Detail: row.Detail, AcceptanceCriteria: row.AcceptanceCriteria,
 		DependsOn: nonNilKeys(deps), SessionID: domain.SessionID(row.SessionID.String),
 		Resolution: domain.GoalStepResolution(row.Resolution), ResolutionNote: row.ResolutionNote,
-		Attempt: int(row.Attempt), ReplanRequestedAttempt: int(row.ReplanRequestedAttempt),
+		Attempt: int(row.Attempt), ReplanRequestedAttempt: int(row.ReplanRequestedAttempt), FailureSeenAttempt: int(row.FailureSeenAttempt),
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}, nil
 }

@@ -17,10 +17,14 @@ const mocks = vi.hoisted(() => ({
 	openSession: vi.fn(),
 	workspaces: [] as Array<Record<string, unknown>>,
 	cloudAvailable: false,
+	cloudProjects: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => mocks.openSession }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: mocks.workspaces }),
+	useCloudProjectsQuery: () => ({ data: mocks.cloudProjects }),
+}));
 vi.mock("../hooks/useGoals", async (importOriginal) => {
 	const mutation = (mutate: ReturnType<typeof vi.fn>) => ({ mutate, isPending: false });
 	return {
@@ -97,6 +101,7 @@ describe("GoalsView", () => {
 		mocks.goals = [];
 		mocks.workspaces = [{ id: "proj", name: "Website", kind: "git" }];
 		mocks.cloudAvailable = false;
+		mocks.cloudProjects = [];
 		vi.clearAllMocks();
 	});
 	afterEach(cleanup);
@@ -157,9 +162,9 @@ describe("GoalsView", () => {
 
 	it("sends a cloud goal's actions to AO Cloud and marks it", async () => {
 		mocks.cloudAvailable = true;
-		mocks.workspaces = [
-			{ id: "proj", name: "Website", kind: "git" },
-			{ id: "cloud-proj", name: "Billing", kind: "cloud", cloudOrgId: "org-1" },
+		mocks.cloudProjects = [
+			{ id: "cloud-proj", orgId: "org-1", displayName: "Billing", repositoryUrl: "https://github.com/acme/billing", config: {} },
+			{ id: "agent-proj", orgId: "org-1", displayName: "My agent", repositoryUrl: "", config: {}, standaloneAgent: true },
 		];
 		mocks.goals = [goal({ id: "goal-c", source: "cloud", projectId: "cloud-proj", title: "New billing emails", state: "review", status: "review", steps: [step({})] })];
 		renderView();
@@ -168,5 +173,42 @@ describe("GoalsView", () => {
 		await userEvent.click(screen.getByText("New billing emails"));
 		await userEvent.click(screen.getByRole("button", { name: "Start" }));
 		expect(mocks.action).toHaveBeenCalledWith({ source: "cloud", id: "goal-c", action: "start" }, expect.anything());
+		expect(screen.getByText("0 of 1 step done")).toBeTruthy();
+	});
+
+	it("lists the organization's own cloud projects even when the daemon has none", async () => {
+		mocks.cloudAvailable = true;
+		mocks.workspaces = [];
+		mocks.cloudProjects = [
+			{ id: "cloud-proj", orgId: "org-1", displayName: "Billing", repositoryUrl: "https://github.com/acme/billing", config: {} },
+			{ id: "agent-proj", orgId: "org-1", displayName: "My agent", repositoryUrl: "", config: {}, standaloneAgent: true },
+		];
+		renderView();
+		await userEvent.click(screen.getByRole("button", { name: "New goal" }));
+		const dialog = screen.getByRole("dialog");
+		await userEvent.type(within(dialog).getByLabelText("Goal"), "Send receipts");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Create goal" }));
+		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ source: "cloud", body: expect.objectContaining({ projectId: "cloud-proj" }) }), expect.anything());
+	});
+
+	it("offers Retry only once a step's worker has stopped", async () => {
+		const worker = (status: string, isTerminated: boolean) =>
+			({ sessionId: `w-${status}`, projectId: "proj", status, displayStatus: status, kanbanColumn: "", activityState: "idle", isTerminated }) as GoalStep["worker"];
+		mocks.goals = [
+			goal({
+				steps: [
+					step({ key: "a", title: "Busy step", status: "working", sessionId: "w-working", worker: worker("working", false) }),
+					step({ key: "b", title: "Broken step", position: 1, status: "failed", sessionId: "w-failed", worker: worker("failed", true) }),
+				],
+			}),
+		];
+		renderView();
+		await userEvent.click(screen.getByText("Add dark mode"));
+		await userEvent.click(screen.getByRole("button", { name: "Actions for Busy step" }));
+		expect(screen.queryByRole("menuitem", { name: "Retry with a new worker" })).toBeNull();
+		await userEvent.keyboard("{Escape}");
+		await userEvent.click(screen.getByRole("button", { name: "Actions for Broken step" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Retry with a new worker" }));
+		expect(mocks.retry).toHaveBeenCalledWith({ source: "local", id: "goal-1", stepId: expect.any(String) }, expect.anything());
 	});
 });

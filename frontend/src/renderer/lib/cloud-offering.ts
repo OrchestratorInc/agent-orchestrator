@@ -37,7 +37,6 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
 export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
-/** offering.features lists it when the control plane plans goals into steps that run as workers (createGoal). */
 export const GOALS_FEATURE = "goals";
 /** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
 export const SERVICE_KEYS_FEATURE = "service-keys";

@@ -10874,6 +10874,7 @@ export interface components {
             objective: string;
             pauseOnFailure: boolean;
             planError?: string;
+            planRequest: number;
             planRevision: number;
             planSummary?: string;
             plannerSessionId?: string;
@@ -12840,6 +12841,8 @@ export interface components {
             title: string;
         };
         SetGoalPlanRequest: {
+            /** @description The plan request this plan answers (the goal's planRequest). A plan for an earlier request is refused with GOAL_PLAN_STALE. Omit it to edit the plan by hand. */
+            request?: null | number;
             steps: components["schemas"]["GoalStepInput"][];
             summary?: string;
         };

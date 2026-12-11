@@ -106,8 +106,11 @@ type Goal struct {
 	PlannerSessionID   SessionID
 	PlanSummary        string
 	PlanRevision       int
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// PlanRequest numbers the plan requests: a replan asks again with the
+	// next number, and a plan saved for an earlier one is refused.
+	PlanRequest int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // GoalStep is one unit of a goal's plan, served by at most one worker per attempt.
@@ -125,8 +128,10 @@ type GoalStep struct {
 	ResolutionNote         string
 	Attempt                int
 	ReplanRequestedAttempt int
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// FailureSeenAttempt is the attempt whose failure the runner handled.
+	FailureSeenAttempt int
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // Started reports whether a worker ever served this step's current attempt or it was resolved.
@@ -262,6 +267,9 @@ type GoalWorkerFacts struct {
 	HasOpenPR    bool
 	// StartFailed is true when the worker's session never finished starting.
 	StartFailed bool
+	// Gone is true when the worker's session was deleted before the step's
+	// outcome was recorded.
+	Gone bool
 }
 
 // DeriveGoalStepStatus derives one step's status. worker is nil when the step
@@ -294,7 +302,7 @@ func DeriveGoalStepStatus(step GoalStep, goalState GoalState, depsSatisfied bool
 		return StepDone
 	case worker.Status == StatusNeedsInput || worker.LatestReport == ReportNeedsInput || worker.LatestReport == ReportStuck:
 		return StepNeedsYou
-	case worker.Status == StatusTerminated || worker.Status == StatusExited || worker.StartFailed:
+	case worker.Gone || worker.Status == StatusTerminated || worker.Status == StatusExited || worker.StartFailed:
 		return StepFailed
 	case worker.KanbanColumn == KanbanReady:
 		return StepReadyToMerge

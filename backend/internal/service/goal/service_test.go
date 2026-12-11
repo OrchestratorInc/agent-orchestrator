@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -25,6 +26,7 @@ type fakeSessions struct {
 	sessions map[string]domain.SessionID
 	sendErr  error
 	failed   map[domain.SessionID]bool
+	gone     map[domain.SessionID]bool
 }
 
 func (f *fakeSessions) create(kind domain.SessionKind) domain.SessionID {
@@ -39,6 +41,9 @@ func (f *fakeSessions) create(kind domain.SessionKind) domain.SessionID {
 func (f *fakeSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone[id] {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
 	status := f.status[id]
 	if status == "" {
 		status = domain.StatusWorking
@@ -265,5 +270,126 @@ func TestGoalPlanRequestBacksOffAndWorkerStartFailureFailsTheStep(t *testing.T) 
 	sessions.failed[stepByKey(t, view, "cache").SessionID] = true
 	if view, _ = svc.Get(ctx, created.ID); stepByKey(t, view, "cache").Status != domain.StepFailed {
 		t.Fatalf("a worker that never started reads %s", stepByKey(t, view, "cache").Status)
+	}
+}
+
+// A plan saved for a plan request the goal was replanned past is refused,
+// and a goal created without a planner and without review starts with its
+// first plan.
+func TestGoalPlanRequestsAreNumbered(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}}
+	svc := New(Deps{Store: st, Sessions: sessions})
+	created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Faster search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reconcile(ctx); err != nil || len(sessions.sent) != 1 || !strings.Contains(sessions.sent[0], "--request 0") {
+		t.Fatalf("plan request: %v %q", err, sessions.sent)
+	}
+	if _, err := svc.Replan(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := 0
+	plan := PlanInput{Steps: []StepInput{{Key: "cache", Title: "Cache queries"}}, Request: &first}
+	var refusal *apierr.Error
+	if _, err := svc.SetPlan(ctx, created.ID, plan); !errors.As(err, &refusal) || refusal.Code != "GOAL_PLAN_STALE" {
+		t.Fatalf("stale plan: %v", err)
+	}
+	second := 1
+	plan.Request = &second
+	if view, err := svc.SetPlan(ctx, created.ID, plan); err != nil || view.State != domain.GoalReview {
+		t.Fatalf("current plan: %v %+v", err, view.Goal)
+	}
+	if _, err := svc.SetPlan(ctx, created.ID, PlanInput{Summary: "no steps"}); !errors.As(err, &refusal) || refusal.Code != "INVALID_PLAN" {
+		t.Fatalf("a plan without steps: %v", err)
+	}
+
+	off := false
+	manual, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Manual", Plan: &off, RequireApproval: &off})
+	if err != nil || manual.State != domain.GoalReview {
+		t.Fatalf("manual goal: %v %s", err, manual.State)
+	}
+	if view, err := svc.SetPlan(ctx, manual.ID, PlanInput{Steps: []StepInput{{Title: "Only step"}}}); err != nil || view.State != domain.GoalRunning {
+		t.Fatalf("first manual plan: %v %s", err, view.State)
+	}
+}
+
+// A failed step pauses a goal that pauses on failure before anything else
+// starts, is told to the planner once it can be, and is not handled twice;
+// a step whose worker is at work can't be retried; a finished step stays
+// done when its worker is deleted, and a deleted worker that never finished
+// fails its step.
+func TestGoalRunnerHandlesFailuresAndFinishedWorkers(t *testing.T) {
+	ctx := context.Background()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: "/tmp/proj", RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &fakeSessions{t: t, store: st, status: map[domain.SessionID]domain.SessionStatus{}, sessions: map[string]domain.SessionID{}, gone: map[domain.SessionID]bool{}}
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	svc := New(Deps{Store: st, Sessions: sessions, Now: func() time.Time { return now }})
+	off := false
+	created, err := svc.Create(ctx, CreateInput{ProjectID: "proj", Objective: "Faster search", RequireApproval: &off, PauseOnFailure: true, MaxParallel: 1,
+		Steps: []StepInput{{Key: "a", Title: "A"}, {Key: "b", Title: "B"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reconcile(ctx); err != nil || len(sessions.spawns) != 1 {
+		t.Fatalf("first dispatch: %v %d", err, len(sessions.spawns))
+	}
+	view, _ := svc.Get(ctx, created.ID)
+	workerA := stepByKey(t, view, "a").SessionID
+	if _, err := svc.RetryStep(ctx, created.ID, "a"); err == nil || !strings.Contains(err.Error(), "still at it") {
+		t.Fatalf("retry of a working step: %v", err)
+	}
+
+	sessions.setStatus(workerA, domain.StatusTerminated)
+	sessions.sendErr = errors.New("planner offline")
+	_ = svc.Reconcile(ctx)
+	view, _ = svc.Get(ctx, created.ID)
+	if view.State != domain.GoalPaused || len(sessions.spawns) != 1 || len(sessions.sent) != 0 {
+		t.Fatalf("after the failure: state %s, spawns %d, sent %d", view.State, len(sessions.spawns), len(sessions.sent))
+	}
+	if a := stepByKey(t, view, "a"); a.FailureSeenAttempt != 1 || a.ReplanRequestedAttempt != 0 {
+		t.Fatalf("a = %+v", a.GoalStep)
+	}
+	sessions.sendErr = nil
+	now = now.Add(retryBackoff)
+	_ = svc.Reconcile(ctx)
+	if view, _ = svc.Get(ctx, created.ID); len(sessions.sent) != 1 || stepByKey(t, view, "a").ReplanRequestedAttempt != 1 {
+		t.Fatalf("the failure was not told once delivery worked: sent %d", len(sessions.sent))
+	}
+	if _, err := svc.Start(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.Reconcile(ctx)
+	view, _ = svc.Get(ctx, created.ID)
+	if view.State != domain.GoalRunning || len(sessions.sent) != 1 || stepByKey(t, view, "b").SessionID == "" {
+		t.Fatalf("after resuming: state %s, sent %d, b %+v", view.State, len(sessions.sent), stepByKey(t, view, "b").GoalStep)
+	}
+
+	workerB := stepByKey(t, view, "b").SessionID
+	sessions.setStatus(workerB, domain.StatusMerged)
+	_ = svc.Reconcile(ctx)
+	sessions.gone[workerB] = true
+	view, _ = svc.Get(ctx, created.ID)
+	if b := stepByKey(t, view, "b"); b.Resolution != domain.GoalStepDone || b.Status != domain.StepDone {
+		t.Fatalf("b after its worker merged and was deleted = %s %s", b.Resolution, b.Status)
+	}
+	sessions.gone[workerA] = true
+	if _, err := svc.RetryStep(ctx, created.ID, "a"); err != nil {
+		t.Fatalf("retry of a failed step: %v", err)
+	}
+	_ = svc.Reconcile(ctx)
+	view, _ = svc.Get(ctx, created.ID)
+	retried := stepByKey(t, view, "a")
+	sessions.gone[retried.SessionID] = true
+	if view, _ = svc.Get(ctx, created.ID); stepByKey(t, view, "a").Status != domain.StepFailed {
+		t.Fatalf("a step whose worker was deleted unfinished reads %s", stepByKey(t, view, "a").Status)
 	}
 }

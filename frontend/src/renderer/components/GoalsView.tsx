@@ -37,7 +37,8 @@ import {
 	type GoalStep,
 	type GoalStepStatus,
 } from "../hooks/useGoals";
-import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { isStandaloneCloudProject } from "../lib/cloud-project-repos";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { formatTimeCompact } from "../lib/format-time";
 import { cn } from "../lib/utils";
@@ -151,27 +152,23 @@ function StepGlyph({ status }: { status: GoalStepStatus }) {
 	}
 }
 
-/**
- * Projects a goal can be set for: this computer's own projects, and, when AO
- * Cloud offers goals, the active organization's own cloud projects (not ones
- * shared in). A standalone agent has no project to plan in.
- */
 function useProjectOptions(): { options: ProjectOption[]; name: (id: string) => string } {
 	const workspaces = useWorkspaceQuery().data;
 	const cloud = useCloudGoalsScope();
+	const cloudProjects = useCloudProjectsQuery({ enabled: cloud.available }).data;
 	return useMemo(() => {
 		const all = workspaces ?? [];
 		const local = all
 			.filter((item) => item.kind !== CLOUD_PROJECT_KIND && item.kind !== STANDALONE_PROJECT_KIND && !item.standaloneAgent && !item.hostId)
 			.map((item): ProjectOption => ({ value: item.id, label: item.name, source: "local" }));
 		const remote = cloud.available
-			? all
-				.filter((item) => item.kind === CLOUD_PROJECT_KIND && item.cloudOrgId === cloud.orgId && !item.shared && !item.standaloneAgent)
-				.map((item): ProjectOption => ({ value: item.id, label: item.name, source: "cloud" }))
+			? (cloudProjects ?? [])
+				.filter((project) => project.orgId === cloud.orgId && !project.standaloneAgent && !isStandaloneCloudProject(project))
+				.map((project): ProjectOption => ({ value: project.id, label: project.displayName, source: "cloud" }))
 			: [];
-		const names = new Map(all.map((item) => [item.id, item.name]));
+		const names = new Map([...all.map((item) => [item.id, item.name] as const), ...remote.map((option) => [option.value, option.label] as const)]);
 		return { options: [...local, ...remote], name: (id: string) => names.get(id) ?? id };
-	}, [workspaces, cloud.available, cloud.orgId]);
+	}, [workspaces, cloudProjects, cloud.available, cloud.orgId]);
 }
 
 function CloudBadge() {
@@ -245,7 +242,7 @@ export function GoalsView() {
 					)}
 				</section>
 				{selected ? (
-					<GoalDetail goal={selected} projectName={projects.name(selected.projectId)} onBack={() => setSelectedId(null)} onDeleted={() => setSelectedId(null)} />
+					<GoalDetail key={selected.id} goal={selected} projectName={projects.name(selected.projectId)} onBack={() => setSelectedId(null)} onDeleted={() => setSelectedId(null)} />
 				) : (
 					<div className="hidden min-w-0 flex-1 items-center justify-center @3xl/goals:flex">
 						{goals.length > 0 ? <p className="text-xs text-muted-foreground">{t("goals.pick")}</p> : null}
@@ -297,6 +294,7 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 	const openSession = useNavigateToSession();
 	const [editing, setEditing] = useState<GoalStep | "new" | null>(null);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const finished = goalFinishedCount(goal);
 	const run = (next: GoalAction) => {
@@ -382,7 +380,7 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 					<PlanProgress done={finished} total={goal.steps.length} />
 					<span className="text-control font-medium text-foreground">{goalStatusLabel(t, goal.status)}</span>
 					{goal.steps.length > 0 ? (
-						<span className="text-xs tabular-nums text-muted-foreground">{t("goals.progress", { done: finished, total: goal.steps.length })}</span>
+						<span className="text-xs tabular-nums text-muted-foreground">{t("goals.progress", { done: finished, count: goal.steps.length })}</span>
 					) : null}
 					{goal.status === "planning" && !goal.planError ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin text-muted-foreground" /> : null}
 				</div>
@@ -414,25 +412,32 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 			<StepDialog goal={goal} step={editing} onClose={() => setEditing(null)} />
 			<ConfirmDialog
 				open={confirmDelete}
-				onOpenChange={setConfirmDelete}
+				onOpenChange={(open) => {
+					setDeleteError(null);
+					setConfirmDelete(open);
+				}}
 				title={t("goals.deleteConfirm.title")}
 				description={t("goals.deleteConfirm.body")}
 				confirmLabel={t("goals.action.delete")}
 				destructive
 				busy={remove.isPending}
-				onConfirm={() =>
+				error={deleteError}
+				onConfirm={() => {
+					setDeleteError(null);
 					remove.mutate({ id: goal.id, source: goal.source }, {
 						onSuccess: () => {
 							setConfirmDelete(false);
 							onDeleted();
 						},
-						onError: (err) => setError(err.message),
-					})
-				}
+						onError: (err) => setDeleteError(err.message),
+					});
+				}}
 			/>
 		</section>
 	);
 }
+
+const ACTIVE_STEP_STATUSES: ReadonlySet<GoalStepStatus> = new Set(["working", "needs_you", "in_review", "ready_to_merge"]);
 
 function GoalSteps({ goal, onEdit, onError, onOpenWorker }: { goal: Goal; onEdit: (step: GoalStep) => void; onError: (message: string) => void; onOpenWorker: (step: GoalStep) => void }) {
 	const { t } = useTranslation();
@@ -456,6 +461,7 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 	const removeStep = useDeleteGoalStep();
 	const worker = step.worker;
 	const started = Boolean(step.sessionId) || step.resolution !== "open";
+	const active = step.resolution === "open" && ACTIVE_STEP_STATUSES.has(step.status) && !worker?.isTerminated;
 	const fail = (err: Error) => onError(err.message);
 	const target = { source: goal.source, id: goal.id, stepId: step.id };
 	const resolve = (resolution: "done" | "skipped" | "open") => updateStep.mutate({ ...target, body: { resolution } }, { onError: fail });
@@ -516,7 +522,7 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="min-w-44">
 							<DropdownMenuItem onSelect={onEdit}>{t("goals.stepAction.edit")}</DropdownMenuItem>
-							{started ? (
+							{started && !active ? (
 								<DropdownMenuItem onSelect={() => retry.mutate(target, { onError: fail })}>{t("goals.stepAction.retry")}</DropdownMenuItem>
 							) : null}
 							{step.resolution === "open" ? (
@@ -593,7 +599,7 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 				body: { projectId: chosenProject, objective, acceptanceCriteria: criteria, requireApproval, pauseOnFailure, maxParallel: Number(maxParallel) },
 			},
 			{
-				onSuccess: (goal) => {
+				onSuccess: ({ goal }) => {
 					onOpenChange(false);
 					onCreated(goal);
 				},

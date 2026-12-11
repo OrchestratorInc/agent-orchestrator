@@ -1392,7 +1392,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Replace the goal's plan, matching steps by key. A started step the new plan omits is kept; an unstarted one is removed. A goal in planning moves to review, or straight to running when requireApproval is false. 422 INVALID_PLAN for unknown or cyclic dependencies, 409 GOAL_CANCELLED for a cancelled goal. */
+        /** @description Replace the goal's plan, matching steps by key. A started step the new plan omits is kept; an unstarted one is removed. A goal in planning moves to review, or straight to running when requireApproval is false, as does a goal created without a planner that has no plan yet. 422 INVALID_PLAN for unknown or cyclic dependencies, 409 GOAL_CANCELLED for a cancelled goal, 409 GOAL_PLAN_STALE when request names an earlier plan request than the goal's planRequest. */
         put: operations["setGoalPlan"];
         post?: never;
         delete?: never;
@@ -1458,7 +1458,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Give the step a new attempt: it forgets its worker and outcome, and a new worker starts when the goal runs. The earlier worker is left as it is. */
+        /** @description Give the step a new attempt: it forgets its worker and outcome, and a new worker starts when the goal runs. 409 GOAL_STEP_ACTIVE while the step's worker is still at work (working, needs input, in review or ready to merge); a failed or terminated worker is left as it is. */
         post: operations["retryGoalStep"];
         delete?: never;
         options?: never;
@@ -5939,7 +5939,7 @@ export interface components {
             createdAt: string;
         };
         GoalStepInput: {
-            /** @description Stable slug for the step. Derived from the title when empty. */
+            /** @description Stable slug for the step. Derived from the title when empty or omitted. */
             key?: string;
             title: string;
             /** @description The worker's task. */
@@ -5975,6 +5975,8 @@ export interface components {
         };
         SetGoalPlanInput: {
             summary?: string;
+            /** @description The plan request this plan answers (the goal's planRequest, which the plan request message names). A plan for an earlier request is refused with 409 GOAL_PLAN_STALE. Omit it to edit the plan by hand. */
+            request?: number;
             steps: components["schemas"]["GoalStepInput"][];
         };
         UpdateGoalStepInput: {
@@ -6063,6 +6065,8 @@ export interface components {
             plannerSessionId?: string;
             planSummary?: string;
             planRevision: number;
+            /** @description Numbers the goal's plan requests; a replan asks with the next one. */
+            planRequest?: number;
             /** @description Why the orchestrator could not be asked for a plan yet. The control plane keeps trying. */
             planError?: string;
             /**

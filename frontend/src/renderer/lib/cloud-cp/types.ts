@@ -634,7 +634,6 @@ export type CloudCpAutomationList = AutomationList;
 export type CloudCpAutomationRunList = AutomationRunList;
 export type CloudCpCreateAutomationRequest = CreateAutomationInput;
 export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
-/** A goal the project's orchestrator plans into steps that run as workers in AO Cloud (`goal_handlers.go`). */
 export type CloudCpGoal = Goal;
 export type CloudCpGoalList = GoalList;
 export type CloudCpGoalEnvelope = GoalEnvelope;

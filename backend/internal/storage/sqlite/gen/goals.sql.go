@@ -41,7 +41,7 @@ func (q *Queries) DeleteGoalStep(ctx context.Context, arg DeleteGoalStepParams) 
 }
 
 const getGoal = `-- name: GetGoal :one
-SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, created_at, updated_at FROM goals WHERE id = ?
+SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, plan_request, created_at, updated_at FROM goals WHERE id = ?
 `
 
 func (q *Queries) GetGoal(ctx context.Context, id string) (Goal, error) {
@@ -60,6 +60,7 @@ func (q *Queries) GetGoal(ctx context.Context, id string) (Goal, error) {
 		&i.PlannerSessionID,
 		&i.PlanSummary,
 		&i.PlanRevision,
+		&i.PlanRequest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -69,8 +70,8 @@ func (q *Queries) GetGoal(ctx context.Context, id string) (Goal, error) {
 const insertGoal = `-- name: InsertGoal :exec
 INSERT INTO goals (
     id, project_id, title, objective, acceptance_criteria, state, require_approval,
-    pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, plan_request, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertGoalParams struct {
@@ -86,6 +87,7 @@ type InsertGoalParams struct {
 	PlannerSessionID   sql.NullString
 	PlanSummary        string
 	PlanRevision       int64
+	PlanRequest        int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -104,6 +106,7 @@ func (q *Queries) InsertGoal(ctx context.Context, arg InsertGoalParams) error {
 		arg.PlannerSessionID,
 		arg.PlanSummary,
 		arg.PlanRevision,
+		arg.PlanRequest,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -113,8 +116,8 @@ func (q *Queries) InsertGoal(ctx context.Context, arg InsertGoalParams) error {
 const insertGoalStep = `-- name: InsertGoalStep :exec
 INSERT INTO goal_steps (
     id, goal_id, step_key, position, title, detail, acceptance_criteria, depends_on,
-    session_id, resolution, resolution_note, attempt, replan_requested_attempt, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    session_id, resolution, resolution_note, attempt, replan_requested_attempt, failure_seen_attempt, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertGoalStepParams struct {
@@ -131,6 +134,7 @@ type InsertGoalStepParams struct {
 	ResolutionNote         string
 	Attempt                int64
 	ReplanRequestedAttempt int64
+	FailureSeenAttempt     int64
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 }
@@ -150,6 +154,7 @@ func (q *Queries) InsertGoalStep(ctx context.Context, arg InsertGoalStepParams) 
 		arg.ResolutionNote,
 		arg.Attempt,
 		arg.ReplanRequestedAttempt,
+		arg.FailureSeenAttempt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -157,7 +162,7 @@ func (q *Queries) InsertGoalStep(ctx context.Context, arg InsertGoalStepParams) 
 }
 
 const listGoalSteps = `-- name: ListGoalSteps :many
-SELECT id, goal_id, step_key, position, title, detail, acceptance_criteria, depends_on, session_id, resolution, resolution_note, attempt, replan_requested_attempt, created_at, updated_at FROM goal_steps WHERE goal_id = ? ORDER BY position, id
+SELECT id, goal_id, step_key, position, title, detail, acceptance_criteria, depends_on, session_id, resolution, resolution_note, attempt, replan_requested_attempt, failure_seen_attempt, created_at, updated_at FROM goal_steps WHERE goal_id = ? ORDER BY position, id
 `
 
 func (q *Queries) ListGoalSteps(ctx context.Context, goalID string) ([]GoalStep, error) {
@@ -183,6 +188,7 @@ func (q *Queries) ListGoalSteps(ctx context.Context, goalID string) ([]GoalStep,
 			&i.ResolutionNote,
 			&i.Attempt,
 			&i.ReplanRequestedAttempt,
+			&i.FailureSeenAttempt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -200,7 +206,7 @@ func (q *Queries) ListGoalSteps(ctx context.Context, goalID string) ([]GoalStep,
 }
 
 const listGoals = `-- name: ListGoals :many
-SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, created_at, updated_at FROM goals
+SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, plan_request, created_at, updated_at FROM goals
 WHERE (?1 = '' OR project_id = ?1)
 ORDER BY created_at DESC, id DESC
 `
@@ -227,6 +233,7 @@ func (q *Queries) ListGoals(ctx context.Context, projectID interface{}) ([]Goal,
 			&i.PlannerSessionID,
 			&i.PlanSummary,
 			&i.PlanRevision,
+			&i.PlanRequest,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -244,7 +251,7 @@ func (q *Queries) ListGoals(ctx context.Context, projectID interface{}) ([]Goal,
 }
 
 const listGoalsByState = `-- name: ListGoalsByState :many
-SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, created_at, updated_at FROM goals WHERE state = ? ORDER BY created_at, id
+SELECT id, project_id, title, objective, acceptance_criteria, state, require_approval, pause_on_failure, max_parallel, planner_session_id, plan_summary, plan_revision, plan_request, created_at, updated_at FROM goals WHERE state = ? ORDER BY created_at, id
 `
 
 func (q *Queries) ListGoalsByState(ctx context.Context, state string) ([]Goal, error) {
@@ -269,6 +276,7 @@ func (q *Queries) ListGoalsByState(ctx context.Context, state string) ([]Goal, e
 			&i.PlannerSessionID,
 			&i.PlanSummary,
 			&i.PlanRevision,
+			&i.PlanRequest,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -289,7 +297,7 @@ const updateGoal = `-- name: UpdateGoal :execrows
 UPDATE goals
 SET title = ?, objective = ?, acceptance_criteria = ?, state = ?, require_approval = ?,
     pause_on_failure = ?, max_parallel = ?, planner_session_id = ?, plan_summary = ?,
-    plan_revision = ?, updated_at = ?
+    plan_revision = ?, plan_request = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -304,6 +312,7 @@ type UpdateGoalParams struct {
 	PlannerSessionID   sql.NullString
 	PlanSummary        string
 	PlanRevision       int64
+	PlanRequest        int64
 	UpdatedAt          time.Time
 	ID                 string
 }
@@ -320,6 +329,7 @@ func (q *Queries) UpdateGoal(ctx context.Context, arg UpdateGoalParams) (int64, 
 		arg.PlannerSessionID,
 		arg.PlanSummary,
 		arg.PlanRevision,
+		arg.PlanRequest,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -333,7 +343,7 @@ const updateGoalStep = `-- name: UpdateGoalStep :execrows
 UPDATE goal_steps
 SET step_key = ?, position = ?, title = ?, detail = ?, acceptance_criteria = ?, depends_on = ?,
     session_id = ?, resolution = ?, resolution_note = ?, attempt = ?, replan_requested_attempt = ?,
-    updated_at = ?
+    failure_seen_attempt = ?, updated_at = ?
 WHERE id = ? AND goal_id = ?
 `
 
@@ -349,6 +359,7 @@ type UpdateGoalStepParams struct {
 	ResolutionNote         string
 	Attempt                int64
 	ReplanRequestedAttempt int64
+	FailureSeenAttempt     int64
 	UpdatedAt              time.Time
 	ID                     string
 	GoalID                 string
@@ -367,6 +378,7 @@ func (q *Queries) UpdateGoalStep(ctx context.Context, arg UpdateGoalStepParams) 
 		arg.ResolutionNote,
 		arg.Attempt,
 		arg.ReplanRequestedAttempt,
+		arg.FailureSeenAttempt,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.GoalID,

@@ -25,6 +25,7 @@ type goalStepInputDTO struct {
 type goalPlanDTO struct {
 	Summary string             `json:"summary,omitempty"`
 	Steps   []goalStepInputDTO `json:"steps"`
+	Request *int               `json:"request,omitempty"`
 }
 
 type goalCreateDTO struct {
@@ -58,15 +59,18 @@ type goalWorkerDTO struct {
 }
 
 type goalStepDTO struct {
-	ID         string         `json:"id"`
-	Key        string         `json:"key"`
-	Title      string         `json:"title"`
-	DependsOn  []string       `json:"dependsOn"`
-	Status     string         `json:"status"`
-	Resolution string         `json:"resolution"`
-	Attempt    int            `json:"attempt"`
-	SessionID  string         `json:"sessionId,omitempty"`
-	Worker     *goalWorkerDTO `json:"worker,omitempty"`
+	ID                 string         `json:"id"`
+	Key                string         `json:"key"`
+	Title              string         `json:"title"`
+	Detail             string         `json:"detail"`
+	AcceptanceCriteria string         `json:"acceptanceCriteria"`
+	DependsOn          []string       `json:"dependsOn"`
+	Status             string         `json:"status"`
+	Resolution         string         `json:"resolution"`
+	ResolutionNote     string         `json:"resolutionNote,omitempty"`
+	Attempt            int            `json:"attempt"`
+	SessionID          string         `json:"sessionId,omitempty"`
+	Worker             *goalWorkerDTO `json:"worker,omitempty"`
 }
 
 type goalDTO struct {
@@ -84,6 +88,7 @@ type goalDTO struct {
 	PlanSummary        string         `json:"planSummary,omitempty"`
 	PlanError          string         `json:"planError,omitempty"`
 	PlanRevision       int            `json:"planRevision"`
+	PlanRequest        int            `json:"planRequest"`
 	StepCounts         map[string]int `json:"stepCounts"`
 	Steps              []goalStepDTO  `json:"steps"`
 	CreatedAt          time.Time      `json:"createdAt"`
@@ -254,6 +259,7 @@ func newPlanCommand(ctx *commandContext) *cobra.Command {
 
 func newPlanSetCommand(ctx *commandContext) *cobra.Command {
 	var file string
+	var request int
 	var jsonOutput bool
 	cmd := &cobra.Command{Use: "set <goal> --file <plan.json|->", Short: "Write a goal's plan from JSON {summary, steps:[{key,title,detail,acceptanceCriteria,dependsOn}]}", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
 		if file == "" {
@@ -275,6 +281,9 @@ func newPlanSetCommand(ctx *commandContext) *cobra.Command {
 		if err := dec.Decode(&plan); err != nil {
 			return usageError{fmt.Errorf("plan is not valid JSON {summary, steps:[{key,title,detail,acceptanceCriteria,dependsOn}]}: %w", err)}
 		}
+		if cmd.Flags().Changed("request") {
+			plan.Request = &request
+		}
 		var response goalEnvelopeDTO
 		if err := ctx.putJSON(cmd.Context(), goalPath(args[0], "plan"), plan, &response); err != nil {
 			return err
@@ -294,6 +303,7 @@ func newPlanSetCommand(ctx *commandContext) *cobra.Command {
 		return err
 	}}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Plan JSON file, or - for stdin")
+	cmd.Flags().IntVar(&request, "request", 0, "The plan request this plan answers, from AO's plan request; refused if the goal was replanned since")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
@@ -336,9 +346,7 @@ func newPlanStepAddCommand(ctx *commandContext) *cobra.Command {
 		if jsonOutput {
 			return writeJSON(cmd.OutOrStdout(), response)
 		}
-		steps := response.Goal.Steps
-		added := steps[len(steps)-1]
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "added step %s (%s) to goal %s\n", added.Key, added.Title, response.Goal.ID)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "added step %q to goal %s (%d steps)\n", strings.TrimSpace(title), response.Goal.ID, len(response.Goal.Steps))
 		return err
 	}}
 	f := cmd.Flags()
@@ -381,6 +389,7 @@ func newPlanStepRetryCommand(ctx *commandContext) *cobra.Command {
 }
 
 func stepStatus(g goalDTO, ref string) string {
+	ref = strings.TrimSpace(ref)
 	for _, step := range g.Steps {
 		if step.ID == ref || strings.EqualFold(step.Key, ref) {
 			return step.Status
@@ -430,5 +439,23 @@ func printGoal(out io.Writer, g goalDTO) error {
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", step.Key, step.Status, after, worker, pr, step.Title)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, step := range g.Steps {
+		if step.Detail == "" && step.AcceptanceCriteria == "" && step.ResolutionNote == "" {
+			continue
+		}
+		_, _ = fmt.Fprintf(out, "\n%s: %s\n", step.Key, step.Title)
+		if step.Detail != "" {
+			_, _ = fmt.Fprintf(out, "  Task: %s\n", step.Detail)
+		}
+		if step.AcceptanceCriteria != "" {
+			_, _ = fmt.Fprintf(out, "  Done when: %s\n", step.AcceptanceCriteria)
+		}
+		if step.ResolutionNote != "" {
+			_, _ = fmt.Fprintf(out, "  Note: %s\n", step.ResolutionNote)
+		}
+	}
+	return nil
 }

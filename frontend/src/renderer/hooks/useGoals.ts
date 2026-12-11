@@ -55,6 +55,7 @@ export function goalPollInterval(goals: readonly Pick<Goal, "status">[] | undefi
 export function fromCloudGoal(goal: CloudCpGoal): Goal {
 	return {
 		...goal,
+		planRequest: goal.planRequest ?? 0,
 		source: "cloud",
 		steps: goal.steps.map((step) => ({
 			...step,
@@ -96,10 +97,9 @@ export function useGoals() {
 	const goals = [...(local.data ?? []), ...(cloud.available ? (remote.data ?? []) : [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 	return {
 		data: goals,
-		// The list shows as soon as either side answers; a side that fails only
-		// fails the whole list when the other has nothing to show.
+		// A side that fails only fails the list when there is nothing to show.
 		isLoading: local.isLoading && (!cloud.available || remote.isLoading),
-		error: local.error && (!cloud.available || remote.error) ? local.error : null,
+		error: goals.length === 0 ? (local.error ?? (cloud.available ? remote.error : null)) : null,
 		refetch: () => Promise.all([local.refetch(), cloud.available ? remote.refetch() : Promise.resolve()]),
 	};
 }
@@ -121,13 +121,14 @@ function useGoalWrite<TVars extends { source: GoalSource }>(local: (vars: TVars)
 	const client = useQueryClient();
 	const scope = useCloudGoalsScope();
 	return useMutation({
-		mutationFn: async (vars: TVars): Promise<Goal> => {
-			if (vars.source === "local") return fromLocalGoal(await local(vars));
+		mutationFn: async (vars: TVars): Promise<{ goal: Goal; key: QueryKey }> => {
+			if (vars.source === "local") return { goal: fromLocalGoal(await local(vars)), key: goalsQueryKey };
 			if (!scope.available) throw new AoError("GOALS_CLOUD_UNAVAILABLE", "AO Cloud goals are not available");
-			return fromCloudGoal(await cloud(scope, vars));
+			const key = scope.queryKey;
+			return { goal: fromCloudGoal(await cloud(scope, vars)), key };
 		},
-		onSuccess: (goal) => {
-			const key: QueryKey = goal.source === "local" ? goalsQueryKey : scope.queryKey;
+		onSuccess: async ({ goal, key }) => {
+			await client.cancelQueries({ queryKey: key, exact: true });
 			client.setQueryData<Goal[]>(key, (current = []) =>
 				current.some((item) => item.id === goal.id) ? current.map((item) => (item.id === goal.id ? goal : item)) : [goal, ...current],
 			);
@@ -182,18 +183,21 @@ export function useDeleteGoal() {
 	const client = useQueryClient();
 	const scope = useCloudGoalsScope();
 	return useMutation({
-		mutationFn: async ({ id, source }: { id: string; source: GoalSource }) => {
+		mutationFn: async ({ id, source }: { id: string; source: GoalSource }): Promise<{ id: string; key: QueryKey }> => {
 			if (source === "cloud") {
 				if (!scope.available) throw new AoError("GOALS_CLOUD_UNAVAILABLE", "AO Cloud goals are not available");
+				const key = scope.queryKey;
 				await scope.client.deleteGoal(scope.orgId, id);
-				return { id, source };
+				return { id, key };
 			}
 			const { error } = await apiClient.DELETE("/api/v1/goals/{goalId}", { params: { path: { goalId: id } } });
 			if (error) throw apiErrorException(error);
-			return { id, source };
+			return { id, key: goalsQueryKey };
 		},
-		onSuccess: ({ id, source }) =>
-			client.setQueryData<Goal[]>(source === "local" ? goalsQueryKey : scope.queryKey, (current = []) => current.filter((item) => item.id !== id)),
+		onSuccess: async ({ id, key }) => {
+			await client.cancelQueries({ queryKey: key, exact: true });
+			client.setQueryData<Goal[]>(key, (current = []) => current.filter((item) => item.id !== id));
+		},
 	});
 }
 

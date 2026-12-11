@@ -31678,6 +31678,8 @@ components:
           type: boolean
         planError:
           type: string
+        planRequest:
+          type: integer
         planRevision:
           type: integer
         planSummary:
@@ -31734,6 +31736,7 @@ components:
       - pauseOnFailure
       - maxParallel
       - planRevision
+      - planRequest
       - stepCounts
       - steps
       - createdAt
@@ -36700,6 +36703,13 @@ components:
       type: object
     SetGoalPlanRequest:
       properties:
+        request:
+          description: The plan request this plan answers (the goal's planRequest).
+            A plan for an earlier request is refused with GOAL_PLAN_STALE. Omit it
+            to edit the plan by hand.
+          type:
+          - "null"
+          - integer
         steps:
           items:
             $ref: '#/components/schemas/GoalStepInput'

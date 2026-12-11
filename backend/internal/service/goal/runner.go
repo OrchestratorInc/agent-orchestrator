@@ -91,9 +91,9 @@ func (s *Service) Run(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// Reconcile sends due plan requests, starts ready steps and reports failed
-// steps to the planner. One reconcile runs at a time, so a step is never
-// started twice.
+// Reconcile sends due plan requests, records finished steps, handles and
+// reports failed steps, and starts ready steps. One reconcile runs at a time,
+// so a step is never started twice.
 func (s *Service) Reconcile(ctx context.Context) error {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
@@ -111,12 +111,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	running, err := s.store.ListGoalsByState(ctx, domain.GoalRunning)
-	if err != nil {
-		return errors.Join(append(errs, err)...)
-	}
-	for _, goal := range running {
-		errs = append(errs, s.advance(ctx, goal))
+	for _, state := range []domain.GoalState{domain.GoalRunning, domain.GoalPaused} {
+		goals, err := s.store.ListGoalsByState(ctx, state)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, goal := range goals {
+			errs = append(errs, s.advance(ctx, goal))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -126,11 +129,12 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 	if err != nil {
 		return err
 	}
-	if err := s.reportFailures(ctx, view); err != nil {
+	if err := s.recordDone(ctx, view); err != nil {
 		return err
 	}
-	if view.State != domain.GoalRunning {
-		return nil
+	state, err := s.reportFailures(ctx, view)
+	if err != nil || state != domain.GoalRunning {
+		return err
 	}
 	active := view.Counts[domain.StepWorking] + view.Counts[domain.StepNeedsYou] + view.Counts[domain.StepInReview]
 	var errs []error
@@ -141,6 +145,10 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 		key := fmt.Sprintf("step:%s:%d", step.ID, step.Attempt)
 		if step.Status != domain.StepReady || !s.due(key) {
 			continue
+		}
+		// Someone may have paused or cancelled the goal while a worker started.
+		if current, found, err := s.store.GetGoal(ctx, goal.ID); err != nil || !found || current.State != domain.GoalRunning {
+			return errors.Join(append(errs, err)...)
 		}
 		err := s.dispatch(ctx, view, step)
 		s.settle(key, err)
@@ -153,45 +161,114 @@ func (s *Service) advance(ctx context.Context, goal domain.Goal) error {
 	return errors.Join(errs...)
 }
 
-func (s *Service) reportFailures(ctx context.Context, view View) error {
-	var failed []StepView
+// recordDone records the outcome of steps whose worker finished, so the
+// step stays done when that worker is deleted later.
+func (s *Service) recordDone(ctx context.Context, view View) error {
+	done := map[string]int{}
 	for _, step := range view.Steps {
-		if step.ReplanRequestedAttempt >= step.Attempt || step.SessionID == "" {
+		if step.Status == domain.StepDone && step.Resolution == domain.GoalStepOpen && step.SessionID != "" {
+			done[step.ID] = step.Attempt
+		}
+	}
+	if len(done) == 0 {
+		return nil
+	}
+	_, err := s.apply(ctx, view.ID, func(_ *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
+		var changes domain.GoalStepChanges
+		for _, step := range steps {
+			if attempt, ok := done[step.ID]; ok && step.Attempt == attempt && step.Resolution == domain.GoalStepOpen {
+				step.Resolution = domain.GoalStepDone
+				step.UpdatedAt = s.now().UTC()
+				changes.Update = append(changes.Update, step)
+			}
+		}
+		if len(changes.Update) == 0 {
+			return changes, errUnchanged
+		}
+		return changes, nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return nil
+	}
+	return err
+}
+
+// reportFailures handles each failed or stuck step once per attempt,
+// pausing the goal when it pauses on failure, and tells the planner about
+// them until it was told. It answers the goal's state after.
+func (s *Service) reportFailures(ctx context.Context, view View) (domain.GoalState, error) {
+	var unseen, untold []StepView
+	for _, step := range view.Steps {
+		if step.SessionID == "" {
 			continue
 		}
 		stuck := step.Status == domain.StepNeedsYou && step.Worker != nil && step.Worker.LatestReport != nil && step.Worker.LatestReport.State == domain.ReportStuck
-		if step.Status == domain.StepFailed || stuck {
-			failed = append(failed, step)
+		if step.Status != domain.StepFailed && !stuck {
+			continue
+		}
+		if step.FailureSeenAttempt < step.Attempt {
+			unseen = append(unseen, step)
+		}
+		if step.ReplanRequestedAttempt < step.Attempt {
+			untold = append(untold, step)
 		}
 	}
-	if len(failed) == 0 {
-		return nil
+	state := view.State
+	if len(unseen) > 0 {
+		_, err := s.apply(ctx, view.ID, func(goal *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
+			changes := markSteps(steps, unseen, func(step *domain.GoalStep) { step.FailureSeenAttempt = step.Attempt }, s.now().UTC())
+			if goal.PauseOnFailure && goal.State == domain.GoalRunning {
+				goal.State = domain.GoalPaused
+			}
+			state = goal.State
+			return changes, nil
+		})
+		if err != nil {
+			return state, err
+		}
+	}
+	if len(untold) == 0 || !s.due("notify:"+string(view.ID)) {
+		return state, nil
 	}
 	goal := view.Goal
-	now := s.now().UTC()
-	changes := domain.GoalStepChanges{}
-	for _, step := range failed {
-		updated := step.GoalStep
-		updated.ReplanRequestedAttempt = updated.Attempt
-		updated.UpdatedAt = now
-		changes.Update = append(changes.Update, updated)
+	goal.State = state
+	err := s.tellPlanner(ctx, goal, untold)
+	s.settle("notify:"+string(view.ID), err)
+	if err != nil {
+		s.log.WarnContext(ctx, "tell planner about failed goal steps", "goal", goal.ID, "err", err)
+		return state, nil
 	}
-	if goal.PauseOnFailure {
-		goal.State = domain.GoalPaused
-	}
-	goal.UpdatedAt = now
-	if _, err := s.store.WriteGoal(ctx, goal, changes); err != nil {
+	_, err = s.apply(ctx, view.ID, func(_ *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
+		return markSteps(steps, untold, func(step *domain.GoalStep) { step.ReplanRequestedAttempt = step.Attempt }, s.now().UTC()), nil
+	})
+	return state, err
+}
+
+func (s *Service) tellPlanner(ctx context.Context, goal domain.Goal, failed []StepView) error {
+	orchestrator, err := s.orchestrator(ctx, goal)
+	if err != nil {
 		return err
 	}
-	if orchestrator, err := s.orchestrator(ctx, goal); err == nil {
-		sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
-		defer cancel()
-		if err := s.sessions.Send(sendCtx, orchestrator, failureMessage(goal, failed), nil); err != nil {
-			s.log.WarnContext(ctx, "tell planner about failed goal steps", "goal", goal.ID, "err", err)
+	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	return s.sessions.Send(sendCtx, orchestrator, failureMessage(goal, failed), nil)
+}
+
+// markSteps applies mark to the steps that still serve the attempt they had in seen.
+func markSteps(steps []domain.GoalStep, seen []StepView, mark func(*domain.GoalStep), now time.Time) domain.GoalStepChanges {
+	attempts := make(map[string]int, len(seen))
+	for _, step := range seen {
+		attempts[step.ID] = step.Attempt
+	}
+	var changes domain.GoalStepChanges
+	for _, step := range steps {
+		if attempt, ok := attempts[step.ID]; ok && step.Attempt == attempt {
+			mark(&step)
+			step.UpdatedAt = now
+			changes.Update = append(changes.Update, step)
 		}
 	}
-	view.Goal = goal
-	return nil
+	return changes
 }
 
 func (s *Service) requestPlan(ctx context.Context, goal domain.Goal) error {
@@ -212,9 +289,16 @@ func (s *Service) requestPlan(ctx context.Context, goal domain.Goal) error {
 	if err := s.sessions.Send(sendCtx, orchestrator, planMessage(goal, steps, view), nil); err != nil {
 		return errors.Errorf("goal %s: ask planner: %w", goal.ID, err)
 	}
-	goal.PlannerSessionID = orchestrator
-	goal.UpdatedAt = s.now().UTC()
-	_, err = s.store.WriteGoal(ctx, goal, domain.GoalStepChanges{})
+	_, err = s.apply(ctx, goal.ID, func(current *domain.Goal, _ []domain.GoalStep) (domain.GoalStepChanges, error) {
+		if current.State != domain.GoalPlanning || current.PlannerSessionID != "" || current.PlanRequest != goal.PlanRequest {
+			return domain.GoalStepChanges{}, errUnchanged
+		}
+		current.PlannerSessionID = orchestrator
+		return domain.GoalStepChanges{}, nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return nil
+	}
 	return err
 }
 
@@ -231,6 +315,9 @@ func (s *Service) orchestrator(ctx context.Context, goal domain.Goal) (domain.Se
 	return sess.ID, nil
 }
 
+// dispatch starts the step's worker, on its dependency's branch when it
+// stacks on one, and links it to the step. A start that fails is tried again
+// after the backoff, from the same branch.
 func (s *Service) dispatch(ctx context.Context, view View, step StepView) error {
 	goal := view.Goal
 	parent, _ := s.orchestrator(ctx, goal)
@@ -245,21 +332,29 @@ func (s *Service) dispatch(ctx context.Context, view View, step StepView) error 
 	spawnCtx, cancel := context.WithTimeout(ctx, spawnTimeout)
 	defer cancel()
 	sess, _, _, err := s.sessions.Spawn(spawnCtx, cfg)
-	if err != nil && cfg.BaseBranch != "" {
-		cfg.BaseBranch = ""
-		sess, _, _, err = s.sessions.Spawn(spawnCtx, cfg)
-	}
 	if err != nil {
 		return errors.Errorf("goal %s step %s: start worker: %w", goal.ID, step.Key, err)
 	}
-	updated := step.GoalStep
-	updated.SessionID = sess.ID
-	updated.UpdatedAt = s.now().UTC()
-	goal.UpdatedAt = updated.UpdatedAt
-	if goal.PlannerSessionID == "" && parent != "" {
-		goal.PlannerSessionID = parent
+	// The worker is linked even when the goal changed meanwhile; only a step
+	// retried or removed since is left without it.
+	_, err = s.apply(ctx, goal.ID, func(current *domain.Goal, steps []domain.GoalStep) (domain.GoalStepChanges, error) {
+		for _, candidate := range steps {
+			if candidate.ID != step.ID || candidate.Attempt != step.Attempt || candidate.SessionID != "" {
+				continue
+			}
+			candidate.SessionID = sess.ID
+			candidate.UpdatedAt = s.now().UTC()
+			if current.PlannerSessionID == "" && parent != "" {
+				current.PlannerSessionID = parent
+			}
+			return domain.GoalStepChanges{Update: []domain.GoalStep{candidate}}, nil
+		}
+		return domain.GoalStepChanges{}, errUnchanged
+	})
+	if errors.Is(err, errUnchanged) {
+		s.log.WarnContext(ctx, "goal step changed while its worker started", "goal", goal.ID, "step", step.Key, "session", sess.ID)
+		return nil
 	}
-	_, err = s.store.WriteGoal(ctx, goal, domain.GoalStepChanges{Update: []domain.GoalStep{updated}})
 	return err
 }
 
@@ -335,7 +430,7 @@ func planMessage(goal domain.Goal, steps []domain.GoalStep, view View) string {
 		}
 		b.WriteString("Revise it: keep the keys of steps you keep, so their workers stay linked.\n")
 	}
-	fmt.Fprintf(&b, "\nRead the code you need, then break the goal into 2 to 12 steps that one worker each can finish in one pull request. Write the plan as JSON and save it with `ao plan set %s --file plan.json`:\n", goal.ID)
+	fmt.Fprintf(&b, "\nRead the code you need, then break the goal into 2 to 12 steps that one worker each can finish in one pull request. Write the plan as JSON and save it with `ao plan set %s --request %d --file plan.json`:\n", goal.ID, goal.PlanRequest)
 	b.WriteString(`{"summary": "<why this plan, one paragraph>", "steps": [{"key": "short-slug", "title": "...", "detail": "what the worker must do", "acceptanceCriteria": "how to tell it is done", "dependsOn": ["other-key"]}]}`)
 	b.WriteString("\n\nDo not spawn workers for these steps: AO starts one worker per step once the plan is approved, and reports failures back to you.")
 	return b.String()
