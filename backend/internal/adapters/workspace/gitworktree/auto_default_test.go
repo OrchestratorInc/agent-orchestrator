@@ -260,28 +260,54 @@ func TestReadDefaultBranchFileUsesOnlyCommittedRules(t *testing.T) {
 	write(repo, path, "Uncommitted change to reviewer rules.\n")
 
 	for _, branch := range []string{"", "main", "origin/main"} {
-		got, err := ws.ReadDefaultBranchFile(ctx, repo, branch, path)
+		got, err := ws.ReadDefaultBranchFile(ctx, repo, branch, path, 1024)
 		if err != nil || got != trusted {
 			t.Errorf("ReadDefaultBranchFile(%q) = %q, %v; want committed rules", branch, got, err)
 		}
 	}
 	for _, path := range []string{"guide/head-only.md", "guide/link.md", "guide/module", "guide/module/rules.md", "guide", "../outside.md", "/outside.md", `\outside.md`} {
-		if body, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path); err == nil {
+		if body, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path, 1024); err == nil {
 			t.Errorf("ReadDefaultBranchFile(%q) returned %q; want an error", path, body)
 		}
 	}
 	ws.waitForHeadRefreshes()
 	runGit(t, git, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
-	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "", path); err != nil || got != trusted {
+	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "", path, 1024); err != nil || got != trusted {
 		t.Errorf("ReadDefaultBranchFile without origin/HEAD = %q, %v; want committed rules", got, err)
 	}
 	ws.waitForHeadRefreshes()
 	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
-	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path); err != nil || got != trusted {
+	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path, 1024); err != nil || got != trusted {
 		t.Errorf("ReadDefaultBranchFile local fallback = %q, %v; want committed rules", got, err)
 	}
-	if body, err := ws.ReadDefaultBranchFile(ctx, repo, "origin/main", path); err == nil {
+	if body, err := ws.ReadDefaultBranchFile(ctx, repo, "origin/main", path, 1024); err == nil {
 		t.Errorf("ReadDefaultBranchFile(origin/main) without remote ref returned %q; want an error", body)
+	}
+}
+
+func TestReadDefaultBranchFileRejectsOversizedFileBeforeReading(t *testing.T) {
+	ws, git, repo, _ := newOrphanTestWorkspace(t)
+	t.Cleanup(ws.waitForHeadRefreshes)
+	ctx := context.Background()
+	const path = "rules.md"
+	body := strings.Repeat("r", 64)
+	if err := os.WriteFile(filepath.Join(repo, path), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, git, repo, "add", "--", path)
+	runGit(t, git, repo, "commit", "-m", "Add rules")
+	runGit(t, git, repo, "push", "origin", "main")
+	runGit(t, git, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+	if got, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path, 64); err != nil || got != body {
+		t.Fatalf("ReadDefaultBranchFile at the limit = %q, %v; want the file", got, err)
+	}
+	got, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path, 63)
+	if err == nil || !strings.Contains(err.Error(), "over the 63-byte limit") {
+		t.Fatalf("ReadDefaultBranchFile over the limit = %q, %v; want a size error", got, err)
+	}
+	if _, err := ws.ReadDefaultBranchFile(ctx, repo, "main", path, 0); err == nil {
+		t.Fatal("ReadDefaultBranchFile with maxBytes 0 succeeded; want an error")
 	}
 }
 

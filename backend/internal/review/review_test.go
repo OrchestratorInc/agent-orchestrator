@@ -3822,7 +3822,10 @@ func TestFailedReviewLaunchKeepsArchivedReviewerHidden(t *testing.T) {
 
 type ruleFileFunc func(ctx context.Context, repo, branch, path string) (string, error)
 
-func (f ruleFileFunc) ReadDefaultBranchFile(ctx context.Context, repo, branch, path string) (string, error) {
+func (f ruleFileFunc) ReadDefaultBranchFile(ctx context.Context, repo, branch, path string, maxBytes int) (string, error) {
+	if maxBytes != domain.MaxProjectRulesBytes {
+		return "", fmt.Errorf("maxBytes = %d, want the project rules cap %d", maxBytes, domain.MaxProjectRulesBytes)
+	}
 	return f(ctx, repo, branch, path)
 }
 

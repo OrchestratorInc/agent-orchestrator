@@ -107,9 +107,10 @@ type botGetter interface {
 	GetBot(ctx stdctx.Context, id domain.BotID) (domain.Bot, bool, error)
 }
 
-// ProjectRuleFiles reads a file from a registered project's trusted default branch.
+// ProjectRuleFiles reads a file from a registered project's trusted default branch,
+// rejecting a file larger than maxBytes before loading it.
 type ProjectRuleFiles interface {
-	ReadDefaultBranchFile(ctx stdctx.Context, repo, branch, path string) (string, error)
+	ReadDefaultBranchFile(ctx stdctx.Context, repo, branch, path string, maxBytes int) (string, error)
 }
 
 // Deps wires the engine.
@@ -2215,7 +2216,7 @@ func (e *Engine) reviewerRules(ctx stdctx.Context, id domain.ProjectID) (string,
 	if e.ruleFiles == nil {
 		return "", errors.Errorf("reviewerRulesFile %q: no rules file reader is configured", path)
 	}
-	body, err := e.ruleFiles.ReadDefaultBranchFile(ctx, project.Path, project.Config.WorktreeBaseBranch(), path)
+	body, err := e.ruleFiles.ReadDefaultBranchFile(ctx, project.Path, project.Config.WorktreeBaseBranch(), path, domain.MaxProjectRulesBytes)
 	if err != nil {
 		return "", errors.Errorf("reviewerRulesFile %q: read from the project default branch: %w", path, err)
 	}
