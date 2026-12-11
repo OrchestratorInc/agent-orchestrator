@@ -38,7 +38,7 @@ func newOrchestratorListCommand(ctx *commandContext) *cobra.Command {
 			return ctx.listOrchestrators(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
