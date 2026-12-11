@@ -122,7 +122,10 @@ export function useCloudAgentAccountActions() {
 		 */
 		refreshLimits: async () => {
 			const identity = refreshIdentity.current;
-			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) return;
+			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) {
+				await refresh();
+				return;
+			}
 			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
 			let readings: CloudCpAgentAccountLimits[] | null = null;
 			let failure: unknown = null;
