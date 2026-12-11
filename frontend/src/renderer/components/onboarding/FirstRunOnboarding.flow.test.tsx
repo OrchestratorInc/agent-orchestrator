@@ -45,7 +45,8 @@ vi.mock("../../lib/cloud-session", async (importOriginal) => ({
 
 vi.mock("../../hooks/useSystemRequirementsGate", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useSystemRequirementsGate")>()),
-	useSystemRequirementsGate: () => ({ checking: false, requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
+	// As in the app, the requirements query waits for the daemon's URL, so it is still checking until then.
+	useSystemRequirementsGate: () => ({ checking: mocks.daemonStatus.state !== "ready", requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
 	useGitHubAuthRequirement: () => ({ isPending: false, data: { satisfied: mocks.ghReady } }),
 }));
 
