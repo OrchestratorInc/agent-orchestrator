@@ -709,7 +709,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				if (route && sessionLink) {
 					event.preventDefault();
-					onSessionLinkOpen?.(route);
+					if (sessionRoute && (event.metaKey || event.ctrlKey || event.altKey)) void openLinkInSystemBrowser(href!);
+					else onSessionLinkOpen?.(route);
 					return;
 				}
 				// A PR a local session owns opens in its PR view; a modified click,

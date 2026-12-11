@@ -616,6 +616,8 @@ describe("ChatMarkdown", () => {
 		await userEvent.setup().click(own);
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		fireEvent.click(own, { metaKey: true });
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url));
 		await userEvent.setup().click(other);
 		expect(openExternal).toHaveBeenCalledWith(otherHost);
 		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
