@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -54,6 +55,7 @@ const SOURCE_ID_PATTERN = /^[0-9a-f]{32}$/;
 // `os_crypt.app_bound_encrypted_key` and Chrome only releases it to itself, so
 // these values can never be decrypted by another app.
 const APP_BOUND_ENCRYPTION_PREFIX = "v20";
+const OMITTED_COOKIE_WARNINGS = new Set<BrowserImportWarning["code"]>(["encrypted-cookies-skipped", "cookie-encryption-unsupported", "isolated-cookies-skipped", "invalid-cookies-skipped", "cookie-limit-truncated"]);
 
 type BrowserFamily = "chromium" | "firefox" | "safari";
 
@@ -596,6 +598,7 @@ export class BrowserProfileImportService {
 	private activeController: AbortController | null = null;
 	private disposePromise: Promise<void> | null = null;
 	private disposed = false;
+	private readonly lifetime = new AbortController();
 
 	constructor(private readonly options: BrowserProfileImportOptions) {
 		this.context = {
@@ -616,6 +619,7 @@ export class BrowserProfileImportService {
 	dispose(): Promise<void> {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
+		this.lifetime.abort();
 		this.activeController?.abort();
 		const activeImport = this.activeImport;
 		this.disposePromise = (async () => {
@@ -708,6 +712,42 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
+	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }> {
+		if (this.disposed) throw new AoError("BROWSER_IMPORT_UNAVAILABLE", "Browser profile import is unavailable.");
+		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
+		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new AoError("BROWSER_IMPORT_SOURCE_INVALID", "Browser import source is invalid.");
+		const staging = path.join(this.stagingRoot(), randomUUID());
+		let sourceRoots: string[] = [];
+		try {
+			const sources = await this.discoverInternal(undefined, { sourceId, includeProtectedSource: true });
+			sourceRoots = sources.map((source) => source.root);
+			const source = sources.find((candidate) => candidate.public.id === sourceId);
+			if (!source) throw new AoError("BROWSER_IMPORT_SOURCE_GONE", "The selected browser source is no longer available.");
+			const selected = selectedProfiles(source, profileIds);
+			await mkdir(staging, { recursive: true, mode: 0o700 });
+			const budget = new SourceBudget();
+			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
+			const cookies: ImportedCookie[] = [];
+			const warnings: BrowserImportWarning[] = [];
+			for (const profile of selected) {
+				throwIfImportAborted(signal);
+				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
+				cookies.push(...data.cookies);
+				warnings.push(...data.warnings.filter((warning) => OMITTED_COOKIE_WARNINGS.has(warning.code)));
+			}
+			throwIfImportAborted(signal);
+			return {
+				cookies: dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				warnings: mergeWarnings(warnings),
+			};
+		} catch (error) {
+			throw redactImportPaths(error, sourceRoots, this.stagingBase());
+		} finally {
+			await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+			await removeEmptyDirectory(this.stagingRoot());
+		}
+	}
+
 	async import(
 		rawRequest: BrowserImportRequest,
 		onProgress: (progress: BrowserImportProgress) => void,
@@ -747,7 +787,7 @@ export class BrowserProfileImportService {
 			sourceRoots = sources.map((source) => source.root);
 			const request = validateRequest(rawRequest, sources, this.options.profileStore.profiles);
 			const source = sources.find((candidate) => candidate.public.id === request.sourceId)!;
-			const selected = request.profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+			const selected = selectedProfiles(source, request.profileIds);
 			onProgress({ requestId: request.requestId, phase: "preparing", completed: 0, total: selected.length });
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
@@ -830,7 +870,7 @@ export class BrowserProfileImportService {
 				onProgress({ requestId: request.requestId, phase: "importing", completed: index + 1, total: groups.length });
 			}
 			// Only a committed import may become the default; see createProfile.
-			if (created[0]) await this.options.profileStore.claimDefaultIfFirst(created[0].id);
+			if (created[0]) await this.options.profileStore.claimDefaultForImport(created[0].id);
 			return { sourceName: source.public.name, entries: results };
 		} catch (error) {
 			const cleanupFailures: string[] = [];
@@ -878,7 +918,8 @@ function redactImportPaths(error: unknown, sourceRoots: string[], stagingRoot: s
 	for (const variant of new Set([stagingRoot, stagingRoot.replaceAll("\\", "/")])) {
 		message = message.replaceAll(variant, "<browser import staging>");
 	}
-	return new Error(message || "Browser data could not be imported.");
+	message ||= "Browser data could not be imported.";
+	return error instanceof AoError ? new AoError(error.code, message) : new Error(message);
 }
 
 function validateRequest(
@@ -890,15 +931,7 @@ function validateRequest(
 	if (typeof request.sourceId !== "string" || !SOURCE_ID_PATTERN.test(request.sourceId)) throw new Error("Browser import source is invalid.");
 	const source = sources.find((candidate) => candidate.public.id === request.sourceId);
 	if (!source) throw new Error("The selected browser source is no longer available.");
-	if (
-		!Array.isArray(request.profileIds) ||
-		request.profileIds.length === 0 ||
-		request.profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
-		new Set(request.profileIds).size !== request.profileIds.length ||
-		request.profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
-	) {
-		throw new Error("Selected browser profiles are invalid.");
-	}
+	selectedProfiles(source, request.profileIds);
 	if (request.includeCookies !== true && request.includeHistory !== true) throw new Error("Select cookies, history, or both.");
 	const destination = request.destination;
 	if (!isRecord(destination) || (destination.mode !== "separate" && destination.mode !== "merge")) {
@@ -928,10 +961,23 @@ function validateRequest(
 	return request;
 }
 
+function selectedProfiles(source: InternalSource, profileIds: unknown): InternalSourceProfile[] {
+	if (
+		!Array.isArray(profileIds) ||
+		profileIds.length === 0 ||
+		profileIds.length > BROWSER_IMPORT_MAX_SOURCE_PROFILES ||
+		new Set(profileIds).size !== profileIds.length ||
+		profileIds.some((id) => typeof id !== "string" || !source.profiles.some((profile) => profile.id === id))
+	) {
+		throw new Error("Selected browser profiles are invalid.");
+	}
+	return profileIds.map((id) => source.profiles.find((profile) => profile.id === id)!);
+}
+
 async function readProfileData(
 	source: InternalSource,
 	profile: InternalSourceProfile,
-	request: BrowserImportRequest,
+	request: Pick<BrowserImportRequest, "includeCookies" | "includeHistory">,
 	staging: string,
 	budget: SourceBudget,
 	decryptor: ChromiumCookieDecryptor | null,
@@ -1047,15 +1093,18 @@ async function snapshotSQLite(
 ): Promise<string> {
 	const destination = path.join(staging, `${randomUUID()}-${path.basename(database)}`);
 	const canonical = await preflightContainedFile(database, profileRoot, SOURCE_FILE_MAX_BYTES, budget);
-	for (const suffix of ["-wal", "-shm"]) {
+	const sidecars: string[] = [];
+	for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
 		try {
 			await preflightContainedFile(`${database}${suffix}`, profileRoot, SOURCE_SIDECAR_MAX_BYTES, budget);
+			sidecars.push(suffix);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
-	const source = new Database(canonical, { readonly: true, fileMustExist: true, timeout: 5_000 });
+	const source = new Database(canonical, { readonly: true, fileMustExist: true, timeout: 1_000 });
 	const temporarySnapshots: string[] = [];
+	let backupError: unknown;
 	try {
 		source.pragma("query_only = ON");
 		for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1066,9 +1115,10 @@ async function snapshotSQLite(
 				await source.backup(temporary);
 			} catch (error) {
 				await rm(temporary, { force: true }).catch(() => undefined);
-				if (attempt === 0) continue;
-				if (browserName) throw temporarySnapshotError(browserName);
-				throw error;
+				backupError = error;
+				// A running Chromium browser holds its databases in exclusive
+				// locking mode, so retrying the backup cannot help.
+				break;
 			}
 			const output = await stat(temporary).catch((error) => {
 				if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -1085,7 +1135,16 @@ async function snapshotSQLite(
 			await rename(temporary, destination);
 			return destination;
 		}
+		// A locked database makes backup() reject, or resolve without writing
+		// anything. Either way the source files can still be copied.
+		try {
+			await copySQLiteSnapshot(canonical, sidecars, staging, destination);
+			return destination;
+		} catch {
+			// Report the original failure below.
+		}
 		if (browserName) throw temporarySnapshotError(browserName);
+		if (backupError !== undefined) throw backupError;
 		throw new Error("Orchestrator's temporary browser data snapshot disappeared before it could be read. Restart Orchestrator and retry the import.");
 	} catch (error) {
 		await rm(destination, { force: true }).catch(() => undefined);
@@ -1095,6 +1154,76 @@ async function snapshotSQLite(
 			await rm(temporary, { force: true }).catch(() => undefined);
 		}
 		source.close();
+	}
+}
+
+const SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"] as const;
+const SQLITE_COPY_ATTEMPTS = 3;
+
+// Copies a database that SQLite cannot open in place. Chromium keeps History
+// and Cookies in exclusive locking mode while the browser runs, but the files
+// themselves stay readable. The copy carries the rollback journal or WAL so
+// SQLite can recover a consistent state from it, never touching the source.
+async function copySQLiteSnapshot(
+	canonical: string,
+	sidecars: string[],
+	staging: string,
+	destination: string,
+): Promise<void> {
+	let lastError: unknown;
+	for (let attempt = 0; attempt < SQLITE_COPY_ATTEMPTS; attempt += 1) {
+		const directory = path.join(staging, randomUUID());
+		await mkdir(directory, { recursive: true, mode: 0o700 });
+		const copy = path.join(directory, "source.sqlite");
+		try {
+			await copyRegularFile(canonical, copy, SOURCE_FILE_MAX_BYTES);
+			// The -shm index is rebuilt from the WAL; a stale copy only misleads.
+			for (const suffix of sidecars.filter((candidate) => candidate !== "-shm")) {
+				try {
+					await copyRegularFile(`${canonical}${suffix}`, `${copy}${suffix}`, SOURCE_SIDECAR_MAX_BYTES);
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				}
+			}
+			// Read-write on the private copy so a hot journal or WAL is replayed.
+			const database = new Database(copy, { fileMustExist: true, timeout: 1_000 });
+			try {
+				const check = database.prepare("PRAGMA quick_check").get() as { quick_check?: unknown } | undefined;
+				if (check?.quick_check !== "ok") throw new Error("Browser database copy is inconsistent.");
+				await database.backup(destination);
+			} finally {
+				database.close();
+			}
+			await chmod(destination, 0o600);
+			return;
+		} catch (error) {
+			lastError = error;
+			await rm(destination, { force: true }).catch(() => undefined);
+		} finally {
+			await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+		}
+	}
+	throw lastError;
+}
+
+async function copyRegularFile(source: string, destination: string, maxBytes: number): Promise<void> {
+	const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
+	const input = await open(source, constants.O_RDONLY | noFollow);
+	try {
+		const opened = await input.stat();
+		if (!opened.isFile() || opened.size > maxBytes) {
+			throw new Error("Browser source file exceeds the snapshot size limit.");
+		}
+		const bytes = await input.readFile();
+		if (bytes.length > maxBytes) throw new Error("Browser source file exceeds the snapshot size limit.");
+		const output = await open(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+		try {
+			await output.writeFile(bytes);
+		} finally {
+			await output.close();
+		}
+	} finally {
+		await input.close();
 	}
 }
 
@@ -1142,6 +1271,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 		const columns = tableColumns(database, "moz_cookies");
 		const hasOriginAttributes = columns.has("originAttributes");
 		const hasSameSite = columns.has("sameSite");
+		const expiryPerSecond = numberValue(database.pragma("user_version", { simple: true })) >= 16 ? 1_000 : 1;
 		const isolationWhere = hasOriginAttributes ? "WHERE COALESCE(originAttributes, '') = ''" : "";
 		const total = countRows(database, "moz_cookies");
 		const eligible = countRows(database, "moz_cookies", isolationWhere);
@@ -1160,7 +1290,7 @@ function readFirefoxCookies(file: string, now: Date): { cookies: ImportedCookie[
 			name: row.name,
 			value: row.value,
 			path: row.path,
-			expires: numberValue(row.expiry),
+			expires: numberValue(row.expiry) / expiryPerSecond,
 			secure: booleanValue(row.isSecure),
 			httpOnly: booleanValue(row.isHttpOnly),
 			sameSite: firefoxSameSite(numberValue(row.sameSite)),

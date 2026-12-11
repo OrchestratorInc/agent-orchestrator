@@ -14,8 +14,15 @@ import { useTelemetryPolicyStore } from "../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../stores/analytics-opt-out-store";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { harnessSettingsSectionMock, triageLaunch } = vi.hoisted(() => ({
-	harnessSettingsSectionMock: vi.fn(), triageLaunch: vi.fn(),
+const { harnessSettingsSectionMock, triageLaunch, captureRendererEventMock } = vi.hoisted(() => ({
+	harnessSettingsSectionMock: vi.fn(),
+	triageLaunch: vi.fn(),
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("../lib/telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
 }));
 vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
 
@@ -124,10 +131,10 @@ vi.mock("../lib/bridge", () => ({
 		daemon: { getStatus: getDaemonStatus },
 		remotes: { list: vi.fn(async () => []) },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -257,13 +264,36 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, sideChats: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", chatFollowUpMode: "queue", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
 });
 
 describe("GlobalSettingsForm", () => {
+	it("offers open orchestrator on project click on by default and saves the switch", async () => {
+		const user = userEvent.setup();
+		captureRendererEventMock.mockClear();
+		renderForm("general");
+		const toggle = screen.getByRole("switch", { name: "Open orchestrator on project click" });
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: false,
+			source: "settings",
+		});
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
+		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+			opens_orchestrator: true,
+			source: "settings",
+		});
+	});
+
 	it("offers navigation gestures off by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
@@ -296,6 +326,12 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
+	});
+
+	it("has no Interface v2 switch", async () => {
+		renderForm("general");
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Interface v2" })).not.toBeInTheDocument();
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {
@@ -355,19 +391,27 @@ describe("GlobalSettingsForm", () => {
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
 	});
 
-	it("reveals the Side chats toggle only in Developer mode and persists it", async () => {
+	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		await screen.findByRole("switch", { name: "Developer mode" });
+		expect(screen.queryByRole("switch", { name: "Orchestrator attribution (beta)" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator attribution (beta)" });
+		// Off until the daemon reports the setting.
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+	});
+
+	it("has no Side chats switch, in or out of Developer mode", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("switch", { name: "Developer mode" }));
-		const toggle = await screen.findByRole("switch", { name: "Side chats" });
-		expect(toggle).toHaveAttribute("aria-checked", "false");
-
-		await user.click(toggle);
-		expect(window.localStorage.getItem("ao.sideChats")).toBe("true");
-		expect(useUiStore.getState().sideChats).toBe(true);
+		await screen.findByRole("switch", { name: "Split panes" });
+		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 	});
 
 	it("offers Chrome mode only in Developer mode, as a link to the Browser settings", async () => {
@@ -456,6 +500,24 @@ describe("GlobalSettingsForm", () => {
 		await user.click(await screen.findByRole("menuitem", { name: "Enter sends; Shift+Enter inserts newline" }));
 		expect(useUiStore.getState().chatSendKeyMode).toBe("enter");
 		expect(window.localStorage.getItem("ao.chatSendKeyMode")).toBe("enter");
+	});
+
+	it("selects and persists both mid-turn follow-up modes in General settings", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const preference = await screen.findByLabelText("While agent is working");
+		expect(preference).toHaveTextContent("Queue for next turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Steer running turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("steer");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("steer");
+		expect(preference).toHaveTextContent("Steer running turn");
+
+		await user.click(preference);
+		await user.click(await screen.findByRole("menuitem", { name: "Queue for next turn" }));
+		expect(useUiStore.getState().chatFollowUpMode).toBe("queue");
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe("queue");
 	});
 
 	it("toggles sound notifications on and persists the change", async () => {
@@ -733,9 +795,11 @@ describe("GlobalSettingsForm", () => {
 		getVersion.mockResolvedValue("1.4.0-nightly.202608271030");
 		renderForm();
 		// The channel badge is gone (it repeated the channel picker); an installed
-		// nightly is identified by its full stamp under the base version.
+		// nightly shows its base version, with the full stamp in the label's
+		// tooltip and accessible name.
 		await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0"));
-		expect(await screen.findByText("1.4.0-nightly.202608271030")).toBeInTheDocument();
+		expect(screen.getByTestId("app-version")).toHaveAttribute("title", "1.4.0-nightly.202608271030");
+		expect(screen.getByTestId("app-version")).toHaveAttribute("aria-label", "Current version - v1.4.0-nightly.202608271030");
 	});
 
 	it("shows a repeated timeout once and keeps manual retry available", async () => {
@@ -792,8 +856,8 @@ describe("GlobalSettingsForm", () => {
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
-		// The slot keeps one description line while the button owns the feedback.
-		expect(statusLine).toHaveClass("min-h-4");
+		// The row keeps the updater's last answer while the button owns the feedback.
+		expect(statusLine).not.toBeEmptyDOMElement();
 
 		act(() => finishCheck());
 		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
@@ -818,8 +882,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
@@ -877,7 +943,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(checkedAt);
-		expect(await screen.findByTestId("update-checked-at")).toHaveTextContent(formatted);
+		// The row says how long ago; the exact time is the tooltip.
+		const checked = await screen.findByTestId("update-checked-at");
+		expect(checked.querySelector("[title]")).toHaveAttribute("title", formatted);
 		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
 	});
 
@@ -952,7 +1020,7 @@ describe("GlobalSettingsForm", () => {
 		expect(`${github.origin}${github.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
 		expect(github.searchParams.get("body")).toContain("Safe diagnostics");
 		expect(openExternal).toHaveBeenCalledWith("https://discord.gg/WjKNa7EbB8");
-		expect(openExternal).toHaveBeenCalledWith("mailto:prasad@untrivial.ai?cc=prateek@untrivial.ai");
+		expect(openExternal).toHaveBeenCalledWith("mailto:prasad@untrivial.ai?cc=prateek@orchestrator.inc");
 		expect(writeText).not.toHaveBeenCalled();
 	});
 

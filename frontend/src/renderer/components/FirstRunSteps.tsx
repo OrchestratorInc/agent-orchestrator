@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { ChevronLeft, FolderClosed, MessageSquarePlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -8,7 +8,16 @@ import aoMascot from "../../../assets/ao-mascot.svg";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
 import { useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
-import { completeOnboardingStepIfViewed, reportOnboardingStep } from "../lib/onboarding-telemetry";
+import {
+	completeOnboardingStepIfViewed,
+	finishOnboardingAction,
+	onboardingActionAttempt,
+	onboardingInProgress,
+	reportOnboardingStep,
+	skipOnboardingStep,
+	startOnboardingAction,
+	useOnboardingStep,
+} from "../lib/onboarding-telemetry";
 import { agentLabel } from "../lib/agent-options";
 import { type ImportCandidate, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown } from "../lib/session-import";
 import { useShellMaybe } from "../lib/shell-context";
@@ -23,6 +32,7 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
+import { MOTION_S } from "@/lib/motion";
 
 /** Header shared by the steps after the welcome screen: back, title and subtext, close. */
 function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onBack: () => void; onClose: () => void; disabled?: boolean; title: string; description: string }) {
@@ -30,11 +40,11 @@ function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onB
 	return (
 		<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 			<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.cloneBack")} disabled={disabled} onClick={onBack}>
-				<ChevronLeft className="size-4" aria-hidden="true" />
+				<ChevronLeft className="size-icon-md" aria-hidden="true" />
 			</Button>
 			<div className="min-w-0 flex-1 pr-8">
-				<Dialog.Title className="text-balance text-[18px] font-semibold text-[var(--color-text-import-title)]">{title}</Dialog.Title>
-				<Dialog.Description className="mt-1 text-[13px] leading-5 text-muted-foreground">{description}</Dialog.Description>
+				<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{title}</DialogTitle>
+				<DialogDescription className="mt-1 text-control leading-5 text-muted-foreground">{description}</DialogDescription>
 			</div>
 			<CloseButton aria-label={t("createProject.cloneClose")} disabled={disabled} onClick={onClose} />
 		</div>
@@ -51,8 +61,8 @@ export function FirstRunWelcome({ disabled, onNext }: { disabled?: boolean; onNe
 	return (
 		<div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
 			<img alt="" className="size-16" draggable={false} src={aoMascot} />
-			<Dialog.Title className="mt-5 text-balance text-[18px] font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</Dialog.Title>
-			<Dialog.Description className="mt-2 max-w-[34ch] text-pretty text-[13px] leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</Dialog.Description>
+			<DialogTitle className="mt-5 text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("firstRun.welcomeTitle")}</DialogTitle>
+			<DialogDescription className="mt-2 max-w-[34ch] text-pretty text-control leading-5 text-muted-foreground">{t("firstRun.welcomeBody")}</DialogDescription>
 			<Button type="button" variant="primary" className="mt-6 w-full" autoFocus disabled={disabled} onClick={onNext}>{t("firstRun.getStarted")}</Button>
 		</div>
 	);
@@ -113,13 +123,15 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	authRefetch.current = auth.refetch;
 	const readyRef = useRef(onReady);
 	readyRef.current = onReady;
+	// This panel also serves the clone dialog long after onboarding; it reports
+	// to the funnel only while onboarding (the first-run window or the tour) shows.
 	const install = useInstallRunner(() => {
 		void Promise.resolve(query.refetch())
 			.then(() => authRefetch.current())
 			.then((result) => {
 				if (result.data?.satisfied) readyRef.current();
 			});
-	});
+	}, () => (onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined));
 	const { inspect } = install;
 	useEffect(() => {
 		if (cliMissing) void inspect("gh");
@@ -129,7 +141,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	// needed, abandoned if the window goes away first, completed once signed in.
 	const needsSetup = cliMissing || auth.data?.satisfied === false;
 	useEffect(() => {
-		if (!needsSetup) return;
+		if (!needsSetup || !onboardingInProgress()) return;
 		reportOnboardingStep("github_auth", "viewed");
 		const onHide = () => reportOnboardingStep("github_auth", "abandoned");
 		window.addEventListener("pagehide", onHide);
@@ -140,14 +152,36 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	const signedIn = auth.data?.satisfied === true;
 	useEffect(() => {
 		if (!signedIn) return;
+		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
 		completeOnboardingStepIfViewed("github_auth");
 		if (terminal) closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
 		readyRef.current();
 	}, [signedIn, terminal, closeTerminal, terminalQuery.clear]);
+	// The onboarding attempt this panel's own Sign in started, if any. Its
+	// login failing ends only that one: an attempt started elsewhere (the
+	// Tools page's login, before Skip setup) is not this panel's to end.
+	const ownAttempt = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (startLogin.isError && ownAttempt.current !== undefined) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "start_failed", attempt: ownAttempt.current });
+	}, [startLogin.isError]);
 	// The login process ending usually means it finished; confirm with a fresh check.
 	useEffect(() => {
-		if (terminalState === "exited" || terminalState === "error") void authRefetch.current();
+		if (terminalState !== "exited" && terminalState !== "error") return;
+		// The attempt this login belonged to, so a retry started before the check answers is left alone.
+		const attempt = ownAttempt.current;
+		void authRefetch.current().then((result) => {
+			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+		});
 	}, [terminalState]);
+	const signIn = () => {
+		if (onboardingInProgress()) {
+			startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
+			ownAttempt.current = onboardingActionAttempt("gh_sign_in", "gh");
+		} else {
+			ownAttempt.current = undefined;
+		}
+		startLogin.mutate();
+	};
 
 	const loginEnded = terminalState === "exited" || terminalState === "error";
 	return (
@@ -171,8 +205,8 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 						className="w-full"
 						disabled={startLogin.isPending || (loginRunning && !loginEnded)}
 						onClick={() => {
-							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); startLogin.mutate(); } });
-							else startLogin.mutate();
+							if (loginEnded && terminal) closeTerminal(terminal.handleId, { onSuccess: () => { terminalQuery.clear(); setTerminalState("idle"); signIn(); } });
+							else signIn();
 						}}
 					>
 						{startLogin.isPending ? t("startup.githubLoginStarting") : loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
@@ -259,10 +293,28 @@ export function FirstRunImport({
 	useImportOfferShown("onboarding", true);
 	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
 	const nothingToImport = !expanded && (preview.isError || (preview.isSuccess && !chats.length));
+	// The onboarding funnel's import step, viewed once the scan has found chats
+	// to offer (so the view carries how many): Skip and Choose folders report
+	// themselves; the folder count is on ao.session_imports.completed.
+	const completeImport = useOnboardingStep("import_chats", preview.isSuccess && chats.length > 0, {
+		autoComplete: false,
+		viewed: { chats_found: chats.length },
+	});
+	const skip = () => {
+		skipOnboardingStep("import_chats", "user");
+		onSkip();
+	};
+	const imported = () => {
+		completeImport();
+		onImported();
+	};
 	const nothingRef = useRef(onNothingToImport);
 	nothingRef.current = onNothingToImport;
 	useEffect(() => {
-		if (nothingToImport) nothingRef.current();
+		if (!nothingToImport) return;
+		// Only a scan that answered says there is nothing to do; a failed one moves on unreported.
+		if (preview.isSuccess) skipOnboardingStep("import_chats", "already_done");
+		nothingRef.current();
 	}, [nothingToImport]);
 	const agents = [...new Set(chats.map((chat) => chat.harness))];
 	const header = (
@@ -287,7 +339,7 @@ export function FirstRunImport({
 								))}
 							</span>
 						) : null}
-						<p className="min-w-0 text-pretty text-[13px] leading-5 text-foreground">
+						<p className="min-w-0 text-pretty text-control leading-5 text-foreground">
 							{preview.isPending
 								? t("sessionImport.reading")
 								: t("firstRun.importFound", { count: chats.length, agents: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel)) })}
@@ -295,7 +347,7 @@ export function FirstRunImport({
 					</div>
 				</div>
 				<div className="flex items-center justify-end gap-3 p-4">
-					<Button type="button" variant="secondary" onClick={onSkip}>{t("firstRun.skip")}</Button>
+					<Button type="button" variant="secondary" onClick={skip}>{t("firstRun.skip")}</Button>
 					<Button type="button" variant="primary" disabled={!chats.length} onClick={() => setExpanded(true)}>{t("firstRun.importChoose")}</Button>
 				</div>
 			</div>
@@ -307,8 +359,8 @@ export function FirstRunImport({
 			<FolderImport
 				source="onboarding"
 				cancelLabel={t("firstRun.skip")}
-				onCancel={onSkip}
-				onImported={onImported}
+				onCancel={skip}
+				onImported={imported}
 				onImporting={setImporting}
 				bodyClassName="flex max-h-[min(360px,calc(100svh-240px))] min-h-0 flex-col gap-4 overflow-y-auto px-4 pt-4 settings-thin-scrollbar"
 				footerClassName="flex items-center justify-end gap-3 p-4"
@@ -348,8 +400,8 @@ export function FirstRunSources({
 		>
 			<span className="flex shrink-0 text-muted-foreground group-hover:text-foreground">{icon}</span>
 			<span className="min-w-0">
-				<span className="block text-[14px] font-medium text-foreground">{label}</span>
-				<span className="mt-1 block text-pretty text-[12px] leading-5 text-muted-foreground">{hint}</span>
+				<span className="block text-body font-medium text-foreground">{label}</span>
+				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
 		</Pressable>
 	);
@@ -357,7 +409,7 @@ export function FirstRunSources({
 		<div>
 			<FirstRunHeader onBack={onBack} onClose={onClose} disabled={disabled} title={t("firstRun.startProject")} description={t("firstRun.description")} />
 			<div className="space-y-2 px-4 pb-4 pt-4">
-				<p className="text-[13px] font-semibold text-[var(--color-text-import-title)]">{t(gh.hasGitHub ? "firstRun.pickRepo" : "createProject.cloneRepositoryUrl")}</p>
+				<p className="text-control font-semibold text-[var(--color-text-import-title)]">{t(gh.hasGitHub ? "firstRun.pickRepo" : "createProject.cloneRepositoryUrl")}</p>
 				{gh.hasGitHub ? (
 					<GitHubRepoPicker disabled={disabled} value="" onChange={onPickRepo} />
 				) : !gh.known ? (
@@ -373,7 +425,7 @@ export function FirstRunSources({
 						<Input
 							autoCapitalize="none"
 							autoComplete="off"
-							className="bg-[var(--color-bg-import-card)] text-[13px]"
+							className="bg-[var(--color-bg-import-card)] text-control"
 							disabled={disabled}
 							placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
 							spellCheck={false}
@@ -384,10 +436,10 @@ export function FirstRunSources({
 					</form>
 				)}
 			</div>
-			<p className="px-4 pb-2 text-[13px] font-semibold text-[var(--color-text-import-title)]">{t("firstRun.orStart")}</p>
+			<p className="px-4 pb-2 text-control font-semibold text-[var(--color-text-import-title)]">{t("firstRun.orStart")}</p>
 			<div className="grid grid-cols-2 gap-3 px-4 pb-4 max-[520px]:grid-cols-1">
-				{tile(<FolderClosed className="size-6" aria-hidden="true" />, t("createProject.openLocal"), t("createProject.openLocalDesc"), onOpenLocalFolder)}
-				{tile(<MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), onStartStandaloneAgent)}
+				{tile(<FolderClosed className="size-icon-display" aria-hidden="true" />, t("createProject.openLocal"), t("createProject.openLocalDesc"), onOpenLocalFolder)}
+				{tile(<MessageSquarePlus className="size-icon-display" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), onStartStandaloneAgent)}
 			</div>
 		</div>
 	);
@@ -412,7 +464,7 @@ export function AnimatedStepBody({ children }: { children: ReactNode }) {
 			className="relative min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
 			initial={false}
 			animate={{ height }}
-			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
+			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: MOTION_S.slow, bounce: 0 }}
 		>
 			<div ref={bodyRef} className="flow-root">{children}</div>
 		</motion.div>

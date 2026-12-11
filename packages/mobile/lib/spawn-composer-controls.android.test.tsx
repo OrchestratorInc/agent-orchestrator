@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
+	tap: vi.fn(),
 }));
 
 vi.mock("./ThemeProvider", () => ({
@@ -11,7 +12,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 	useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme),
 }));
-vi.mock("./haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("./harnessLogoAssets", () => ({ logoFor: (harness?: string) => (harness === "codex" || harness === "opencode" ? `logo:${harness}` : null) }));
 vi.mock("./effort-gauge", async () => {
 	const React = await import("react");
@@ -33,6 +34,7 @@ vi.mock("react-native", async () => {
 				return { remove: () => backHandlers.delete(handler) };
 			},
 		},
+		PixelRatio: { getFontScale: () => 1 },
 		Platform: { OS: "android" },
 		StyleSheet: { create: (styles: object) => styles, hairlineWidth: 0.5 },
 		View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("View", props, children),
@@ -67,10 +69,12 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 vi.mock("@expo/ui/jetpack-compose/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return {
+		align: record("align"),
 		background: record("background"),
 		clip: record("clip"),
 		fillMaxWidth: record("fillMaxWidth"),
 		height: record("height"),
+		onSizeChanged: (handler: (size: { width: number; height: number }) => void) => ({ modifier: "onSizeChanged", args: [], handler }),
 		padding: record("padding"),
 		semantics: record("semantics"),
 		size: record("size"),
@@ -129,6 +133,9 @@ const baseProps = (overrides: Partial<Props> = {}): Props => ({
 
 async function render(props: Props) {
 	await act(async () => { renderer = create(<SpawnComposerControls {...props} />); });
+	// The composer lays out as on a phone: the effort slider floats that high.
+	const composer = renderer!.root.findAll((node) => typeof node.type === "string" && typeof node.props.onLayout === "function")[0];
+	await act(async () => composer.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 120 } } }));
 	return renderer!.root;
 }
 
@@ -184,6 +191,29 @@ describe("Android spawn selectors", () => {
 		expect(props.onSelectHost).toHaveBeenCalledWith("host-b");
 		expect(fixtures.select).toHaveBeenCalledOnce();
 		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+	});
+
+	// The popup hears a tap on its trigger as the finger lands and closes; the
+	// trigger's click as it lifts opened it again, and the menu flickered.
+	it("closes a menu on a second tap of its trigger, and another trigger still opens its own", async () => {
+		const root = await render(baseProps());
+		await act(async () => trigger(root, "spawn-host").props.onClick());
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(true);
+		await act(async () => {
+			menuOf(trigger(root, "spawn-host")).props.onDismissRequest();
+			trigger(root, "spawn-host").props.onClick();
+		});
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+
+		await act(async () => trigger(root, "spawn-host").props.onClick());
+		// A tap on the project's selector closes the machine's menu as it lands
+		// and opens the project's as it lifts.
+		await act(async () => {
+			menuOf(trigger(root, "spawn-host")).props.onDismissRequest();
+			trigger(root, "spawn-project").props.onClick();
+		});
+		expect(menuOf(trigger(root, "spawn-host")).props.expanded).toBe(false);
+		expect(menuOf(trigger(root, "spawn-project")).props.expanded).toBe(true);
 	});
 
 	it("closes without a change when the current choice is picked again", async () => {
@@ -317,5 +347,47 @@ describe("Android spawn model", () => {
 		expect(items(models).map(text)).toEqual(["GPT-6.1-Sol · Default", "GPT-5", `All models (${(8929).toLocaleString()})`]);
 		await act(async () => item(models, `All models (${(8929).toLocaleString()})`).props.onClick());
 		expect(props.onBrowseModels).toHaveBeenCalledWith("codex");
+	});
+
+	// The capsule takes what the speedometer and the approval mode leave: a long
+	// name pushed both out of the row, and Material's 8dp above and below the
+	// name cut it off at larger font sizes.
+	const hostParent = (node: ReactTestInstance) => {
+		let current = node.parent;
+		while (current && hostType(current) === "") current = current.parent;
+		return current!;
+	};
+
+	it("measures the capsule after the speedometer and the approval mode, with no padding above or below its name", async () => {
+		const root = await render(baseProps());
+		const capsule = trigger(root, "spawn-harness");
+		expect(capsule.props.contentPadding).toMatchObject({ top: 0, bottom: 0 });
+		expect(modifier(capsule, "height")?.args).toEqual([34]);
+		const menu = menuOf(capsule);
+		expect(modifier(menu, "weight")?.args).toEqual([1, { fill: false }]);
+		const start = hostParent(menu);
+		expect(hostType(start)).toBe("Row");
+		expect(modifier(start, "weight")?.args).toEqual([1]);
+		expect(start.findAll((node) => hostType(node) === "EffortGaugeButton" || node.props.testID === "spawn-effort").length).toBeGreaterThan(0);
+		// The approval mode sits outside the weighted part, at the row's end.
+		expect(start.findAll((node) => tagged(node, "spawn-approval"))).toHaveLength(0);
+		expect(trigger(root, "spawn-approval")).toBeTruthy();
+	});
+
+	it("keeps the arrow when the name ellipsizes, and draws the mark alone where a few letters would not fit", async () => {
+		const root = await render(baseProps({ usesDefaultModel: false, modelSelection: "gpt-5", modelLabel: "Qwen3.5 27B Claude 4.6 Opus Reasoning Distilled" }));
+		const arrow = () => trigger(root, "spawn-harness").findAll((node) => hostType(node) === "Icon" && node.props.source === "drawable:unfold_more")[0];
+		expect(text(trigger(root, "spawn-harness"))).toBe("Qwen3.5 27B Claude 4.6 Opus Reasoning Distilled");
+		// Drawn over the end of the name's box, which keeps room for it.
+		expect(modifier(arrow(), "align")?.args).toEqual(["centerEnd"]);
+		const report = (width: number) => act(async () => {
+			const start = hostParent(menuOf(trigger(root, "spawn-harness")));
+			(start.props.modifiers as { modifier: string; handler?: (size: { width: number; height: number }) => void }[]).find((entry) => entry.modifier === "onSizeChanged")!.handler!({ width, height: 48 });
+		});
+		await report(120);
+		expect(text(trigger(root, "spawn-harness"))).toBe("");
+		expect(arrow()).toBeTruthy();
+		await report(300);
+		expect(text(trigger(root, "spawn-harness"))).toBe("Qwen3.5 27B Claude 4.6 Opus Reasoning Distilled");
 	});
 });

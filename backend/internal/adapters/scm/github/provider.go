@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -54,6 +55,15 @@ type Provider struct {
 	// means the wall clock and crypto/rand.
 	now          func() time.Time
 	randomSuffix func() string
+	// owners caches each repository's current owner login for head-filtered
+	// branch lookups, keyed by the configured lowercase owner/name.
+	ownersMu sync.Mutex
+	owners   map[string]cachedOwner
+}
+
+type cachedOwner struct {
+	login   string
+	expires time.Time
 }
 
 // NewProvider returns a Provider. If opts.Client is supplied it is used
@@ -119,7 +129,7 @@ func (p *Provider) AuthenticatedIdentity(ctx context.Context) (ports.SCMIdentity
 		Type  string `json:"type"`
 	}
 	if err := json.Unmarshal(resp.Body, &user); err != nil {
-		return ports.SCMIdentity{}, fmt.Errorf("github scm: decode authenticated user: %w", err)
+		return ports.SCMIdentity{}, errors.Errorf("github scm: decode authenticated user: %w", err)
 	}
 	p.identity = ports.SCMIdentity{
 		Login: strings.TrimSpace(user.Login),
@@ -157,6 +167,15 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 	if err != nil {
 		return out, scmObserveError(err)
 	}
+	if pageInfoHasMore(statusContexts(gq)) {
+		ref := ports.SCMPRRef{
+			Repo:   ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo},
+			Number: number,
+		}
+		if err := p.fetchRemainingCheckContexts(ctx, ref, gq); err != nil {
+			return out, scmObserveError(err)
+		}
+	}
 
 	p.markCancelledGateFailures(ctx, owner, repo, gq)
 	out.CI = ciSummaryFromGraphQL(gq)
@@ -190,7 +209,7 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 
 func scmObserveError(err error) error {
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
 	}
 	return err
 }
@@ -221,7 +240,7 @@ func (p *Provider) fetchRESTPull(ctx context.Context, owner, repo string, number
 	}
 	var pull restPull
 	if err := json.Unmarshal(resp.Body, &pull); err != nil {
-		return restPull{}, fmt.Errorf("github scm: decode pull: %w", err)
+		return restPull{}, errors.Errorf("github scm: decode pull: %w", err)
 	}
 	return pull, nil
 }
@@ -234,16 +253,15 @@ func (p *Provider) fetchRESTPull(ctx context.Context, owner, repo string, number
 // request in one GraphQL hop. 100 is GitHub's documented per-page max
 // for the contexts connection. When the rollup has MORE than this many
 // contexts the response surfaces pageInfo.hasNextPage=true and
-// ciSummaryFromGraphQL is conservative (see the "CIUnknown on
-// hasNextPage when not already CIFailing" branch — a partial visible
-// set could hide a failure, so we degrade the verdict rather than
-// risk reporting a broken PR as passing).
+// ciSummaryFromGraphQL is conservative: a partial visible set could hide a
+// failure or a newer run that supersedes one, so uncertain verdicts stay
+// unknown until all pages are fetched.
 const graphQLCheckContextLimit = 100
 
 // checkRunFields is the CheckRun selection every rollup query uses. The
-// workflow name and event identify which runs are reruns of the same check
+// workflow database ID and run number/attempt identify reruns of the same job
 // (see latestCheckRuns). Suite IDs keep cancellation evidence within one run.
-const checkRunFields = `name status conclusion detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event workflow{ name } } }`
+const checkRunFields = `name status conclusion detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
 
 // prObservationQuery is the GraphQL query (derived from PR #28, credited
 // to @whoisasx) that pulls everything we need in one round trip:
@@ -275,7 +293,7 @@ const prObservationQuery = `query($owner:String!,$repo:String!,$number:Int!){
               ... on CheckRun  { ` + checkRunFields + ` }
               ... on StatusContext { context state targetUrl }
             }
-            pageInfo{ hasNextPage }
+            pageInfo{ hasNextPage endCursor }
           }
         }
       } } }
@@ -305,7 +323,7 @@ func (p *Provider) fetchGraphQL(ctx context.Context, owner, repo string, number 
 	repoData, _ := data["repository"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, fmt.Errorf("%w: pull request not found in graphql response", ErrNotFound)
+		return nil, errors.Errorf("%w: pull request not found in graphql response", ErrNotFound)
 	}
 	return pr, nil
 }
@@ -392,17 +410,15 @@ func cancellationGateLog(log string) bool {
 // ---------------------------------------------------------------------------
 
 // ciSummaryFromGraphQL maps the per-PR status rollup onto domain.CIState.
-// If ANY visible context concluded failure-class we return CIFailing.
-// Otherwise any pending context wins over passing. A cancelled check is
-// not a failure: it usually means a replacement run is on its way, which
-// the pending case reports. With nothing running, a cancelled check (say,
-// one stopped by hand) settles as CIUnknown even beside passing checks:
-// it proved nothing, so AO must not report the PR as passing. An empty
-// rollup is CIUnknown. When the rollup is paginated (pageInfo.hasNextPage=true)
-// the verdict is conservative: a known failure is still safe — failures
-// don't get un-failed by more pages — but passing/pending/unknown
-// verdicts could hide a failing context on the next page, so we degrade
-// them all to CIUnknown rather than risk reporting a broken PR as ready.
+// A failure or cancellation is failing unless a newer run of the same workflow,
+// event, and job supersedes it. An empty rollup is CIUnknown. On a paginated
+// rollup, a later page could contain a superseding run for a workflow-keyed
+// failure or cancellation, so those verdicts remain unknown until all pages
+// are fetched. Failures without matchable workflow metadata stay actionable.
+// A complete set whose current checks were all skipped is passing: GitHub
+// counts skips as success, and nothing is left to wait for. The rollup state
+// is not consulted there, because it still counts superseded runs. A STALE
+// check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 	roll := statusRollup(pr)
 	if roll == nil {
@@ -416,29 +432,39 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		// rather than returning CIUnknown for an otherwise-decided PR.
 		return mapRollupState(str(roll["state"]))
 	}
-	pending, passing, cancelled := false, false, false
+	pending, passing, skipped, unknown := false, false, false, false
+	incomplete := pageInfoHasMore(contexts)
 	for _, n := range rawNodes {
 		st := checkStatusFromGraphQL(n)
 		switch st {
-		case domain.PRCheckFailed:
-			return domain.CIFailing
-		case domain.PRCheckCancelled:
-			cancelled = true
+		case domain.PRCheckFailed, domain.PRCheckCancelled:
+			if !incomplete {
+				return domain.CIFailing
+			}
+			if key, _, _ := checkRunKey(n); key == "" {
+				return domain.CIFailing
+			}
 		case domain.PRCheckQueued, domain.PRCheckInProgress:
 			pending = true
 		case domain.PRCheckPassed:
 			passing = true
+		case domain.PRCheckSkipped:
+			// STALE shares the skipped status but means the check never
+			// finished (GitHub marks it after 14 days), so it proves nothing.
+			skipped = skipped || strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "SKIPPED")
+		case domain.PRCheckUnknown:
+			unknown = true
 		}
 	}
-	if pageInfoHasMore(contexts) {
+	if incomplete {
 		return domain.CIUnknown
 	}
 	switch {
 	case pending:
 		return domain.CIPending
-	case cancelled:
+	case unknown:
 		return domain.CIUnknown
-	case passing:
+	case passing, skipped:
 		return domain.CIPassing
 	default:
 		return domain.CIUnknown
@@ -657,38 +683,47 @@ func jobIDForCheck(pr map[string]any, name string) int64 {
 // superseded on this commit. statusCheckRollup keeps every workflow run on the
 // SHA (one cancelled when the workflow re-ran, a failed attempt before a green
 // rerun) and GitHub's rollup state counts them, while GitHub's checks list and
-// `gh pr checks` show only the newest run per workflow, event and job. Check
-// run IDs grow, so the highest databaseId is the newest. A run without a
-// readable workflowRun (another app, or a token without Actions access) is
-// always kept: it can't be matched to its reruns.
+// `gh pr checks` show only the newest run per workflow, event, and job. The
+// workflow run number and attempt select the newest occurrence. A run without
+// complete workflow metadata (another app, or a token without Actions access)
+// is always kept: it can't be safely matched to its reruns.
 func latestCheckRuns(in []map[string]any) []map[string]any {
-	newest := map[string]float64{}
+	type runVersion struct{ number, attempt float64 }
+	newest := map[string]runVersion{}
 	for _, n := range in {
-		if key := checkRunKey(n); key != "" {
-			newest[key] = max(newest[key], num(n["databaseId"]))
+		if key, number, attempt := checkRunKey(n); key != "" {
+			current := newest[key]
+			if number > current.number || (number == current.number && attempt > current.attempt) {
+				newest[key] = runVersion{number, attempt}
+			}
 		}
 	}
 	out := make([]map[string]any, 0, len(in))
 	for _, n := range in {
-		if key := checkRunKey(n); key != "" && num(n["databaseId"]) < newest[key] {
-			continue
+		if key, number, attempt := checkRunKey(n); key != "" {
+			current := newest[key]
+			if number < current.number || (number == current.number && attempt < current.attempt) {
+				continue
+			}
 		}
 		out = append(out, n)
 	}
 	return out
 }
 
-func checkRunKey(n map[string]any) string {
+func checkRunKey(n map[string]any) (string, float64, float64) {
 	if str(n["__typename"]) != "CheckRun" {
-		return ""
+		return "", 0, 0
 	}
 	suite, _ := n["checkSuite"].(map[string]any)
 	run, _ := suite["workflowRun"].(map[string]any)
 	workflow, _ := run["workflow"].(map[string]any)
-	if workflow == nil {
-		return ""
+	workflowID, number, attempt := num(workflow["databaseId"]), num(run["runNumber"]), num(run["runAttempt"])
+	event := str(run["event"])
+	if workflowID <= 0 || number <= 0 || attempt <= 0 || event == "" || str(n["name"]) == "" {
+		return "", 0, 0
 	}
-	return strings.Join([]string{str(workflow["name"]), str(run["event"]), str(n["name"])}, "\x00")
+	return strconv.FormatInt(int64(workflowID), 10) + "\x00" + event + "\x00" + str(n["name"]), number, attempt
 }
 
 // statusRollup extracts the commits[0].commit.statusCheckRollup blob
@@ -775,11 +810,11 @@ func isFailingCheckStatus(s domain.PRCheckStatus) bool {
 // other "PR isn't on GitHub" outcome).
 func parsePRURL(prURL string) (string, string, int, error) {
 	if prURL == "" {
-		return "", "", 0, fmt.Errorf("%w: empty PR url", ErrNotFound)
+		return "", "", 0, errors.Errorf("%w: empty PR url", ErrNotFound)
 	}
 	u, err := url.Parse(prURL)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("%w: parse url: %w", ErrNotFound, err)
+		return "", "", 0, errors.Errorf("%w: parse url: %w", ErrNotFound, err)
 	}
 	host := strings.ToLower(u.Host)
 	// Accept github.com (web) and api.github.com (REST/GraphQL). GitHub
@@ -795,7 +830,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 	case strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".ghe.io"):
 		// enterprise
 	default:
-		return "", "", 0, fmt.Errorf("%w: host %q is not a github host", ErrNotFound, host)
+		return "", "", 0, errors.Errorf("%w: host %q is not a github host", ErrNotFound, host)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	// Web form: /owner/repo/pull/123
@@ -803,7 +838,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[0], parts[1]
 		n, err := strconv.Atoi(parts[3])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
 		}
 		return owner, repo, n, nil
 	}
@@ -812,11 +847,11 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[1], parts[2]
 		n, err := strconv.Atoi(parts[4])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
 		}
 		return owner, repo, n, nil
 	}
-	return "", "", 0, fmt.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
+	return "", "", 0, errors.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
 }
 
 func repoPath(owner, repo string, elems ...string) string {

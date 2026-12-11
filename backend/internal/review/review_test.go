@@ -111,12 +111,16 @@ func (f *fakeStore) SettleReviewChatWork(_ context.Context, reviewID string, _ t
 	return nil
 }
 func (f *fakeStore) RestoreReviewLaunchState(_ context.Context, review domain.Review, _ time.Time) (bool, error) {
-	if f.review == nil || f.review.ID != review.ID {
+	if f.reviews == nil && (f.review == nil || f.review.ID != review.ID) {
 		return false, nil
 	}
 	cp := review
-	f.review = &cp
-	f.reviews[review.Harness] = cp
+	if f.review != nil && f.review.ID == review.ID {
+		f.review = &cp
+	}
+	if f.reviews != nil {
+		f.reviews[review.Harness] = cp
+	}
 	return true, nil
 }
 func (f *fakeStore) mutateReview(harness domain.ReviewerHarness, fn func(*domain.Review)) {
@@ -247,6 +251,9 @@ func applyReviewRunPatch(run *domain.ReviewRun, to domain.ReviewRunStatus, patch
 	}
 	if patch.AutoInjectReview != nil {
 		run.AutoInjectReview = *patch.AutoInjectReview
+	}
+	if patch.ReviewerModel != nil {
+		run.ReviewerModel = *patch.ReviewerModel
 	}
 	if patch.FailureReason != "" {
 		run.FailureReason = patch.FailureReason
@@ -435,7 +442,7 @@ type sqliteReviewChatController struct {
 }
 
 func (c sqliteReviewChatController) SupportsReviewChat(domain.AgentHarness) bool { return true }
-func (c sqliteReviewChatController) PreflightReviewChat(context.Context, domain.AgentHarness) error {
+func (c sqliteReviewChatController) PreflightReviewChat(context.Context, domain.AgentHarness, string) error {
 	return nil
 }
 func (c sqliteReviewChatController) StartReviewChat(ctx context.Context, cfg ReviewerChatStart) (string, error) {
@@ -718,6 +725,83 @@ func TestTriggerSpawnsNewReviewerAndRecordsRunAfterLaunch(t *testing.T) {
 	}
 	if len(store.runs) != 1 || store.review == nil || store.review.ReviewerHandleID != "review-mer-1" {
 		t.Fatalf("persisted review=%+v runs=%+v", store.review, store.runs)
+	}
+}
+
+// stubKiroEffortProbe replaces the Kiro CLI version probe for one test.
+func stubKiroEffortProbe(t *testing.T, supported, known bool, version string) {
+	t.Helper()
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { return supported, known, version }
+	t.Cleanup(func() { kiroEffortProbe = original })
+}
+
+func TestTriggerChecksPerPassKiroEffort(t *testing.T) {
+	// Kiro only warns about an unknown level and runs at the model default, so
+	// a per-pass level for a Kiro reviewer must fail before anything launches.
+	stubKiroEffortProbe(t, true, true, "2.37.1")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "hihg"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `effort "hihg" is not a Kiro level`) {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the Kiro levels", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	res, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if err != nil || !launcher.spawned || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger high = %+v, %v, spawned=%v effort=%q; want a Kiro pass at high", res, err, launcher.spawned, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerRefusesPerPassKiroEffortOnCLIWithoutEffort(t *testing.T) {
+	// Kiro CLI before 2.6 has no `chat --effort`, and the reviewer adapter drops
+	// the level there. A level the pass asked for must fail the trigger, as it
+	// fails a Kiro worker spawn, instead of running at the model default (#9356).
+	stubKiroEffortProbe(t, false, true, "2.5.0")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Kiro CLI 2.5.0 has no --effort; it needs 2.6.0 or newer") {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the minimum version", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	// A pass without its own level still runs: inherited levels are dropped by
+	// the adapter on such a CLI, as before.
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{}); err != nil || !launcher.spawned {
+		t.Fatalf("Trigger without effort = %v, spawned=%v; want the pass to run", err, launcher.spawned)
+	}
+}
+
+func TestTriggerLeavesPerPassKiroEffortToTheCLIWhenTheVersionIsUnknown(t *testing.T) {
+	stubKiroEffortProbe(t, false, false, "")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"}); err != nil || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger = %v, effort=%q; want the pass to run at high", err, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerDoesNotProbeKiroForOtherReviewers(t *testing.T) {
+	probes := 0
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { probes++; return false, true, "2.5.0" }
+	t.Cleanup(func() { kiroEffortProbe = original })
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerCodex, domain.AgentConfig{Effort: "high"}); err != nil || probes != 0 {
+		t.Fatalf("Codex trigger = %v with %d Kiro probes, want it to run without probing", err, probes)
 	}
 }
 
@@ -2136,6 +2220,118 @@ func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 	}
 }
 
+// A live pane or resumed native session keeps the model it started with, so a
+// reviewer model that changed since the last launch (here the worker's own
+// reviewer config, with no trigger override) relaunches without resuming.
+func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lastModel string
+		wantFresh bool
+	}{
+		{name: "changed", lastModel: "model-a", wantFresh: true},
+		{name: "unchanged", lastModel: "model-b", wantFresh: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+				runs: []domain.ReviewRun{{
+					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
+					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel,
+					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
+				}},
+			}
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+			launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+				t.Fatalf("Trigger: %v", err)
+			}
+			if !tc.wantFresh {
+				if launcher.spawned || !launcher.notified {
+					t.Fatalf("unchanged model should notify the live pane: %+v", launcher)
+				}
+				return
+			}
+			if !launcher.spawned || launcher.notified {
+				t.Fatalf("changed model should relaunch, not notify the live pane: %+v", launcher)
+			}
+			if got := launcher.gotSpec.AgentSessionID; got != "" {
+				t.Fatalf("changed model resumed native session %q", got)
+			}
+			if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+				t.Fatalf("spawn model = %q, want model-b", got)
+			}
+			if store.review.AgentSessionID != "" {
+				t.Fatalf("stale native session id kept: %q", store.review.AgentSessionID)
+			}
+		})
+	}
+}
+
+// A changed model must not replace a reviewer that is still running another
+// PR's pass: that would kill the running review, which is not restarted. The
+// new task queues behind it on the live pane.
+func TestTriggerChangedReviewerModelKeepsRunningReviewer(t *testing.T) {
+	store := &fakeStore{
+		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+		runs: []domain.ReviewRun{{
+			ID: "run-a", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha-a",
+			Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
+		}},
+	}
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerClaudeCode
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+	prs := fakePRs{prs: []domain.PullRequest{
+		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"},
+		{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha-a"},
+	}}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if launcher.spawned || launcher.destroyed || !launcher.notified {
+		t.Fatalf("running reviewer should be notified, not replaced: %+v", launcher)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-a" && run.Status != domain.ReviewRunRunning {
+			t.Fatalf("running pass on PR 2 changed to %q", run.Status)
+		}
+		// The kept pane serves the new pass on its own model.
+		if run.ID != "run-a" && run.ReviewerModel != "model-a" {
+			t.Fatalf("queued pass recorded model %q, want the serving model-a", run.ReviewerModel)
+		}
+	}
+
+	// Once both passes end, the model change still applies: the next pass
+	// starts a fresh reviewer instead of resuming the model-a session.
+	for i := range store.runs {
+		store.runs[i].Status = domain.ReviewRunCompleted
+		store.runs[i].Verdict = domain.VerdictApproved
+	}
+	prs.prs[0].HeadSHA = "sha2"
+	launcher.notified, launcher.spawned, launcher.destroyed = false, false, false
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("second Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("changed model should relaunch after the running pass ends: %+v", launcher)
+	}
+	if got := launcher.gotSpec.AgentSessionID; got != "" {
+		t.Fatalf("relaunch resumed native session %q", got)
+	}
+	if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+		t.Fatalf("relaunch model = %q, want model-b", got)
+	}
+}
+
 func TestTriggerConfigOverrideRollbackUpsertFailureKeepsReplacementHandleTracked(t *testing.T) {
 	store := &fakeStore{
 		review:        &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},
@@ -2797,31 +2993,192 @@ func TestAutoTriggerSkipsCappedFailedHeadButRunsOtherEligiblePRs(t *testing.T) {
 }
 
 func TestAutoTriggerDoesNotAppendPRToLiveRunningReviewer(t *testing.T) {
-	pr1 := "https://github.com/o/r/pull/1"
-	pr2 := "https://github.com/o/r/pull/2"
-	store := &fakeStore{
-		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1"},
-		runs: []domain.ReviewRun{{
-			ID: "run-1", ReviewID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode,
-			PRURL: pr1, TargetSHA: "sha1", Status: domain.ReviewRunRunning,
-		}},
+	for _, tt := range []struct {
+		name  string
+		draft bool
+		head  string
+	}{
+		{name: "ready", head: "sha1"},
+		{name: "draft current head", draft: true, head: "sha1"},
+		{name: "draft older head", draft: true, head: "new-sha"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pr1 := "https://github.com/o/r/pull/1"
+			pr2 := "https://github.com/o/r/pull/2"
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1"},
+				runs: []domain.ReviewRun{{
+					ID: "run-1", ReviewID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode,
+					PRURL: pr1, TargetSHA: "sha1", Status: domain.ReviewRunRunning,
+				}},
+			}
+			launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+			prs := fakePRs{prs: []domain.PullRequest{
+				{URL: pr1, Number: 1, HeadSHA: tt.head, Draft: tt.draft},
+				{URL: pr2, Number: 2, HeadSHA: "sha2"},
+			}}
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+
+			res, err := triggerWithSource(context.Background(), eng, "mer-1", domain.ReviewerClaudeCode, domain.AgentConfig{}, domain.ReviewTriggerAuto)
+			if err != nil {
+				t.Fatalf("TriggerWithSource: %v", err)
+			}
+			if res.Created || len(store.runs) != 1 || store.runs[0].Status != domain.ReviewRunRunning {
+				t.Fatalf("live running reviewer accepted another PR or lost its run: result=%+v runs=%+v", res, store.runs)
+			}
+			if !launcher.aliveChecked || launcher.spawned || launcher.notified {
+				t.Fatalf("auto trigger should only check liveness: %+v", launcher)
+			}
+		})
 	}
-	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+}
+
+func TestAutoTriggerSkipsDraftsInMixedBatch(t *testing.T) {
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
 	prs := fakePRs{prs: []domain.PullRequest{
-		{URL: pr1, Number: 1, HeadSHA: "sha1"},
-		{URL: pr2, Number: 2, HeadSHA: "sha2"},
+		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "draft-sha", Draft: true},
+		{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "ready-sha"},
 	}}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+	res, err := triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
+	if err != nil || !res.Created || len(res.CreatedRuns) != 1 || len(store.runs) != 1 || res.CreatedRuns[0].PRURL != prs.prs[1].URL {
+		t.Fatalf("mixed batch = %+v runs=%+v error=%v", res, store.runs, err)
+	}
+	if launcher.spawnCount != 1 || len(launcher.gotSpec.ReviewQueue) != 1 || launcher.gotSpec.ReviewQueue[0].PRURL != prs.prs[1].URL {
+		t.Fatalf("reviewer received draft work: %+v", launcher)
+	}
+}
 
-	res, err := triggerWithSource(context.Background(), eng, "mer-1", domain.ReviewerClaudeCode, domain.AgentConfig{}, domain.ReviewTriggerAuto)
-	if err != nil {
-		t.Fatalf("TriggerWithSource: %v", err)
+func TestAutoTriggerRevalidatesDraftBeforeRunCreation(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		status  domain.ReviewRunStatus
+		verdict domain.ReviewVerdict
+		harness domain.ReviewerHarness
+		config  domain.AgentConfig
+	}{
+		{name: "unreviewed"},
+		{name: "retryable failure", status: domain.ReviewRunFailed},
+		{name: "approved with changed config", status: domain.ReviewRunCompleted, verdict: domain.VerdictApproved, config: domain.AgentConfig{Model: "other-model"}},
+		{name: "changes requested with changed config", status: domain.ReviewRunCompleted, verdict: domain.VerdictChangesRequested, config: domain.AgentConfig{Model: "other-model"}},
+		{name: "different reviewer", status: domain.ReviewRunCompleted, verdict: domain.VerdictApproved, harness: domain.ReviewerOpenCode},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeStore{}
+			if tt.status != "" {
+				store.runs = []domain.ReviewRun{{ID: "previous", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode,
+					PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: tt.status, Verdict: tt.verdict, TriggerSource: domain.ReviewTriggerAuto}}
+			}
+			launcher := &fakeLauncher{handle: "review-mer-1"}
+			prs := prAt("sha1")
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+			// The coordinator may have seen ready; the engine must use the latest stored fact.
+			prs.prs[0].Draft = true
+			before := len(store.runs)
+			res, err := triggerWithSource(context.Background(), eng, "mer-1", tt.harness, tt.config, domain.ReviewTriggerAuto)
+			if err != nil || res.Created || len(res.CreatedRuns) != 0 || len(store.runs) != before || launcher.spawned || launcher.notified {
+				t.Fatalf("draft created automatic work: result=%+v runs=%+v launcher=%+v error=%v", res, store.runs, launcher, err)
+			}
+		})
 	}
-	if res.Created || len(store.runs) != 1 {
-		t.Fatalf("live running reviewer accepted another PR: result=%+v runs=%+v", res, store.runs)
+}
+
+func TestAutoTriggerDraftReadinessAndConcurrentDeduplication(t *testing.T) {
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
+	prs := prAt("sha1")
+	prs.prs[0].Draft = true
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+	for _, sha := range []string{"sha1", "sha2"} {
+		prs.prs[0].HeadSHA = sha
+		res, err := triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
+		if err != nil || res.Created || len(store.runs) != 0 || launcher.spawned || launcher.notified {
+			t.Fatalf("draft push created work: result=%+v runs=%+v error=%v", res, store.runs, err)
+		}
 	}
-	if !launcher.aliveChecked || launcher.spawned || launcher.notified {
-		t.Fatalf("auto trigger should only check liveness: %+v", launcher)
+	prs.prs[0].Draft = false
+	const n = 8
+	var wg sync.WaitGroup
+	results, errs := make([]TriggerResult, n), make([]error, n)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
+		}(i)
+	}
+	wg.Wait()
+	created := 0
+	for i, res := range results {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if res.Created {
+			created++
+		}
+	}
+	if created != 1 || len(store.runs) != 1 || launcher.spawnCount != 1 || store.runs[0].TargetSHA != "sha2" {
+		t.Fatalf("same-SHA readiness duplicated work: created=%d runs=%+v launcher=%+v", created, store.runs, launcher)
+	}
+	store.runs[0].Status, store.runs[0].Verdict = domain.ReviewRunCompleted, domain.VerdictApproved
+	prs.prs[0].Draft = true
+	for _, sha := range []string{"sha2", "sha3"} {
+		prs.prs[0].HeadSHA = sha
+		res, err := triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
+		if err != nil || res.Created || len(store.runs) != 1 || launcher.spawnCount != 1 || launcher.notified {
+			t.Fatalf("return to draft created work: result=%+v runs=%+v error=%v", res, store.runs, err)
+		}
+	}
+}
+
+func TestAutoTriggerReconcilesDeadDraftWithoutReplacement(t *testing.T) {
+	for _, sha := range []string{"sha1", "new-sha"} {
+		t.Run(sha, func(t *testing.T) {
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1"},
+				runs: []domain.ReviewRun{{ID: "run-1", ReviewID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode,
+					PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunRunning}},
+			}
+			launcher := &fakeLauncher{alive: false, handle: "review-mer-1"}
+			prs := prAt(sha)
+			prs.prs[0].Draft = true
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+			res, err := triggerWithSource(context.Background(), eng, "mer-1", "", domain.AgentConfig{}, domain.ReviewTriggerAuto)
+			if err != nil || res.Created || len(store.runs) != 1 || store.runs[0].Status != domain.ReviewRunFailed || store.runs[0].FailureReason != domain.ReviewFailureProcessExited || store.runs[0].EndedAt == nil {
+				t.Fatalf("dead draft review was not reconciled: result=%+v runs=%+v error=%v", res, store.runs, err)
+			}
+			if !launcher.aliveChecked || launcher.spawned || launcher.notified {
+				t.Fatalf("dead draft review launched replacement: %+v", launcher)
+			}
+		})
+	}
+}
+
+func TestExplicitDraftReviewAndRerunRemainAvailable(t *testing.T) {
+	for _, source := range []domain.ReviewTriggerSource{domain.ReviewTriggerManual, domain.ReviewTriggerAgent} {
+		t.Run(string(source), func(t *testing.T) {
+			store := &fakeStore{}
+			launcher := &fakeLauncher{handle: "review-mer-1", alive: true}
+			prs := prAt("sha1")
+			prs.prs[0].Draft = true
+			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)
+			opts := TriggerOptions{Source: source}
+			res, err := eng.TriggerWithOptions(context.Background(), "mer-1", opts)
+			if err != nil || !res.Created || len(store.runs) != 1 {
+				t.Fatalf("explicit draft review = %+v runs=%+v error=%v", res, store.runs, err)
+			}
+			again, err := eng.TriggerWithOptions(context.Background(), "mer-1", opts)
+			if err != nil || again.Created || len(store.runs) != 1 {
+				t.Fatalf("same-head draft duplicated: %+v error=%v", again, err)
+			}
+			store.runs[0].Status, store.runs[0].Verdict = domain.ReviewRunCompleted, domain.VerdictApproved
+			opts.Rerun = true
+			res, err = eng.TriggerWithOptions(context.Background(), "mer-1", opts)
+			if err != nil || !res.Created || len(store.runs) != 2 {
+				t.Fatalf("explicit draft rerun = %+v runs=%+v error=%v", res, store.runs, err)
+			}
+		})
 	}
 }
 
@@ -3118,6 +3475,7 @@ func TestListReturnsActiveOneShotOverrideHandle(t *testing.T) {
 		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerOpenCode, ReviewerHandleID: "opencode-pane"},
 		runs: []domain.ReviewRun{{
 			ID:        "run-1",
+			ReviewID:  "rev-1",
 			SessionID: "mer-1",
 			Harness:   domain.ReviewerOpenCode,
 			PRURL:     "https://github.com/o/r/pull/1",
@@ -3127,7 +3485,7 @@ func TestListReturnsActiveOneShotOverrideHandle(t *testing.T) {
 	}
 	worker := liveWorker()
 	worker.ReviewerHarness = domain.ReviewerCodex
-	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, &fakeLauncher{})
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, &fakeLauncher{alive: true})
 
 	got, err := eng.List(context.Background(), "mer-1")
 	if err != nil {

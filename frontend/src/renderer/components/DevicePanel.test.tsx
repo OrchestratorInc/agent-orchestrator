@@ -1,0 +1,722 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DevicePanel, isDeviceOn, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
+import { TooltipProvider } from "./ui/tooltip";
+
+const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+
+const playMjpeg = vi.fn(() => ({ stop: vi.fn() }));
+const playH264 = vi.fn(() => ({ stop: vi.fn() }));
+vi.mock("../lib/device-stream", () => ({ playMjpeg: (...args: unknown[]) => playMjpeg(...(args as [])), playH264: (...args: unknown[]) => playH264(...(args as [])) }));
+
+vi.mock("../lib/api-client", () => ({
+	apiClient: { GET: getMock, POST: postMock },
+	apiErrorMessage: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : ""),
+	getApiBaseUrl: () => "http://127.0.0.1:3001",
+}));
+
+class FakeSocket {
+	static instances: FakeSocket[] = [];
+	static OPEN = 1;
+	readyState = 0;
+	binaryType = "blob";
+	sent: unknown[] = [];
+	onopen: (() => void) | null = null;
+	onclose: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	constructor(readonly url: string) {
+		FakeSocket.instances.push(this);
+	}
+	send(data: unknown) {
+		this.sent.push(data);
+	}
+	close() {
+		this.readyState = 3;
+	}
+	open() {
+		this.readyState = FakeSocket.OPEN;
+		this.onopen?.();
+	}
+}
+
+const iosLease = {
+	sessionId: "ao-1",
+	provider: "local",
+	reason: "Runs on this machine",
+	device: { id: "UDID-1", name: "iPhone 17 Pro", platform: "ios", version: "iOS 26.5", booted: true },
+	agentDevice: { command: "/ao/agent-device", args: [] },
+	openedAt: "2026-10-26T00:00:00Z",
+};
+
+const androidLease = {
+	...iosLease,
+	device: { id: "emulator-5554", name: "Pixel 9", platform: "android", version: "Android 16", booted: true },
+	openedAt: "2026-10-26T00:05:00Z",
+};
+
+function status(overrides: Record<string, unknown> = {}) {
+	return {
+		enabled: true,
+		state: "ready",
+		platforms: [{ platform: "ios", available: true }, { platform: "android", available: false, reason: "Install the Android SDK." }],
+		devices: [
+			{ id: "UDID-1", name: "iPhone 17 Pro", platform: "ios", version: "iOS 26.5", booted: true },
+			{ id: "UDID-2", name: "iPhone Air", platform: "ios", version: "iOS 26.5", booted: false },
+		],
+		leases: [{ ...iosLease, sessionId: "ao-2", device: { id: "UDID-2", name: "iPhone Air", platform: "ios", booted: false } }],
+		...overrides,
+	};
+}
+
+function mockApi({ deviceStatus = status(), lease = null as unknown, leases = undefined as unknown[] | undefined }: { deviceStatus?: unknown; lease?: unknown; leases?: unknown[] } = {}) {
+	getMock.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/devices") return { data: deviceStatus };
+		return { data: leases ? { lease, leases } : { lease } };
+	});
+	postMock.mockResolvedValue({ data: {} });
+}
+
+function renderPanel(ui: ReactNode) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const wrap = (node: ReactNode) => (
+		<QueryClientProvider client={client}>
+			<TooltipProvider>{node}</TooltipProvider>
+		</QueryClientProvider>
+	);
+	const view = render(wrap(ui));
+	return { ...view, rerender: (next: ReactNode) => view.rerender(wrap(next)) };
+}
+
+async function liveSocket() {
+	await waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(0));
+	const socket = FakeSocket.instances.at(-1)!;
+	act(() => socket.open());
+	return socket;
+}
+
+describe("DevicePanel", () => {
+	beforeEach(() => {
+		FakeSocket.instances = [];
+		vi.stubGlobal("WebSocket", FakeSocket);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		getMock.mockReset();
+		postMock.mockReset();
+		playMjpeg.mockClear();
+		playH264.mockClear();
+	});
+
+	it("offers to set up the tools before anything else", async () => {
+		mockApi({ deviceStatus: status({ enabled: false, state: "off", devices: [], leases: [] }) });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("heading", { name: "Run your apps on a simulator" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Set up tools" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/devices/setup");
+	});
+
+	it("says why setup failed, with home paths written as ~, and offers to retry", async () => {
+		mockApi({ deviceStatus: status({ state: "error", error: "device hub exited; see /Users/me/.ao/data/devices/hub.log", devices: [], leases: [] }) });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("device hub exited; see ~/.ao/data/devices/hub.log");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/devices/setup");
+	});
+
+	it("offers setup rather than show a device kept from before support was off", async () => {
+		mockApi({ deviceStatus: status({ enabled: false, state: "off", devices: [], leases: [iosLease] }), lease: iosLease });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Set up tools" })).toBeInTheDocument();
+		expect(FakeSocket.instances).toHaveLength(0);
+	});
+
+	it("lets the user choose a platform once the tools are ready, saying which need setup", async () => {
+		mockApi();
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "iOS, Ready" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Android, Needs setup" }));
+		expect(screen.getByRole("heading", { name: "Set up Android" })).toBeInTheDocument();
+		expect(screen.getByText("Install Android Studio from developer.android.com.")).toBeInTheDocument();
+		const calls = getMock.mock.calls.length;
+		await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+		await waitFor(() => expect(getMock.mock.calls.length).toBeGreaterThan(calls));
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(screen.getByRole("heading", { name: "Choose a simulator" })).toBeInTheDocument();
+	});
+
+	it("walks through what an Android SDK is missing, with its path written as ~", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: true },
+					{ platform: "android", available: false, reason: "The Android SDK at /Users/me/Library/Android/sdk is missing the command-line tools (avdmanager)." },
+				],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Needs setup" }));
+		expect(screen.getByText("Android SDK found at ~/Library/Android/sdk.")).toBeInTheDocument();
+		expect(screen.getByText(/Android SDK Command-line Tools \(latest\)/)).toBeInTheDocument();
+		expect(screen.queryByText(/\/Users\/me/)).not.toBeInTheDocument();
+	});
+
+	it("says a platform this host can never run is unavailable", async () => {
+		mockApi({ deviceStatus: status({ platforms: [{ platform: "ios", available: false, reason: "iOS Simulators need macOS with Xcode." }, { platform: "android", available: true }] }) });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "iOS, Unavailable" }));
+		expect(screen.getByRole("heading", { name: "iOS can't run here" })).toBeInTheDocument();
+		expect(screen.getByText("iOS Simulators need macOS with Xcode.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+	});
+
+	it("goes straight to the install guides when nothing can run yet", async () => {
+		mockApi({
+			deviceStatus: status({
+				enabled: false,
+				state: "off",
+				devices: [],
+				leases: [],
+				platforms: [
+					{ platform: "ios", available: false, reason: "Install Xcode and an iOS Simulator runtime (Xcode Settings → Components)." },
+					{ platform: "android", available: false, reason: "Install the Android SDK (platform-tools and emulator) or set ANDROID_HOME." },
+				],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Set up tools" }));
+		// There is nothing to install the tools for yet.
+		expect(postMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Android, Needs setup" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "iOS, Needs setup" }));
+		expect(screen.getByRole("heading", { name: "Set up iOS" })).toBeInTheDocument();
+		expect(screen.getByText("Install Xcode from the Mac App Store.")).toBeInTheDocument();
+	});
+
+	it("goes to the install guides from a failed setup once nothing can run", async () => {
+		mockApi({
+			deviceStatus: status({
+				state: "error",
+				error: "device hub exited during startup",
+				devices: [],
+				leases: [],
+				platforms: [
+					{ platform: "ios", available: false, reason: "Install Xcode and an iOS Simulator runtime (Xcode Settings → Components)." },
+					{ platform: "android", available: false, reason: "Install the Android SDK (platform-tools and emulator) or set ANDROID_HOME." },
+				],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		// The daemon would refuse a setup with nothing to run it for.
+		expect(postMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "iOS, Needs setup" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Android, Needs setup" })).toBeInTheDocument();
+	});
+
+	it("sets up the tools when a platform becomes ready after its guide", async () => {
+		let deviceStatus = status({
+			enabled: false,
+			state: "off",
+			devices: [],
+			leases: [],
+			platforms: [
+				{ platform: "ios", available: false, reason: "Install Xcode and an iOS Simulator runtime (Xcode Settings → Components)." },
+				{ platform: "android", available: false, reason: "Install the Android SDK (platform-tools and emulator) or set ANDROID_HOME." },
+			],
+		});
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: deviceStatus } : { data: { lease: null } }));
+		postMock.mockResolvedValue({ data: {} });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Set up tools" }));
+		await userEvent.click(screen.getByRole("button", { name: "iOS, Needs setup" }));
+		// Xcode is installed now.
+		deviceStatus = { ...deviceStatus, platforms: [{ platform: "ios", available: true }, deviceStatus.platforms[1]] };
+		await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+		await userEvent.click(await screen.findByRole("button", { name: "iOS, Ready" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/devices/setup");
+	});
+
+	it("opens a free device and blocks one another session holds", async () => {
+		mockApi();
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "iOS, Ready" }));
+		expect(screen.getByText("iPhone 17 Pro")).toBeInTheDocument();
+		const buttons = screen.getAllByRole("button", { name: "Open" });
+		expect(buttons[1]).toBeDisabled();
+		expect(screen.getByText(/In use by ao-2/)).toBeInTheDocument();
+		await userEvent.click(buttons[0]);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "UDID-1", platform: "ios" },
+		});
+	});
+
+	it("shows the newest of two devices and switches between them", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const switcher = await screen.findByRole("tablist", { name: "Session devices" });
+		expect(switcher).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByText("Pixel 9")).toBeInTheDocument();
+		await waitFor(() => expect(playH264).toHaveBeenCalled());
+		expect((playH264.mock.calls.at(-1) as unknown[])[0]).toContain("platform=android");
+
+		await userEvent.click(screen.getByRole("tab", { name: "iOS 26.5" }));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+		expect((playMjpeg.mock.calls.at(-1) as unknown[])[0]).toContain("platform=ios");
+		// The session holds both platforms, so there is nothing to add.
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		expect(screen.queryByRole("menuitem", { name: /^Add / })).not.toBeInTheDocument();
+		// The daemon holds only the Android device once the iOS one is released.
+		postMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/device/close")) mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [androidLease] });
+			return { data: {} };
+		});
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
+		// Released: the other device is shown, without the switcher.
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+	});
+
+	it("keeps keyboard focus on the switch as it changes device", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const android = await screen.findByRole("tab", { name: "Android 16" });
+		act(() => android.focus());
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveFocus();
+		// The selected tab controls the panel showing its device.
+		const panel = screen.getByRole("tabpanel", { name: "iOS 26.5" });
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-controls", panel.id);
+		expect(within(panel).getByRole("img", { name: /iPhone 17 Pro/ })).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();
+	});
+
+	it("names each switch tab's platform even when the version leaves it out", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		const bare = { ...androidLease, device: { ...androidLease.device, version: "15.0" } };
+		mockApi({ deviceStatus: bothAvailable, lease: bare, leases: [iosLease, bare] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("tab", { name: "Android 15.0" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toBeInTheDocument();
+	});
+
+	it("adds a device of the other platform from the device menu", async () => {
+		const bothAvailable = status({
+			platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
+			devices: [...(status().devices as unknown[]), { id: "Pixel_9", name: "Pixel 9", platform: "android", booted: false }],
+		});
+		mockApi({ deviceStatus: bothAvailable, lease: iosLease, leases: [iosLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add Android device" }));
+		expect(await screen.findByRole("heading", { name: "Android" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Open" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "Pixel_9", platform: "android" },
+		});
+	});
+
+	it("streams the leased device and sends taps and buttons over the input socket", async () => {
+		mockApi({ lease: iosLease });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		// iOS draws the MJPEG stream on a canvas, without the daemon's repeated frame.
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+		expect((playMjpeg.mock.calls[0] as unknown[])[0]).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0&platform=ios");
+		expect(playH264).not.toHaveBeenCalled();
+		expect(screen.getByText("iOS 26.5")).toBeInTheDocument();
+		await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+		const socket = FakeSocket.instances[0];
+		expect(socket.url).toBe("ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1&platform=ios");
+		socket.open();
+		// iOS Home goes through the daemon's device driver: the simulator's own
+		// Home button does nothing on a Face ID iPhone.
+		await userEvent.click(await screen.findByRole("button", { name: "Home" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId: "ao-1" } }, body: { button: "home", platform: "ios" } });
+		expect(socket.sent).toHaveLength(0);
+		expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+
+		// Releasing and shutting down are named in the device menu, as on the phone.
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
+	});
+
+	it("says a leased device shut down outside AO is off and starts it again", async () => {
+		mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "iPhone 17 Pro is off" })).toBeInTheDocument();
+		// The frame stays, with Ruto at rest over a screen that shows nothing.
+		const screenCanvas = screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true });
+		expect(screenCanvas.closest("[data-device-frame]")).not.toHaveClass("hidden");
+		expect(screenCanvas).toHaveClass("invisible");
+		await userEvent.click(screen.getByRole("button", { name: "Start" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "UDID-1", platform: "ios" },
+		});
+	});
+
+	it("starts a device that went to sleep once its tab is shown", async () => {
+		let finish: (value: unknown) => void = () => {};
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Starting iPhone 17 Pro…" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "UDID-1", platform: "ios" },
+		});
+		await act(async () => finish({ data: {} }));
+		expect(postMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a sleeping device off while its tab is hidden", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("waits for room on the machine and starts the device on its own once there is", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			const full = "Devices on this machine already use about 12 GB of the 12 GB AO lets them use: Pixel 9 (session ao-2).";
+			postMock.mockResolvedValue({ error: { code: "NO_DEVICE_ROOM", message: full } });
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			// Waiting, not failed: no Start, the reason behind the info mark.
+			expect(await screen.findByRole("status", { name: "iPhone 17 Pro starts when there's room" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: full })).toBeInTheDocument();
+			expect(postMock).toHaveBeenCalledTimes(1);
+			postMock.mockResolvedValue({ data: {} });
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS); });
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("forgets a wait for room once the device runs, so a later stop asks for Start", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			postMock.mockResolvedValue({ error: { code: "NO_DEVICE_ROOM", message: "No room." } });
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			expect(await screen.findByRole("status", { name: "iPhone 17 Pro starts when there's room" })).toBeInTheDocument();
+			// Another client starts it, then it is shut down outside AO.
+			mockApi({ lease: iosLease });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			await waitFor(() => expect(screen.queryByRole("status", { name: "iPhone 17 Pro starts when there's room" })).not.toBeInTheDocument());
+			mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS * 3); });
+			const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+			expect(opens).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not start a sleeping device that is shown again while it is being released", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: "The simulator could not boot." } });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		postMock.mockImplementation(() => new Promise(() => {}));
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+		expect(opens).toHaveLength(1);
+	});
+
+	it("forgets a refusal for room that arrives after the device is already running", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let refuse: (value: unknown) => void = () => {};
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			postMock.mockImplementationOnce(() => new Promise((resolve) => (refuse = resolve)));
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+			// Another client starts it while this open is still on its way.
+			mockApi({ lease: iosLease });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			await act(async () => refuse({ error: { code: "NO_DEVICE_ROOM", message: "No room." } }));
+			// Then it is shut down outside AO: Start, not a start of its own.
+			mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS * 3); });
+			const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+			expect(opens).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not wake a device that was just released while its lease is still cached", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: "The simulator could not boot." } });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		// The release succeeds; the lease's refetch has not come back yet.
+		postMock.mockResolvedValue({ data: {} });
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } }));
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+		expect(opens).toHaveLength(1);
+	});
+
+	it("does not wake a released device when the tab comes back after the release ended while hidden", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: "The simulator could not boot." } });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		let finishClose: (value: unknown) => void = () => {};
+		postMock.mockImplementation(() => new Promise((resolve) => (finishClose = resolve)));
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		// Hidden while the release is out: the lease query is off, so nothing refetches it.
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
+		await act(async () => finishClose({ data: {} }));
+		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+		expect(opens).toHaveLength(1);
+	});
+
+	it("stops waiting for room once the device is being released", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			postMock.mockResolvedValue({ error: { code: "NO_DEVICE_ROOM", message: "No room." } });
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			expect(await screen.findByRole("status", { name: "iPhone 17 Pro starts when there's room" })).toBeInTheDocument();
+			// The release hangs: no start may go out meanwhile, or it would lease the device again.
+			postMock.mockImplementation(() => new Promise(() => {}));
+			await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+			await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS * 3); });
+			const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+			expect(opens).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("offers Start for a start that failed for good, and does not retry it on its own", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			const failure = "The simulator could not boot.";
+			postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: failure } });
+			const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+			expect(screen.getByRole("button", { name: failure })).toBeInTheDocument();
+			expect(screen.queryByText(failure)).not.toBeInTheDocument();
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS * 3); });
+			expect(postMock).toHaveBeenCalledTimes(1);
+			view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+			view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops watching while the window is hidden, and starts a sleeping device only once it is seen", async () => {
+		let visibility: DocumentVisibilityState = "visible";
+		const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+		try {
+			const stop = vi.fn();
+			playMjpeg.mockReturnValueOnce({ stop });
+			mockApi({ lease: iosLease });
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+			const socket = await liveSocket();
+			visibility = "hidden";
+			act(() => document.dispatchEvent(new Event("visibilitychange")));
+			expect(stop).toHaveBeenCalledTimes(1);
+			expect(socket.readyState).toBe(3);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("leaves a sleeping device off while the window is hidden", async () => {
+		const spy = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => "hidden");
+		try {
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			expect(await screen.findByRole("status", { name: "iPhone 17 Pro is asleep" })).toBeInTheDocument();
+			await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+			expect(postMock).not.toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("stops the stream and closes the input socket when the tab is hidden", async () => {
+		const stop = vi.fn();
+		playMjpeg.mockReturnValueOnce({ stop });
+		mockApi({ lease: iosLease });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+		const socket = await liveSocket();
+
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+
+		expect(stop).toHaveBeenCalledTimes(1);
+		expect(socket.readyState).toBe(3);
+		expect(FakeSocket.instances).toHaveLength(1);
+	});
+
+	it("reconnects the input socket after it drops", async () => {
+		mockApi({ lease: iosLease });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const first = await liveSocket();
+		expect(screen.getByRole("button", { name: "Home" })).toBeEnabled();
+
+		act(() => {
+			first.readyState = 3;
+			first.onclose?.();
+		});
+
+		expect(screen.getByRole("status", { name: "Reconnecting…" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Home" })).toBeDisabled();
+		await waitFor(() => expect(FakeSocket.instances).toHaveLength(2), { timeout: 3_000 });
+		const second = await liveSocket();
+		expect(second.url).toBe(first.url);
+		expect(screen.getByRole("button", { name: "Home" })).toBeEnabled();
+	});
+
+	it("sends iOS Home on the socket only when the daemon says to, and says any other failure, unanswered ones included", async () => {
+		mockApi({ lease: iosLease });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const socket = await liveSocket();
+
+		postMock.mockResolvedValueOnce({ error: { code: "DEVICE_BUTTON_UNSUPPORTED", message: "Send this button on the device's input socket." } });
+		await userEvent.click(screen.getByRole("button", { name: "Home" }));
+		await waitFor(() => expect(socket.sent).toHaveLength(1));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		postMock.mockResolvedValueOnce({ error: { code: "DEVICE_BUTTON_FAILED", message: "The simulator did not respond." } });
+		await userEvent.click(screen.getByRole("button", { name: "Recents" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("The simulator did not respond.");
+		expect(socket.sent).toHaveLength(1);
+
+		// No answer at all: the daemon may have pressed it already, so it is said,
+		// not pressed again on the socket.
+		postMock.mockRejectedValueOnce(new Error("Failed to fetch"));
+		await userEvent.click(screen.getByRole("button", { name: "Home" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Failed to fetch"));
+		expect(socket.sent).toHaveLength(1);
+	});
+
+	it("goes back to the device list once the device is released", async () => {
+		let lease: unknown = iosLease;
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status({ leases: [] }) } : { data: { lease } }));
+		postMock.mockImplementation(async () => {
+			lease = null;
+			return { data: {} };
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await liveSocket();
+
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
+
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
+		expect(await screen.findAllByRole("button", { name: "Open" })).toHaveLength(2);
+	});
+
+	it("says why a release failed and keeps the device", async () => {
+		mockApi({ lease: iosLease });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_CLOSE_FAILED", message: "The device could not be shut down." } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await liveSocket();
+
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("The device could not be shut down.");
+		expect(screen.getByRole("img", { name: "iPhone 17 Pro screen", hidden: true })).toBeInTheDocument();
+	});
+
+	it("loads nothing while the tab is hidden", () => {
+		mockApi({ lease: iosLease });
+		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
+		expect(getMock).not.toHaveBeenCalled();
+		expect(FakeSocket.instances).toHaveLength(0);
+	});
+});
+
+describe("isDeviceOn", () => {
+	it("is on only while booted and not asleep", () => {
+		expect(isDeviceOn(iosLease as never)).toBe(true);
+		expect(isDeviceOn({ ...iosLease, device: { ...iosLease.device, booted: false } } as never)).toBe(false);
+		expect(isDeviceOn({ ...iosLease, suspended: true } as never)).toBe(false);
+	});
+});
+
+describe("withOpenedLease", () => {
+	it("puts a woken device in place of its sleeping lease, keeping the newest last", () => {
+		const asleep = { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } };
+		const woken = { ...iosLease, device: { ...iosLease.device, booted: true } };
+		const next = withOpenedLease({ lease: androidLease, leases: [asleep, androidLease] } as never, woken as never);
+		expect(next.leases).toEqual([woken, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("adds a device of another platform as the newest", () => {
+		const next = withOpenedLease({ lease: iosLease, leases: [iosLease] } as never, androidLease as never);
+		expect(next.leases).toEqual([iosLease, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("makes a device opened in place of an older one the newest", () => {
+		const replaced = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const next = withOpenedLease({ lease: androidLease, leases: [iosLease, androidLease] } as never, replaced as never);
+		expect(next.leases).toEqual([androidLease, replaced]);
+		expect(next.lease).toEqual(replaced);
+	});
+
+	it("keeps a newer device of the platform over a late, older open", () => {
+		const newer = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const held = { lease: newer, leases: [androidLease, newer] };
+		expect(withOpenedLease(held as never, iosLease as never)).toEqual(held);
+	});
+
+	it("starts from nothing when nothing was read yet", () => {
+		expect(withOpenedLease(undefined, iosLease as never)).toEqual({ lease: iosLease, leases: [iosLease] });
+	});
+});

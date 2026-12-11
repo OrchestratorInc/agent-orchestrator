@@ -6,14 +6,23 @@ package agentauth
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -76,6 +85,9 @@ type Plan struct {
 	Guidance         string `json:"guidance,omitempty"`
 	DocumentationURL string `json:"documentationUrl"`
 	Reason           string `json:"reason,omitempty"`
+	// CustomEndpoint is present for harnesses that accept a user-supplied base
+	// URL and API key in place of native login. The key is never included.
+	CustomEndpoint *harnessendpoint.Status `json:"customEndpoint,omitempty"`
 	// Methods lists the login methods supported by the background UI flow.
 	Methods       []LoginMethod `json:"methods,omitempty"`
 	command       []string
@@ -97,6 +109,57 @@ type Plan struct {
 	launcher         string
 	launcherArgs     []string
 	hiddenTerminal   bool
+	// guidedMethods are background login methods for a CLI whose sign-in
+	// exists only in its interactive menu: each runs the plan's command in a
+	// hidden terminal and walks the menu with the reviewed steps.
+	guidedMethods map[string][]guidedStep
+	// signInKeepsRunning marks a CLI that stays open after signing in, so a
+	// background sign-in finishes once the harness's auth probe passes.
+	signInKeepsRunning bool
+	// loginURLRules allow the sign-in link printed in the hidden terminal to
+	// be shown in the panel.
+	loginURLRules []loginURLRule
+	// guidedPlatforms limits guidedMethods and signInKeepsRunning to the
+	// operating systems where the harness's auth probe can confirm a sign-in
+	// while the CLI runs. Empty means every platform.
+	guidedPlatforms []string
+	// signedInScreens are texts the CLI shows only once it is signed in, and
+	// signOutSteps lead from them back to its login menu. A CLI that shows the
+	// menu only when signed out would otherwise leave a guided login waiting
+	// for a menu that never appears: seen before the method's first step is
+	// sent, the sign-out steps run first, so the login replaces the existing
+	// sign-in.
+	signedInScreens []string
+	signOutSteps    []guidedStep
+	// codePrompt is the text a guided login's CLI shows when it waits for the
+	// authorization code the browser page displays; while it shows, the panel
+	// offers its code box and SubmitLoginCode types the code into the CLI.
+	// codeRejected is the text the CLI shows when it rejects that code.
+	codePrompt   string
+	codeRejected string
+	// unsupportedScreens are texts of CLI screens a guided login has no
+	// reviewed step for. The hidden terminal offers no way to answer them, so
+	// a login that reaches one fails at once instead of waiting out its
+	// deadline.
+	unsupportedScreens []string
+	// accountFolders lets a guided method add an agent account: it runs in
+	// the account folder the account catalog describes, with that folder's
+	// arguments, and finishes on that folder's sign-in check (the CLI's own
+	// auth probe reads the computer's login, not the folder's).
+	accountFolders bool
+	// accountEnv is the account folder's environment a guided account login's
+	// terminal runs with.
+	accountEnv map[string]string
+}
+
+// currentGOOS is the platform guidedPlatforms is checked against; tests
+// replace it.
+var currentGOOS = runtime.GOOS
+
+// guidedSupported reports whether this plan's guided methods and
+// keep-running completion apply on this platform.
+func (p Plan) guidedSupported() bool {
+	return len(p.guidedPlatforms) == 0 || slices.Contains(p.guidedPlatforms, currentGOOS)
 }
 
 // TerminalOpener opens the daemon-trusted terminal used for a native
@@ -122,12 +185,15 @@ type StartResult struct {
 // dataDir roots the stable per-harness auth workspaces used by plans with a
 // prepareWorkspace hook.
 type Service struct {
-	executables    ExecutableFinder
-	agents         AgentBinaryResolver
-	terminals      TerminalOpener
-	dataDir        string
-	selfExecutable func() (string, error)
-	mu             sync.Mutex
+	executables ExecutableFinder
+	agents      AgentBinaryResolver
+	terminals   TerminalOpener
+	dataDir     string
+	// endpointProbeClient asks a custom endpoint which auth style it accepts;
+	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
+	endpointProbeClient *http.Client
+	selfExecutable      func() (string, error)
+	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
 	// environment copies: saves, removals and the startup republication.
 	keysMu         sync.Mutex
@@ -273,6 +339,11 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		case <-op.done:
 		default:
 			s.mu.Unlock()
+			// An account's sign-in is not this harness's own: say so, and never
+			// name its operation for the harness's panel to adopt as its own.
+			if op.account {
+				return nil, apierr.Conflict("AGENT_AUTH_ACCOUNT_LOGIN_IN_PROGRESS", "An account is signing in to this harness. Finish or close that sign-in first.", nil)
+			}
 			return nil, apierr.Conflict("AGENT_AUTH_IN_PROGRESS", "A login is already in progress for this harness.", map[string]any{"operationId": op.snapshot.ID})
 		}
 	}
@@ -359,12 +430,35 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// resolved data root instead of re-resolving a relative inherited value.
 		env["AO_DATA_DIR"] = s.dataDir
 	}
+	if plan.AgentID == "mastra-code" {
+		profile := mastracode.ProfileDir(s.dataDir)
+		if !filepath.IsAbs(profile) {
+			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "Mastra requires an absolute native profile.")
+		}
+		env["MASTRA_APP_DATA_DIR"] = profile
+		if env["MASTRA_TELEMETRY_DISABLED"] == "" {
+			env["MASTRA_TELEMETRY_DISABLED"] = "1"
+		}
+	}
 	if plan.AgentID == "opencode-v2" {
 		dataHome, err := opencodev2.DataHome(ctx)
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
 		env["XDG_DATA_HOME"] = dataHome
+	}
+	if plan.AgentID == "prime-agent" && s.dataDir != "" {
+		// Sign in to the profile sessions run with, not ~/.prime/agent.
+		primeagent.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	if plan.AgentID == "omp" {
+		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in
+		// must not write the user's own agy login in the keychain.
+		omp.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	// A guided account login points the CLI at the account's own folder.
+	for key, value := range plan.accountEnv {
+		env[key] = value
 	}
 	if len(env) > 0 {
 		input.Env = env
@@ -402,16 +496,17 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 	}
 	dir := filepath.Join(s.dataDir, authWorkspaceRootName, plan.AgentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create authentication workspace: %w", err)
+		return "", errors.Errorf("create authentication workspace: %w", err)
 	}
 	if err := plan.prepareWorkspace(ctx, dir); err != nil {
-		return "", fmt.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
+		return "", errors.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
 	}
 	return dir, nil
 }
 
 func (s *Service) resolve(ctx context.Context, plan Plan) Plan {
 	plan.Methods = loginMethods(plan.AgentID)
+	plan.CustomEndpoint = s.endpointStatus(plan.AgentID)
 	plan.command = append([]string(nil), plan.command...)
 	if len(plan.command) == 0 {
 		plan.Available = true

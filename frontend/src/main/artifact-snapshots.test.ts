@@ -1,8 +1,9 @@
+// @vitest-environment node
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ArtifactSnapshotJob, artifactSnapshotUrl, parseArtifactSnapshotUrl } from "../shared/artifact-snapshot";
+import { type ArtifactSnapshotJob, artifactSnapshotUrl, parseArtifactSnapshotJob, parseArtifactSnapshotUrl } from "../shared/artifact-snapshot";
 import {
 	artifactSnapshotKey,
 	SnapshotCancelledError,
@@ -42,6 +43,26 @@ describe("artifactSnapshotKey", () => {
 		expect(artifactSnapshotKey(job({ styleTheme: "nord" }))).not.toBe(base);
 		expect(artifactSnapshotKey(job({ hostId: "local" }))).not.toBe(base);
 		expect(artifactSnapshotKey(job({ rawUrl: "http://127.0.0.1:9/x", inlineUrl: "http://a.localhost/y" }))).toBe(base);
+	});
+
+	it("keeps a 16:9 snapshot's key and URL as they were, and names a 5:4 tile's snapshot apart", () => {
+		// The key a 16:9 snapshot had before there were other shapes, so files already cached still match.
+		expect(artifactSnapshotKey(job())).toBe("2b93d0033eacf95ac234b0d6ce08e7848583a35c");
+		expect(artifactSnapshotKey(job({ size: "16:9" }))).toBe(artifactSnapshotKey(job()));
+		expect(artifactSnapshotUrl(job({ size: "16:9" }))).toBe(artifactSnapshotUrl(job()));
+		expect(artifactSnapshotKey(job({ size: "5:4" }))).not.toBe(artifactSnapshotKey(job()));
+		const tileUrl = artifactSnapshotUrl(job({ size: "5:4" }));
+		expect(new URL(tileUrl).searchParams.get("z")).toBe("5:4");
+		expect(parseArtifactSnapshotUrl(tileUrl)?.size).toBe("5:4");
+		expect(artifactSnapshotKey(parseArtifactSnapshotUrl(tileUrl)!)).toBe(artifactSnapshotKey(job({ size: "5:4" })));
+		expect(parseArtifactSnapshotUrl(`${artifactSnapshotUrl(job())}&z=3:2`)).toBeUndefined();
+	});
+
+	it("accepts a job's known shape and rejects any other", () => {
+		expect(parseArtifactSnapshotJob(job({ size: "5:4" }))?.size).toBe("5:4");
+		expect(parseArtifactSnapshotJob(job({ size: "16:9" }))?.size).toBeUndefined();
+		expect(parseArtifactSnapshotJob({ ...job(), size: "3:2" })).toBeUndefined();
+		expect(parseArtifactSnapshotJob({ ...job(), size: "toString" })).toBeUndefined();
 	});
 });
 
@@ -123,7 +144,10 @@ describe("artifact snapshot store", () => {
 		// Each request reads the disk cache before it joins the queue: let both
 		// reads settle and both requests join before the first render ends, so
 		// the queue holds both when it picks the next one.
-		const reads = vi.spyOn(fs, "readFile");
+		// Neither is cached: the reads miss at once and in call order, so the two
+		// requests join in the order they were made (two real reads can finish
+		// the other way round under load, which made this flaky).
+		const reads = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
 		const older = store.request(job({ path: "older.html" }));
 		const newest = store.request(job({ path: "newest.html" }));
 		await Promise.allSettled(reads.mock.results.map((result) => result.value));

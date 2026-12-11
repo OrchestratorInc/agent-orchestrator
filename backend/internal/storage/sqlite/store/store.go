@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -13,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -111,15 +111,23 @@ func (s *Store) SetWriteLockObserver(observe func(caller string, held time.Durat
 	s.writeMu.onSlow.Store(&observe)
 }
 
+// WriteReleased receives after a write lock is released, which is after the
+// write committed. Pending signals coalesce into one. It has one consumer, the
+// CDC poller.
+func (s *Store) WriteReleased() <-chan struct{} {
+	return s.writeMu.released
+}
+
 type contextMutex struct {
 	token    chan struct{}
+	released chan struct{}
 	acquired time.Time
 	slowHold time.Duration
 	onSlow   atomic.Pointer[func(caller string, held time.Duration)]
 }
 
 func newContextMutex() *contextMutex {
-	mutex := &contextMutex{token: make(chan struct{}, 1), slowHold: time.Second}
+	mutex := &contextMutex{token: make(chan struct{}, 1), released: make(chan struct{}, 1), slowHold: time.Second}
 	mutex.token <- struct{}{}
 	return mutex
 }
@@ -149,6 +157,10 @@ func (m *contextMutex) LockContext(ctx context.Context) error {
 func (m *contextMutex) Unlock() {
 	held := time.Since(m.acquired)
 	m.token <- struct{}{}
+	select {
+	case m.released <- struct{}{}:
+	default:
+	}
 	if held < m.slowHold {
 		return
 	}
@@ -266,17 +278,17 @@ func (s *Store) inTxDB(ctx context.Context, what string, fn func(*gen.Queries, g
 			return errors.New("projection transaction database is missing")
 		}
 		if err := fn(q, db); err != nil {
-			return fmt.Errorf("%s: %w", what, err)
+			return errors.Errorf("%s: %w", what, err)
 		}
 		return nil
 	}
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin %s: %w", what, err)
+		return errors.Errorf("begin %s: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := fn(s.txQueries(tx), utcTimes{tx}); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return errors.Errorf("%s: %w", what, err)
 	}
 	return tx.Commit()
 }

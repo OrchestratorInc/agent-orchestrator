@@ -68,6 +68,7 @@ export const materialDrawableNames = [
 	"notifications",
 	"open_in_new",
 	"palette",
+	"person_add",
 	"photo",
 	"play_arrow",
 	"power_settings_new",

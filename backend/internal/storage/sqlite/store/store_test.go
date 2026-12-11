@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -125,6 +126,13 @@ func TestClientRequestSessionBindsOneWorkerAndPreparedPromotionCannotStealKey(t 
 	if err != nil || !found || still.ID != ids[0] {
 		t.Fatalf("binding after rejected promotion = %+v, found=%v, err=%v", still, found, err)
 	}
+}
+
+func TestSessionStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	_, _, err := s.CreateClientRequestSession(context.Background(), sampleRecord("mer"))
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
 }
 
 func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
@@ -278,6 +286,46 @@ func TestTaskPreparationBaseWriteCannotOverwritePromotedSession(t *testing.T) {
 	}
 	if got.Harness != visible.Harness || got.DisplayName != visible.DisplayName || got.Metadata.Model != visible.Metadata.Model || got.Metadata.DiffBaseSHA != "base-sha" || got.Metadata.DiffBaseRef != "refs/heads/main" {
 		t.Fatalf("late preparation write changed promoted session: %+v", got)
+	}
+}
+
+func TestTaskPreparationPromotionPersistsTerminateOnPRMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		prepVal   bool
+		launchVal bool
+	}{
+		{name: "prep false promoted to true", prepVal: false, launchVal: true},
+		{name: "prep true promoted to false", prepVal: true, launchVal: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			seedProject(t, s, "mer")
+
+			prepared := sampleRecord("mer")
+			prepared.IsTaskPreparation = true
+			prepared.ProvisionState = domain.SessionProvisionProvisioning
+			prepared.TerminateOnPRMerge = tc.prepVal
+			created, err := s.CreateSession(ctx, prepared)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			visible := sampleRecord("mer")
+			visible.TerminateOnPRMerge = tc.launchVal
+			if ok, err := s.PromoteTaskPreparation(ctx, created.ID, visible); err != nil || !ok {
+				t.Fatalf("promote preparation = %v, %v", ok, err)
+			}
+
+			got, ok, err := s.GetSession(ctx, created.ID)
+			if err != nil || !ok {
+				t.Fatalf("get promoted session = %v, %v", ok, err)
+			}
+			if got.TerminateOnPRMerge != tc.launchVal {
+				t.Fatalf("promoted TerminateOnPRMerge = %v, want %v", got.TerminateOnPRMerge, tc.launchVal)
+			}
+		})
 	}
 }
 
@@ -2780,4 +2828,123 @@ func artifactRegistrations(paths ...string) []domain.SessionArtifactRegistration
 		out = append(out, domain.SessionArtifactRegistration{Path: path})
 	}
 	return out
+}
+
+func TestFillProjectRoleAgentsFillsOnlyEmptyRoles(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	worker := domain.RoleOverride{
+		Harness:     domain.HarnessCodex,
+		AgentConfig: domain.AgentConfig{Model: "gpt-5.2", Effort: "xhigh"},
+	}
+	orchestrator := domain.RoleOverride{
+		Harness:     domain.HarnessClaudeCode,
+		AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAcceptEdits},
+	}
+	if err := s.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "half", DisplayName: "Half", Path: "/tmp/half", RegisteredAt: now,
+		Config: domain.ProjectConfig{
+			DefaultBranch: "develop",
+			Worker:        worker,
+			Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{
+				Model: "gpt-5.2", Mode: "high", Effort: "xhigh", Permissions: domain.PermissionModeAcceptEdits,
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("seed half: %v", err)
+	}
+
+	row, changed, err := s.FillProjectRoleAgents(ctx, "half", domain.HarnessClaudeCode)
+	if err != nil || !changed {
+		t.Fatalf("fill half: changed=%v err=%v", changed, err)
+	}
+	if row.Config.Worker != worker || row.Config.Orchestrator != orchestrator {
+		t.Fatalf("returned roles = worker %+v orchestrator %+v", row.Config.Worker, row.Config.Orchestrator)
+	}
+	got, _, err := s.GetProject(ctx, "half")
+	if err != nil {
+		t.Fatalf("get half: %v", err)
+	}
+	// The chosen worker, approval setting, and unrelated project details survive.
+	if got.Config.Worker != worker || got.Config.Orchestrator != orchestrator ||
+		got.Config.DefaultBranch != "develop" || got.DisplayName != "Half" {
+		t.Fatalf("stored project = %+v", got)
+	}
+
+	// Both roles named: nothing to change.
+	if _, changed, err := s.FillProjectRoleAgents(ctx, "half", domain.HarnessCursor); err != nil || changed {
+		t.Fatalf("second fill: changed=%v err=%v", changed, err)
+	}
+}
+
+func TestFillProjectRoleAgentsSkipsArchivedAndMissingProjects(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	seedProject(t, s, "gone")
+	if ok, err := s.ArchiveProject(ctx, "gone", now); err != nil || !ok {
+		t.Fatalf("archive: ok=%v err=%v", ok, err)
+	}
+	if _, changed, err := s.FillProjectRoleAgents(ctx, "gone", domain.HarnessClaudeCode); err != nil || changed {
+		t.Fatalf("archived fill: changed=%v err=%v", changed, err)
+	}
+	if row, changed, err := s.FillProjectRoleAgents(ctx, "nope", domain.HarnessClaudeCode); err != nil || changed || row.ID != "" {
+		t.Fatalf("missing fill: row=%+v changed=%v err=%v", row, changed, err)
+	}
+}
+
+func TestReviewThreadSideRoundTrips(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: r.ID, Number: 1, UpdatedAt: now}
+	write := func(side string) string {
+		t.Helper()
+		if err := s.WriteSCMObservation(ctx, pr, nil, nil,
+			[]domain.PullRequestReviewThread{{ThreadID: "thread-1", Path: "a.go", Line: 3, Side: side, UpdatedAt: now}}, nil, ports.ReviewWriteReplace); err != nil {
+			t.Fatal(err)
+		}
+		threads, err := s.ListPRReviewThreads(ctx, pr.URL)
+		if err != nil || len(threads) != 1 {
+			t.Fatalf("threads = %+v, %v", threads, err)
+		}
+		return threads[0].Side
+	}
+	if got := write("LEFT"); got != "LEFT" {
+		t.Errorf("side = %q, want LEFT", got)
+	}
+	if got := write(""); got != "" {
+		t.Errorf("side after the next write = %q, want none", got)
+	}
+}
+
+func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
+
+func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "own")
+	r, _ := s.CreateSession(ctx, sampleRecord("own"))
+	if ok, err := s.SetSessionOwner(ctx, r.ID, "key-1", "Grok Bot", r.UpdatedAt); err != nil || !ok {
+		t.Fatalf("owner on a session: ok=%v err=%v", ok, err)
+	}
+	if got, _, _ := s.GetSession(ctx, r.ID); got.OwnerID != "key-1" || got.OwnerName != "Grok Bot" {
+		t.Fatalf("owner = %q %q", got.OwnerID, got.OwnerName)
+	}
+	preparation := sampleRecord("own")
+	preparation.IsTaskPreparation = true
+	p, err := s.CreateSession(ctx, preparation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.SetSessionOwner(ctx, p.ID, "key-1", "Grok Bot", p.UpdatedAt); err != nil || ok {
+		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
+	}
 }

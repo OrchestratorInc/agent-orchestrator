@@ -21,8 +21,8 @@ type ShellTerminalTabProps = {
 	appearance?: "pill" | "connected";
 	/** Commit a new tab title. Omitted where rename is not wired. */
 	onRename?: (title: string) => void;
-	/** Every shell tab handle in this strip; tabs running the same agent keep their numbers. */
-	stripShellHandleIds?: readonly string[];
+	/** Every shell tab in this strip; tabs running the same agent keep their numbers. */
+	stripShells?: readonly ShellTerminal[];
 };
 
 // One shell tab in the session pane's tab strip (CenterPane). Session-pane
@@ -42,7 +42,7 @@ export function ShellTerminalTab({
 	onClose,
 	appearance = "pill",
 	onRename,
-	stripShellHandleIds,
+	stripShells,
 }: ShellTerminalTabProps) {
 	const { t } = useTranslation();
 	const [isEditing, setIsEditing] = useState(false);
@@ -53,7 +53,8 @@ export function ShellTerminalTab({
 	// Only the local daemon watches shells, so cloud and remote-host tabs stay plain.
 	const tracksAgent = !shell.optimistic && !shell.cloud && !shell.hostId;
 	useShellAgentStream(tracksAgent);
-	const agent = useShellAgentStore((state) => (tracksAgent ? state.agents[shell.handleId] : undefined));
+	const liveAgent = useShellAgentStore((state) => (tracksAgent ? state.agents[shell.handleId] : undefined));
+	const agent = liveAgent ?? (tracksAgent && shell.resumeHarness ? { harness: shell.resumeHarness, state: "idle" as const } : undefined);
 	const unseenDone = useShellAgentStore((state) => Boolean(state.unseenDone[shell.handleId]));
 	const markSeen = useShellAgentStore((state) => state.markSeen);
 	// A default-named tab ("Terminal 3") reads as its agent ("Claude Code"),
@@ -61,7 +62,14 @@ export function ShellTerminalTab({
 	// rename edits the stored title, which returns when the agent exits.
 	const defaultNumber = /^Terminal (\d+)$/.exec(shell.title)?.[1];
 	const sharesAgent = useShellAgentStore((state) =>
-		Boolean(agent && stripShellHandleIds?.some((id) => id !== shell.handleId && state.agents[id]?.harness === agent.harness)),
+		Boolean(
+			agent &&
+				stripShells?.some(
+					(other) =>
+						other.handleId !== shell.handleId &&
+						(state.agents[other.handleId]?.harness ?? other.resumeHarness) === agent.harness,
+				),
+		),
 	);
 	const agentName = agent && defaultNumber ? agentLabel(agent.harness) : undefined;
 	const terminalTitle = shell.terminalTitle;
@@ -150,6 +158,7 @@ export function ShellTerminalTab({
 		const editingContent = isEditing ? (
 			<input
 				aria-label={t("terminal.rename", { title })}
+				data-field="inline"
 				className={terminalTabRenameInputClassName}
 				onBlur={commit}
 				onChange={(event) => setDraft(event.target.value)}
@@ -214,6 +223,7 @@ export function ShellTerminalTab({
 			{isEditing ? (
 				<input
 					aria-label={t("terminal.rename", { title })}
+					data-field="inline"
 					className={cn("min-w-flex-min rounded-sm border border-accent bg-background px-1 font-mono text-control font-semibold text-foreground shadow-sm outline-none ring-1 ring-accent", agent ? "max-w-agent-shell-tab-max" : "max-w-shell-tab-max")}
 					onBlur={commit}
 					onChange={(event) => setDraft(event.target.value)}
@@ -235,7 +245,7 @@ export function ShellTerminalTab({
 					aria-current={isActive}
 					aria-selected={isActive}
 					className={cn(
-						"min-w-flex-min cursor-pointer select-none truncate font-mono text-control font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
+						"min-w-flex-min select-none truncate font-mono text-control font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50",
 						isActive ? "text-foreground" : "text-passive group-hover:text-foreground",
 						agent ? "max-w-agent-shell-tab-max" : "max-w-shell-tab-max",
 					)}
@@ -289,7 +299,7 @@ export function ShellAgentIcon({ agent, done }: { agent: ShellAgent; done: boole
 	const { t } = useTranslation();
 	const state = shellAgentBadgeState(agent, done);
 	return (
-		<span className="relative grid size-icon-base place-items-center" data-shell-agent-state={state}>
+		<span className="relative grid size-icon-md place-items-center" data-shell-agent-state={state}>
 			<AgentAvatar className="size-icon-sm!" decorative provider={agent.harness} />
 			{state ? (
 				<>

@@ -4,16 +4,16 @@ package deepseekharnessacp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,11 +28,14 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessDeepSeek,
 		Configure:            configure,
+		NativeHistoryReplay:  nativeHistoryReplay,
 		SessionOptions:       sessionOptions,
 		PromptFailureCode:    promptFailureCode,
 		SessionPreamble:      SessionPreamble,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
+		// Subagents leave their work only in the session store; see subagents.go.
+		SubagentRecords: subagentRecords(),
 	}, log)
 }
 
@@ -54,7 +57,10 @@ func promptFailureCode(err error) domain.ConversationFailureCode {
 	return domain.ConversationFailureProviderKeyMissing
 }
 
-func configure(_ context.Context, _ acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	if err := deepseekharness.ValidateImportedACP(ctx, cfg.Env["DSH_HOME"], cfg.ProviderConversationID, cfg.WorkspacePath); err != nil {
+		return nil, nil, err
+	}
 	return []string{"--profile", acpProfile}, nil, nil
 }
 
@@ -104,10 +110,7 @@ func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 	if standing == "" {
 		return nil
 	}
-	return []acpsdk.ContentBlock{acpsdk.TextBlock(
-		"Standing instructions from Agent Orchestrator. Follow them for this whole session:\n" +
-			"<ao_standing_instructions>\n" + standing + "\n</ao_standing_instructions>",
-	)}
+	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
 }
 
 // deepseekEffort resolves one AO effort value to a Harness level, passing an
@@ -133,7 +136,7 @@ func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSetting
 	case "off", "low", "high", "max":
 		return nil
 	default:
-		return fmt.Errorf("%w: DeepSeek Harness reasoning effort %q is not one of off, low, high, max", ports.ErrChatConfigOptionInvalid, settings.Effort)
+		return errors.Errorf("%w: DeepSeek Harness reasoning effort %q is not one of off, low, high, max", ports.ErrChatConfigOptionInvalid, settings.Effort)
 	}
 }
 

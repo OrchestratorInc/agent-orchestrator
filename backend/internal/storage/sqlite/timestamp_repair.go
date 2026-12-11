@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,6 +10,7 @@ import (
 
 	modernsqlite "modernc.org/sqlite"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
 
@@ -85,11 +85,7 @@ func runTimestampRepairState(ctx context.Context, db, reader *sql.DB, fence bool
 		for j, column := range group {
 			names[j] = column.column
 		}
-		var schema string
-		if err := reader.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&schema); err != nil {
-			return result, err
-		}
-		signature := "v1\x00" + strings.Join(names, "\x00") + "\x00" + schema
+		signature := "v2\x00" + strings.Join(names, "\x00")
 		generation, completed, err := beginTimestampProgress(ctx, db, table, signature)
 		if err != nil {
 			return result, err
@@ -108,7 +104,7 @@ func runTimestampRepairState(ctx context.Context, db, reader *sql.DB, fence bool
 			var done bool
 			cursor, lastRow, done, err = timestampRepairBounds(ctx, reader, group)
 			if err != nil {
-				failures = append(failures, fmt.Errorf("detect %s: %w", group[0].table, err))
+				failures = append(failures, errors.Errorf("detect %s: %w", group[0].table, err))
 				continue
 			}
 			if done {
@@ -119,14 +115,14 @@ func runTimestampRepairState(ctx context.Context, db, reader *sql.DB, fence bool
 		for {
 			next, done, err := repairTimestampBatchMode(ctx, db, group, cursor, fence, lastRow, state)
 			if err != nil {
-				failures = append(failures, fmt.Errorf("repair %s: %w", group[0].table, err))
+				failures = append(failures, errors.Errorf("repair %s: %w", group[0].table, err))
 				break
 			}
 			if done {
 				if !state.retry[table] {
 					complete()
 				} else if fence {
-					failures = append(failures, fmt.Errorf("timestamp ordering repair remains pending for %s", table))
+					failures = append(failures, errors.Errorf("timestamp ordering repair remains pending for %s", table))
 				}
 				break
 			}
@@ -242,6 +238,7 @@ func repairTimestampBatchMode(ctx context.Context, db *sql.DB, columns []timesta
 		defer func() { _ = stmt.Close() }()
 		var repaired, deleted int
 		var bindingDrops []*timestampBindingDrop
+		skippedBefore := state.Skipped
 		err = timestamps.PreserveRepresentation(ctx, tx, func() (int64, error) {
 			// Most batches have no constraints. Save one batch instead of creating
 			// and measuring a savepoint for every successfully normalized row.
@@ -347,6 +344,13 @@ func repairTimestampBatchMode(ctx context.Context, db *sql.DB, columns []timesta
 		})
 		if err != nil {
 			return 0, false, err
+		}
+		if state.Skipped > skippedBefore {
+			// Publish rejection with the batch so intervening canonical writes
+			// cannot hide a conflict that became repairable before completion.
+			if _, err := tx.ExecContext(ctx, `UPDATE timestamp_repair_progress SET rejected=1 WHERE table_name=? AND rejected=0`, columns[0].table); err != nil {
+				return 0, false, err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "COMMIT"); err != nil {
 			return 0, false, err
@@ -505,13 +509,13 @@ func resolveTimestampCollision(ctx context.Context, tx *sql.Conn, columns []time
 			if err := tx.QueryRowContext(ctx, `SELECT automation_id FROM automation_runs WHERE rowid=?`, id).Scan(&automation); err != nil {
 				return nil, err
 			}
-			return nil, fmt.Errorf("automation %s instant %v has two execution histories (rowids %v and %d): %w", automation, at, id, twin, errTimestampPolicySkip)
+			return nil, errors.Errorf("automation %s instant %v has two execution histories (rowids %v and %d): %w", automation, at, id, twin, errTimestampPolicySkip)
 		}
 		if !originalEmpty {
 			id = twin
 		}
 	default:
-		return nil, fmt.Errorf("unhandled timestamp key collision in %s", table)
+		return nil, errors.Errorf("unhandled timestamp key collision in %s", table)
 	}
 	var deletion strings.Builder
 	deletion.WriteString("DELETE FROM ")

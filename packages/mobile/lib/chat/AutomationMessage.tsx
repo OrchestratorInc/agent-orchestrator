@@ -6,7 +6,9 @@
  *   browser annotations) is the user's own bubble: their words under a chip
  *   naming what they pointed at.
  * - What GitHub reported on the session's PR is a row in the PR glyph, tinted by
- *   what it means, with the detail beneath.
+ *   what it means, with the detail beneath. Review comments and failing CI are
+ *   instead one right-aligned line per PR, however many messages they came in,
+ *   that opens onto the detail.
  * - AO's own notices are one quiet line.
  * - A worker's report is a quiet row (agent, task, state, headline, time) that
  *   opens to the full text.
@@ -15,9 +17,12 @@
  */
 
 import { router } from "expo-router";
-import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type TextStyle } from "react-native";
+import { scmUserAvatarUrl } from "../../../product-ui/src/scm-avatar";
+import { AccountAvatar } from "../AccountAvatar";
 import { AgentLogo } from "../AgentLogo";
+import { AppSymbol } from "../AppSymbol";
 import type { DashboardSession } from "../api";
 import type { ServerConfig } from "../config";
 import { haptics } from "../haptics";
@@ -27,10 +32,12 @@ import { openGitHub } from "../openGitHub";
 import { useApp } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { font, prose, radius, space, type } from "../tokens";
+import { font, iconSize, prose, radius, space, type } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
 import { userMessageSurfaceStyle } from "./chatChrome";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { githubSegments, type GitHubSegment } from "./githubHtml";
+import { formatReplyTime } from "./replyTime";
 import { readSession, sessionReadKey } from "./sessionLookup";
 import {
 	artifactEntry,
@@ -38,7 +45,10 @@ import {
 	forgeURL,
 	GIT_ACTION_LABELS,
 	inlineRuns,
+	isBotLogin,
+	loginName,
 	NOTICE_LABELS,
+	pullRequestFeedbackSummary,
 	reportBlocks,
 	safeLink,
 	safeMarkdown,
@@ -51,6 +61,7 @@ import {
 	type FileFeedback,
 	type GitAction,
 	type PullRequestRef,
+	type ReviewComment,
 	type WorkerUpdate,
 } from "./automationMessages";
 import type { ConversationItem } from "./types";
@@ -279,7 +290,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 					{state ? <Text style={[styles.updateState, attention && styles.updateAttention]}>{state.label}</Text> : null}
 					<View style={styles.spacer} />
 					<Text style={styles.time}>{clockTime(update.createdAt)}</Text>
-					<Feather name={open ? "chevron-down" : "chevron-right"} size={12} color={t.textFaint} />
+					<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textFaint} weight="semibold" />
 				</View>
 				{headline && !(open && sentence && more) ? <Text numberOfLines={open ? undefined : 2} style={styles.updateHeadline}>{headline}</Text> : null}
 			</Pressable>
@@ -291,7 +302,7 @@ const WorkerUpdateRow = memo(function WorkerUpdateRow({ update }: { update: Work
 					{openSession ? (
 						<Pressable accessibilityRole="button" hitSlop={8} onPress={openSession} style={({ pressed }) => [styles.openChat, pressed && styles.pressed]}>
 							<Text style={styles.openChatText}>Open chat</Text>
-							<Feather name="chevron-right" size={12} color={t.textSecondary} />
+							<AppSymbol name="chevronForward" size={iconSize.xs} color={t.textSecondary} weight="semibold" />
 						</Pressable>
 					) : null}
 				</View>
@@ -360,7 +371,7 @@ function openForge(url: string | undefined) {
 }
 
 /** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
-function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
+export function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { pr } = automation;
@@ -388,14 +399,14 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 							{comment.path ? <FileChip path={comment.path} line={comment.line} /> : null}
 						</View>
 					) : null}
-					<Folded><ChatMarkdown text={safeMarkdown(comment.body)} /></Folded>
+					<Folded><GitHubComment body={comment.body} /></Folded>
 				</View>
 			));
 			break;
 		}
 		case "changesRequested":
 			heading = <><Text style={styles.strong}>{automation.author ? `@${automation.author}` : "Built-in reviewer"}</Text> requested changes on {prLink}</>;
-			detail = automation.body ? <Folded><ChatMarkdown text={safeMarkdown(automation.body)} /></Folded> : null;
+			detail = automation.body ? <Folded><GitHubComment body={automation.body} /></Folded> : null;
 			break;
 		case "mergeConflict":
 			// The PR cannot merge until the agent rebases: a failure, like failing CI.
@@ -416,6 +427,211 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				</View>
 				{detail ? <View style={styles.detail}>{detail}</View> : null}
 			</View>
+		</View>
+	);
+}
+
+/**
+ * A reviewer's picture on the PR's forge; their initial until it loads, or when
+ * there is none. On GitHub, `github.com/<login>.png`, as the desktop draws it:
+ * it redirects to a bot's or organization's own picture, where
+ * `avatars.githubusercontent.com/<login>` answers with the default one.
+ */
+function reviewerAvatarUrl(author: string, prUrl?: string): string | undefined {
+	const url = forgeURL(prUrl);
+	const login = loginName(author);
+	if (url && new URL(url).hostname === "gitlab.com") return scmUserAvatarUrl("gitlab", url, login);
+	// GitHub Actions has no profile picture under its login.
+	if (login === "github-actions") return "https://avatars.githubusercontent.com/in/15368?s=64&v=4";
+	return /^[A-Za-z0-9-]+$/.test(login) ? `https://github.com/${login}.png?size=64` : undefined;
+}
+
+function ReviewerAvatar({ author, prUrl, size }: { author: string; prUrl?: string; size: number }) {
+	const login = loginName(author);
+	return <AccountAvatar account={{ name: login, email: author, avatarUrl: reviewerAvatarUrl(author, prUrl) }} size={size} />;
+}
+
+const SHOWN_AVATARS = 3;
+const AVATAR = 16;
+
+/**
+ * A PR's review comments and failing CI as one right-aligned line, as the
+ * desktop draws them: "3 comments from [avatars] coderabbitai on #9120". While
+ * the agent is busy, AO holds them until its turn ends, and the line says so;
+ * once sent, it shows when the feedback came in. Tapping it opens every comment,
+ * file by file, then the failing checks. `messages` are the PR's nudges that
+ * came in back to back; `queued` means the agent has not been sent them yet.
+ */
+export function PullRequestFeedbackLine({ messages, queued }: { messages: readonly ConversationItem[]; queued?: boolean }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const [open, setOpen] = useState(false);
+	// Where the PR part and the time part sit: when the time wraps onto its own
+	// line, the dot that separates them would lead that line.
+	const [rows, setRows] = useState<{ pr?: number; state?: number }>({});
+	const placeRow = (part: "pr" | "state") => (event: LayoutChangeEvent) => {
+		const y = Math.round(event.nativeEvent.layout.y);
+		setRows((current) => current[part] === y ? current : { ...current, [part]: y });
+	};
+	const wrapped = rows.pr !== undefined && rows.state !== undefined && rows.state > rows.pr;
+	const summary = pullRequestFeedbackSummary(messages);
+	if (!summary) return null;
+	const { pr, at, comments, checks, authors } = summary;
+	const commentCount = `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`;
+	const checkCount = `${checks.length} failing ${checks.length === 1 ? "check" : "checks"}`;
+	const names = authors.length > 2 ? `${authors.length} reviewers` : authors.map(loginName).join(" and ");
+	const more = authors.length - SHOWN_AVATARS;
+	// Written as the chat writes a reply's time, so the line reads with the rows around it.
+	const state = queued ? "after this turn" : formatReplyTime(at);
+	const openPR = openForge(pr.url);
+	const label = [
+		comments.length > 0 ? `${commentCount} from ${names}` : "",
+		checks.length > 0 ? checkCount : "",
+	].filter(Boolean).join(" and ") + ` on #${pr.number}, ${state}`;
+	return (
+		<View testID="pull-request-feedback">
+			<Pressable
+				accessibilityRole="button"
+				accessibilityState={{ expanded: open }}
+				accessibilityLabel={label}
+				// The row reads as one control, so the PR link inside it is an action.
+				accessibilityActions={openPR ? [{ name: "openPullRequest", label: "Open pull request" }] : undefined}
+				onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "openPullRequest") openPR?.(); }}
+				onPress={() => { haptics.tap(); setOpen((value) => !value); }}
+				style={({ pressed }) => [styles.feedbackLine, pressed && styles.pressed]}
+			>
+				{/* Parts wrap whole, right-aligned, when the line is wider than the phone. */}
+				{comments.length > 0 ? (
+					<View style={styles.feedbackPart}>
+						<Text style={styles.feedbackText}><Text style={styles.strong}>{commentCount}</Text> from</Text>
+						<View style={styles.avatars}>
+							{authors.slice(0, SHOWN_AVATARS).map((author) => <ReviewerAvatar key={author} author={author} prUrl={pr.url} size={AVATAR} />)}
+							{more > 0 ? <View style={styles.moreAvatars}><Text allowFontScaling={false} style={styles.moreAvatarsText}>+{more}</Text></View> : null}
+						</View>
+						<Text numberOfLines={1} style={[styles.feedbackText, styles.strong, styles.shrink]}>{names}</Text>
+					</View>
+				) : null}
+				{checks.length > 0 ? (
+					<View style={styles.feedbackPart}>
+						{comments.length > 0 ? <Text style={styles.feedbackText}>and</Text> : null}
+						<Feather name="x-circle" size={13} color={t.red} />
+						<Text style={[styles.feedbackText, styles.strong]}>{checkCount}</Text>
+					</View>
+				) : null}
+				<View style={styles.feedbackPart} onLayout={placeRow("pr")}>
+					<Text style={styles.feedbackText}>on</Text>
+					<Feather name="git-pull-request" size={13} color={t.textSecondary} />
+					<Text onPress={openPR} suppressHighlighting style={[styles.feedbackText, styles.strong]}>#{pr.number}</Text>
+				</View>
+				<View style={styles.feedbackPart} onLayout={placeRow("state")}>
+					{/* Faded, not removed, when wrapped: the part keeps its width, so the line cannot flip back and forth. */}
+					<Text style={[styles.feedbackFaint, wrapped && styles.hidden]}>·</Text>
+					<Text style={[styles.feedbackText, !queued && styles.tabular]}>{state}</Text>
+					<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textFaint} weight="semibold" />
+				</View>
+			</Pressable>
+			{open ? (
+				// One surface under the line: a comment per row, the failing checks last.
+				<View style={styles.feedbackSurface}>
+					{comments.map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0} />)}
+					{checks.length > 0 ? (
+						<View style={[styles.feedbackChecks, comments.length > 0 && styles.feedbackDivider]}>
+							{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
+						</View>
+					) : null}
+				</View>
+			) : null}
+		</View>
+	);
+}
+
+/**
+ * One comment under the feedback line. Its file label opens where it points: the
+ * file at its line in this session's Files, else the PR's changed files on the forge.
+ */
+function FeedbackComment({ comment, prUrl, first }: { comment: ReviewComment; prUrl?: string; first: boolean }) {
+	const styles = useThemedStyles(makeStyles);
+	const files = useFilesNavigation();
+	const pr = forgeURL(prUrl);
+	const changes = comment.path && pr ? `${pr.replace(/\/+$/, "")}/${new URL(pr).hostname === "gitlab.com" ? "diffs" : "files"}` : undefined;
+	const where = comment.path ? `${comment.path.slice(comment.path.lastIndexOf("/") + 1)}${comment.line ? `:${comment.line}` : ""}` : undefined;
+	const path = comment.path;
+	const open = path && files
+		? () => { haptics.tap(); files.openFile(path, undefined, comment.line); }
+		: changes
+			? () => { haptics.tap(); void openGitHub(changes); }
+			: undefined;
+	return (
+		<View testID="pull-request-feedback-comment" style={[styles.feedbackComment, !first && styles.feedbackDivider]}>
+			<View style={styles.chipRow}>
+				<ReviewerAvatar author={comment.author} prUrl={prUrl} size={AVATAR} />
+				<Text numberOfLines={1} style={[styles.feedbackText, styles.strong]}>{loginName(comment.author)}</Text>
+				{isBotLogin(comment.author) ? <Text style={styles.feedbackFaint}>bot</Text> : null}
+				{where ? (
+					<>
+						<Text style={styles.feedbackFaint}>·</Text>
+						{open ? (
+							<Pressable accessibilityRole="button" accessibilityLabel={`Open ${comment.path}`} hitSlop={8} onPress={open} style={({ pressed }) => [styles.shrink, pressed && styles.pressed]}>
+								<Text numberOfLines={1} style={styles.feedbackWhere}>{where}</Text>
+							</Pressable>
+						) : (
+							<Text numberOfLines={1} style={[styles.feedbackWhere, styles.shrink]}>{where}</Text>
+						)}
+					</>
+				) : null}
+			</View>
+			<View style={styles.feedbackBody}>
+				<Folded><GitHubComment body={comment.body} /></Folded>
+			</View>
+		</View>
+	);
+}
+
+/**
+ * A GitHub comment or review body, drawn as GitHub draws it: bots write much of
+ * theirs in HTML (hidden markers, icons, `<details>` sections), which reads as
+ * its words, each section folded under its summary as on the desktop.
+ */
+export function GitHubComment({ body }: { body: string }) {
+	const segments = useMemo(() => githubSegments(body), [body]);
+	return <GitHubSegments segments={segments} />;
+}
+
+function GitHubSegments({ segments }: { segments: readonly GitHubSegment[] }) {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<View style={styles.github}>
+			{segments.map((segment, index) => segment.kind === "markdown"
+				? <ChatMarkdown key={index} text={safeMarkdown(segment.text)} />
+				: <GitHubSection key={index} section={segment} />)}
+		</View>
+	);
+}
+
+function GitHubSection({ section }: { section: Extract<GitHubSegment, { kind: "details" }> }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const unfold = useContext(Unfold);
+	const [open, setOpen] = useState(false);
+	return (
+		<View>
+			<Pressable
+				accessibilityRole="button"
+				accessibilityState={{ expanded: open }}
+				accessibilityLabel={inlineRuns(section.summary).map((run) => run.text).join("")}
+				hitSlop={8}
+				onPress={() => {
+					haptics.tap();
+					// What the section opens to is what the reader asked for; the fold around it should not clip it.
+					if (!open) unfold?.();
+					setOpen(!open);
+				}}
+				style={({ pressed }) => [styles.section, pressed && styles.pressed]}
+			>
+				<AppSymbol name={open ? "chevronDown" : "chevronForward"} size={iconSize.xs} color={t.textTertiary} weight="semibold" />
+				<ReportInline text={section.summary} style={styles.sectionSummary} />
+			</Pressable>
+			{open && section.body.length > 0 ? <View style={styles.sectionBody}><GitHubSegments segments={section.body} /></View> : null}
 		</View>
 	);
 }
@@ -493,7 +709,7 @@ function FileChip({ path, line, end }: { path: string; line?: number; end?: numb
 			accessibilityRole={files ? "button" : undefined}
 			accessibilityLabel={`Open ${path}`}
 			disabled={!files}
-			onPress={() => { haptics.tap(); files?.openFile(path); }}
+			onPress={() => { haptics.tap(); files?.openFile(path, undefined, line); }}
 			style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
 		>
 			<Feather name="file-text" size={12} color={t.textTertiary} />
@@ -538,7 +754,7 @@ function GitActionBody({ action, base }: { action: GitAction; base?: string }) {
 			<Text style={styles.userText}>{GIT_ACTION_LABELS[action]}</Text>
 			{base ? (
 				<>
-					<Feather name="chevron-right" size={12} color={t.textTertiary} />
+					<AppSymbol name="chevronForward" size={iconSize.xs} color={t.textTertiary} weight="semibold" />
 					<Text numberOfLines={1} style={[styles.chipText, styles.shrink]}>{base}</Text>
 				</>
 			) : null}
@@ -589,11 +805,15 @@ function NoticeLine({ label }: { label: string }) {
 // Five whole lines of ChatMarkdown prose: Android clips rather than ellipsizes, so a fold between lines never cuts one in half.
 const FOLD_HEIGHT = prose.lineHeight * 5;
 
+/** Opens the fold around a section the reader opened. */
+const Unfold = createContext<(() => void) | null>(null);
+
 /** Content folded after five lines, with "Show more" whenever the fold hides something. */
 function Folded({ children }: { children: ReactNode }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const [open, setOpen] = useState(false);
+	const unfold = useCallback(() => setOpen(true), []);
 	const [measure, setMeasure] = useState({ width: 0, height: 0 });
 	const folds = measure.height > FOLD_HEIGHT + 4;
 	const clipped = !open && folds;
@@ -612,12 +832,12 @@ function Folded({ children }: { children: ReactNode }) {
 				<View onLayout={(event) => {
 					const { height } = event.nativeEvent.layout;
 					if (!clipped) setMeasure((current) => current.height === height ? current : { ...current, height });
-				}}>{children}</View>
+				}}><Unfold.Provider value={unfold}>{children}</Unfold.Provider></View>
 			</View>
 			{folds ? (
 				<Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} hitSlop={8} onPress={() => { haptics.tap(); setOpen((value) => !value); }} style={styles.more}>
 					<Text style={styles.toggle}>{open ? "Show less" : "Show more"}</Text>
-					<Feather name={open ? "chevron-up" : "chevron-down"} size={12} color={t.textTertiary} />
+					<AppSymbol name={open ? "chevronUp" : "chevronDown"} size={iconSize.xs} color={t.textTertiary} weight="semibold" />
 				</Pressable>
 			) : null}
 		</View>
@@ -669,6 +889,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	prTitle: { color: t.textTertiary },
 	detail: { gap: space.md },
 	detailBlock: { gap: space.xs },
+	github: { gap: space.sm },
+	section: { alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: space.xxs },
+	sectionSummary: { flexShrink: 1, fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	sectionBody: { marginLeft: space.md, paddingTop: space.xs },
 	chipRow: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 },
 	chip: { alignSelf: "flex-start", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: space.xxs, borderRadius: radius.xs, backgroundColor: t.bgSubtle, paddingHorizontal: space.xs, paddingVertical: space.hair },
 	chipText: { flexShrink: 1, fontFamily: font.mono, color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
@@ -683,6 +907,22 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	codeLine: { fontFamily: font.mono, color: t.textTertiary, fontSize: type.caption1.fontSize },
 	annotation: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
 	annotationNumber: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, fontVariant: ["tabular-nums"] },
+
+	feedbackLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", columnGap: space.xxs, rowGap: space.hair, minHeight: 28, paddingVertical: space.xs },
+	feedbackPart: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space.xxs },
+	feedbackText: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	feedbackFaint: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	feedbackWhere: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	tabular: { fontVariant: ["tabular-nums"] },
+	hidden: { opacity: 0 },
+	avatars: { flexDirection: "row", alignItems: "center", gap: space.hair },
+	moreAvatars: { minWidth: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, paddingHorizontal: space.xxs, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
+	moreAvatarsText: { fontFamily: font.medium, color: t.textTertiary, fontSize: 10, fontVariant: ["tabular-nums"] },
+	feedbackSurface: { marginTop: space.hair, marginBottom: space.xs, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: t.bgSubtle, overflow: "hidden" },
+	feedbackDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
+	feedbackComment: { padding: space.sm, gap: space.hair },
+	feedbackBody: { marginLeft: AVATAR + space.xs },
+	feedbackChecks: { padding: space.sm, gap: space.xs },
 
 	notice: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 28, paddingVertical: space.xs },
 	folded: { maxHeight: FOLD_HEIGHT, overflow: "hidden" },

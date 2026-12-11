@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
@@ -637,10 +638,10 @@ describe("BrowserProfileImportService", () => {
 		});
 
 		expect((await createService("win32").discover()).sources).toEqual([]);
-		const darwinService = createService("darwin");
-		const shallow = await darwinService.discover();
+		const darservice = createService("darwin");
+		const shallow = await darservice.discover();
 		expect(shallow.sources).toEqual([expect.objectContaining({ name: "Safari", profilesDeferred: true, profiles: [] })]);
-		const discovery = await darwinService.discover({ sourceId: shallow.sources[0]!.id });
+		const discovery = await darservice.discover({ sourceId: shallow.sources[0]!.id });
 		expect(discovery.sources).toEqual([expect.objectContaining({
 			name: "Safari",
 			family: "safari",
@@ -790,6 +791,39 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
+	it("reads cookies for Cloud sign-ins without creating a profile or leaving staging files", async () => {
+		const root = await fixtureRoot();
+		const { localAppData } = await createChromeFixture(root);
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const set = vi.fn();
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { LOCALAPPDATA: localAppData },
+			fromPartition: () => ({ cookies: { set }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+		});
+		const source = (await service.discover()).sources[0]!;
+
+		const { cookies } = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
+
+		expect(cookies.map((cookie) => cookie.name)).toContain("session");
+		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");
+		expect(cookies.every((cookie) => !("dedupeKey" in cookie))).toBe(true);
+		expect(set).not.toHaveBeenCalled();
+		expect(profileStore.profiles).toEqual([]);
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+		await expect(service.readCookies(source.id, ["missing"], new AbortController().signal)).rejects.toThrow("Selected browser profiles are invalid.");
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(service.readCookies(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+	});
+
 	it("retries when a Chromium SQLite backup resolves without creating its snapshot", async () => {
 		const root = await fixtureRoot();
 		const { localAppData } = await createChromeFixture(root);
@@ -823,7 +857,7 @@ describe("BrowserProfileImportService", () => {
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
-	it("retries when a Chromium SQLite backup rejects before succeeding", async () => {
+	it("falls back to copying the database files when a Chromium SQLite backup rejects", async () => {
 		const root = await fixtureRoot();
 		const { localAppData } = await createChromeFixture(root);
 		const stateDir = path.join(root, "ao-state");
@@ -912,9 +946,60 @@ describe("BrowserProfileImportService", () => {
 			includeHistory: true,
 			destination: { mode: "merge", name: "Busy Chrome Snapshot" },
 		}, vi.fn())).rejects.toThrow("Orchestrator couldn't create a temporary copy of Google Chrome's profile database");
-		expect(backup).toHaveBeenCalledTimes(2);
+		// One live backup, then one per file-copy attempt.
+		expect(backup).toHaveBeenCalledTimes(4);
 		expect(profileStore.profiles).toEqual([]);
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+	});
+
+	it("imports from a running Chromium browser that holds its databases in exclusive locking mode", async () => {
+		const root = await fixtureRoot();
+		const { localAppData, profileRoot } = await createChromeFixture(root);
+		// Chromium opens History and Cookies with locking_mode=EXCLUSIVE, so no
+		// other SQLite connection can read them until the browser exits.
+		const locks = ["History", path.join("Network", "Cookies")].map((relative) => {
+			const database = new Database(path.join(profileRoot, relative));
+			database.pragma("locking_mode = EXCLUSIVE");
+			database.exec("BEGIN IMMEDIATE; COMMIT;");
+			return database;
+		});
+		try {
+			const probe = new Database(path.join(profileRoot, "History"), { readonly: true, timeout: 0 });
+			expect(() => probe.prepare("SELECT COUNT(*) FROM urls").get()).toThrow(/locked/);
+			probe.close();
+
+			const stateDir = path.join(root, "ao-state");
+			const profileStore = new BrowserProfileStore({ stateDir });
+			await profileStore.load();
+			const cookies = vi.fn(async () => undefined);
+			const service = new BrowserProfileImportService({
+				stateDir,
+				profileStore,
+				historyStore: new BrowserHistoryStore({ stateDir }),
+				platform: "win32",
+				homeDir: root,
+				env: { LOCALAPPDATA: localAppData },
+				now: () => new Date("2026-01-01T00:00:00.000Z"),
+				fromPartition: () => ({ cookies: { set: cookies }, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+			});
+			const source = (await service.discover()).sources[0]!;
+
+			const result = await service.import({
+				requestId: "23232323-2323-4323-8323-232323232323",
+				sourceId: source.id,
+				profileIds: [source.profiles[0]!.id],
+				includeCookies: true,
+				includeHistory: true,
+				destination: { mode: "merge", name: "Running Chrome" },
+			}, vi.fn());
+
+			expect(result.entries[0]).toMatchObject({ importedHistoryEntries: 2 });
+			expect(result.entries[0]!.importedCookies).toBeGreaterThan(0);
+			expect(cookies).toHaveBeenCalledWith(expect.objectContaining({ name: "session", value: "usable" }));
+			expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
+		} finally {
+			for (const lock of locks) lock.close();
+		}
 	});
 
 	it("removes Chromium v24's domain hash from decrypted Windows cookie values", () => {
@@ -1029,6 +1114,74 @@ describe("BrowserProfileImportService", () => {
 
 		expect(setCookie).toHaveBeenCalledWith(expect.objectContaining({ name: "legacy", sameSite: "unspecified" }));
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
+	});
+
+	it.each([
+		{
+			schema: 16,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000000, 1, 1, 1, '', 3, 1)",
+				"('.example.com', 'far', 'keep', '/', 9223372036854775, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600000, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["far", 9223372036854.775], ["live", 1893456000], ["session", undefined]],
+		},
+		{
+			schema: 15,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["live", 1893456000], ["session", undefined]],
+		},
+	])("reads Firefox schema $schema cookie expiry in that schema's unit", async ({ schema, rows, expected }) => {
+		const root = await fixtureRoot();
+		const appData = path.join(root, "roaming");
+		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "current.default-release");
+		await mkdir(profileRoot, { recursive: true });
+		const database = new Database(path.join(profileRoot, "cookies.sqlite"));
+		database.exec(`
+			CREATE TABLE moz_cookies (
+				host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
+				isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT,
+				lastAccessed INTEGER, creationTime INTEGER
+			);
+			INSERT INTO moz_cookies VALUES ${rows.join(", ")};
+			PRAGMA user_version = ${schema};
+		`);
+		database.close();
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const setCookie = vi.fn(async (_details: Electron.CookiesSetDetails) => undefined);
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { APPDATA: appData },
+			now: () => new Date("2026-01-01T00:00:00.000Z"),
+			fromPartition: () => ({
+				cookies: { set: setCookie },
+				clearStorageData: async () => undefined,
+				clearCache: async () => undefined,
+			}),
+		});
+		const source = (await service.discover()).sources[0]!;
+		const result = await service.import({
+			requestId: "efefefef-efef-4fef-8fef-efefefefefef",
+			sourceId: source.id,
+			profileIds: [source.profiles[0]!.id],
+			includeCookies: true,
+			includeHistory: false,
+			destination: { mode: "merge", name: "Current Firefox" },
+		}, vi.fn());
+
+		expect(setCookie.mock.calls.map(([details]) => [details.name, details.expirationDate]).sort()).toEqual(expected);
+		expect(result.entries[0]!.warnings).toContainEqual({ code: "expired-cookies-skipped", count: 1 });
 	});
 
 	it("leaves anti-bot cookies behind, since they only work in the browser that earned them", async () => {

@@ -13,11 +13,14 @@ const source = (route: string) => readFileSync(new URL(route, appDir), "utf8");
 const rootLayout = "_layout.tsx";
 
 const screenRoutes = [
+	"+not-found.tsx",
+	"_sitemap.tsx",
 	"(tabs)/(workers)/index.tsx",
 	"(tabs)/(projects)/projects.tsx",
 	"prs/index.tsx",
 	"(tabs)/compose.tsx",
 	"artifact/[sessionId].tsx",
+	"artifact-share/[sessionId].tsx",
 	"artifact-version/[sessionId].tsx",
 	"artifacts/[sessionId].tsx",
 	"connect.tsx",
@@ -29,8 +32,13 @@ const screenRoutes = [
 	"settings/machine/[id]/edit.tsx",
 	"settings/cloud/index.tsx",
 	"settings/cloud/agent/[agent].tsx",
+	"cloud/browser.tsx",
 	"cloud/terminal.tsx",
+	"cloud/share.tsx",
+	"cloud/share-session.tsx",
+	"cloud/new-team.tsx",
 	"browser/[id].tsx",
+	"device/[id].tsx",
 	"settings/theme.tsx",
 	"notifications/index.tsx",
 	"onboarding.tsx",
@@ -39,6 +47,7 @@ const screenRoutes = [
 	"preview/[id].tsx",
 	"project/[id].tsx",
 	"render.tsx",
+	"shared-artifact.tsx",
 	"review/[sessionId].tsx",
 	"reviewer/[reviewId].tsx",
 	"session/[id].tsx",
@@ -52,7 +61,6 @@ const sheetRoutes = [
 	"sheets/agent.tsx",
 	"sheets/artifact-history.tsx",
 	"sheets/cloud-plan.tsx",
-	"sheets/composer-picker.tsx",
 	"sheets/conversation-usage.tsx",
 	"sheets/files-branch.tsx",
 	"sheets/files-changes.tsx",
@@ -76,8 +84,8 @@ const deferredRoutes = [
 describe("route error boundaries", () => {
 	it("places every route file on exactly one list", () => {
 		// expo-router takes any .js/.jsx/.ts/.tsx under app/ as a route, bar the
-		// `+api`, `+html`, `+middleware` and `+native-intent` files. This app has only
-		// `+native-intent`. The recursive listing joins with the platform separator.
+		// `+api`, `+html`, `+middleware` and `+native-intent` files (`+not-found` is a
+		// route). This app has only `+native-intent`. The recursive listing joins with the platform separator.
 		const routes = readdirSync(appDir, { recursive: true, encoding: "utf8" })
 			.filter((file) => /\.[jt]sx?$/.test(file) && !/^\+native-intent\.[jt]sx?$/.test(file))
 			.map((file) => file.split(sep).join("/"))

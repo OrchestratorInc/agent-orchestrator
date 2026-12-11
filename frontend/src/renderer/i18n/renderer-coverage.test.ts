@@ -9,6 +9,7 @@ const displayAttributes = new Set(["alt", "aria-label", "placeholder", "title"])
 // These are content/data, product names, technical units, or keyboard chords—not
 // English UI copy. Keeping this allowlist exact makes newly introduced chrome fail.
 const approvedLiterals: Record<string, readonly string[]> = {
+	"components/AutomationsView.tsx": ["X-Hub-Signature-256", "body.action=opened", "{{headers.X-GitHub-Delivery}}"],
 	"components/BrowserPanel.tsx": [
 		"Orchestrator Preview",
 		"Demo app preview",
@@ -20,11 +21,17 @@ const approvedLiterals: Record<string, readonly string[]> = {
 		"Local: http://localhost:5173/",
 	],
 	"components/CenterPane.tsx": ["px"],
+	// Key-cap hint beside Deny.
+	"components/approvals/ApprovalChatCard.tsx": ["Esc"],
+	"components/approvals/ApprovalPrompt.tsx": ["Esc"],
 	"components/CreateProjectFlow.tsx": [
 		"my-workspace/", "my-project", "web-app", "main",
 		"https://github.com/owner/repo",
 	],
 	"components/DaemonStartupLoader.tsx": ["Orchestrator"],
+	"components/onboarding/FirstRunOnboarding.tsx": ["https://github.com/owner/repo"],
+	// The app name in the preview window's titlebar, as TitlebarNav shows it.
+	"components/onboarding/OnboardingPreviews.tsx": ["Orchestrator"],
 	// Technical branch/prefix examples moved with the common settings fields.
 	"components/ProjectSettingsEditor.tsx": ["auto", "ao"],
 	// Key-cap hint beside Cancel.
@@ -32,6 +39,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 	"components/RemoteDirectoryPicker.tsx": ["/home/you/code"],
 	"components/SessionInspector.tsx": ["PR #"],
 	"components/Sidebar.tsx": ["Orchestrator", "daemon"],
+	// Left sidebar v2 carries the same brand name and hidden daemon-status marker.
+	"components/SidebarV2.tsx": ["Orchestrator", "daemon"],
 	"components/TitlebarNav.tsx": ["Orchestrator"],
 	"components/WindowTitlebar.tsx": [
 		"Alt+F4",

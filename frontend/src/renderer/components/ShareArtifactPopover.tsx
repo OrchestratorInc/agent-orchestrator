@@ -5,8 +5,9 @@ import { Check, Copy, Loader2, Share } from "@/components/app-icons";
 import {
 	type CloudShareAccess,
 	type CloudShareFile,
-	type CloudShareGrant,
+	type CloudShareGrants,
 	type CloudShareInspection,
+	type CloudShareInvite,
 	type CloudShareLink,
 	type CloudShareLinks,
 	type CloudSharePageFiles,
@@ -14,26 +15,31 @@ import {
 	type HostShareLink,
 	artifactShareUrl,
 	isPrivateShare,
+	isUnplayableShareVideo,
 	sameShareFingerprint,
 } from "../../shared/cloud-share";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useCloudOrg } from "../hooks/useCloudOrg";
+import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
+import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
-import { clearSignInSource, noteSignInSource } from "../lib/cloud-telemetry";
+import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { shareAccessIcon } from "./ArtifactShareMark";
-import { ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
-import { type ArtifactPerson, ArtifactPeopleList } from "./share/artifact/ArtifactPeopleList";
-import { InviteField } from "./share/artifact/InviteField";
+import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
+import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
+import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
+import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -50,8 +56,8 @@ type Phase =
 	| {
 		kind: "published";
 		share: CloudShareLink;
-		/** Who the link is shared with, once read. */
-		grants?: CloudShareGrant[];
+		/** Who the link is shared with (people, teams, workspaces), once read. */
+		grants?: CloudShareGrants;
 		/** Reading who the link is shared with failed: say so and offer to try again. */
 		grantsError?: boolean;
 		/** The file changed while it was being republished: say so, and offer its newest version. */
@@ -71,8 +77,6 @@ type Phase =
 	| { kind: "unpublished" }
 	| { kind: "error"; message: string };
 
-/** Videos are not shared yet: there is no partial-file serving for them. */
-export const VIDEO_FILE = /\.(mp4|m4v|mov|webm|ogv|avi|mkv)$/i;
 const COPIED_MS = 2_000;
 
 /**
@@ -282,8 +286,28 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 	return access;
 }
 
+/** A store subscription that listens to nothing, for a surface that is off. */
+function subscribeNothing(): () => void {
+	return () => undefined;
+}
+
 /** Link-list reads that have already had the artifact list read again after them. */
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
+
+/**
+ * How long a list that was read and reconciled is taken as is. Within it, a
+ * surface that mounts again (the composer's artifact picker, Cmd+K) neither
+ * reads the list nor has the artifact lists read again.
+ */
+const RECONCILED_FRESH_MS = 60_000;
+/** Link lists the artifact lists were read again after. */
+const reconciledLists = new WeakSet<CloudShareLinks>();
+
+/** Whether this scope's cached list was reconciled under a minute ago, with no link changed since. */
+function recentlyReconciled(scope: ShareScope): boolean {
+	const cached = shareLinksCache.get(scopeKey(scope));
+	return Boolean(cached && cached.revision === shareLinksRevision && Date.now() - cached.at < RECONCILED_FRESH_MS && reconciledLists.has(cached.links));
+}
 
 /**
  * Brings this computer's publish records up to date with the person's link
@@ -297,26 +321,29 @@ const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
  * read. Returns who each link opens for, so a private link is not marked
  * public: the last list read, and empty until one is.
  */
-export function useReconciledShareLinks(): ShareAccessByUrl {
+export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
-	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
+	// Off, the snapshot is still read (fresh each render) but no change re-renders the caller.
+	const subscribe = enabled ? subscribeShareLinks : subscribeNothing;
+	const revision = useSyncExternalStore(subscribe, () => shareLinksRevision);
+	const cached = useSyncExternalStore(subscribe, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
-		if (!available || !signedIn) return;
+		if (!enabled || !available || !signedIn) return;
+		if (recentlyReconciled(scope)) return;
 		const read = readShareLinks(scope);
 		if (reconciledReads.has(read)) return;
 		reconciledReads.add(read);
 		read
-			.then(() => Promise.all([
+			.then((links) => Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
 				queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey }),
 				queryClient.invalidateQueries({ queryKey: HOST_SHARE_LINKS_KEY }),
-			]))
+			]).then(() => reconciledLists.add(links)))
 			// Offline or signed out: the records stay as they are until the next list.
 			.catch(() => undefined);
-	}, [available, signedIn, scope, queryClient, revision]);
+	}, [enabled, available, signedIn, scope, queryClient, revision]);
 	return available && signedIn && cached ? shareAccessOf(cached.links) : NO_SHARE_ACCESS;
 }
 
@@ -328,14 +355,15 @@ const NO_HOST_SHARE_LINKS: readonly HostShareLink[] = [];
  * Published marks: a remote daemon has no copy of the records, so its list
  * carries no link. Read again whenever a panel changes a link.
  */
-export function useHostShareLinks(): readonly HostShareLink[] {
+export function useHostShareLinks(enabled = true): readonly HostShareLink[] {
 	const available = useShareAvailable();
 	const { baseUrl, signedIn } = useShareAccess();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
+	const revision = useSyncExternalStore(enabled ? subscribeShareLinks : subscribeNothing, () => shareLinksRevision);
 	const query = useQuery({
 		queryKey: [...HOST_SHARE_LINKS_KEY, baseUrl, revision],
 		queryFn: () => aoBridge.cloudShare.hostLinks(baseUrl),
-		enabled: Boolean(available) && signedIn,
+		enabled: enabled && Boolean(available) && signedIn,
+		subscribed: enabled,
 		staleTime: 60_000,
 	});
 	return available && signedIn ? query.data ?? NO_HOST_SHARE_LINKS : NO_HOST_SHARE_LINKS;
@@ -363,9 +391,10 @@ export function useShareAccess(): { baseUrl: string; signedIn: boolean; scope: S
  * and not once they are shared. A Scratchpad file belongs to the Scratchpad
  * workspace, as in the session view.
  */
-export function useArtifactShareFile(artifact: Pick<ArtifactRow, "id" | "cloud" | "hostId" | "sessionId" | "path" | "projectId" | "sha256"> | null): Omit<CloudShareFile, "baseUrl" | "shareId"> | undefined {
+export function useArtifactShareFile(artifact: Pick<ArtifactRow, "id" | "cloud" | "hostId" | "sessionId" | "path" | "projectId" | "sha256" | "shared"> | null): Omit<CloudShareFile, "baseUrl" | "shareId"> | undefined {
 	const cloudUserId = useCloudMeUserId(Boolean(artifact?.cloud));
-	if (!artifact) return undefined;
+	// Someone else's link is theirs to share; it has no file here.
+	if (!artifact || artifact.shared) return undefined;
 	// The artifact's ID survives a rename, so the renamed file finds its link.
 	const artifactId = artifact.id ? { artifactId: artifact.id } : {};
 	if (artifact.cloud) {
@@ -387,31 +416,8 @@ const MENU_HANDOFF_MS = 400;
 /** The most people one request may share a link with; a link holds more, added later. */
 export const MAX_INVITES_PER_REQUEST = 50;
 
-/**
- * Closes an open popover when focus moves into a framed page. A click inside
- * an artifact preview lands in its iframe and never reaches this document, so
- * the popover's own click-outside cannot see it; the window's blur, with the
- * frame left as the active element, can. Read a tick later, once focus settles.
- */
-function useCloseWhenFrameFocused(open: boolean, close: () => void): void {
-	const closeRef = useRef(close);
-	closeRef.current = close;
-	useEffect(() => {
-		if (!open) return;
-		let timer: number | undefined;
-		const check = () => {
-			timer = window.setTimeout(() => {
-				const active = document.activeElement;
-				if (active instanceof HTMLIFrameElement || active?.tagName === "WEBVIEW") closeRef.current();
-			}, 0);
-		};
-		window.addEventListener("blur", check);
-		return () => {
-			window.removeEventListener("blur", check);
-			window.clearTimeout(timer);
-		};
-	}, [open]);
-}
+/** What a failed change of who the link is shared with says. */
+type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
 /**
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
@@ -447,6 +453,10 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 					const target = event.target instanceof Node ? event.target : null;
 					const justOpened = performance.now() - openedAt.current < MENU_HANDOFF_MS;
 					if (justOpened || (target && anchorRef.current?.contains(target))) event.preventDefault();
+				}}
+				// New team, opened from the panel, is a dialog outside it.
+				onInteractOutside={(event) => {
+					if (dialogOverSharePopover()) event.preventDefault();
 				}}
 			>
 				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} unpublishOnOpen={intent === "unpublish"} /> : null}
@@ -517,7 +527,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -526,6 +536,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	revision?: string;
 	/** Whether the artifact list has the file published: the label until the button's own check answers. */
 	published?: boolean;
+	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
+	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -534,9 +546,12 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const recheck = useCallback(() => setChecks((count) => count + 1), []);
 	const available = useShareAvailable();
 	const { baseUrl, signedIn, scope } = useShareAccess();
-	const video = VIDEO_FILE.test(file.path);
+	// A video browsers cannot play is never published. Any other video is
+	// offered: a control plane that does not serve videos yet refuses it.
+	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
+	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -554,7 +569,15 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 		: <Share aria-hidden="true" className="size-icon-sm" />;
 	const amberDot = <span aria-hidden="true" className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-status-in-review ring-1 ring-background" data-share-outdated="" />;
 	const panel = (
-		<PopoverContent align="end" className={POPOVER_CLASS} data-browser-native-overlay="true">
+		<PopoverContent
+			align="end"
+			className={POPOVER_CLASS}
+			data-browser-native-overlay="true"
+			// New team, opened from the panel, is a dialog outside it.
+			onInteractOutside={(event) => {
+				if (dialogOverSharePopover()) event.preventDefault();
+			}}
+		>
 			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} /> : null}
 		</PopoverContent>
 	);
@@ -571,7 +594,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 						</Button>
 					</span>
 				</TooltipTrigger>
-				<TooltipContent side="bottom">{t("artifacts.share.videoSoon")}</TooltipContent>
+				<TooltipContent side="bottom">{t("artifacts.share.videoFormat")}</TooltipContent>
 			</Tooltip>
 		);
 	}
@@ -649,9 +672,19 @@ function SharePanel({
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
 	const [stagedOver, setStagedOver] = useState(false);
-	const [inviting, setInviting] = useState(false);
+	// On a team workspace: the teams a file on this computer is shared with
+	// once its Publish has made the link.
+	const [stagedTeams, setStagedTeams] = useState<ArtifactTeam[]>([]);
 	const [removing, setRemoving] = useState<string>();
 	const [changingAccess, setChangingAccess] = useState(false);
+	// Teams and workspaces are for a team workspace on a paid Cloud plan, as
+	// session sharing offers them; anyone else shares with people by email,
+	// or by a private or public link.
+	const teamsBuild = useTeamsEnabled();
+	// The workspace whose people the share field suggests, as session sharing's does.
+	const { org } = useCloudOrg(signedIn);
+	const teamWorkspace = teamsBuild && org && !isPersonalWorkspace(org) ? org : undefined;
+	const workspaceName = workspaceDisplayName(teamWorkspace?.displayName) ?? t("artifacts.share.access.yourWorkspace");
 	const shareFile = { ...file, baseUrl };
 	const key = pendingKey(baseUrl, file);
 	// A cloud session's file is already in the bucket: the click publishes it.
@@ -702,6 +735,8 @@ function SharePanel({
 	// number. A full list (a read, or an invite's answer) is shown only if
 	// nothing started after it, so an older answer never replaces a newer one.
 	const grantsSeq = useRef(0);
+	// The invite last sent; it never rejects (sendSubjects answers false).
+	const invitesInFlight = useRef<Promise<unknown>>(Promise.resolve());
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -722,7 +757,8 @@ function SharePanel({
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
-		if (isPrivateShare(share) || share.grantCount) loadGrants(share);
+		// A team workspace's link can be shared with its teams even when public.
+		if (isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share);
 	};
 
 	// Shows how a publish ended. Its own refusal is shown as it came, not
@@ -732,6 +768,7 @@ function SharePanel({
 		switch (result.status) {
 			case "published":
 				setStaged([]);
+				setStagedTeams([]);
 				showPublished(result.share, result.pageFiles ? { pageFiles: result.pageFiles } : {});
 				onChanged?.();
 				refreshArtifacts();
@@ -868,12 +905,17 @@ function SharePanel({
 	// With share, updates that active link in place: same URL, same slot, its
 	// access and who it is shared with kept. A new link starts as set up here:
 	// private and shared with nobody yet, unless the person chose otherwise.
-	const publish = async (inspection: CloudShareInspection, links: CloudShareLinks, share?: CloudShareLink, startsWith?: { access: CloudShareAccess; emails: string[] }) => {
+	const publish = async (inspection: CloudShareInspection, links: CloudShareLinks, share?: CloudShareLink, startsWith?: { access: CloudShareAccess; emails: string[]; teamIds?: string[]; workspace?: boolean }) => {
 		startAction();
 		const access = share ? (isPrivateShare(share) ? "restricted" : "anyone")
 			: links.privateLinks ? startsWith?.access ?? "restricted" : "anyone";
 		const emails = !share && links.privateLinks ? startsWith?.emails ?? [] : [];
-		const invited = share ? share.grantCount ?? 0 : emails.length;
+		// The teams and workspace staged here: publishing shares the link with
+		// people only, so they are added the moment it is live.
+		const subjects: CloudShareInvite | undefined = !share && links.privateLinks && teamWorkspace && ((startsWith?.teamIds?.length ?? 0) > 0 || startsWith?.workspace)
+			? { orgId: teamWorkspace.id, ...(startsWith?.teamIds?.length ? { teamIds: startsWith.teamIds } : {}), ...(startsWith?.workspace ? { workspace: true } : {}) }
+			: undefined;
+		const invited = share ? share.grantCount ?? 0 : emails.length + (subjects?.teamIds?.length ?? 0);
 		setPhase({ kind: "uploading", access, invited });
 		// The fingerprint ties the publish to what this popover showed. Access
 		// is sent only where links can be private: an older control plane
@@ -898,6 +940,7 @@ function SharePanel({
 			// Sent here, not in settle: this runs once per publish even if the panel closed meanwhile.
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
+			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
 		} catch (error) {
 			void captureRendererEvent("ao.artifacts.publish_failed", { is_republish: Boolean(share), reason: "other" });
 			setPhase({ kind: "error", message: errorMessage(error) });
@@ -921,7 +964,7 @@ function SharePanel({
 		}
 	};
 
-	const changeAccess = async (shown: Extract<Phase, { kind: "published" }>, access: CloudShareAccess) => {
+	const changeAccess = async (shown: Extract<Phase, { kind: "published" }>, access: CloudShareAccess): Promise<boolean> => {
 		startAction();
 		setChangingAccess(true);
 		try {
@@ -931,50 +974,103 @@ function SharePanel({
 				: current);
 			onChanged?.();
 			shareLinksChanged();
+			return true;
 		} catch (error) {
 			setPhase((current) => current.kind === "published" ? { ...current, error: t("artifacts.share.access.changeFailed", { message: errorMessage(error) }) } : current);
+			return false;
 		} finally {
 			setChangingAccess(false);
 		}
 	};
 
-	// The link is live: Invite gives access at once.
-	const invite = async (shown: Extract<Phase, { kind: "published" }>, emails: string[]): Promise<boolean> => {
+	// On a team workspace, Everyone at it is a private link shared with the
+	// whole workspace; the other two choices stop sharing it with the workspace.
+	const changeAudience = async (shown: Extract<Phase, { kind: "published" }>, next: ArtifactAudience) => {
+		const access: CloudShareAccess = isPrivateShare(shown.share) ? "restricted" : "anyone";
+		if (!teamWorkspace) {
+			if (next !== "workspace") await changeAccess(shown, next);
+			return;
+		}
+		if (next === "workspace") {
+			if (access === "anyone" && !(await changeAccess(shown, "restricted"))) return;
+			setChangingAccess(true);
+			try {
+				await addSubjects(shown.share.id, { orgId: teamWorkspace.id, workspace: true }, "artifacts.share.access.changeFailed");
+			} finally {
+				setChangingAccess(false);
+			}
+			return;
+		}
+		const grant = shown.grants?.workspaces.find((workspace) => workspace.orgId === teamWorkspace.id);
+		if (grant) {
+			setChangingAccess(true);
+			const removed = await removeGrant(shown, grant.id, `workspace:${grant.orgId}`, "artifacts.share.access.changeFailed");
+			setChangingAccess(false);
+			if (!removed) return;
+		}
+		if (next !== access) await changeAccess(shown, next);
+	};
+
+	// The link is live: Invite gives access at once, to people, teams or the
+	// workspace, and the answer lists everyone it is shared with now. Picks
+	// made in quick succession are sent one after another, so each answer is
+	// read after the one before it saved, and the last lists them all.
+	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
+		const sent = invitesInFlight.current.then(() => sendSubjects(shareId, input, failed));
+		invitesInFlight.current = sent;
+		return sent;
+	};
+	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
-		setInviting(true);
 		const seq = ++grantsSeq.current;
 		try {
-			const grants = await aoBridge.cloudShare.invite(baseUrl, shown.share.id, emails);
-			setPhase((current) => current.kind === "published" && current.share.id === shown.share.id && seq === grantsSeq.current
-				? { ...current, grants, share: { ...current.share, grantCount: grants.length }, grantsError: undefined, error: undefined }
+			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
+			setPhase((current) => current.kind === "published" && current.share.id === shareId && seq === grantsSeq.current
+				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, grantsError: undefined, error: undefined }
 				: current);
 			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t("artifacts.share.people.inviteFailed", { message: errorMessage(error) }) } : current);
+			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
-		} finally {
-			setInviting(false);
 		}
 	};
+	const invite = (shown: Extract<Phase, { kind: "published" }>, { emails, teams }: ArtifactRecipients): Promise<boolean> =>
+		addSubjects(shown.share.id, {
+			...(emails.length > 0 ? { emails } : {}),
+			...(teams.length > 0 && teamWorkspace ? { orgId: teamWorkspace.id, teamIds: teams.map((team) => team.teamId) } : {}),
+		}, "artifacts.share.people.inviteFailed");
 
-	const removePerson = async (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
-		if (!person.id) return;
+	// Stops the link being shared with one person, team or workspace.
+	const removeGrant = async (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
 		startAction();
-		setRemoving(person.email);
+		setRemoving(removingKey);
 		// A list read or invited before this is out of date once it lands.
 		++grantsSeq.current;
 		try {
-			await aoBridge.cloudShare.removeGrant(baseUrl, shown.share.id, person.id);
+			await aoBridge.cloudShare.removeGrant(baseUrl, shown.share.id, grantId);
 			setPhase((current) => {
 				if (current.kind !== "published" || current.share.id !== shown.share.id) return current;
-				const grants = (current.grants ?? []).filter((grant) => grant.id !== person.id);
-				return { ...current, grants, share: { ...current.share, grantCount: grants.length }, error: undefined };
+				const before = current.grants ?? { people: [], teams: [], workspaces: [] };
+				const grants: CloudShareGrants = {
+					people: before.people.filter((grant) => grant.id !== grantId),
+					teams: before.teams.filter((grant) => grant.id !== grantId),
+					workspaces: before.workspaces.filter((grant) => grant.id !== grantId),
+				};
+				return { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, error: undefined };
 			});
+			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t("artifacts.share.people.removeFailed", { message: errorMessage(error) }) } : current);
+			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
+			return false;
 		} finally {
 			setRemoving(undefined);
 		}
+	};
+	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
+		if (person.id) void removeGrant(shown, person.id, person.email);
+	};
+	const removeTeam = (shown: Extract<Phase, { kind: "published" }>, team: ArtifactTeam) => {
+		if (team.id) void removeGrant(shown, team.id, teamRemovingKey(team));
 	};
 
 	// Every state is a title, its body, and one action row whose primary
@@ -993,7 +1089,11 @@ function SharePanel({
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
 		if (!files?.skipped) return null;
 		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		return status(files.videos > 0 ? `${left} ${t("artifacts.share.pageFiles.videos")}` : left, "status");
+		const why = [
+			files.videos > 0 ? t("artifacts.share.pageFiles.videos") : "",
+			files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
+		].filter(Boolean);
+		return status([left, ...why].join(" "), "status");
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>
@@ -1010,10 +1110,13 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
+	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
-	// Under the email field: who the people added there are.
-	const viewersNote = <p className="-mt-2 text-caption leading-4 text-muted-foreground" data-share-viewers-note="">{t("artifacts.share.people.whoCanView")}</p>;
+	// Sharing a link with everyone at a workspace is off for now: the app
+	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
+	// published link already shared with its workspace shows that choice, as
+	// the one it has, and choosing another access stops it.
+	const workspaceChoice = (audience: ArtifactAudience) => teamWorkspace && audience === "workspace" ? { name: workspaceName } : undefined;
 
 	switch (phase.kind) {
 		case "loading":
@@ -1027,7 +1130,7 @@ function SharePanel({
 				</>
 			);
 		case "unsupported":
-			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.videoSoon"))}</>;
+			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoSoon"))}</>;
 		case "notOwner":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.notOwner"))}</>;
 		case "limit":
@@ -1037,7 +1140,7 @@ function SharePanel({
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
 					{footer(
 						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
+						<Button onClick={() => { onClose(); noteUpgradeSource("artifact_limit"); openSettings("billing"); }} size="sm" type="button" variant="primary">
 							{t("artifacts.share.upgrade")}
 						</Button>,
 					)}
@@ -1046,41 +1149,72 @@ function SharePanel({
 		case "setup": {
 			const { inspection, links } = phase;
 			const people: ArtifactPerson[] = staged.map((email) => ({ email, pending: true }));
+			// One publish shares the link with at most this many; more are added once it is live.
+			const stageEmails = (emails: string[]): boolean => {
+				const next = [...staged, ...emails.map((email) => email.toLowerCase()).filter((email, index, all) => !staged.includes(email) && all.indexOf(email) === index)];
+				if (next.length > MAX_INVITES_PER_REQUEST) {
+					setStagedOver(true);
+					return false;
+				}
+				setStagedOver(false);
+				setStaged(next);
+				return true;
+			};
+			const stageRecipients = ({ emails, teams }: ArtifactRecipients): boolean => {
+				const added = teams.filter((team, index, all) => !stagedTeams.some((staged) => staged.teamId === team.teamId) && all.findIndex((other) => other.teamId === team.teamId) === index);
+				if (stagedTeams.length + added.length > MAX_INVITES_PER_REQUEST) {
+					setStagedOver(true);
+					return false;
+				}
+				if (!stageEmails(emails)) return false;
+				setStagedTeams([...stagedTeams, ...added.map((team) => ({ teamId: team.teamId, name: team.name, memberCount: team.memberCount, pending: true }))]);
+				return true;
+			};
 			return (
 				<>
 					{titled(t("artifacts.share.title.publish"))}
 					{phase.changed ? status(t("artifacts.share.changed"), "status") : phase.unpublished ? status(t("artifacts.share.unpublished")) : null}
 					{links.privateLinks ? (
 						<div className="mt-3.5 flex flex-col gap-3.5">
-							<InviteField
-								actionLabel={t("artifacts.share.people.add")}
-								onSubmit={(emails) => {
-									const next = [...staged, ...emails.map((email) => email.toLowerCase()).filter((email, index, all) => !staged.includes(email) && all.indexOf(email) === index)];
-									// One publish shares the link with at most this many; more are added once it is live.
-									if (next.length > MAX_INVITES_PER_REQUEST) {
-										setStagedOver(true);
-										return false;
-									}
-									setStagedOver(false);
-									setStaged(next);
-									return true;
-								}}
+							<ArtifactRecipientField
+								onSubmit={stageRecipients}
+								orgId={org?.id ?? ""}
+								teams={Boolean(teamWorkspace)}
+								unavailable={new Set([...staged.map((email) => `email:${email}`), ...stagedTeams.map(teamRemovingKey)])}
 							/>
-							{stagedOver ? <p role="alert" className="-mt-2 text-caption leading-4 text-error">{t("artifacts.share.people.tooManyBeforePublish", { count: MAX_INVITES_PER_REQUEST })}</p> : viewersNote}
+							{stagedOver ? <p role="alert" className="-mt-2 text-caption leading-4 text-error">{t("artifacts.share.people.tooManyBeforePublish", { count: MAX_INVITES_PER_REQUEST })}</p> : null}
 							<ArtifactPeopleList
 								onRemove={(person) => {
 									setStagedOver(false);
 									setStaged((current) => current.filter((email) => email !== person.email));
 								}}
+								onRemoveTeam={(team) => {
+									setStagedOver(false);
+									setStagedTeams((current) => current.filter((staged) => staged.teamId !== team.teamId));
+								}}
 								owner={ownerIdentity}
 								people={people}
+								teams={stagedTeams}
 							/>
-							<ArtifactGeneralAccess access={stagedAccess} invited={staged.length} onChange={setStagedAccess} />
+							<ArtifactGeneralAccess
+								access={stagedAccess}
+								invited={staged.length + stagedTeams.length}
+								onChange={(next) => setStagedAccess(next === "workspace" ? "restricted" : next)}
+							/>
 						</div>
 					) : null}
 					{footer(
 						links.unlimited ? null : meta(t("artifacts.share.usage", { left: Math.max(0, links.limit - links.used), limit: links.limit })),
-						<Button onClick={() => void publish(inspection, links, undefined, { access: stagedAccess, emails: staged })} size="sm" type="button" variant="primary">
+						<Button
+							onClick={() => void publish(inspection, links, undefined, {
+								access: stagedAccess,
+								emails: staged,
+								teamIds: stagedTeams.map((team) => team.teamId),
+							})}
+							size="sm"
+							type="button"
+							variant="primary"
+						>
 							{t("artifacts.share.publish")}
 						</Button>,
 					)}
@@ -1097,7 +1231,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1124,7 +1258,9 @@ function SharePanel({
 			const { share, grants } = phase;
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
-			const invited = grants?.length ?? share.grantCount ?? 0;
+			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
+			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
+			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
 				const busy = phase.unpublishing === "busy";
 				return (
@@ -1147,7 +1283,9 @@ function SharePanel({
 					</>
 				);
 			}
-			const people: ArtifactPerson[] = (grants ?? []).map((grant) => ({ email: grant.email, id: grant.id }));
+			const people: ArtifactPerson[] = (grants?.people ?? []).map((grant) => ({ email: grant.email, id: grant.id }));
+			const teams: ArtifactTeam[] = (grants?.teams ?? []).flatMap((grant) => grant.teamId
+				? [{ teamId: grant.teamId, name: grant.name, memberCount: grant.memberCount, id: grant.id }] : []);
 			return (
 				<>
 					{titled(t("artifacts.share.title.published"))}
@@ -1156,8 +1294,12 @@ function SharePanel({
 					<div className="mt-3.5 flex flex-col gap-3.5">
 						{privateLinks ? (
 							<>
-								<InviteField actionLabel={t("artifacts.share.people.add")} busy={inviting} onSubmit={(emails) => invite(phase, emails)} />
-								{viewersNote}
+								<ArtifactRecipientField
+									onSubmit={(recipients) => invite(phase, recipients)}
+									orgId={org?.id ?? ""}
+									teams={Boolean(teamWorkspace)}
+									unavailable={new Set([...people.map((person) => `email:${person.email}`), ...teams.map(teamRemovingKey)])}
+								/>
 								{phase.grantsError ? (
 									<div className="-mt-1 flex items-center justify-between gap-2" role="alert" data-share-grants-error="">
 										<p className="text-caption leading-4 text-error">{t("artifacts.share.people.loadFailed")}</p>
@@ -1165,19 +1307,22 @@ function SharePanel({
 									</div>
 								) : null}
 								<ArtifactPeopleList
-									onRemove={(person) => void removePerson(phase, person)}
+									onRemove={(person) => removePerson(phase, person)}
+									onRemoveTeam={(team) => removeTeam(phase, team)}
 									owner={ownerIdentity}
 									people={people}
 									removing={removing}
+									teams={teams}
 								/>
 							</>
 						) : null}
 						<ArtifactGeneralAccess
-							access={access}
+							access={audience}
 							choosable={privateLinks || access === "restricted"}
 							disabled={changingAccess}
 							invited={invited}
-							onChange={(next) => void changeAccess(phase, next)}
+							onChange={(next) => void changeAudience(phase, next)}
+							workspace={privateLinks ? workspaceChoice(audience) : undefined}
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
@@ -1202,7 +1347,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

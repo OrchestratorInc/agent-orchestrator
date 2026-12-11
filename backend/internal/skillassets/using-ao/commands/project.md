@@ -2,6 +2,10 @@
 
 Manage projects: register repos, inspect, configure per-project settings, and remove.
 
+To set Orchestrator up or add the user's first project, read [setup.md](setup.md)
+first. To bring in a repository's Conductor settings, read
+[conductor.md](conductor.md) first.
+
 ## Syntax
 
 ```
@@ -16,6 +20,8 @@ ao project <subcommand> [args] [flags]
 
 Register a local git repo as a project so sessions can be spawned in it. The path must be an existing git repository on disk. With `--as-workspace`, the path may be a parent folder containing direct child git repositories; Orchestrator initializes/adopts the parent as the root repo and gitignores children.
 
+A repository with no remote needs `--default-branch`: Orchestrator does not take a default from the checked-out branch. Without it the command still registers the project and prints a warning, and sessions fail to start until `ao project set-config <id> --default-branch <branch>` sets one.
+
 **Syntax:**
 ```
 ao project add [flags]
@@ -26,10 +32,11 @@ ao project add [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--as-workspace` | Register a parent folder as a workspace project (root-as-repo plus direct child repos) | - |
+| `--default-branch string` | Base branch for new worktrees; needed when the repository has no remote. With `--as-workspace` it applies to the workspace's root repository; child repositories resolve their own | Resolved from the remote |
 | `--id string` | Project id | Derived by the daemon from the path |
 | `--name string` | Display name | - |
 | `--orchestrator-agent string` | Default orchestrator session agent | - |
-| `--path string` | Absolute path to the local git repo | Required |
+| `--path string` | Path to the local git repo, relative to the current directory; with `--host`, a path on that machine | Required |
 | `--worker-agent string` | Default worker session agent | - |
 
 **Examples:**
@@ -37,6 +44,11 @@ ao project add [flags]
 ```bash
 # Register a repo as a project
 ao project add --path /path/to/agent-orchestrator --name "agent-orchestrator"
+```
+
+```bash
+# Register a local-only repo that has no remote
+ao project add --path /path/to/prototype --default-branch main
 ```
 
 ```bash
@@ -139,7 +151,7 @@ ao project set-config <id> [flags]
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--agent-rules string` | Project-specific standing instructions appended to worker session prompts | - |
+| `--agent-rules string` | Project-specific standing instructions appended to worker session prompts. Replaces the full text; an empty string clears it | - |
 | `--agent-rules-file string` | Repo-relative file containing project-specific worker standing instructions | - |
 | `--canonical-repo-url string` | Explicit upstream HTTPS repository URL used for PR claims (same provider, host, and port as `origin`) | - |
 | `--clear` | Clear all config | - |
@@ -149,13 +161,14 @@ ao project set-config <id> [flags]
 | `--json` | Output the updated project as JSON | - |
 | `--model string` | Agent model override (e.g. `claude-opus-4-5`) | - |
 | `--orchestrator-agent string` | Harness override for orchestrator sessions | - |
-| `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts | - |
+| `--orchestrator-rules string` | Project-specific standing instructions appended to orchestrator session prompts. Replaces the full text; an empty string clears it | - |
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
 | `--pre-remove stringArray` | Command to run before workspace removal (repeatable) | - |
 | `--session-prefix string` | Displayed session-id prefix | - |
 | `--symlink stringArray` | Repo-relative path to symlink into workspaces (repeatable) | - |
 | `--tracker-assignee string` | Issue assignee required for tracker intake eligibility | - |
+| `--tracker-label string` | Issue label also required for tracker intake eligibility; empty means any label | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
 | `--tracker-repo string` | Provider-native issue repository (`owner/repo` or `group/subgroup/repo`); defaults to the Git origin | - |
 | `--reviewer stringArray` | Reviewer harness for worker PRs (repeatable) | - |
@@ -204,4 +217,8 @@ ao project set-config agent-orchestrator --agent-rules-file docs/ao-worker-rules
 # Enable assignee-scoped issue intake (requires AO_TRACKER_INTAKE=on)
 ao project set-config agent-orchestrator --tracker-intake \
   --tracker-repo owner/repo --tracker-assignee alice
+
+# Take only assigned open issues that carry one label
+ao project set-config agent-orchestrator --tracker-intake \
+  --tracker-assignee '*' --tracker-label self-merge-candidate
 ```

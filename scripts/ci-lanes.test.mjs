@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { matchesGlob } from 'node:path';
 import test from 'node:test';
 
-import { LANES, outputs, pickLanes } from './ci-lanes.mjs';
+import { DEDICATED_STORAGE_PACKAGES } from './ci-go-affected.mjs';
+import { LANES, TESTED_BASES, outputs, pickLanes } from './ci-lanes.mjs';
 
 const pr = (paths, extra = {}) => ({
   event: 'pull_request',
@@ -10,15 +12,51 @@ const pr = (paths, extra = {}) => ({
   ...extra,
 });
 const everyLane = Object.keys(LANES).filter(lane => lane !== 'mac-native');
+const fullGo = { goCore: 'all', goCoreShards: [0, 1, 2], goStorage: DEDICATED_STORAGE_PACKAGES.join(' ') };
+const emptyGo = { goCore: '', goCoreShards: [0], goStorage: '' };
+
+test('docs reference sources trigger validation and main deploy', () => {
+  const deploy = readFileSync(new URL('../.github/workflows/deploy-docs.yml', import.meta.url), 'utf8');
+  const patterns = [...deploy.matchAll(/^      - "([^"]+)"$/gm)].map(match => match[1]);
+  for (const path of [
+    'backend/cmd/docsref/main.go',
+    'backend/internal/adapters/agent/registry/registry.go',
+    'backend/internal/adapters/agent/codewhale/codewhale.go',
+    'backend/internal/adapters/chatdriver/registry/registry.go',
+    'backend/internal/adapters/reviewer/registry.go',
+    'backend/internal/adapters/registry.go',
+    'backend/internal/domain/harness.go',
+    'backend/internal/domain/reviewerharness.go',
+    'backend/go.mod', 'backend/go.sum',
+  ]) {
+    assert.ok(pickLanes(pr([path])).lanes.includes('docs'), `docs lane misses ${path}`);
+    assert.ok(patterns.some(pattern => matchesGlob(path, pattern)), `deploy misses ${path}`);
+  }
+  assert.ok(!pickLanes(pr(['backend/internal/service/project.go'])).lanes.includes('docs'));
+});
 
 test('a push to main runs every lane in full', () => {
-  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all' });
+  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all', ...fullGo });
 });
 
 test('drafts and stacked PRs run no lanes, even with ci:full', () => {
-  const none = { lanes: [], full: false, macos: false, vitest: '' };
+  const none = { lanes: [], full: false, macos: false, vitest: '', ...emptyGo };
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, labels: ['ci:full'] })), none);
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'feat/parent' })), none);
+});
+
+test('a PR into stable runs every lane in full, whatever it changes', () => {
+  const full = { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all', ...fullGo };
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable' })), full);
+  assert.deepEqual(pickLanes(pr(['README.md'], { base: 'stable' })), full);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable', fork: true })), full);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'stable', draft: true })).lanes, []);
+});
+
+test('CI retarget re-runs a PR that moves to any tested base', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci-retarget.yml', import.meta.url), 'utf8');
+  assert.deepEqual(TESTED_BASES, ['main', 'stable']);
+  assert.ok(workflow.includes(`contains(fromJSON('${JSON.stringify(TESTED_BASES)}'), github.base_ref)`));
 });
 
 test('a docs-only PR runs no lanes', () => {
@@ -53,6 +91,14 @@ test('packages/shared reaches the frontend and mobile, with all vitest files', (
   const pick = pickLanes(pr(['packages/shared/theme/palette.ts']));
   assert.deepEqual(pick.lanes, ['frontend', 'boundary', 'mobile']);
   assert.equal(pick.vitest, 'all');
+});
+
+test('the desktop harness marks and the daemon harness list reach the mobile parity test', () => {
+  assert.ok(pickLanes(pr(['frontend/src/renderer/assets/agents/codex.svg'])).lanes.includes('mobile'));
+  assert.ok(pickLanes(pr(['frontend/src/renderer/components/AgentAvatar.tsx'])).lanes.includes('mobile'));
+  assert.ok(pickLanes(pr(['backend/internal/domain/harness.go'])).lanes.includes('mobile'));
+  assert.ok(!pickLanes(pr(['frontend/src/renderer/components/AgentAvatarStack.tsx'])).lanes.includes('mobile'));
+  assert.ok(!pickLanes(pr(['backend/internal/domain/session.go'])).lanes.includes('mobile'));
 });
 
 test('the renderer typechecks against cloud-client types', () => {
@@ -99,7 +145,7 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 
 test('outputs are one GitHub output line each', () => {
   const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\n');
+  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=\n');
 });
 
 test('every lane is used by a workflow', () => {
