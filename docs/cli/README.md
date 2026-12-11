@@ -381,11 +381,13 @@ Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
 Orchestrator session acts as that session. The tools reach the Orchestrator on
 this machine, which must be running. They include `session_spawn`,
 `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
-and `call` for the catalog actions that have no tool of their own. Every tool goes through the same catalog and grant check as
+and `call` for the catalog actions that have no tool of their own. Tools that
+act on the calling session, such as `html_render`, `report` and
+`connector_propose`, are listed only inside a session. Every tool goes through the same catalog and grant check as
 `ao call`; a refusal comes back as a tool error:
 
 ```text
-project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED) [request ...]
+project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED)
 ```
 
 `ao skills install` gives the same agent the `using-ao` skill, the guide to the
@@ -528,6 +530,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
 | `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
 | `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
 | `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
@@ -619,6 +622,7 @@ the report. Re-running skips rows that already exist.
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
+| `ao bot objective <bot> [--set "<text>" \| --default]` | Prints the bot's objective (the default one when none is set); `--set`/`--default` call `PUT /api/v1/bots/{botId}/objective`. The home session reads it from `OBJECTIVE.md`, rewritten at once. A bot's own sessions may change it only when the user allows it in the bot's settings (else 403 `BOT_OBJECTIVE_LOCKED`) |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |

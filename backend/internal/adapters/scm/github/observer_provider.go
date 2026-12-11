@@ -12,16 +12,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const scmBatchCheckContextLimit = 20
+const scmBatchCheckContextLimit = 100
 
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
@@ -85,7 +87,7 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, update
 		}
 		var pulls []restListPull
 		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-			return nil, fmt.Errorf("github scm: decode open PR list: %w", err)
+			return nil, errors.Errorf("github scm: decode open PR list: %w", err)
 		}
 		for _, pull := range pulls {
 			pr := restListPullToSCM(pull)
@@ -136,7 +138,7 @@ func (p *Provider) openPullsByHead(ctx context.Context, repo ports.SCMRepo, bran
 		}
 		var pulls []restListPull
 		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-			return nil, fmt.Errorf("github scm: decode branch PR list: %w", err)
+			return nil, errors.Errorf("github scm: decode branch PR list: %w", err)
 		}
 		return pulls, nil
 	}
@@ -228,7 +230,7 @@ type restCommitCheckRun struct {
 // represented by check-state guards.
 func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
 	if strings.TrimSpace(headSHA) == "" {
-		return ports.SCMGuardResult{}, fmt.Errorf("%w: empty head sha", ErrNotFound)
+		return ports.SCMGuardResult{}, errors.Errorf("%w: empty head sha", ErrNotFound)
 	}
 	q := url.Values{}
 	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
@@ -271,7 +273,7 @@ func (p *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, he
 func decodeRestCheckRunsPage(body []byte) (restCheckRunsPage, error) {
 	var page restCheckRunsPage
 	if err := json.Unmarshal(body, &page); err != nil {
-		return restCheckRunsPage{}, fmt.Errorf("github scm: decode check runs: %w", err)
+		return restCheckRunsPage{}, errors.Errorf("github scm: decode check runs: %w", err)
 	}
 	return page, nil
 }
@@ -339,11 +341,11 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 		return nil, nil
 	}
 	if len(refs) > 25 {
-		return nil, fmt.Errorf("github scm: batch size %d exceeds 25", len(refs))
+		return nil, errors.Errorf("github scm: batch size %d exceeds 25", len(refs))
 	}
 	query, aliases := buildSCMBatchQuery(refs)
 	data, err := p.client.doGraphQL(ctx, query, nil)
-	if err != nil {
+	if err != nil && !onlyPRsNotFound(err, data, aliases) {
 		return nil, err
 	}
 	out := make([]ports.SCMObservation, len(refs))
@@ -359,7 +361,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 				Host:     ref.Repo.Host,
 				Repo:     repoFullName(ref.Repo),
 				PR:       ports.SCMPRObservation{Number: ref.Number, URL: ref.URL},
-				Error:    fmt.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
+				Error:    errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
 			}
 			continue
 		}
@@ -386,6 +388,24 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 		out[i].PR.DetailsPending = details[i] == nil
 	}
 	return out, nil
+}
+
+// onlyPRsNotFound reports whether err only says that some of the batch's
+// repositories or pull requests were not found, so data still holds the
+// others. A NOT_FOUND on a field inside a PR still fails the batch, since
+// that PR's data is incomplete.
+func onlyPRsNotFound(err error, data map[string]any, aliases []string) bool {
+	var miss *notFoundError
+	if data == nil || !errors.As(err, &miss) {
+		return false
+	}
+	for _, path := range miss.paths {
+		alias, _ := path[0].(string)
+		if !slices.Contains(aliases, alias) || len(path) > 2 || (len(path) == 2 && path[1] != "pullRequest") {
+			return false
+		}
+	}
+	return true
 }
 
 // fetchPullRequestDetails reads, in one query, the details of the PRs at the
@@ -422,7 +442,7 @@ func (p *Provider) FetchFailedCheckLogTail(ctx context.Context, repo ports.SCMRe
 	}
 	jobID, err := strconv.ParseInt(check.ProviderID, 10, 64)
 	if err != nil {
-		return "", fmt.Errorf("github scm: parse check provider id %q: %w", check.ProviderID, err)
+		return "", errors.Errorf("github scm: parse check provider id %q: %w", check.ProviderID, err)
 	}
 	if jobID <= 0 {
 		return "", nil
@@ -570,7 +590,7 @@ mergeCommit{ oid }
 commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:CONTEXT_LIMIT){ nodes{
   __typename
   ... on CheckRun { `+checkRunFields+` }
-  ... on StatusContext { context state targetUrl }
+  ... on StatusContext { context state targetUrl createdAt }
 } pageInfo{ hasNextPage endCursor } } } } } }
 `, "CONTEXT_LIMIT", strconv.Itoa(scmBatchCheckContextLimit))
 }
@@ -606,22 +626,22 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 	}
 	cursor := pageInfoEndCursor(contexts)
 	if cursor == "" {
-		return fmt.Errorf("github scm: paginated check contexts for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
+		return errors.Errorf("github scm: paginated check contexts for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
 	}
 	for {
 		query := buildCheckContextsQuery(ref, cursor)
 		data, err := p.client.doGraphQL(ctx, query, nil)
 		if err != nil {
-			return fmt.Errorf("github scm: fetch remaining check contexts for %s#%d: %w", repoFullName(ref.Repo), ref.Number, err)
+			return errors.Errorf("github scm: fetch remaining check contexts for %s#%d: %w", repoFullName(ref.Repo), ref.Number, err)
 		}
 		repoData, _ := data["repo"].(map[string]any)
 		pagePR, _ := repoData["pullRequest"].(map[string]any)
 		if pagePR == nil {
-			return fmt.Errorf("%w: pull request not found in check context response", ErrNotFound)
+			return errors.Errorf("%w: pull request not found in check context response", ErrNotFound)
 		}
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil {
-			return fmt.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
+			return errors.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
 		}
 		appendStatusContextNodes(contexts, pageContexts)
 		if !pageInfoHasMore(pageContexts) {
@@ -629,7 +649,7 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 		}
 		cursor = pageInfoEndCursor(pageContexts)
 		if cursor == "" {
-			return fmt.Errorf("github scm: paginated check context page for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
+			return errors.Errorf("github scm: paginated check context page for %s#%d missing end cursor", repoFullName(ref.Repo), ref.Number)
 		}
 	}
 	return nil
@@ -641,7 +661,7 @@ repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
   commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
     ... on CheckRun { `+checkRunFields+` }
-    ... on StatusContext { context state targetUrl }
+    ... on StatusContext { context state targetUrl createdAt }
   } pageInfo{ hasNextPage endCursor } } } } } }
 } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, scmBatchCheckContextLimit, graphQLString(cursor))
@@ -789,6 +809,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["conclusion"]))
 			ch.URL = firstNonEmpty(str(n["detailsUrl"]), str(n["url"]))
+			ch.CompletedAt = parseGitHubTime(str(n["completedAt"]))
 			if id := int64(num(n["databaseId"])); id > 0 {
 				ch.ProviderID = strconv.FormatInt(id, 10)
 			}
@@ -797,6 +818,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["state"]))
 			ch.URL = str(n["targetUrl"])
+			ch.CompletedAt = parseGitHubTime(str(n["createdAt"]))
 		default:
 			continue
 		}
@@ -894,7 +916,7 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	repoData, _ := data["repo"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, nil, "", nil, fmt.Errorf("%w: pull request not found in review response", ErrNotFound)
+		return nil, nil, "", nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
 	decision := string(reviewDecisionFromGraphQL(pr))
 	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)

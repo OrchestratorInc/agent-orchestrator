@@ -601,6 +601,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
@@ -619,7 +620,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -638,8 +639,26 @@ export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
 export type CloudCpServiceKey = ServiceKey;
 export type CloudCpServiceKeyLevel = ServiceKeyLevel;
 export type CloudCpServiceKeyList = ServiceKeyList;
+export type CloudCpServiceKeyComputer = ServiceKeyComputer;
+export type CloudCpSetServiceKeyComputersInput = SetServiceKeyComputersInput;
 export type CloudCpCreateServiceKeyRequest = CreateServiceKeyInput;
 export type CloudCpCreatedServiceKey = CreatedServiceKey;
+/** A model endpoint the user saved for Cloud (custom-model-endpoints). */
+export type CloudCpCustomModelConnection = CustomModelConnection;
+export type CloudCpCustomModelConnectionList = CustomModelConnectionList;
+export type CloudCpCustomModelProtocol = CustomModelProtocol;
+export type CloudCpCustomModelCheck = CustomModelCheck;
+export type CloudCpCreateCustomModelConnectionRequest = CreateCustomModelConnectionInput;
+export type CloudCpUpdateCustomModelConnectionRequest = UpdateCustomModelConnectionInput;
+export type CloudCpVerifyCustomModelRequest = VerifyCustomModelInput;
+export type CloudCpCustomModelCheckResult = CustomModelCheckResult;
+export interface CloudCpCustomModelConnectionResponse {
+	connection: CloudCpCustomModelConnection;
+}
+export interface CloudCpVerifyCustomModelResponse {
+	connection: CloudCpCustomModelConnection;
+	result: CloudCpCustomModelCheckResult;
+}
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
@@ -834,6 +853,12 @@ export interface CloudCpCreateSessionRequest {
 	 * omitted uses the harness default.
 	 */
 	model?: string;
+	/**
+	 * One of the caller's custom model endpoints the session runs on, with
+	 * model one of its models (its default when omitted). Sent only when the
+	 * organization's offering lists custom-model-sessions.
+	 */
+	modelConnectionId?: string;
 	reasoningEffort?: string;
 	/**
 	 * Approval mode the opening prompt's turn runs with, for a session that
@@ -1069,6 +1094,10 @@ export interface CloudCpSession {
 	kind: string;
 	harness: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model; absent inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort; absent inherits the project's reviewer. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	displayName: string;
 	branch: string;
@@ -1139,6 +1168,8 @@ export interface CloudCpSession {
 	requestedBy?: CloudCpPersonRef;
 	/** The person who started the session; only they share its files as public links. Absent when none is on record. */
 	createdByUserId?: string;
+	/** The bot (Cloud key) that owns the session. */
+	ownerName?: string;
 	/** The automation run the session was started for; such a session is shared only to watch, with teams and by link. */
 	automationRunId?: string;
 	/** What the session owns. Absent from older control planes. */
@@ -1408,6 +1439,10 @@ export interface CloudCpSessionResponse {
 
 export interface CloudCpUpdateSessionPreferencesRequest {
 	reviewerHarness?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerModel?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	autoInjectCI?: boolean;
 	autoInjectReview?: boolean;
@@ -1914,6 +1949,14 @@ export interface CloudCpSessionReviewState {
 	sessionId: string;
 	reviewerHandleId?: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerEffort?: string;
+	/** What an empty reviewerModel runs with; empty is the agent's default. Absent from older control planes. */
+	inheritedReviewerModel?: string;
+	/** What an empty reviewerEffort runs with; empty is the model's default. Absent from older control planes. */
+	inheritedReviewerEffort?: string;
 	availableReviewerHarnesses: string[];
 	reviews: CloudCpPRReviewState[];
 	runs: CloudCpAOReviewRun[];
@@ -1922,7 +1965,7 @@ export interface CloudCpSessionReviewState {
 }
 
 export interface CloudCpHarnessStatus {
-	harness: "claude-code" | "codex" | "cursor";
+	harness: import("../../../../../packages/cloud-client/src/schema").components["schemas"]["CloudReviewerHarness"];
 	status: "missing" | "ready" | "failed";
 	version?: string;
 	error?: string;

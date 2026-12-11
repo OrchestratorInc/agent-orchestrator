@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts": {
         parameters: {
             query?: never;
@@ -620,7 +637,7 @@ export interface paths {
         delete: operations["deleteCustomModelConnection"];
         options?: never;
         head?: never;
-        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses and use it again once it is (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, which leaves codex in harnesses for an openai endpoint. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A base URL on another origin is another provider, so the manual models and defaultModelId, which name the old provider's models, are cleared unless the request also sends manualModels or defaultModelId. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses or the connection has no defaultModelId, and use it again once both hold (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
         patch: operations["updateCustomModelConnection"];
         trace?: never;
     };
@@ -656,7 +673,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), recorded for the endpoint, not the model. No check is needed to run a model: Codex runs on an openai endpoint and a client offers it all the connection's models for Codex, and only a check that found no Responses API (false) takes codex out of harnesses. A model the endpoint refuses fails its session's turn with the endpoint's message. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
         post: operations["verifyCustomModel"];
         delete?: never;
         options?: never;
@@ -826,6 +843,28 @@ export interface paths {
         put: operations["putProjectEnvironment"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
+        get: operations["getBrowserSignins"];
+        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        put: operations["putBrowserSignins"];
+        post?: never;
+        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        delete: operations["deleteBrowserSignins"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1255,6 +1294,26 @@ export interface paths {
         post?: never;
         /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
         delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the caller-owned key's computer selection. Only computers linked to the caller with an Orchestrator fixed address may be selected. An empty array removes computer access. Service keys cannot call this route. */
+        put: operations["setServiceKeyComputers"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4066,6 +4125,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The machine asks whether a bot may still get its sessions' events,
+         *     before it sends one to the bot's webhook. A deployment that predates
+         *     this route answers 404 without an error envelope.
+         *      */
+        get: operations["getRemoteHostBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -4429,6 +4513,10 @@ export interface components {
         RemoteHostTunnelRequest: {
             /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
             repair?: boolean;
+        };
+        RemoteHostBot: {
+            /** @description False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed. */
+            active: boolean;
         };
         RemoteHostTunnel: {
             /** @description The fixed address's host name. */
@@ -5043,9 +5131,22 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            /** @description The selected computer IDs. Omission means no computers are selected. */
+            computerIds?: string[];
         };
         ServiceKeyList: {
             keys: components["schemas"]["ServiceKey"][];
+            /** @description The caller's linked computers. Omission means this server does not support key computer access. */
+            computers?: components["schemas"]["ServiceKeyComputer"][];
+        };
+        ServiceKeyComputer: {
+            id: string;
+            name: string;
+            /** @description Whether the computer has an Orchestrator fixed address. */
+            fixedAddress: boolean;
+        };
+        SetServiceKeyComputersInput: {
+            computerIds: string[];
         };
         CreateServiceKeyInput: {
             name: string;
@@ -5462,7 +5563,7 @@ export interface components {
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
-        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
             /** @enum {string} */
@@ -5471,6 +5572,35 @@ export interface components {
             repo?: string;
             /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
             assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
+        };
+        BrowserSignins: {
+            saved: boolean;
+            sites: number;
+            cookies: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
+            sessions?: string[];
+        };
+        BrowserSigninCookie: {
+            name: string;
+            value: string;
+            /** @description A host, or a leading dot for the host and its subdomains. Never localhost. */
+            domain: string;
+            path: string;
+            secure: boolean;
+            httpOnly: boolean;
+            /** @enum {string} */
+            sameSite?: "" | "Strict" | "Lax" | "None";
+            /** @description Unix seconds; 0 for a session cookie. */
+            expires: number;
+        };
+        PutBrowserSigninsInput: {
+            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            sites: number;
+            cookies: components["schemas"]["BrowserSigninCookie"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -5499,7 +5629,7 @@ export interface components {
          * @description Harnesses an automation can run: those with a Chat controller, whose opening turn tells the control plane the run finished.
          * @enum {string}
          */
-        AutomationHarness: "claude-code" | "codex" | "cursor";
+        AutomationHarness: "claude-code" | "codex" | "cursor" | "agy";
         /** @enum {string} */
         AutomationMode: "standard" | "trusted";
         /**
@@ -7082,6 +7212,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -7137,6 +7271,8 @@ export interface components {
                 userId: string;
                 name: string;
             };
+            /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
+            ownerName?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;
@@ -7872,13 +8008,17 @@ export interface components {
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
             terminateOnPrMerge?: boolean;
         };
         /** @enum {string} */
-        CloudReviewerHarness: "claude-code" | "codex" | "cursor";
+        CloudReviewerHarness: "claude-code" | "codex" | "cursor" | "agy";
         HarnessStatus: {
             harness: components["schemas"]["CloudReviewerHarness"];
             /** @enum {string} */
@@ -8087,6 +8227,14 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
@@ -9136,7 +9284,7 @@ export interface components {
             models: components["schemas"]["CustomListedModel"][];
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
-            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai unless capabilities.responses is false. Never cursor. */
             harnesses: components["schemas"]["CloudAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
@@ -9145,7 +9293,7 @@ export interface components {
             updatedAt: string;
         };
         CustomModelCapabilities: {
-            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: false takes codex out of harnesses, and null or true leaves it in. */
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
@@ -9561,6 +9709,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -11137,6 +11322,82 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getProjectIntakeStatus: {
         parameters: {
             query?: never;
@@ -12004,6 +12265,32 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setServiceKeyComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceKeyComputersInput"];
+            };
+        };
+        responses: {
+            /** @description The computer selection is saved. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -17046,6 +17333,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRemoteHostBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the bot may. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostBot"];
+                };
             };
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */

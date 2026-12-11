@@ -252,8 +252,8 @@ export function CloudSessionStartupError({
 							onClick={() => retry.mutate()}
 						>
 							{retry.isPending || rerunning
-								? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-								: <RotateCcw aria-hidden="true" className="size-3.5" />}
+								? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+								: <RotateCcw aria-hidden="true" className="size-icon-sm" />}
 							{retry.isPending || rerunning ? t("cloud.startupError.retrying") : t("cloud.startupError.retry")}
 						</Button>
 					) : null}
@@ -266,12 +266,12 @@ export function CloudSessionStartupError({
 									<>
 										<Button type="button" variant="ghost" size="sm" onClick={() => setShowDetail(!showDetail)}>
 											{showDetail
-												? <ChevronDown aria-hidden="true" className="size-3.5" />
-												: <ChevronRight aria-hidden="true" className="size-3.5" />}
+												? <ChevronDown aria-hidden="true" className="size-icon-sm" />
+												: <ChevronRight aria-hidden="true" className="size-icon-sm" />}
 											{showDetail ? t("cloud.startupError.hideDetails") : t("cloud.startupError.showDetails")}
 										</Button>
 										<Button type="button" variant="ghost" size="sm" onClick={copyDetail}>
-											{copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
+											{copied ? <Check aria-hidden="true" className="size-icon-sm" /> : <Copy aria-hidden="true" className="size-icon-sm" />}
 											{copied ? t("cloud.startupError.copied") : t("cloud.startupError.copyDetails")}
 										</Button>
 									</>

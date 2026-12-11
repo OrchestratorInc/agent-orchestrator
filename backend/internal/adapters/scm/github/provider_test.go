@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1337,8 +1338,8 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 		"commits": map[string]any{"nodes": []any{
 			map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
 				"contexts": map[string]any{"nodes": []any{
-					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy"},
-					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions"},
+					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy", "createdAt": "2026-12-10T08:00:00Z"},
+					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions", "completedAt": "2026-12-10T08:05:00Z"},
 				}},
 			}}},
 		}},
@@ -1352,6 +1353,12 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 	}
 	if checks[1].Name != "actions" || checks[1].Status != string(domain.PRCheckPassed) || checks[1].Conclusion != "success" {
 		t.Fatalf("CheckRun not normalized from conclusion: %+v", checks[1])
+	}
+	if got := checks[0].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:00:00Z" {
+		t.Fatalf("StatusContext CompletedAt = %s, want its createdAt", got)
+	}
+	if got := checks[1].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:05:00Z" {
+		t.Fatalf("CheckRun CompletedAt = %s, want its completedAt", got)
 	}
 }
 
@@ -2214,6 +2221,137 @@ func TestFetchPullRequestsMarksMissingPRNotFound(t *testing.T) {
 	}
 }
 
+func TestFetchPullRequestsKeepsBatchWhenOneAliasNotFound(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) { pr = m })
+	repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+	const missing = 12
+	refs := make([]ports.SCMPRRef, 25)
+	data := map[string]any{}
+	for i := range refs {
+		refs[i] = ports.SCMPRRef{Repo: repo, Number: 100 + i}
+		alias := fmt.Sprintf("pr%d", i)
+		if i == missing {
+			refs[i].Number = 99999999
+			data[alias] = map[string]any{"pullRequest": nil}
+			continue
+		}
+		healthy := maps.Clone(pr)
+		healthy["number"] = 100 + i
+		data[alias] = map[string]any{"pullRequest": healthy}
+	}
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": data,
+			"errors": []any{map[string]any{
+				"type":    "NOT_FOUND",
+				"path":    []any{fmt.Sprintf("pr%d", missing), "pullRequest"},
+				"message": "Could not resolve to a PullRequest with the number of 99999999.",
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+
+	obs, err := p.FetchPullRequests(ctx(), refs)
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if got := fake.callsTo(http.MethodPost, "/graphql"); got != 1 {
+		t.Fatalf("graphql calls = %d, want 1", got)
+	}
+	if len(obs) != len(refs) {
+		t.Fatalf("observations = %d, want %d", len(obs), len(refs))
+	}
+	for i, o := range obs {
+		if i == missing {
+			if o.Fetched || !errors.Is(o.Error, ports.ErrSCMNotFound) || o.PR.Number != 99999999 {
+				t.Fatalf("missing observation = %+v, want Fetched=false ErrSCMNotFound for #99999999", o)
+			}
+			continue
+		}
+		if !o.Fetched || o.Error != nil || o.PR.Number != 100+i {
+			t.Fatalf("observation %d = %+v, want fetched PR %d", i, o, 100+i)
+		}
+	}
+}
+
+func TestFetchPullRequestsKeepsBatchWhenOneRepositoryNotFound(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) { pr = m })
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"pr0": map[string]any{"pullRequest": pr}, "pr1": nil},
+			"errors": []any{map[string]any{
+				"type":    "NOT_FOUND",
+				"path":    []any{"pr1"},
+				"message": "Could not resolve to a Repository with the name 'octocat/gone'.",
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+	repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+	gone := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "gone", Repo: "octocat/gone"}
+
+	obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: repo, Number: 42}, {Repo: gone, Number: 7}})
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if !obs[0].Fetched || obs[0].PR.Number != 42 {
+		t.Fatalf("first observation = %+v, want fetched PR 42", obs[0])
+	}
+	if obs[1].Fetched || !errors.Is(obs[1].Error, ports.ErrSCMNotFound) {
+		t.Fatalf("missing observation = %+v, want Fetched=false ErrSCMNotFound", obs[1])
+	}
+}
+
+func TestFetchPullRequestsFailsOnOtherGraphQLErrors(t *testing.T) {
+	notFound := map[string]any{"type": "NOT_FOUND", "path": []any{"pr1", "pullRequest"}, "message": "Could not resolve to a PullRequest with the number of 404."}
+	cases := []struct {
+		name   string
+		errors []any
+		noData bool
+	}{
+		{name: "forbidden", errors: []any{map[string]any{"type": "FORBIDDEN", "path": []any{"pr1"}, "message": "Resource not accessible by integration"}}},
+		{name: "internal", errors: []any{map[string]any{"type": "INTERNAL", "path": []any{"pr1"}, "message": "Something went wrong"}}},
+		{name: "not found then forbidden", errors: []any{notFound, map[string]any{"type": "FORBIDDEN", "path": []any{"pr0"}, "message": "Resource not accessible by integration"}}},
+		{name: "not found without path", errors: []any{map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a node."}}},
+		{name: "not found with numeric path", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{float64(0)}, "message": "Could not resolve to a node."}}},
+		{name: "not found without type", errors: []any{map[string]any{"path": []any{"pr1"}, "message": "Could not resolve to a PullRequest."}}},
+		{name: "not found inside a pull request", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"pr0", "pullRequest", "mergeQueueEntry"}, "message": "Could not resolve to a MergeQueueEntry."}}},
+		{name: "not found outside the batch", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"viewer"}, "message": "Could not resolve to a User."}}},
+		{name: "not found without data", errors: []any{notFound}, noData: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeGH(t)
+			var pr map[string]any
+			basePRFixture().prData(func(m map[string]any) { pr = m })
+			body := map[string]any{"errors": tc.errors}
+			if !tc.noData {
+				body["data"] = map[string]any{
+					"pr0": map[string]any{"pullRequest": pr},
+					"pr1": map[string]any{"pullRequest": nil},
+				}
+			}
+			fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(body)
+			})
+			p := newProviderForTest(t, fake)
+			repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+
+			obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: repo, Number: 42}, {Repo: repo, Number: 404}})
+			if err == nil || obs != nil {
+				t.Fatalf("FetchPullRequests = %+v, %v; want nil observations and an error", obs, err)
+			}
+		})
+	}
+}
+
 func TestFetchPullRequestsDoesNotFallbackWhenContextPageComplete(t *testing.T) {
 	fake := newFakeGH(t)
 	fx := basePRFixture()
@@ -2221,8 +2359,8 @@ func TestFetchPullRequestsDoesNotFallbackWhenContextPageComplete(t *testing.T) {
 	fx.prData(func(m map[string]any) { pr = m })
 	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "contexts(first:20)") {
-			t.Fatalf("batch query should request 20 contexts, body=%s", body)
+		if !strings.Contains(string(body), "contexts(first:100)") {
+			t.Fatalf("batch query should request 100 contexts, body=%s", body)
 		}
 		if !strings.Contains(string(body), "pageInfo{ hasNextPage endCursor }") {
 			t.Fatalf("batch query should request endCursor for fallback, body=%s", body)

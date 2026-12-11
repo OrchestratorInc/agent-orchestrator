@@ -161,6 +161,18 @@ export function useUpdateBot() {
 	});
 }
 
+/**
+ * Sets a bot's objective alone ("" goes back to the default), so saving it can
+ * never write back other settings this client read earlier.
+ */
+export function useSetBotObjective() {
+	return useBotMutation(async ({ botId, objective }: { botId: string; objective: string }) => {
+		const { data, error } = await apiClient.PUT("/api/v1/bots/{botId}/objective", { params: { path: { botId } }, body: { objective } });
+		if (error) throw error;
+		return data.bot;
+	});
+}
+
 /** Replaces a bot's repos as a whole. A repo kept by name keeps its id. */
 export function useReplaceBotRepos() {
 	return useBotMutation(async ({ botId, repos }: { botId: string; repos: BotRepoInput[] }) => {

@@ -24,8 +24,12 @@ function set(next: boolean): void {
 	for (const listener of listeners) listener();
 }
 
+/** A menu draws outside the strip it opened from, so a click in one changes nothing. */
+const MENU_SELECTOR = '[role="menu"], [data-radix-popper-content-wrapper]';
+
 function note(event: Event): void {
 	const target = event.target;
+	if (target instanceof Element && target.closest(MENU_SELECTOR) !== null) return;
 	set(target instanceof Element && target.closest(INSPECTOR_SELECTOR) !== null);
 }
 
