@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -104,11 +105,14 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		},
 		RequestedOutput:    cfg.RequestedOutput,
 		OutputType:         domain.SessionOutputNone,
-		TerminateOnPRMerge: m.botTerminateOnPRMerge(cfg),
-		AutoInjectReview:   true,
-		AutoInjectCI:       true,
-		BotID:              bot.ID,
-		ParentSessionID:    cfg.ParentSessionID,
+		TerminateOnPRMerge: m.botTerminateOnPRMerge(cfg, bot.Settings),
+		// A worker takes the bot's PR settings, as a project worker takes its
+		// project's: review on, CI and review feedback sent unless turned off.
+		AutoReviewEnabled: cfg.Kind == domain.KindWorker && bot.Settings.AutoReview,
+		AutoInjectReview:  boolOrTrue(bot.Settings.AutoInjectReview),
+		AutoInjectCI:      boolOrTrue(bot.Settings.AutoInjectCI),
+		BotID:             bot.ID,
+		ParentSessionID:   cfg.ParentSessionID,
 	}
 	if len(resolved.repos) == 1 && cfg.Kind == domain.KindWorker {
 		seed.BotRepoID = resolved.repos[0].ID
@@ -176,12 +180,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	prompt := buildPrompt(cfg)
-	systemPrompt, err := m.botSystemPrompt(ctx, src, id, cfg.RequestedOutput, true)
-	if err != nil {
-		m.cleanupArtifactDir(id)
-		m.rollbackSpawnSeedRowAfterFailure(ctx, id)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrompt, err)
-	}
+	systemPrompt := m.botSystemPrompt(ctx, src, id, cfg.RequestedOutput, true)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
 	if err != nil {
 		m.cleanupArtifactDir(id)
@@ -211,7 +210,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	}
 
 	created := BeginSpawnStep(ctx, SpawnStepWorktree)
-	_, err = m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
+	placed, err := m.placeBotFolder(ctx, id, src)
 	created(err)
 	if err != nil {
 		m.rollbackBotSpawnWorkspace(ctx, src)
@@ -219,6 +218,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		m.rollbackSpawnSeedRowAfterFailure(ctx, id)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
+	src = placed
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
 	// Like a project spawn, setup gets time beyond the request's deadline for
 	// every repo's post-create commands.
@@ -264,6 +264,85 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		}
 	}
 	return rec, len(prompt), len(systemPrompt), nil
+}
+
+// placeBotFolder makes a new session's folder with a worktree per repo, and a
+// home session's REPOS.md and OBJECTIVE.md, and returns the source it placed.
+// A home session is placed under the same per-home lock as SyncBotHome, from
+// the bot and its repos read under it: a repo or objective change made while
+// the home was starting is never overwritten by what the start began with.
+// The launch prompt keeps the start's snapshot; the files are what is current.
+func (m *Manager) placeBotFolder(ctx context.Context, id domain.SessionID, src SessionSource) (SessionSource, error) {
+	if src.Kind == domain.KindBot {
+		defer m.lockBotHome(id)()
+		bots, ok := m.botStore()
+		if !ok {
+			return SessionSource{}, ErrBotsUnavailable
+		}
+		bot, found, err := bots.GetBot(ctx, src.Bot.ID)
+		if err != nil {
+			return SessionSource{}, errors.Errorf("load bot %s: %w", src.Bot.ID, err)
+		}
+		if !found {
+			return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
+		}
+		repos, err := bots.ListBotRepos(ctx, bot.ID)
+		if err != nil {
+			return SessionSource{}, errors.Errorf("load repos of bot %s: %w", bot.ID, err)
+		}
+		if src, err = m.newSessionSource(bot, src.Kind, id, repos, ""); err != nil {
+			return SessionSource{}, err
+		}
+	}
+	if err := src.checkReposFileName(); err != nil {
+		return SessionSource{}, err
+	}
+	if _, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos()); err != nil {
+		return SessionSource{}, err
+	}
+	return src, m.writeBotHomeFiles(src)
+}
+
+// lockBotHome serializes everything that places a home session's copies or
+// writes its REPOS.md. It returns the unlock.
+func (m *Manager) lockBotHome(id domain.SessionID) func() {
+	held, _ := m.botHomeSyncs.LoadOrStore(id, &sync.Mutex{})
+	lock, _ := held.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
+
+// writeBotHomeFiles writes a home session's REPOS.md from its repos and its
+// OBJECTIVE.md from its bot. Workers have neither. Only Orchestrator writes
+// them: an edit the agent made is replaced.
+func (m *Manager) writeBotHomeFiles(src SessionSource) error {
+	if src.Kind != domain.KindBot {
+		return nil
+	}
+	if err := src.checkReposFileName(); err != nil {
+		return err
+	}
+	if err := m.botWorkspace().WriteReposFile(src.Folder, []byte(src.reposFileText())); err != nil {
+		return err
+	}
+	return m.botWorkspace().WriteObjectiveFile(src.Folder, []byte(botObjectiveFileText(src.Bot)))
+}
+
+// checkReposFileName refuses a home session with a repo named REPOS.md or
+// OBJECTIVE.md (in any case, for case-insensitive disks): its copy would take
+// the place of the file. Names are refused when a repo is added, so only a repo added before
+// that rule has one. Removing it from the bot frees the name: the next sync
+// drops its copy before REPOS.md is written.
+func (s SessionSource) checkReposFileName() error {
+	if s.Kind != domain.KindBot {
+		return nil
+	}
+	for _, repo := range s.Repos {
+		if domain.IsReservedBotRepoName(repo.Name) {
+			return errors.Errorf("%w: repo %q has a name the bot's home folder reserves for its own files; remove it from the bot and add it again under another name", domain.ErrInvalidBotRepo, repo.Name)
+		}
+	}
+	return nil
 }
 
 // botAgentConfig resolves a bot session's agent config: the bot's choice for
@@ -312,11 +391,14 @@ func botHarnessTakesEffort(harness domain.AgentHarness) bool {
 	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
 }
 
-// botTerminateOnPRMerge is a bot session's merge policy: the request's, else
-// the user's global default.
-func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig) bool {
+// botTerminateOnPRMerge is a bot session's merge policy: the request's, then
+// the bot's, else the user's global default.
+func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.BotSettings) bool {
 	if cfg.TerminateOnPRMerge != nil {
 		return *cfg.TerminateOnPRMerge
+	}
+	if settings.TerminateOnPRMerge != nil {
+		return *settings.TerminateOnPRMerge
 	}
 	if m.terminateOnPRMergeDefault != nil {
 		return *m.terminateOnPRMergeDefault
@@ -368,11 +450,10 @@ func (m *Manager) rollbackBotSpawnWorkspace(ctx context.Context, src SessionSour
 // botLaunchEnv is a bot session's environment: AO's own variables over the
 // repos' env, plus AO_BOT_ID, which repo env can neither set nor clear.
 func (m *Manager) botLaunchEnv(rec domain.SessionRecord, src SessionSource) (map[string]string, error) {
-	env, err := m.runtimeEnvForHarness(rec.ID, "", rec.IssueID, src.Env, rec.Harness)
+	env, err := m.sourceRuntimeEnv(rec, launchSource{env: src.Env, bot: &src}, rec.Harness)
 	if err != nil {
 		return nil, err
 	}
-	env[sessionenv.EnvBotID] = string(src.Bot.ID)
 	return env, nil
 }
 
@@ -495,6 +576,16 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 		}
 		return fail(ErrChatController, err, controllerCommitted)
 	}
+	// A home's files were written at placement, before its record named its
+	// folder, so WriteBotHomeFiles skipped a change saved since. Now the
+	// commit has recorded the folder, write them again from the stored bot:
+	// a change saved before this is caught here, one saved after it by
+	// WriteBotHomeFiles. Before the first turn, so it reads them current.
+	if in.src.Kind == domain.KindBot {
+		if err := m.WriteBotHomeFiles(ctx, id); err != nil {
+			m.logger.Warn("bot home: rewrite home files after start", "sessionID", id, "error", err)
+		}
+	}
 	if in.prompt != "" {
 		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
 			return fail(ErrSpawnDeliverPrompt, err, true)
@@ -572,11 +663,12 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
 	created := BeginSpawnStep(ctx, SpawnStepWorktree)
-	_, err := m.botWorkspace().Ensure(ctx, in.src.Folder, in.src.WorkRepos())
+	placed, err := m.placeBotFolder(ctx, id, in.src)
 	created(err)
 	if err != nil {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
+	in.src = placed
 	if err := ctx.Err(); err != nil {
 		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
@@ -603,8 +695,7 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 
 // finishBotStart delivers what was sent while the session was starting (the
 // chat service queues every send until the session is ready: the user's first
-// message with any pending bot context on it, and worker reports), then marks
-// it ready.
+// message, and worker reports), then marks it ready.
 func (m *Manager) finishBotStart(ctx context.Context, id domain.SessionID) error {
 	// Attachments sent while it was starting reached only durable storage;
 	// put them in the folder before the messages that name them go out.
@@ -680,11 +771,7 @@ func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRec
 		ready, err := m.getRecord(startCtx, id)
 		return RestoreResult{Session: ready, Mode: RestoreModeNative}, err
 	}
-	systemPrompt, err := m.botSystemPrompt(startCtx, src, id, rec.RequestedOutput, true)
-	if err != nil {
-		m.failAsyncChatSpawn(startCtx, id, wrapSpawnStage(id, ErrSpawnPrompt, err))
-		return RestoreResult{}, err
-	}
+	systemPrompt := m.botSystemPrompt(startCtx, src, id, rec.RequestedOutput, true)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, rec.Harness, systemPrompt)
 	if err != nil {
 		m.failAsyncChatSpawn(startCtx, id, wrapSpawnStage(id, ErrSpawnSystemPrompt, err))

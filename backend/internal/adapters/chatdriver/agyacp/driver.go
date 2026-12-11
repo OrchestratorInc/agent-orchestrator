@@ -14,7 +14,6 @@ package agyacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"runtime"
@@ -25,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -86,7 +86,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolve.target(ctx); err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if plugin != nil {
 				status, err := plugin.AuthStatus(ctx)
@@ -103,7 +103,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			target, err := resolve.target(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			env := make(map[string]string, len(cfg.Env)+2)
 			for key, value := range cfg.Env {
@@ -152,6 +152,8 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// a stricter approval mode.
 		PermissionPolicy: permissionPolicy,
 		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
+		// Subagents run as agy sessions of their own; see subagents.go.
+		ChildSessions: childSessions(agy.GeminiHome),
 		// run_command hands a command to the background once its
 		// WaitMsBeforeAsync passes, and the turn can end while it runs.
 		// Antigravity reports its exit later, then answers it in a cycle of its

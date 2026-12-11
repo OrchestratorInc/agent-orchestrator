@@ -6,7 +6,6 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -39,13 +38,16 @@ import (
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/cuadriver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/ptyexec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
+	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
@@ -56,6 +58,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon/supervisor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -64,6 +67,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -76,12 +80,13 @@ import (
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/cloudsuggest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
-	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -106,6 +111,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
 )
 
 // usageReconcileTick is the safety-net interval for the usage pipeline
@@ -192,6 +198,7 @@ func Run(buildVersion string) (retErr error) {
 		return err
 	}
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
+	cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer = telemetryadapter.DetectExecutionEnvironment()
 	// Children inherit os.Environ(); the export settings stay in cfg only.
 	config.ScrubTelemetryEnv()
 	// A daemon started from an AO shell tab must not pass that tab's marker to
@@ -227,7 +234,7 @@ func Run(buildVersion string) (retErr error) {
 		fields := map[string]any{"uptimeMs": time.Since(startedAt).Milliseconds()}
 		if recovered := recover(); recovered != nil {
 			fields["panic"] = true
-			lifecycle.RecordError("daemon_exit", fmt.Errorf("panic: %v", recovered), fields)
+			lifecycle.RecordError("daemon_exit", errors.Errorf("panic: %v", recovered), fields)
 			panic(recovered)
 		}
 		if retErr != nil {
@@ -269,9 +276,9 @@ func Run(buildVersion string) (retErr error) {
 	// /healthz probe; a run-file left by a crashed/hard-killed/reused-PID
 	// predecessor is treated as stale and overwritten when the new server starts.
 	if live, err := runfile.CheckStale(cfg.RunFilePath); err != nil {
-		return fmt.Errorf("inspect run-file: %w", err)
+		return errors.Errorf("inspect run-file: %w", err)
 	} else if live != nil && runFileOwnerServing(&http.Client{Timeout: staleProbeTimeout}, config.LoopbackHost, live) {
-		return fmt.Errorf("daemon already running (pid %d, port %d); refusing to start", live.PID, live.Port)
+		return errors.Errorf("daemon already running (pid %d, port %d); refusing to start", live.PID, live.Port)
 	}
 
 	// Take the data-directory lock before touching SQLite. The run-file check
@@ -315,7 +322,7 @@ func Run(buildVersion string) (retErr error) {
 	}
 	defer func() { _ = store.Close() }()
 	if _, err := store.RequeueClaimedReports(context.Background()); err != nil {
-		return fmt.Errorf("recover report delivery claims: %w", err)
+		return errors.Errorf("recover report delivery claims: %w", err)
 	}
 	steps.done(stepStoreOpen)
 	// Refresh the embedded using-ao skill into the data dir so worker sessions
@@ -385,6 +392,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 	}
 	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
+	startHelperErrorDrain(ctx, cfg.DataDir, telemetryPolicy)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -413,7 +421,9 @@ func Run(buildVersion string) (retErr error) {
 	notifier := notificationsvc.New(notificationsvc.Deps{
 		Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Logger: log,
 	})
-	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier})
+	cohort, hasCohort := telemetryadapter.ReadExperimentCohort(cfg.DataDir)
+	notificationTelemetry := notifytelemetry.New(telemetrySink, cohort, hasCohort)
+	notificationWriter := notify.New(notify.Deps{Store: store, Publisher: notificationHub, Barrier: notificationBarrier, Telemetry: notificationTelemetry})
 	// Resolution transitions that happened while the daemon was down never
 	// reached lifecycle, so re-check open notifications against the durable
 	// session/PR facts before serving. Best-effort: a failure here only leaves
@@ -437,11 +447,33 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("wire agent resolver: %w", err)
+		return errors.Errorf("wire agent resolver: %w", err)
 	}
 	messenger := newSessionMessenger(store, runtimeAdapter, log, agents)
 
-	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, telemetrySink, agents, log, cdcPipe.sessionChanges())
+	// Stable, machine-bound host identity, served by the unauthenticated
+	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
+	// answers 501 and the phone falls back to pairing without identity
+	// verification, which is how it behaved before the probe existed.
+	hostIdentity, identityErr := mobilebridge.EnsureLocalIdentity(cfg.DataDir)
+	if identityErr != nil {
+		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
+	}
+
+	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.SetOwners(func(ctx context.Context, id string) string {
+		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+		if err != nil || !ok {
+			return ""
+		}
+		return rec.OwnerID
+	})
+	hostClient := newHostClient()
+	webhooks.SetBotActive(func(ctx context.Context, keyID string) bool {
+		return botKeyActive(ctx, hostClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, keyID, mobilebridge.Path(cfg.DataDir))
+	})
+	webhookEvents, stopWebhookEvents := notificationHub.Subscribe("")
+	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, webhooks, telemetrySink, agents, log, cdcPipe.sessionChanges())
 	steps.done(stepLifecycleSetup)
 	// ao.sessions.ended joins the usage summaries through the same grouping IDs,
 	// which are scoped to the install and only minted while export is on.
@@ -494,8 +526,10 @@ func Run(buildVersion string) (retErr error) {
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	createdPRs := &createdPRClaimer{}
 	chatSvc := chatsvc.New(chatsvc.Options{
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
+		PRCreated:           createdPRs.ClaimCreatedPRs,
 		Store:               store,
 		Sessions:            store,
 		Renders:             attachmentstore.New(cfg.DataDir),
@@ -677,7 +711,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("resolve device-global Codex home: %w", err)
+		return errors.Errorf("resolve device-global Codex home: %w", err)
 	}
 	codexOperationGate := codexops.NewGate()
 	agentDeps := agentsvc.Deps{
@@ -712,7 +746,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("reviewer resolver: %w", err)
+		return errors.Errorf("reviewer resolver: %w", err)
 	}
 	steps.done(stepChatSetup)
 	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
@@ -722,8 +756,9 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("wire session service: %w", err)
+		return errors.Errorf("wire session service: %w", err)
 	}
+	createdPRs.Bind(sessionSvc)
 	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	// The runtime reaper also observes reviewers serving an in-progress review
 	// run; the review engine reduces each pass into run transitions. Its first
@@ -735,6 +770,10 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	// Deferred after the sink's Close was registered, so the shutdown rollup is
+	// queued before the exporter drains.
+	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)
+	defer flushSessionStatesOnShutdown(sessionStates)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
 		ChatHostPID: func(id domain.SessionID) (int, bool) {
@@ -817,14 +856,14 @@ func Run(buildVersion string) (retErr error) {
 		agentSvc.WarmModelCatalogs(ctx)
 	}
 	if runner, ok := sessMgr.(interface {
-		RunPromptSuggestionTask(context.Context, domain.SessionID, string, string, string) (string, error)
+		RunBackgroundTask(context.Context, domain.SessionID, string, string) (string, error)
 	}); ok {
-		chatSvc.SetPromptSuggestionRunner(func(requestCtx context.Context, id domain.SessionID, turnID, systemPrompt, prompt string) (string, error) {
+		chatSvc.SetPromptSuggestionRunner(func(requestCtx context.Context, id domain.SessionID, _, systemPrompt, prompt string) (string, error) {
 			taskCtx, cancel := context.WithCancel(requestCtx)
 			stopOnShutdown := context.AfterFunc(ctx, cancel)
 			defer stopOnShutdown()
 			defer cancel()
-			return runner.RunPromptSuggestionTask(taskCtx, id, turnID, systemPrompt, prompt)
+			return runner.RunBackgroundTask(taskCtx, id, systemPrompt, prompt)
 		})
 	}
 	if fenced, ok := sessMgr.(interface{ SetPersistentHostReconcileDone(<-chan struct{}) }); ok {
@@ -898,6 +937,8 @@ func Run(buildVersion string) (retErr error) {
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
+	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
+	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
@@ -939,11 +980,8 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
-	// A bot's settings changes ride on the user's next message to its home
-	// session; without this they stay pending.
-	chatSvc.SetTurnContext(botSvc)
-	// The user's messages to a bot reach it on current repo copies, as an
-	// invocation does.
+	// The user's messages to a bot reach it on current repo copies and a
+	// current REPOS.md, as an invocation does.
 	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
 	if !ok {
 		return errors.New("wire bots: session manager lacks bot home sync")
@@ -987,7 +1025,7 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("recover harness install jobs: %w", err)
+		return errors.Errorf("recover harness install jobs: %w", err)
 	}
 	steps.done(stepInstallRecovery)
 	sessMgr.SetHarnessUseGate(systemInstall)
@@ -1277,6 +1315,7 @@ func Run(buildVersion string) (retErr error) {
 			Stacker:       prReader,
 			HeadChecks:    prReader,
 			Queuer:        prReader,
+			AdminMerge:    prReader,
 			Details:       store,
 			Lifecycle:     lcStack.LCM,
 			Logger:        log,
@@ -1305,14 +1344,14 @@ func Run(buildVersion string) (retErr error) {
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
-		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
+		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
 	// Bot deletes left from the last run kill sessions; they wait for the
 	// reconcile above so they never race it.
 	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -1348,15 +1387,6 @@ func Run(buildVersion string) (retErr error) {
 	// controller that reads it) — must be the same instance or every device
 	// would silently report offline.
 	presenceTracker := presence.NewTracker()
-
-	// Stable, machine-bound host identity, served by the unauthenticated
-	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
-	// answers 501 and the phone falls back to pairing without identity
-	// verification, which is how it behaved before the probe existed.
-	hostIdentity, identityErr := mobilebridge.EnsureLocalIdentity(cfg.DataDir)
-	if identityErr != nil {
-		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
-	}
 
 	// Managed remote-access connector. Reap first: a daemon that died without
 	// stopping its connector leaves a public tunnel to this machine running
@@ -1411,13 +1441,23 @@ func Run(buildVersion string) (retErr error) {
 	bs.HostID = hostIdentity.HostID
 	// Pushes include the authoritative host identity so a phone can reject
 	// same-numbered sessions on another machine. No identity means no push.
+	// Desktops report while the person is using them, so a phone is not buzzed
+	// for a notification the desktop is already showing.
+	desktopAttention := attention.NewTracker()
 	if pushDevices != nil && hostIdentity.HostID != "" {
-		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
+		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
+			WithAttention(desktopAttention)
+		dispatcher.SetTelemetry(notificationTelemetry)
 		go func() {
 			defer sentryobs.RecoverBackground()
 			dispatcher.Run(ctx)
 		}()
 	}
+	go func() {
+		defer sentryobs.RecoverBackground()
+		defer stopWebhookEvents()
+		webhooks.Run(ctx, webhookEvents)
+	}()
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())
 		ka.SetLidController(mobilebridge.NewLidAwake(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir))
@@ -1475,6 +1515,8 @@ func Run(buildVersion string) (retErr error) {
 		Reports:            reportSvc,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
+		Webhook:            webhooks,
+		Attention:          desktopAttention,
 		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
 		DeviceRoster:       deviceRoster,
@@ -1489,9 +1531,22 @@ func Run(buildVersion string) (retErr error) {
 		PaneTerminals:      shellTermSvc,
 		Bots:               botDeletes,
 		BotFolders:         botSvc,
-		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
 		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
+		AgentMCP: agentmcp.New(agentmcp.Deps{
+			Binary: func(ctx context.Context, h domain.AgentHarness) (string, error) {
+				if h == domain.HarnessCodex {
+					return codexPlugin.ResolveBinary(ctx)
+				}
+				return claudecodeagent.New().ResolveBinary(ctx)
+			},
+			AccountEnv:   agentAccountSvc.DefaultAccountEnv,
+			CodexHome:    codexHome,
+			ClaudeConfig: func() string { _, config := claudeDeviceConfig(); return config }(),
+			Spawn: func(ctx context.Context, argv, env []string) (ports.Stream, error) {
+				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
+			},
+		}),
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
@@ -1501,6 +1556,7 @@ func Run(buildVersion string) (retErr error) {
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
+		CreatedPRs:         createdPRs,
 		NativeSessions:     nativeSessions,
 		TerminalReplies:    agents,
 		UsageHooks:         usageHooks,
@@ -1521,6 +1577,11 @@ func Run(buildVersion string) (retErr error) {
 				usage.flush(ctx, false)
 			}
 		},
+		SessionStateCounts: sessionStates.Counts,
+		SessionStatesQuit: func(ctx context.Context, method string, hidden bool) {
+			// The desktop stops waiting after 1 s; finish the send regardless.
+			sessionStates.Quit(context.WithoutCancel(ctx), method, hidden)
+		},
 		Mobile:      mc,
 		BrowserLive: browserLive,
 		DevImport: devimportsvc.New(devimportsvc.Deps{
@@ -1534,6 +1595,7 @@ func Run(buildVersion string) (retErr error) {
 		BrowserChrome:            browserChrome,
 		Approvals:                approvals,
 		Panes:                    paneBroker,
+		CloudSuggestions:         cloudsuggest.NewBroker(),
 		LinkPreview:              linkpreviewsvc.New(nil),
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,
@@ -1566,7 +1628,7 @@ func Run(buildVersion string) (retErr error) {
 	} else {
 		if err := os.Setenv(browserruntime.RuntimeAddressEnv, addr); err != nil {
 			_ = ln.Close()
-			return fmt.Errorf("publish browser runtime address: %w", err)
+			return errors.Errorf("publish browser runtime address: %w", err)
 		}
 		log.Info("browser runtime: listening", "addr", addr)
 		go func() {
@@ -1587,7 +1649,7 @@ func Run(buildVersion string) (retErr error) {
 	} else {
 		if err := os.Setenv(browserstream.RuntimeAddressEnv, addr); err != nil {
 			_ = ln.Close()
-			return fmt.Errorf("publish browser stream address: %w", err)
+			return errors.Errorf("publish browser stream address: %w", err)
 		}
 		log.Info("browser stream: listening", "addr", addr)
 		go func() {
@@ -1979,10 +2041,13 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 	}
 	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
-		return fmt.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
-		return fmt.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+	}
+	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
+		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 	}
 	return err
 }
@@ -2136,7 +2201,15 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // holds the data-dir lock (see deferredLogFile).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// The level is debug, as it always was, so support keeps the detail of every
+	// readiness check and observer poll; AO_LOG_LEVEL (trace, debug, info, warn,
+	// error) overrides it. Routine reads from the desktop app's polls log at
+	// trace, below debug: they were most of the lines at rest, and each one is
+	// written here twice and copied again by the desktop app.
+	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{
+		Level:       logLevelFromEnv(os.Getenv("AO_LOG_LEVEL")),
+		ReplaceAttr: nameTraceLevel,
+	}))
 	return log, func(dataDir string) {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
@@ -2145,6 +2218,30 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		}
 		file.attach(rotating)
 	}
+}
+
+// nameTraceLevel writes trace lines as level=TRACE, the name AO_LOG_LEVEL
+// takes, where slog would write DEBUG-4.
+func nameTraceLevel(groups []string, attr slog.Attr) slog.Attr {
+	if len(groups) == 0 && attr.Key == slog.LevelKey {
+		if level, ok := attr.Value.Any().(slog.Level); ok && level == httpd.LevelTrace {
+			attr.Value = slog.StringValue("TRACE")
+		}
+	}
+	return attr
+}
+
+// logLevelFromEnv maps AO_LOG_LEVEL to a slog level; empty or unknown is debug.
+func logLevelFromEnv(value string) slog.Level {
+	value = strings.TrimSpace(value)
+	if strings.EqualFold(value, "trace") {
+		return httpd.LevelTrace
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(value)); err != nil || value == "" {
+		return slog.LevelDebug
+	}
+	return level
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
@@ -2172,7 +2269,7 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 	start := time.Now()
 	lock, err = datadirlock.Acquire(ctx, dataDir, wait)
 	if errors.Is(err, datadirlock.ErrLocked) {
-		return nil, fmt.Errorf("%w; waited %s for it to exit, refusing to start", err, wait)
+		return nil, errors.Errorf("%w; waited %s for it to exit, refusing to start", err, wait)
 	}
 	if err != nil {
 		return nil, err
@@ -2183,13 +2280,13 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 
 func stabilizeWorkingDirectory(dataDir string) error {
 	if dataDir == "" {
-		return fmt.Errorf("daemon working directory: data dir is required")
+		return errors.Errorf("daemon working directory: data dir is required")
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return fmt.Errorf("daemon working directory: create %s: %w", dataDir, err)
+		return errors.Errorf("daemon working directory: create %s: %w", dataDir, err)
 	}
 	if err := os.Chdir(dataDir); err != nil {
-		return fmt.Errorf("daemon working directory: chdir %s: %w", dataDir, err)
+		return errors.Errorf("daemon working directory: chdir %s: %w", dataDir, err)
 	}
 	return nil
 }
@@ -2209,16 +2306,22 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 	return err
 }
 
+// claudeDeviceConfig is the computer's own Claude Code folder and global config.
+func claudeDeviceConfig() (home, globalConfig string) {
+	if home = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); home != "" {
+		return home, filepath.Join(home, ".claude.json")
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(dir, ".claude"), filepath.Join(dir, ".claude.json")
+	}
+	return "", ""
+}
+
 // newAgentAccounts builds the Claude Code, Codex and Antigravity account catalog. Each
 // account is a config folder under the state dir; "This computer" is the CLI's
 // own folder, which AO never changes the login of.
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
-	claudeHome, claudeConfig := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")), ""
-	if claudeHome != "" {
-		claudeConfig = filepath.Join(claudeHome, ".claude.json")
-	} else if home, err := os.UserHomeDir(); err == nil {
-		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	}
+	claudeHome, claudeConfig := claudeDeviceConfig()
 	claudePlugin := claudecodeagent.New()
 	// A saved agy account shares the computer's own agy folder; without it,
 	// Prepare refuses to set one up.
@@ -2261,7 +2364,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		case result.Status == providerkeys.CheckInvalid:
 			return ports.ErrAgentAccountKeyRejected
 		default:
-			return fmt.Errorf("%s check: %s", name, result.Status)
+			return errors.Errorf("%s check: %s", name, result.Status)
 		}
 	})
 	return accounts

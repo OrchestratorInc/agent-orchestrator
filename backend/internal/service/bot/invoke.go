@@ -2,9 +2,10 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -57,7 +58,7 @@ func (s *Service) Invoke(ctx context.Context, id domain.BotID, in InvokeInput) e
 	}
 	if rec.IsTerminated {
 		if err := s.sessions.Restore(ctx, home); err != nil {
-			return fmt.Errorf("start the home session of bot %s: %w", id, err)
+			return errors.Errorf("start the home session of bot %s: %w", id, err)
 		}
 	}
 	// Restoring places the copies but lets a stale one through so the home

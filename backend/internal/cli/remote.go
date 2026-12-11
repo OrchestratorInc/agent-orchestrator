@@ -18,6 +18,7 @@ type remoteHostStatus struct {
 	Enabled        bool `json:"enabled"`
 	LoopbackOnly   bool `json:"loopbackOnly"`
 	NoPublicTunnel bool `json:"noPublicTunnel"`
+	UseTailscale   bool `json:"useTailscale"`
 	AccountLinked  bool `json:"accountLinked"`
 	// AccountLinkRefused: AO Cloud refused the machine's address under its
 	// account token, so the account's devices may not list it.

@@ -11,6 +11,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,11 +29,11 @@ func (d *Driver) replayNativeHistory(ctx context.Context, c *conversation, cfg L
 		return nil
 	}
 	if len(updates) == 0 {
-		return fmt.Errorf("%w: empty native replay", ports.ErrChatHistoryUnavailable)
+		return errors.Errorf("%w: empty native replay", ports.ErrChatHistoryUnavailable)
 	}
 	for _, update := range updates {
 		if string(update.SessionId) != id {
-			return fmt.Errorf("%w: native replay identity mismatch", ports.ErrChatHistoryUnavailable)
+			return errors.Errorf("%w: native replay identity mismatch", ports.ErrChatHistoryUnavailable)
 		}
 	}
 	c.beginHistoryReplay(id)
@@ -82,7 +83,7 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 
 	if c.loaded && c.closeBeforeReload {
 		if _, err := c.conn.CloseSession(ctx, acpsdk.CloseSessionRequest{SessionId: c.loadRequest.SessionId}); err != nil {
-			return acpsdk.LoadSessionResponse{}, fmt.Errorf("close ACP session before reload: %w", err)
+			return acpsdk.LoadSessionResponse{}, errors.Errorf("close ACP session before reload: %w", err)
 		}
 	}
 	c.beginHistoryReplay(string(c.loadRequest.SessionId))
@@ -105,12 +106,16 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 // watermark is a lower bound on delivery, not an exact replay/live boundary.
 // As before, history capture stays active until finishHistoryReplay.
 func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bool {
+	return c.captureReplayUpdateFrom(params, nil)
+}
+
+func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) bool {
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	if !c.replaying {
 		return false
 	}
-	c.replayUpdates = append(c.replayUpdates, params)
+	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
 	return true
 }
 
@@ -136,10 +141,10 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 				return err
 			}
 			// SDK handler errors are log-only; preserve that behavior.
-			if err := c.processUpdate(raw[i]); err != nil {
+			if err := c.processUpdateFrom(raw[i].params, raw[i].eventIndex); err != nil {
 				c.log.Warn("failed to handle replayed notification", "err", err)
 			}
-			raw[i] = acpsdk.SessionNotification{}
+			raw[i] = replayUpdate{}
 		}
 	}
 }
@@ -154,7 +159,7 @@ func (c *refreshableConversation) RefreshHistory(ctx context.Context) ([]ports.C
 		// -32603 carrying the context error text. That is AO's deadline, not a
 		// provider verdict, so it must not be classified as a provider failure.
 		if contextErr := ctx.Err(); contextErr != nil {
-			return nil, fmt.Errorf("refresh ACP session history: %w: %w", contextErr, err)
+			return nil, errors.Errorf("refresh ACP session history: %w: %w", contextErr, err)
 		}
 		return nil, normalizeACPLoadError("refresh ACP session history", err)
 	}
@@ -267,7 +272,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 	if !c.historyLoaded {
-		return nil, fmt.Errorf("%w: ACP session/resume does not replay prior updates; session/load is required",
+		return nil, errors.Errorf("%w: ACP session/resume does not replay prior updates; session/load is required",
 			ports.ErrChatHistoryUnavailable)
 	}
 	if c.historyErr != nil {
@@ -479,6 +484,12 @@ func (c *conversation) resetHistoryItems(turnID string) {
 func (c *conversation) captureHistoryEvent(event ports.ChatEvent) bool {
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
+	return c.captureHistoryEventLocked(event)
+}
+
+// captureHistoryEventLocked is captureHistoryEvent for a caller that holds
+// historyMu.
+func (c *conversation) captureHistoryEventLocked(event ports.ChatEvent) bool {
 	if c.history == nil {
 		return false
 	}

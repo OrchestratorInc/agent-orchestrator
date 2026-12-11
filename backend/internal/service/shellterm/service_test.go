@@ -318,8 +318,6 @@ func (f *fakeProjectRootLocator) ProjectEnv(_ context.Context, id domain.Project
 type fakeSessionWorkspace struct {
 	workspacePath string
 	projectID     domain.ProjectID
-	activity      domain.ActivityState
-	terminated    bool
 }
 
 type fakeSessionWorkspaceLocator struct {
@@ -336,17 +334,6 @@ func (f *fakeSessionWorkspaceLocator) SessionWorkspace(_ context.Context, id dom
 		return "", "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return ws.workspacePath, ws.projectID, nil
-}
-
-func (f *fakeSessionWorkspaceLocator) CueCommandSessionTarget(_ context.Context, id domain.SessionID) (CueCommandSessionTarget, error) {
-	if f.err != nil {
-		return CueCommandSessionTarget{}, f.err
-	}
-	ws, ok := f.sessions[id]
-	if !ok {
-		return CueCommandSessionTarget{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	return CueCommandSessionTarget{ProjectID: ws.projectID, WorkspacePath: ws.workspacePath, Activity: ws.activity, IsTerminated: ws.terminated}, nil
 }
 
 // newTestService wires a service with deterministic ids so assertions can name

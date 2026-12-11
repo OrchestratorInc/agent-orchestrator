@@ -365,6 +365,28 @@ func TestSetupRepoWithoutRemoteGetsDefaultBranch(t *testing.T) {
 	}
 }
 
+func TestSetupFirstRegistrationCarriesDefaultBranch(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, false)
+	registerOnPost(d, repo, "")
+	d.set("POST /api/v1/projects", 201, fmt.Sprintf(`{"project":{"id":"calc","path":%q,"defaultBranch":"main"}}`, repo))
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	var post addProjectRequest
+	if err := json.Unmarshal([]byte(d.bodies["POST /api/v1/projects"]), &post); err != nil || post.Config == nil || post.Config.DefaultBranch != "main" {
+		t.Fatalf("registration body = %s; want default branch main", d.bodies["POST /api/v1/projects"])
+	}
+	if d.saw("PUT /api/v1/projects/calc/config") {
+		t.Fatal("a first registration needed a second, manage-level call to save its default branch")
+	}
+	if project := stepNamed(t, decodeSetup(t, out), "project"); project.Status != setupFixed || !strings.Contains(project.Detail, "set default branch to main") {
+		t.Fatalf("project step = %+v", project)
+	}
+}
+
 func TestSetupFindsRepoFromCurrentDirectory(t *testing.T) {
 	d := newSetupDaemon(t)
 	repo := gitRepo(t, true)

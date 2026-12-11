@@ -196,6 +196,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -223,6 +224,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -241,6 +243,7 @@ type AutomationRun struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {
@@ -253,7 +256,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID
@@ -494,17 +496,9 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ReleasedAfterSequence sql.NullInt64
+	ReleasedRank          sql.NullInt64
+	ProviderSwitchJson    string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -737,6 +731,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	TargetSessionID        string
 }
 
 type ReportOutput struct {
@@ -901,6 +896,8 @@ type Session struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 type SessionAgentAccount struct {
@@ -1116,6 +1113,11 @@ type TelemetryLifetimeWorkSession struct {
 	Count     int64
 }
 
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
+}
+
 type TimestampRepairControl struct {
 	ID     int64
 	Paused int64
@@ -1139,6 +1141,13 @@ type UsageBinding struct {
 	LastErrorCode  string
 	UpdatedAt      time.Time
 	ProviderHint   string
+}
+
+type UsageBrowserToolCount struct {
+	SessionID string
+	Family    string
+	Count     int64
+	FirstAt   time.Time
 }
 
 type UsageCodexPendingChild struct {

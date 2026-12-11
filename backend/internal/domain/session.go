@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // These ID types are distinct string types so they can't be swapped at a call
@@ -97,9 +98,15 @@ type RequestedOutput string
 // artifact directory instead of a pull request.
 const RequestedOutputArtifact RequestedOutput = "artifact"
 
+// RequestedOutputOnboarding marks the standalone chat a new user starts by
+// typing in the desktop's first-run chat. Its deliverable is an answer about
+// Orchestrator and, at most, a first project: the worker prompt is replaced by
+// the onboarding guide (session_manager/onboarding_prompt.go).
+const RequestedOutputOnboarding RequestedOutput = "onboarding"
+
 // Valid reports whether k is empty or a known output kind.
 func (k RequestedOutput) Valid() bool {
-	return k == "" || k == RequestedOutputArtifact
+	return k == "" || k == RequestedOutputArtifact || k == RequestedOutputOnboarding
 }
 
 // HasPR reports whether a session's output includes a claimed/observed PR.
@@ -446,6 +453,8 @@ type SessionRecord struct {
 	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	OwnerID         string    `json:"-"`
+	OwnerName       string    `json:"ownerName,omitempty"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`
@@ -505,7 +514,7 @@ type SessionRecord struct {
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
-	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is
 	// un-terminated (spawn/restore). The terminal-resource reconciler stamps its
@@ -595,13 +604,20 @@ type SessionBranchState struct {
 	Branch string `json:"branch,omitempty"`
 	// Commits is how many commits the branch has on top of its base.
 	Commits int `json:"commits"`
-	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x".
+	// RemoteBranch is the remote-tracking branch, such as "origin/feat/x". Its
+	// remote is the one git config pushes the branch to, or else a remote that
+	// has the branch, preferring one at the local tip, then origin.
 	// Empty means the branch has never been pushed.
 	RemoteBranch string `json:"remoteBranch,omitempty"`
 	RemoteHead   string `json:"remoteHead,omitempty"`
 	// Unpushed is how many branch commits are not on RemoteBranch. It equals
 	// Commits while RemoteBranch is empty.
 	Unpushed int `json:"unpushed"`
+	// RemoteAhead is how many commits RemoteBranch has that the branch does
+	// not, as of the last fetch: someone else pushed, or the remote branch was
+	// force-moved. While it is above zero a plain push would be refused (or,
+	// forced, would drop those commits). Zero while RemoteBranch is empty.
+	RemoteAhead int `json:"remoteAhead,omitempty"`
 	// Base is the short name of the branch Commits and Behind are counted
 	// against, such as "main". Empty when the base is known only as a commit,
 	// in which case Behind is not known.

@@ -34,11 +34,6 @@ import { EASE_OUT, MOTION_S } from "@/lib/motion";
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
 /**
- * How far the rows sit in under the header: one stacked mark's step (18px marks, 6px
- * overlap). The same for one child or fifteen, so the list keeps one left edge.
- */
-const ROW_INSET = 12;
-/**
  * Claude's default agent type. It says nothing a reader can act on, so a row names
  * only a specialized type, such as `Explore`, `Plan` or a project's own agent.
  */
@@ -108,10 +103,12 @@ export function SubagentTeam({
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
+				// The thread under an opened team starts at its first mark (18px wide).
+				data-thread-parent={open ? "" : undefined}
 				// One line: the count, the states beside it, then the chevron right after them,
 				// the way "Worked for" carries its own.
 				// The chat draws no focus rings (styles.css), so keyboard focus is the rows' fill.
-				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover"
+				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
 				{/* Overlapping marks, each cut back short of the one over it, so two agents read
 				    as two marks rather than one shape. A mask, not a halo: the chat's canvas is
@@ -121,14 +118,14 @@ export function SubagentTeam({
 						<AgentAvatar
 							key={agent.launch.id}
 							decorative
-							provider={harness ?? "claude-code"}
+							provider={agent.harness ?? harness ?? "claude-code"}
 							// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
 							className={index < stacked.length - 1 ? "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]" : undefined}
 						/>
 					))}
 				</span>
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium text-foreground/85 group-hover/run:text-foreground">
+					<span className="shrink-0 text-xs font-medium text-foreground group-hover/run:text-foreground">
 						{t("chat.subagent.count", { count: agents.length })}
 					</span>
 					<TeamSummary counts={counts} />
@@ -136,7 +133,7 @@ export function SubagentTeam({
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -154,7 +151,8 @@ export function SubagentTeam({
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
 						    live line tell a working child apart, so nothing changes shape as it ends. */}
-						<ul className="mt-1 flex min-w-0 flex-col" style={{ paddingLeft: ROW_INSET }}>
+						{/* Threaded from the team's mark into each agent's, like a run's steps. */}
+						<ul className="subagent-thread mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
 							<AnimatePresence initial={false}>
 								{agents.map((agent) => {
 									const agentKey = `${teamKey}:agent:${agent.launch.id}`;
@@ -217,17 +215,17 @@ function TeamSummary({ counts }: { counts: StateCounts }) {
 		parts.push({ key: "failed", text: t("chat.subagent.summary.failed", { count: counts.failed }), className: "text-destructive" });
 	}
 	if (counts.stopped) {
-		parts.push({ key: "stopped", text: t("chat.subagent.summary.stopped", { count: counts.stopped }), className: "text-muted-foreground/70" });
+		parts.push({ key: "stopped", text: t("chat.subagent.summary.stopped", { count: counts.stopped }), className: "text-passive" });
 	}
 	if (counts.unknown) {
-		parts.push({ key: "unknown", text: t("chat.subagent.summary.unknown", { count: counts.unknown }), className: "text-muted-foreground/70" });
+		parts.push({ key: "unknown", text: t("chat.subagent.summary.unknown", { count: counts.unknown }), className: "text-passive" });
 	}
 	if (parts.length === 0) return null;
 	return (
 		<span className="min-w-0 truncate text-xs tabular-nums">
 			{parts.map((part, index) => (
 				<Fragment key={part.key}>
-					{index > 0 ? <span className="text-muted-foreground/50"> · </span> : null}
+					{index > 0 ? <span className="text-passive"> · </span> : null}
 					<span className={part.className}>{part.text}</span>
 				</Fragment>
 			))}
@@ -259,6 +257,7 @@ export function SubagentRowButton({
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
+			data-thread-anchor=""
 			// A list row, not a raised button: `activity-summary-button` keeps the chat's
 			// press-scale off it, the same as the other timeline disclosures.
 			// The mark, the time and the chevron are centred on the row's two lines. Like the
@@ -266,10 +265,10 @@ export function SubagentRowButton({
 			// of the chat; keyboard focus still shows a fill.
 			className="activity-summary-button group/agent flex w-full min-w-0 select-none items-center gap-2 py-1.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover"
 		>
-			<SubagentAvatar harness={harness} state={agent.state} centered />
+			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className="min-w-0 truncate text-xs font-medium text-foreground/85 group-hover/agent:text-foreground">
+					<span className="min-w-0 truncate text-xs font-medium text-foreground group-hover/agent:text-foreground">
 						{agent.title}
 					</span>
 					<SubagentTypeLabel agent={agent} />
@@ -278,11 +277,11 @@ export function SubagentRowButton({
 			</span>
 			<span className="flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/agent:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/agent:text-muted-foreground",
 						expanded && "rotate-90",
 					)}
 				/>
@@ -344,7 +343,7 @@ function InlineSubagentRow({
 /** The provider's agent type, unless it is the default one that says nothing. */
 export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 	if (!agent.agentType || agent.agentType === DEFAULT_AGENT_TYPE) return null;
-	return <span className="shrink-0 text-caption text-muted-foreground/70">{agent.agentType}</span>;
+	return <span className="shrink-0 text-caption text-passive">{agent.agentType}</span>;
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
@@ -406,13 +405,13 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 		);
 	} else if (state === "stopped") {
 		glyph = (
-			<span className="flex items-center gap-1 text-caption text-muted-foreground/70">
-				<Square aria-hidden="true" className="size-2.5" />
+			<span className="flex items-center gap-1 text-caption text-passive">
+				<Square aria-hidden="true" className="size-icon-glyph" />
 				{t("chat.subagent.state.stopped")}
 			</span>
 		);
 	} else {
-		glyph = <span className="text-caption text-muted-foreground/70">{t("chat.subagent.state.unknown")}</span>;
+		glyph = <span className="text-caption text-passive">{t("chat.subagent.state.unknown")}</span>;
 	}
 	return (
 		<>
@@ -443,7 +442,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 	let value: string;
 	if (agent.state === "failed" && agent.error) {
 		value = `error:${agent.error}`;
-		text = <span className="text-destructive/90">{firstLine(agent.error)}</span>;
+		text = <span className="text-destructive">{firstLine(agent.error)}</span>;
 	} else if (agent.state === "done" && agent.report) {
 		value = "report";
 		text = firstLine(plainText(agent.report));

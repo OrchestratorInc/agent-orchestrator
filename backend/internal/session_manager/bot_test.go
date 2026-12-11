@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
@@ -60,15 +62,6 @@ func (s *botFakeStore) ListBotRepos(_ context.Context, id domain.BotID) ([]domai
 	return s.repos[id], nil
 }
 
-func (s *botFakeStore) GetBotRepoByName(_ context.Context, id domain.BotID, name string) (domain.BotRepo, bool, error) {
-	for _, repo := range s.repos[id] {
-		if repo.Name == name {
-			return repo, true, nil
-		}
-	}
-	return domain.BotRepo{}, false, nil
-}
-
 type botFixture struct {
 	m        *Manager
 	st       *botFakeStore
@@ -88,11 +81,9 @@ func newBotFixture(t *testing.T) *botFixture {
 		bots: map[domain.BotID]domain.Bot{
 			"bot-1": {
 				ID: "bot-1", OwnerID: domain.LocalBotOwnerID, Name: "Sentry Fixer", Color: "blue",
-				Objective: "Fix Sentry errors",
 				Settings: domain.BotSettings{
 					Version:      domain.BotSettingsVersion,
 					Orchestrator: domain.RoleOverride{Harness: domain.HarnessClaudeCode},
-					Rules:        "Never push to main.",
 				},
 				Runtime: domain.BotRuntimeLocal,
 			},
@@ -127,10 +118,12 @@ func (f *botFixture) spawnHome(t *testing.T) domain.SessionRecord {
 	return home
 }
 
-func (f *botFixture) spawnWorker(t *testing.T, home domain.SessionRecord, repos ...string) domain.SessionRecord {
+// spawnWorker starts a worker from home, as `ao spawn` in it does. It gets
+// every one of the bot's repos.
+func (f *botFixture) spawnWorker(t *testing.T, home domain.SessionRecord) domain.SessionRecord {
 	t.Helper()
 	worker, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{
-		Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: repos, Prompt: "Fix the login crash",
+		Kind: domain.KindWorker, ParentSessionID: home.ID, Prompt: "Fix the login crash",
 	})
 	if err != nil {
 		t.Fatalf("spawn worker: %v", err)
@@ -174,23 +167,48 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 		t.Fatalf("%s = %q, want bot-1 (repo env must not override it)", sessionenv.EnvBotID, got)
 	}
 
+	// Orchestrator wrote REPOS.md: one line per repo, no clone paths.
+	reposFile, err := os.ReadFile(filepath.Join(folder, domain.BotReposFileName))
+	if err != nil {
+		t.Fatalf("home folder has no REPOS.md: %v", err)
+	}
+	for _, want := range []string{"# Repos", "- `web` (default branch `main`)", "- `api` (default branch `main`)"} {
+		if !strings.Contains(string(reposFile), want) {
+			t.Errorf("REPOS.md missing %q:\n%s", want, reposFile)
+		}
+	}
+	if strings.Contains(string(reposFile), f.web) || strings.Contains(string(reposFile), f.api) {
+		t.Errorf("REPOS.md names a clone path:\n%s", reposFile)
+	}
+
 	prompt := start.SystemPrompt
-	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "`web`", "`api`", "Never push to main."} {
+	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "Sentry Fixer",
+		"## Your Repos", "`REPOS.md` in this folder is the source of truth for your repos.",
+		"Read it again before you start any worker, and before you answer which repos you have.",
+		"Anything earlier in this conversation about your repos may be out of date.", "Never edit `REPOS.md`.",
+		"### Your repos when this session started (REPOS.md is always current)", strings.TrimSpace(string(reposFile)),
+		"`ao spawn --name", "every repo listed in REPOS.md", "## How You Talk"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("bot prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot", "## Focus", "Fix Sentry errors"} {
+	if n := strings.Count(prompt, "- `web` (default branch `main`)"); n != 1 {
+		t.Errorf("bot prompt lists the repos %d times, want once:\n%s", n, prompt)
+	}
+	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot", "## Focus",
+		"--repo", "## Rules", "your rules", "the bot's rules"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
 	}
 }
 
-func TestBotWorkerGetsItsOwnBranchInEachNamedRepo(t *testing.T) {
+// A worker always gets every one of the bot's repos, each a worktree on its
+// own branch.
+func TestBotWorkerGetsItsOwnBranchInEveryRepo(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web", "api", "web")
+	worker := f.spawnWorker(t, home)
 
 	rec := f.st.sessions[worker.ID]
 	if rec.BotID != "bot-1" || rec.BotRepoID != "" || rec.ParentSessionID != home.ID || rec.ProjectID != "" {
@@ -210,24 +228,37 @@ func TestBotWorkerGetsItsOwnBranchInEachNamedRepo(t *testing.T) {
 	if start.Env["FROM_REPO"] != "1" || start.Env[sessionenv.EnvBotID] != "bot-1" {
 		t.Fatalf("worker env = %v", start.Env)
 	}
-	for _, want := range []string{"## Bot Worker", "`web`, `api` repos", "Do not use `ao report`", "The bot reads your last message", "Never push to main.", "## How You Talk"} {
+	for _, want := range []string{"## Bot Worker", "`web`, `api` repos", "Do not use `ao report`", "The bot reads your last message", "## How You Talk"} {
 		if !strings.Contains(start.SystemPrompt, want) {
 			t.Errorf("worker prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
 	}
-	if strings.Contains(start.SystemPrompt, "## Who You Are") || strings.Contains(start.SystemPrompt, "ao send") {
-		t.Errorf("worker prompt has home instructions:\n%s", start.SystemPrompt)
+	for _, unwanted := range []string{"## Who You Are", "ao send", "REPOS.md", "the bot's rules"} {
+		if strings.Contains(start.SystemPrompt, unwanted) {
+			t.Errorf("worker prompt has %q:\n%s", unwanted, start.SystemPrompt)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(folder, domain.BotReposFileName)); !os.IsNotExist(err) {
+		t.Errorf("worker folder has a REPOS.md: %v", err)
 	}
 	if got := f.chat.turns[len(f.chat.turns)-1]; !strings.Contains(got, "Fix the login crash") {
 		t.Fatalf("opening prompt = %q", got)
 	}
-
-	single := f.spawnWorker(t, home, "api")
-	if got := f.st.sessions[single.ID].BotRepoID; got != "repo-api" {
-		t.Fatalf("single-repo worker repo = %q, want repo-api", got)
+	// Every repo is recorded as the worker's, so restore probes all of them.
+	if got := f.st.sessionRepos[worker.ID]; !slices.Equal(got, []domain.BotRepoID{"repo-web", "repo-api"}) {
+		t.Fatalf("recorded repos = %v, want every repo", got)
 	}
-	if _, err := os.Stat(filepath.Join(f.folder(single.ID), "web")); !os.IsNotExist(err) {
-		t.Fatalf("single-repo worker got a repo it did not name: %v", err)
+
+	// A repo added later reaches the next worker without anything named.
+	f.st.repos["bot-1"] = append(f.st.repos["bot-1"], domain.BotRepo{ID: "repo-docs", BotID: "bot-1", Name: "docs", Path: newManagerGitRepo(t), DefaultBranch: "main"})
+	next := f.spawnWorker(t, home)
+	for _, name := range []string{"web", "api", "docs"} {
+		if got := headOf(t, filepath.Join(f.folder(next.ID), name)); got != f.m.botWorkerBranch(next.ID) {
+			t.Fatalf("next worker's %s worktree is on %q", name, got)
+		}
+	}
+	if got := f.st.sessionRepos[next.ID]; !slices.Equal(got, []domain.BotRepoID{"repo-web", "repo-api", "repo-docs"}) {
+		t.Fatalf("next worker's recorded repos = %v, want every repo", got)
 	}
 }
 
@@ -240,19 +271,15 @@ func TestBotSpawnRefusals(t *testing.T) {
 		cfg  ports.SpawnConfig
 		want error
 	}{
-		{"other repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}}, ErrBotRepoNotAllowed},
-		{"repo outside a bot", ports.SpawnConfig{Kind: domain.KindWorker, BotRepoNames: []string{"web"}}, ErrBotRepoOutsideBot},
-		{"bot with project", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
-		{"home with repo", ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
-		{"own branch", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, Branch: "mine"}, ErrBotSpawnInvalid},
+		{"bot with project", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotID: "bot-1"}, ErrBotSpawnInvalid},
+		{"own branch", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, Branch: "mine"}, ErrBotSpawnInvalid},
 		{"orchestrator kind", ports.SpawnConfig{Kind: domain.KindOrchestrator, BotID: "bot-1"}, ErrBotSpawnInvalid},
-		{"terminal", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, RequestedMode: domain.SessionModeTUI}, ErrBotChatOnly},
+		{"terminal", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, RequestedMode: domain.SessionModeTUI}, ErrBotChatOnly},
 		{"fork", ports.SpawnConfig{Kind: domain.KindWorker, Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
 		{"unknown bot", ports.SpawnConfig{Kind: domain.KindBot, BotID: "nope"}, domain.ErrBotNotFound},
 		{"project fork of a bot session", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
-		{"project with bot repos", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotRepoNames: []string{"web"}}, ErrBotRepoOutsideBot},
-		{"worker without a parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
-		{"another bot's parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-2", ParentSessionID: home.ID, BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
+		{"worker without a parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-1"}, ErrBotSpawnInvalid},
+		{"another bot's parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-2", ParentSessionID: home.ID}, ErrBotSpawnInvalid},
 	}
 	before := len(f.st.sessions)
 	for _, tc := range cases {
@@ -265,10 +292,6 @@ func TestBotSpawnRefusals(t *testing.T) {
 	}
 	if len(f.st.sessions) != before {
 		t.Fatalf("refused spawns left %d session rows", len(f.st.sessions)-before)
-	}
-	_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}})
-	if err == nil || !strings.Contains(err.Error(), "web, api") {
-		t.Fatalf("err = %v, want the bot's repo names", err)
 	}
 }
 
@@ -285,7 +308,7 @@ func TestBotSpawnNeedsAnAgent(t *testing.T) {
 func TestBotWorkerKillRemovesItsFolderAndRestoreBringsItBack(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web", "api")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	branch := f.m.botWorkerBranch(worker.ID)
 	runManagerGit(t, filepath.Join(folder, "web"), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "--allow-empty", "-m", "work")
@@ -329,7 +352,7 @@ func TestBotWorkerKillRemovesItsFolderAndRestoreBringsItBack(t *testing.T) {
 func TestBotWorkerRestoreRefusesAnUnreadableRepo(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	branch := f.m.botWorkerBranch(worker.ID)
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
@@ -359,12 +382,18 @@ func TestBotWorkerRestoreRefusesAnUnreadableRepo(t *testing.T) {
 	}
 }
 
-// Restore probes only the repos a worker may have used: a single-repo worker
-// restores while another of the bot's repos cannot be read.
+// Restore probes only the repos a worker may have used: a worker started
+// while its bot had one repo restores while a repo added later cannot be read.
 func TestBotSingleRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T) {
 	f := newBotFixture(t)
+	all := f.st.repos["bot-1"]
+	f.st.repos["bot-1"] = all[:1]
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
+	if got := f.st.sessions[worker.ID].BotRepoID; got != "repo-web" {
+		t.Fatalf("single-repo worker repo = %q, want repo-web", got)
+	}
+	f.st.repos["bot-1"] = all
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
 	}
@@ -386,7 +415,7 @@ func TestBotSingleRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T
 func TestBotMultiRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web", "api")
+	worker := f.spawnWorker(t, home)
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
 	}
@@ -408,8 +437,11 @@ func TestBotMultiRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T)
 // bot's other repos: one that cannot be read does not block its restore.
 func TestBotWorkerWithAllReposRemovedRestoresWithoutProbingOthers(t *testing.T) {
 	f := newBotFixture(t)
+	// The worker starts while web is the bot's only repo, so web is all it
+	// works in.
+	f.st.repos["bot-1"] = f.st.repos["bot-1"][:1]
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
 	}
@@ -425,24 +457,30 @@ func TestBotWorkerWithAllReposRemovedRestoresWithoutProbingOthers(t *testing.T) 
 	}
 }
 
-// Restore rebuilds a worker's repos in the order they were chosen at spawn,
-// not the bot's order, so a setup env key two repos share keeps its value.
+// Restore rebuilds a worker's repos in the order they had at spawn (the
+// bot's repo order then), not the bot's order now, so a setup env key two
+// repos share keeps its value.
 func TestBotWorkerRestoreKeepsSpawnRepoOrder(t *testing.T) {
 	f := newBotFixture(t)
 	f.st.repos["bot-1"][1].Setup.Env = map[string]string{"FROM_REPO": "2"}
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "api", "web")
-	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "1" {
-		t.Fatalf("spawn FROM_REPO = %q, want web's 1 (chosen last)", got)
+	worker := f.spawnWorker(t, home)
+	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "2" {
+		t.Fatalf("spawn FROM_REPO = %q, want api's 2 (last in bot order)", got)
+	}
+	if got := f.st.sessionRepos[worker.ID]; !slices.Equal(got, []domain.BotRepoID{"repo-web", "repo-api"}) {
+		t.Fatalf("recorded repos = %v, want bot repo order", got)
 	}
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
 	}
+	repos := f.st.repos["bot-1"]
+	f.st.repos["bot-1"] = []domain.BotRepo{repos[1], repos[0]}
 	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "1" {
-		t.Fatalf("restore FROM_REPO = %q, want 1 as at spawn", got)
+	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "2" {
+		t.Fatalf("restore FROM_REPO = %q, want 2 as at spawn", got)
 	}
 }
 
@@ -474,7 +512,7 @@ func TestBotHomeSyncRefusesAStaleCopyItCannotRemove(t *testing.T) {
 func TestBotWorkerKillKeepsUncommittedWork(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	wip := filepath.Join(f.folder(worker.ID), "web", "wip.txt")
 	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
 		t.Fatal(err)
@@ -507,6 +545,65 @@ func TestBotHomeKillKeepsItsCopiesUntilTheBotGoes(t *testing.T) {
 	want := strings.TrimSpace(runManagerGit(t, f.web, "rev-parse", "main"))
 	if got := strings.TrimSpace(runManagerGit(t, filepath.Join(f.folder(home.ID), "web"), "rev-parse", "HEAD")); got != want {
 		t.Fatalf("restored home copy at %s, want the default branch at %s", got, want)
+	}
+}
+
+// REPOS.md follows the bot's repos: every sync rewrites it, replacing any
+// edit the agent made; a stopped home session's file is rewritten too, and so
+// is it on restore. Deleting the bot removes it without calling the home
+// folder dirty.
+func TestBotReposFileFollowsTheRepos(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	folder := f.folder(home.ID)
+	path := filepath.Join(folder, domain.BotReposFileName)
+	all := f.st.repos["bot-1"]
+
+	if err := os.WriteFile(path, []byte("- `secrets`\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.st.repos["bot-1"] = all[:1]
+	if err := f.m.SyncBotHome(ctx, home.ID); err != nil {
+		t.Fatalf("sync after removing a repo: %v", err)
+	}
+	if got := readReposFile(t, folder); !strings.Contains(got, "- `web`") || strings.Contains(got, "`api`") || strings.Contains(got, "secrets") {
+		t.Fatalf("REPOS.md after removing api = %q", got)
+	}
+
+	if _, err := f.m.Kill(ctx, home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	f.st.repos["bot-1"] = all
+	if err := f.m.SyncBotHome(ctx, home.ID); err != nil {
+		t.Fatalf("sync a stopped home: %v", err)
+	}
+	if got := readReposFile(t, folder); !strings.Contains(got, "- `web`") || !strings.Contains(got, "- `api`") {
+		t.Fatalf("stopped home's REPOS.md after adding api = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "api")); !os.IsNotExist(err) {
+		t.Fatalf("a stopped home got a repo copy: %v", err)
+	}
+
+	f.st.repos["bot-1"] = all[1:]
+	if _, err := f.m.RestoreWithMode(ctx, home.ID); err != nil {
+		t.Fatalf("restore home: %v", err)
+	}
+	if got := readReposFile(t, folder); strings.Contains(got, "`web`") || !strings.Contains(got, "- `api`") {
+		t.Fatalf("restored home's REPOS.md = %q", got)
+	}
+	if prompt := f.chat.started[len(f.chat.started)-1].SystemPrompt; !strings.Contains(prompt, strings.TrimSpace(readReposFile(t, folder))) {
+		t.Fatalf("restored home prompt does not carry REPOS.md as it is now:\n%s", prompt)
+	}
+
+	if _, err := f.m.Kill(ctx, home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dataDir, domain.BotsDirName, "bot-1")); !os.IsNotExist(err) {
+		t.Fatalf("bot folder kept after delete; REPOS.md counted as the agent's? %v", err)
 	}
 }
 
@@ -544,26 +641,6 @@ func TestBotSessionRuntimeEnvCarriesTheBot(t *testing.T) {
 	}
 	if env[sessionenv.EnvBotID] != "bot-1" || env["FROM_REPO"] != "1" {
 		t.Fatalf("runtime env = %v", env)
-	}
-}
-
-func TestBotContextUpdateReplacesRoleReposAndRules(t *testing.T) {
-	msg := BotContextUpdate(
-		domain.Bot{Name: "b", Objective: "Keep CI green", Settings: domain.BotSettings{Role: domain.BotRoleOrchestrator, Rules: "Small PRs."}},
-		[]domain.BotRepo{{Name: "web", Path: "/src/web", DefaultBranch: "main"}},
-	)
-	for _, want := range []string{"replaces the earlier role, repos and rules", "## Your Role: Orchestrator", "`web` (default branch `main`)", "## Rules\nSmall PRs."} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("update missing %q:\n%s", want, msg)
-		}
-	}
-	for _, unwanted := range []string{"/src/web", "## Focus", "Keep CI green"} {
-		if strings.Contains(msg, unwanted) {
-			t.Errorf("update has %q:\n%s", unwanted, msg)
-		}
-	}
-	if empty := BotContextUpdate(domain.Bot{Name: "b"}, nil); !strings.Contains(empty, "None yet") || !strings.Contains(empty, "## Your Role: Orchestrator") {
-		t.Errorf("empty update = %q", empty)
 	}
 }
 
@@ -638,7 +715,7 @@ func TestBotWorkerRestoreRedoesRepoSetup(t *testing.T) {
 	f.st.repos["bot-1"] = repos
 
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	dir := filepath.Join(f.folder(worker.ID), "web")
 	check := func(when string) {
 		t.Helper()
@@ -680,7 +757,7 @@ func TestBotWorkerRestoreRetriesFailedSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	dir := filepath.Join(f.folder(worker.ID), "web")
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
@@ -716,7 +793,7 @@ func TestBotDeleteKeepsADirtyWorkerForLaterCleanup(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	wip := filepath.Join(folder, "web", "wip.txt")
 	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
@@ -794,7 +871,7 @@ func TestBotWorkerRestoreFailingPartwayStillOwesSetup(t *testing.T) {
 	f.st.repos["bot-1"] = repos
 
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web", "api")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
@@ -827,7 +904,7 @@ func TestBotTeardownKeepsTheAgentsWorkAtTheFolderRoot(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	notes := filepath.Join(folder, "notes.md")
 	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
@@ -897,7 +974,7 @@ func TestBotDeleteRerunsAFailedCleanupStep(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	f.st.repos["bot-1"][0].Setup.PreRemove = []string{"test ! -e '" + block + "' && touch '" + ran + "'"}
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	for _, id := range []domain.SessionID{home.ID, worker.ID} {
 		if _, err := f.m.Kill(ctx, id); err != nil {
@@ -937,7 +1014,7 @@ func TestBotCleanupKeepsTheFolderWhenTheBotCannotBeRead(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	rec := f.st.sessions[worker.ID]
 	f.st.getBotErr = errors.New("database is locked")
 	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal != refusedTeardownFailed {
@@ -987,7 +1064,7 @@ func TestBotCleanupStepsOutliveTheDeletedBot(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	f.st.repos["bot-1"][0].Setup.PreRemove = []string{"test ! -e '" + block + "' && touch '" + ran + "'"}
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	for _, id := range []domain.SessionID{home.ID, worker.ID} {
 		if _, err := f.m.Kill(ctx, id); err != nil {
@@ -1031,7 +1108,7 @@ func TestBotRestoreRefusesASymlinkedFolderBeforeWriting(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	if _, err := f.m.Kill(ctx, worker.ID); err != nil {
 		t.Fatalf("kill worker: %v", err)
 	}
@@ -1062,7 +1139,7 @@ func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
 	ctx := context.Background()
 	f.st.repos["bot-1"][0].Setup.PreRemove = []string{"false"}
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	for _, id := range []domain.SessionID{home.ID, worker.ID} {
 		if _, err := f.m.Kill(ctx, id); err != nil {
 			t.Fatalf("kill %s: %v", id, err)
@@ -1082,40 +1159,8 @@ func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
 	}
 }
 
-// A bot's pending settings change is kept on disk, so it survives a restart,
-// and is cleared only by the delivery that read it.
-func TestBotContextPendingSurvivesARestart(t *testing.T) {
-	f := newBotFixture(t)
-	if err := f.m.MarkBotContextPending("bot-1"); err != nil {
-		t.Fatal(err)
-	}
-	restarted := New(Deps{Runtime: f.rt, Agents: fakeAgents{}, Workspace: f.ws, Store: f.st, Messenger: &fakeMessenger{}, Chat: f.chat,
-		Lifecycle: &fakeLCM{store: f.st.fakeStore}, LookPath: func(string) (string, error) { return "/bin/true", nil }, DataDir: f.dataDir})
-	token, err := restarted.PendingBotContext("bot-1")
-	if err != nil || token == "" {
-		t.Fatalf("pending after restart = %q, %v", token, err)
-	}
-	if err := restarted.MarkBotContextPending("bot-1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.ClearBotContextPending("bot-1", token); err != nil {
-		t.Fatal(err)
-	}
-	newer, err := restarted.PendingBotContext("bot-1")
-	if err != nil || newer == "" || newer == token {
-		t.Fatalf("a newer change was cleared by an older delivery: %q, %v", newer, err)
-	}
-	if err := restarted.ClearBotContextPending("bot-1", newer); err != nil {
-		t.Fatal(err)
-	}
-	if left, err := restarted.PendingBotContext("bot-1"); err != nil || left != "" {
-		t.Fatalf("pending after delivery = %q, %v", left, err)
-	}
-}
-
 func TestBotHomeGreetingNamesRole(t *testing.T) {
 	for _, bot := range []domain.Bot{
-		{Name: "Ship", Objective: "Keep main green"},
 		{Name: "Ship"},
 		{Name: "Ship", Settings: domain.BotSettings{Role: domain.BotRoleOrchestrator}},
 	} {
@@ -1129,7 +1174,7 @@ func TestBotHomeGreetingNamesRole(t *testing.T) {
 				t.Errorf("home prompt missing %q:\n%s", want, home)
 			}
 		}
-		for _, unwanted := range []string{"Orchestrator bot", "## Orchestrator Bot", "focus", "Keep main green"} {
+		for _, unwanted := range []string{"Orchestrator bot", "## Orchestrator Bot", "focus"} {
 			if strings.Contains(home, unwanted) {
 				t.Errorf("home prompt has %q:\n%s", unwanted, home)
 			}
@@ -1138,10 +1183,11 @@ func TestBotHomeGreetingNamesRole(t *testing.T) {
 }
 
 // Every bot's home prompt is the Orchestrator template, whatever role an
-// earlier daemon stored. It keeps the shared base (who it is, repos, rules,
-// how it talks) and has none of the removed roles or the old Focus block.
+// earlier daemon stored. It keeps the shared base (who it is, where its repos
+// are listed, how it talks) and has none of the removed roles, the old Focus
+// block, an objective or rules.
 func TestBotRolePromptVariants(t *testing.T) {
-	base := []string{"## Who You Are", "your role from Your Role", "## Repos", "## Rules\nSmall PRs.", "## How You Talk"}
+	base := []string{"## Who You Are", "your role from Your Role", "## Your Repos", "`REPOS.md` in this folder is the source of truth", "- `web`", "## How You Talk"}
 	cases := []struct {
 		name     string
 		settings domain.BotSettings
@@ -1153,17 +1199,18 @@ func TestBotRolePromptVariants(t *testing.T) {
 			settings: domain.BotSettings{Role: domain.BotRoleOrchestrator},
 			want: []string{
 				"## Your Role: Orchestrator",
-				"You are the human-facing orchestrator for your repos (listed under Repos).",
+				"You are the human-facing orchestrator for your repos (listed in REPOS.md).",
 				"Keep the work on your repos moving",
 				"## Operating Rules", "Never ever make code changes directly in the orchestrator session.",
 				"## Core Commands", "- `ao session ls --mine` - list the sessions you started",
-				"`ao spawn --repo <name> --name \"<label>\" --prompt \"<clear worker task>\"`", "Repeat `--repo` for work that spans repos",
+				"`ao spawn --name \"<short title>\" --prompt \"<clear worker task>\"`", "in every repo listed in REPOS.md",
 				"`ao session interrupt <session-id>`", "`ao review trigger <worker-session-id>`",
 				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
-				"## Review and CI Workflow", "supported by your rules",
-				"read-only copy of each of your repos", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
+				"## Review and CI Workflow", "supported by the repo's own agent rules",
+				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
+				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
-			unwanted: []string{"ao status", "--project", "--issue", "claim-pr", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn"},
+			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},
 		},
 		{
 			name:     "unset",
@@ -1196,22 +1243,17 @@ func TestBotRolePromptVariants(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		tc.settings.Rules = "Small PRs."
-		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Objective: "Old focus", Settings: tc.settings}, Repos: []domain.BotRepo{{Name: "web"}}}
+		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Settings: tc.settings}, ReposFile: botReposFileText([]SourceRepo{{Repo: botrepos.Repo{Name: "web"}}})}
 		home := buildBotSystemPromptText(domain.KindBot, c, "", nil)
 		for _, want := range append(append([]string{}, base...), tc.want...) {
 			if !strings.Contains(home, want) {
 				t.Errorf("%s: home prompt missing %q:\n%s", tc.name, want, home)
 			}
 		}
-		for _, unwanted := range append([]string{"## Focus", "Old focus", "Specialist", "specialist"}, tc.unwanted...) {
+		for _, unwanted := range append([]string{"## Focus", "Specialist", "specialist", "## Rules"}, tc.unwanted...) {
 			if strings.Contains(home, unwanted) {
 				t.Errorf("%s: home prompt has %q:\n%s", tc.name, unwanted, home)
 			}
-		}
-		update := BotContextUpdate(c.Bot, c.Repos)
-		if !strings.Contains(update, tc.want[0]) || !strings.Contains(update, "earlier role") {
-			t.Errorf("%s: context update missing the role:\n%s", tc.name, update)
 		}
 		worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: c.Bot, Worked: []string{"web"}}, "", nil)
 		if strings.Contains(worker, "## Your Role") || strings.Contains(worker, "## Operating Rules") {
@@ -1224,7 +1266,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 // shared command and rule line reads the same in both.
 func TestBotOrchestratorSharesTheProjectOrchestratorText(t *testing.T) {
 	project := orchestratorSystemPrompt(promptProject{ID: "proj-1", Name: "Proj", Repo: "org/repo"})
-	bot := botOrchestratorRole(botPromptContext{})
+	bot := botOrchestratorRole()
 	shared := append(append(append([]string{}, orchestratorInspectCommands...), orchestratorSpawnRules...), orchestratorControlCommands...)
 	shared = append(shared,
 		"- For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.",
@@ -1460,7 +1502,7 @@ func assertAttachmentKept(t *testing.T, f *botFixture, id domain.SessionID, name
 func TestBotWorkerKillWithAnAttachmentRemovesItsFolder(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	stageBotAttachment(t, folder, "image-1.png")
 
@@ -1480,7 +1522,7 @@ func TestBotDeleteWithAttachmentsRemovesTheBotFolder(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	stageBotAttachment(t, f.folder(home.ID), "image-2.png")
 	stageBotAttachment(t, f.folder(worker.ID), "image-1.png")
 	for _, id := range []domain.SessionID{home.ID, worker.ID} {
@@ -1504,7 +1546,7 @@ func TestBotCleanupOfADeletedBotLeavesNoEmptyBotFolder(t *testing.T) {
 	f := newBotFixture(t)
 	ctx := context.Background()
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home, "web")
+	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
 	wip := filepath.Join(folder, "web", "wip.txt")
 	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
@@ -1557,8 +1599,8 @@ func TestBotStartPutsEarlyAttachmentsInTheFolder(t *testing.T) {
 // output or what it sends to workers; its workers keep their own contract.
 func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
 	bot := domain.Bot{ID: "bot-1", Name: "Sentry Fixer", Settings: domain.BotSettings{Role: domain.BotRoleOrchestrator}}
-	repos := []domain.BotRepo{{Name: "web", DefaultBranch: "main"}}
-	home := buildBotSystemPromptText(domain.KindBot, botPromptContext{Bot: bot, Repos: repos}, "", nil)
+	reposFile := botReposFileText([]SourceRepo{{Repo: botrepos.Repo{Name: "web"}, DefaultBranch: "main"}})
+	home := buildBotSystemPromptText(domain.KindBot, botPromptContext{Bot: bot, ReposFile: reposFile}, "", nil)
 	for _, want := range []string{
 		"Answer only what the user asked, directly and concisely",
 		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
@@ -1572,8 +1614,94 @@ func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
 	if strings.Index(home, botHomeVerbosityContract) < strings.Index(home, "## Your Role") {
 		t.Error("the concise contract must follow the role")
 	}
-	worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: bot, Repos: repos, Worked: []string{"web"}}, "", nil)
+	worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: bot, Worked: []string{"web"}}, "", nil)
 	if strings.Contains(worker, botHomeVerbosityContract) || !strings.Contains(worker, "- Confirm a request in one or two lines, then get on with it.") {
 		t.Error("the worker prompt's How You Talk changed")
+	}
+}
+
+// A bot made before REPOS.md was reserved may hold a repo of that name, whose
+// copy sits where the file goes. Sync refuses it with an error that names the
+// repo; once the user removes it, the next sync drops the copy and writes
+// REPOS.md, for a running home and a stopped one alike.
+func TestBotHomeWithARepoNamedLikeTheReposFile(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		f := newBotFixture(t)
+		ctx := context.Background()
+		home := f.spawnHome(t)
+		folder := f.folder(home.ID)
+		repos := f.st.repos["bot-1"]
+		legacy := domain.BotRepo{ID: "repo-legacy", BotID: "bot-1", Name: "repos.md", Path: f.web, DefaultBranch: "main"}
+		if err := os.Remove(filepath.Join(folder, domain.BotReposFileName)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.m.botWorkspace().Ensure(ctx, folder, []botrepos.Repo{{Name: legacy.Name, Path: legacy.Path, Ref: "main"}}); err != nil {
+			t.Fatalf("place the old copy: %v", err)
+		}
+		f.st.repos["bot-1"] = append(append([]domain.BotRepo{}, repos...), legacy)
+		if stopped {
+			if _, err := f.m.Kill(ctx, home.ID); err != nil {
+				t.Fatalf("kill home: %v", err)
+			}
+		}
+
+		err := f.m.SyncBotHome(ctx, home.ID)
+		if !errors.Is(err, domain.ErrInvalidBotRepo) || !strings.Contains(err.Error(), `"repos.md"`) || !strings.Contains(err.Error(), "remove it from the bot") {
+			t.Fatalf("stopped=%v: sync with a repo named repos.md: err = %v", stopped, err)
+		}
+
+		f.st.repos["bot-1"] = repos
+		if err := f.m.SyncBotHome(ctx, home.ID); err != nil {
+			t.Fatalf("stopped=%v: sync after removing it: %v", stopped, err)
+		}
+		info, err := os.Lstat(filepath.Join(folder, domain.BotReposFileName))
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("stopped=%v: REPOS.md after the old copy went: %v %v", stopped, info, err)
+		}
+		if got := readReposFile(t, folder); !strings.Contains(got, "- `web`") || !strings.Contains(got, "- `api`") {
+			t.Fatalf("stopped=%v: REPOS.md = %q", stopped, got)
+		}
+	}
+}
+
+// A home start places its folder from the bot's repos as they are when it
+// holds the home lock, not from the list it began with: a repo removed while
+// it waited behind a sync is neither copied nor listed in REPOS.md.
+func TestBotHomeStartPlacesTheReposCurrentUnderTheLock(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	bot := f.st.bots["bot-1"]
+	all := f.st.repos["bot-1"]
+	const id = domain.SessionID("home-race")
+	stale, err := f.m.newSessionSource(bot, domain.KindBot, id, all, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unlock := f.m.lockBotHome(id) // a repo sync is running
+	type result struct {
+		src SessionSource
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		src, err := f.m.placeBotFolder(ctx, id, stale)
+		done <- result{src, err}
+	}()
+	f.st.repos["bot-1"] = all[:1] // the sync removed api
+	unlock()
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("place home: %v", got.err)
+	}
+	if len(got.src.Repos) != 1 || got.src.Repos[0].Name != "web" {
+		t.Fatalf("placed repos = %+v, want only web", got.src.Repos)
+	}
+	folder := stale.Folder
+	if text := readReposFile(t, folder); !strings.Contains(text, "- `web`") || strings.Contains(text, "`api`") {
+		t.Fatalf("REPOS.md = %q, want only web", text)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "api")); !os.IsNotExist(err) {
+		t.Fatalf("removed repo was copied: %v", err)
 	}
 }

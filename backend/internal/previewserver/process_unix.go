@@ -4,14 +4,14 @@ package previewserver
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -128,7 +128,7 @@ func signalPreviewGroup(pid int, recordedStart string, sig syscall.Signal) error
 	if strings.HasPrefix(recordedStart, bootTicksPrefix) {
 		boot, err := bootID()
 		if err != nil {
-			return fmt.Errorf("%w: %w", errStalePreviewPID, err)
+			return errors.Errorf("%w: %w", errStalePreviewPID, err)
 		}
 		current = bootTicksStartTime(boot, pid)
 	} else {

@@ -16,6 +16,7 @@ import { TooltipProvider } from "./ui/tooltip";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { editorHandoffQueryKey } from "../hooks/useEditorHandoff";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
@@ -270,13 +271,12 @@ describe("optimistic orchestrator topbar", () => {
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-		// The cue control holds its place so nothing slides in when the session lands;
-		// open-in-editor lives in session menus, not the topbar.
+		// Open-in-editor lives in session menus and Cues are removed.
 		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
-	it("reserves no editor or cue slot on a remote host, where the session has neither", () => {
+	it("reserves no editor slot on a remote host, where the session has none", () => {
 		useWorkspaceQueryMock.mockReturnValue({ data: [], isError: false, isLoading: false, isSuccess: true });
 		render(
 			<QueryClientProvider client={new QueryClient()}>
@@ -284,7 +284,6 @@ describe("optimistic orchestrator topbar", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 });
 
@@ -441,39 +440,6 @@ describe("SessionTopbarActions route", () => {
 });
 
 describe("SessionTopbarActions orchestrator actions", () => {
-	it.each([CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
-		"hides the session cue runner for %s projects", (kind) => {
-			renderTopbarSessions([sessionWith()], "sess-1", undefined, kind as WorkspaceSummary["kind"]);
-			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
-		},
-	);
-
-	it.each(["single_repo", "multi_repo", CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
-		"hides the board cue runner for %s projects", (kind) => {
-			renderTopbarSessions([orchestrator], "", undefined, kind as WorkspaceSummary["kind"]);
-			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
-		},
-	);
-
-	it.each(["worker", "orchestrator"] as const)("shows the play-icon cue runner for a %s session", (kind) => {
-		renderTopbar(sessionWith({ kind }));
-
-		const runner = screen.getByRole("button", { name: "Run a cue" });
-		expect(runner.querySelector(".icon-play")).not.toBeNull();
-		expect(runner).toBeEnabled();
-		expect(screen.getByTestId("workspace-topbar-actions")).toContainElement(runner);
-	});
-
-	it.each(["exited", "blocked"] as const)("disables the cue runner for %s workers", (state) => {
-		renderTopbar(sessionWith({ activity: { state, lastActivityAt: "2026-09-25T00:00:00Z" } }));
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
-	});
-
-	it("disables the cue runner for terminated workers", () => {
-		renderTopbar(sessionWith({ isTerminated: true }));
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
-	});
-
 	it.each([
 		["active", "Working"],
 		["waiting_input", "Input Needed"],
@@ -673,6 +639,13 @@ describe("SessionTopbarActions panel controls", () => {
 });
 
 describe("SessionTopbarActions open-in-editor shortcut", () => {
+	async function waitForHandoffReady(queryClient: QueryClient, sessionId = "sess-1") {
+		await waitFor(() =>
+			expect(queryClient.getQueryState(editorHandoffQueryKey(sessionId))?.status).toBe("success"),
+		);
+		await act(async () => {});
+	}
+
 	it("omits the open-in-editor button from the topbar while keeping ⌘O working for local sessions", async () => {
 		const openMock = vi.fn().mockResolvedValue({ id: "cursor", name: "Cursor", kind: "editor" });
 		const getStateMock = vi.fn().mockResolvedValue({
@@ -686,9 +659,10 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.getState = getStateMock;
 		window.ao!.editorHandoff.open = openMock;
 
-		renderTopbarSessions([worker], "sess-1");
+		const view = renderTopbarSessions([worker], "sess-1");
 
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		await waitForHandoffReady(view.queryClient);
+		expect(getStateMock).toHaveBeenCalledWith("sess-1");
 		expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
 
@@ -706,8 +680,8 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.getState = getStateMock;
 		window.ao!.editorHandoff.open = openMock;
 
-		renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		const view = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(view.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: "file-manager" }));
@@ -725,7 +699,7 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.open = openMock;
 
 		const view = renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		await waitForHandoffReady(view.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		expect(openMock).not.toHaveBeenCalled();
@@ -736,8 +710,8 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 			preferredEditorId: "cursor",
 			workspaceAvailable: true,
 		});
-		renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledTimes(2));
+		const nextView = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(nextView.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
@@ -784,7 +758,7 @@ describe("SessionArchiveShortcut", () => {
 		openArchiveConfirm();
 		expect(postMock).not.toHaveBeenCalled();
 		const confirmation = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
-		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-overlay", "p-0");
+		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-popover", "p-0");
 		expect(confirmation).toHaveTextContent("You can always restore it from the Archive section later.");
 		expect(within(confirmation).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 		expect(within(confirmation).getByRole("button", { name: "Confirm, archive session" })).toHaveTextContent("Confirm");

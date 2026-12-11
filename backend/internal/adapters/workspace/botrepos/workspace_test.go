@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -40,6 +43,34 @@ func newRepo(t *testing.T, name string) string {
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-q", "-m", "v1")
 	return dir
+}
+
+func canonicalPath(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.ToSlash(resolved)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.ToSlash(p)
+		}
+		tail = append(tail, filepath.Base(p))
+		p = parent
+	}
+}
+
+func worktreeListHas(list, dir string) bool {
+	haystack := filepath.ToSlash(list)
+	needle := canonicalPath(dir)
+	if runtime.GOOS == "windows" {
+		return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+	}
+	return strings.Contains(haystack, needle)
 }
 
 func commit(t *testing.T, repo, content string) {
@@ -92,7 +123,7 @@ func TestWorkerGetsABranchPerRepoInsideItsSessionFolder(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("session folder still there: %v", err)
 	}
-	if list := git(t, web, "worktree", "list"); strings.Contains(list, folder) {
+	if list := git(t, web, "worktree", "list"); worktreeListHas(list, folder) {
 		t.Fatalf("worktree still registered:\n%s", list)
 	}
 	// The branch outlives the worktree; the work on it is kept.
@@ -193,7 +224,7 @@ func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
 		t.Fatalf("uncommitted work lost: %v", err)
 	}
 	list := git(t, web, "worktree", "list")
-	if strings.Contains(list, home) || !strings.Contains(list, worker) || !strings.Contains(list, other) {
+	if worktreeListHas(list, home) || !worktreeListHas(list, worker) || !worktreeListHas(list, other) {
 		t.Fatalf("worktrees after a delete that kept the dirty worker:\n%s", list)
 	}
 
@@ -206,7 +237,7 @@ func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(home)); !os.IsNotExist(err) {
 		t.Fatalf("bot folder still there: %v", err)
 	}
-	if list := git(t, web, "worktree", "list"); strings.Contains(list, worker) || !strings.Contains(list, other) {
+	if list := git(t, web, "worktree", "list"); worktreeListHas(list, worker) || !worktreeListHas(list, other) {
 		t.Fatalf("worktrees after the clean delete:\n%s", list)
 	}
 	if kept, err := w.DestroyBot(ctx, "bot-1"); err != nil || len(kept) != 0 {
@@ -297,7 +328,7 @@ func TestReconcileDropsStaleCopiesAndEnsureReportsNewOnes(t *testing.T) {
 	if !w.isWorktreeOf(ctx, filepath.Join(folder, "web"), other) {
 		t.Fatal("web copy does not come from the new clone")
 	}
-	if strings.Contains(git(t, api, "worktree", "list"), folder) {
+	if worktreeListHas(git(t, api, "worktree", "list"), folder) {
 		t.Fatal("removed copy still registered with api")
 	}
 }
@@ -465,7 +496,7 @@ func TestDestroyKeepsAFolderHoldingTheAgentsOwnWork(t *testing.T) {
 		t.Fatalf("Destroy with a repo the agent made: %v", err)
 	}
 	// Nothing was torn down while the folder was kept.
-	if !strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if !worktreeListHas(git(t, web, "worktree", "list"), folder) {
 		t.Fatal("the placed worktree was removed from a kept folder")
 	}
 	if _, err := os.Stat(filepath.Join(folder, ".claude")); err != nil {
@@ -481,7 +512,7 @@ func TestDestroyKeepsAFolderHoldingTheAgentsOwnWork(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("folder still there: %v", err)
 	}
-	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if worktreeListHas(git(t, web, "worktree", "list"), folder) {
 		t.Fatal("worktree still registered")
 	}
 }
@@ -647,7 +678,7 @@ func TestDestroyRemovesStagedAttachments(t *testing.T) {
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatalf("folder still there: %v", err)
 	}
-	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+	if worktreeListHas(git(t, web, "worktree", "list"), folder) {
 		t.Fatal("worktree still registered")
 	}
 }
@@ -699,4 +730,243 @@ func TestReleaseOwnedRemovesWhatTrackRecorded(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("folder still holds %v", entries)
 	}
+}
+
+// REPOS.md is Orchestrator's: each write replaces it whole, an edit the
+// agent made is overwritten, and Destroy removes it (and a temporary file a
+// write left behind) without calling the folder dirty.
+func TestReposFileIsReplacedAndRemovedAsOrchestrators(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	if err := w.WriteReposFile(folder, []byte("# Repos\n- web\n")); err != nil {
+		t.Fatalf("WriteReposFile into a new folder: %v", err)
+	}
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main"}}); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	path := filepath.Join(folder, ReposFile)
+	if err := os.WriteFile(path, []byte("edited by the agent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteReposFile(folder, []byte("# Repos\n- web\n- api\n")); err != nil {
+		t.Fatalf("WriteReposFile again: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# Repos\n- web\n- api\n" {
+		t.Fatalf("REPOS.md = %q after a rewrite", got)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), reposFileTemp) {
+			t.Fatalf("temporary file %s left after a write", entry.Name())
+		}
+	}
+	// A write interrupted before its rename leaves a temporary file.
+	if err := os.WriteFile(filepath.Join(folder, reposFileTemp+"123"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); err != nil {
+		t.Fatalf("Destroy with REPOS.md: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("home folder still there: %v", err)
+	}
+}
+
+func TestWriteReposFileRefusesAFolderOutsideTheRoot(t *testing.T) {
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	if err := w.WriteReposFile(t.TempDir(), []byte("x")); err == nil {
+		t.Fatal("WriteReposFile wrote outside the bots folder")
+	}
+}
+
+// Only regular files count as Orchestrator's bookkeeping: a folder the agent
+// made under a bookkeeping name is its work, so Destroy keeps the folder.
+func TestDestroyKeepsAnAgentFolderWithABookkeepingName(t *testing.T) {
+	ctx := context.Background()
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	if err := w.WriteReposFile(folder, []byte("# Repos\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{reposFileTemp + "notes", ReposFile + "-dir-check", SetupMarkerPrefix + "web"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(folder, name)
+			if name == ReposFile+"-dir-check" {
+				// REPOS.md itself replaced by a folder.
+				if err := os.Remove(filepath.Join(folder, ReposFile)); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				dir = filepath.Join(folder, ReposFile)
+			}
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			notes := filepath.Join(dir, "notes.md")
+			if err := os.WriteFile(notes, []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+				t.Fatalf("Destroy with a %s folder: err = %v, want ErrDirty", name, err)
+			}
+			if _, err := os.Stat(notes); err != nil {
+				t.Fatalf("agent's notes removed: %v", err)
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// REPOS.md is Orchestrator's only where it wrote it (a home folder). A
+// worker's own REPOS.md, or a file named like its temporary file, is the
+// agent's work: Destroy keeps the folder.
+func TestDestroyKeepsAReposFileOrchestratorDidNotWrite(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	for _, name := range []string{ReposFile, reposFileTemp + "draft"} {
+		t.Run(name, func(t *testing.T) {
+			folder, _ := w.SessionDir("bot-1", "worker-"+strings.TrimPrefix(name, "."))
+			if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w-" + strings.TrimPrefix(name, ".")}}); err != nil {
+				t.Fatalf("Ensure: %v", err)
+			}
+			path := filepath.Join(folder, name)
+			if err := os.WriteFile(path, []byte("my notes\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+				t.Fatalf("Destroy with a worker's %s: err = %v, want ErrDirty", name, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "my notes\n" {
+				t.Fatalf("worker's %s = %q, %v; want it kept", name, got, err)
+			}
+		})
+	}
+}
+
+// A write that fails claims nothing: a REPOS.md already there that
+// Orchestrator did not write stays the agent's, and Destroy keeps it.
+func TestWriteReposFileFailureKeepsTheAgentsFile(t *testing.T) {
+	ctx := context.Background()
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, ReposFile)
+	if err := os.WriteFile(path, []byte("agent notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A read-only folder makes the temporary file fail; the record is
+	// written first, so it is made writable only for that.
+	if err := updateOwned(folder, func(*owned) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	ownedPath := filepath.Join(folder, ownedFile)
+	if err := os.Chmod(ownedPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := w.WriteReposFile(folder, []byte("# Repos\n"))
+	if chmodErr := os.Chmod(folder, 0o750); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil {
+		t.Skip("folder permissions do not stop writes here (running as root?)")
+	}
+	if o, err := readOwned(folder); err != nil || o.ReposFile {
+		t.Fatalf("after a failed write: reposFile=%v err=%v; want no claim", o.ReposFile, err)
+	}
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy after a failed write: err = %v, want ErrDirty", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "agent notes\n" {
+		t.Fatalf("agent's REPOS.md = %q", got)
+	}
+}
+
+// The claim is made only after a write succeeds and is never cleared by a
+// later write that fails, so a failed write cannot undo a claim another
+// write made.
+func TestWriteReposFileFailureKeepsAnEarlierClaim(t *testing.T) {
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	if err := w.WriteReposFile(folder, []byte("# Repos\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err := w.WriteReposFile(folder, []byte("# Repos\n- web\n"))
+	if chmodErr := os.Chmod(folder, 0o750); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil {
+		t.Skip("folder permissions do not stop writes here (running as root?)")
+	}
+	if o, err := readOwned(folder); err != nil || !o.ReposFile {
+		t.Fatalf("after a failed write: reposFile=%v err=%v; want the earlier claim kept", o.ReposFile, err)
+	}
+	if err := w.Destroy(context.Background(), folder, false); err != nil {
+		t.Fatalf("Destroy of the home folder: %v", err)
+	}
+}
+
+func TestObjectiveFileIsOrchestratorsOnlyWhereItWroteIt(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+
+	home, _ := w.SessionDir("bot-1", "home")
+	if err := w.WriteObjectiveFile(home, []byte("# Objective\n\nShip v1\n")); err != nil {
+		t.Fatalf("WriteObjectiveFile: %v", err)
+	}
+	path := filepath.Join(home, ObjectiveFile)
+	if err := os.WriteFile(path, []byte("edited by the agent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteObjectiveFile(home, []byte("# Objective\n\nShip v2\n")); err != nil {
+		t.Fatalf("WriteObjectiveFile again: %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "# Objective\n\nShip v2\n" {
+		t.Fatalf("OBJECTIVE.md = %q after a rewrite", got)
+	}
+	if err := os.WriteFile(filepath.Join(home, objectiveFileTemp+"1"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, home, false); err != nil {
+		t.Fatalf("Destroy with OBJECTIVE.md: %v", err)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatalf("home folder still there: %v", err)
+	}
+
+	worker, _ := w.SessionDir("bot-1", "worker")
+	if _, err := w.Ensure(ctx, worker, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w-objective"}}); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	mine := filepath.Join(worker, ObjectiveFile)
+	if err := os.WriteFile(mine, []byte("my notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, worker, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with a worker's OBJECTIVE.md: err = %v, want ErrDirty", err)
+	}
+	if got, err := os.ReadFile(mine); err != nil || string(got) != "my notes\n" {
+		t.Fatalf("worker's OBJECTIVE.md = %q, %v; want it kept", got, err)
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(t.TempDir()).BotDir("../escape")
+	errorstest.RequireStackless(t, ErrDirty)
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/botrepos")
 }

@@ -220,6 +220,37 @@ describe("accepted conversation sends", () => {
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
 	});
 
+	it("settles an accepted send when its conversation cache is dropped, keeping unaccepted ones", async () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-dropped"), { wrapper: HookWrapper });
+		const dropHistory = () => {
+			queryClient.setQueryData(conversationQueryKey("ao-dropped"), { pages: [toSnapshot({ ...WIRE, sessionId: "ao-dropped" } as never)], pageParams: [undefined] });
+			act(() => queryClient.removeQueries({ queryKey: conversationQueryKey("ao-dropped"), exact: true }));
+		};
+
+		postMock.mockResolvedValueOnce({ data: { turnId: "turn-dropped" }, error: undefined });
+		await act(async () => {
+			await result.current.send("sent before switching away");
+		});
+		await waitFor(() => expect(result.current.pendingAcceptedTurnId).toBe("turn-dropped"));
+		dropHistory();
+		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+		expect(result.current.pendingAcceptedTurnId).toBeUndefined();
+
+		postMock.mockReturnValueOnce(new Promise(() => {}));
+		act(() => {
+			void result.current.send("still on the way");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		dropHistory();
+		expect(result.current.localEchos).toMatchObject([{ text: "still on the way" }]);
+	});
+
 	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
 		postMock.mockReturnValue(new Promise(() => {}));
 		const queryClient = new QueryClient({
@@ -1116,6 +1147,21 @@ describe("useConversation snapshot mapping", () => {
 			turns: [{ id: "limited", requestedAt: "2026-10-14T16:00:00Z", state: "failed", usageLimit }],
 		});
 		expect(snapshot.turns[0]?.usageLimit).toEqual(usageLimit);
+	});
+
+	// A message a provider switch released from a held queue sorts below its "Switched" row.
+	it("keeps the daemon's anchor for a turn a provider switch released", () => {
+		const snapshot = toSnapshot({
+			conversationId: "conv-1", sessionId: "ao-1", mode: "chat", controller: "ready", latestSequence: 7,
+			continueTurnId: "",
+			branchedFromEarlierMessage: false, hasMoreBefore: false, nativeForkAvailableAfterSequence: 0,
+			settings: {}, messages: [], activities: [],
+			turns: [
+				{ id: "held", requestedAt: "2026-10-14T16:00:00Z", state: "completed", anchorSequence: 6.5 },
+				{ id: "sent", requestedAt: "2026-10-14T16:01:00Z", state: "completed", anchorSequence: null },
+			],
+		});
+		expect(snapshot.turns.map((turn) => turn.anchorSequence)).toEqual([6.5, undefined]);
 	});
 
 	// Absent must stay absent: a client has to tell "the provider said nothing" from
@@ -2297,12 +2343,12 @@ it("loads a small initial page and keeps older history through refreshes and rev
 	});
 	const first = renderHook(() => useConversation("ao-1"), { wrapper: local });
 	await waitFor(() => expect(first.result.current.snapshot?.items).toHaveLength(2));
-	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined });
+	expect(getMock.mock.calls[0][1].params.query).toEqual({ limit: 30, beforeSequence: undefined, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(true);
 
 	act(() => first.result.current.loadOlder());
 	await waitFor(() => expect(first.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "m2", "m31", "m32"]));
-	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31 });
+	expect(getMock.mock.calls[1][1].params.query).toEqual({ limit: 200, beforeSequence: 31, outputLimit: 512 });
 	expect(first.result.current.hasOlder).toBe(false);
 
 	latest = [message(31), message(32, "Updated answer", 2)];

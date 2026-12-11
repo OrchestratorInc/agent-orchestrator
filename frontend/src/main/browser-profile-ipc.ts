@@ -149,7 +149,7 @@ function listStateWithStoreError(store: BrowserProfileStore): BrowserProfileList
 }
 
 function profileLabel(profile: BrowserProfile): string {
-	return profile.name;
+	return profile.name.replaceAll("&", "&&");
 }
 
 export function registerBrowserProfileIpc(options: BrowserProfileIpcOptions): BrowserProfileIpc {

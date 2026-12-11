@@ -38,7 +38,7 @@ describe("Cloud browser approval push", () => {
 
 	it("a tap opens the Cloud session with the approval's card", async () => {
 		const { cloudPushTarget } = await import("../cloud/pushTarget");
-		expect(cloudPushTarget(cloud)).toEqual({ pathname: "/session/[id]", params: { id: "s1", hostId: expect.any(String), approval: "a1" } });
+		expect(cloudPushTarget(cloud)).toEqual({ pathname: "/session/[id]", params: { id: "s1", hostId: expect.any(String), approval: "a1", orgId: "o1" } });
 		expect(approvalPushAction(cloud, "expo.modules.notifications.actions.DEFAULT")).toEqual({ kind: "open" });
 	});
 
