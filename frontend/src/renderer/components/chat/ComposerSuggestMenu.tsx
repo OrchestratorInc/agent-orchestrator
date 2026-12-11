@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { artifactFileIcon } from "../artifact-file-icon";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
+import { ICON_TONE_CLASS } from "../ui/icon-tone";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ComposerFeatureIcon, type ComposerFeatureId } from "./composerFeatures";
@@ -38,18 +39,6 @@ import type { Suggestion, SuggestionIcon, TriggerKind } from "./composerSuggest"
 const GRID_24_STROKE = 1.9;
 
 const ICON = "size-icon-sm shrink-0";
-
-// Full class names, so Tailwind sees each one.
-const TONE_CLASS: Record<AccountColor, string> = {
-	red: "text-(--account-color-red)",
-	orange: "text-(--account-color-orange)",
-	amber: "text-(--account-color-amber)",
-	green: "text-(--account-color-green)",
-	teal: "text-(--account-color-teal)",
-	blue: "text-(--account-color-blue)",
-	violet: "text-(--account-color-violet)",
-	pink: "text-(--account-color-pink)",
-};
 
 const FEATURE_TONE: Record<ComposerFeatureId, AccountColor> = {
 	canvas: "pink",
@@ -203,7 +192,7 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 			{/* A top-level row's glyph takes its own color, the same across the
 			    level; rows inside a level stay muted. File types and agent logos
 			    keep their own colors. */}
-			<span aria-hidden="true" className={cn("flex shrink-0 items-center", tone ? TONE_CLASS[tone] : "text-muted-foreground")}>
+			<span aria-hidden="true" className={cn("flex shrink-0 items-center text-muted-foreground", tone && ICON_TONE_CLASS[tone])}>
 				{rowIcon(item, kind)}
 			</span>
 			{/* Name first, then its description or folder on the same line, so a
