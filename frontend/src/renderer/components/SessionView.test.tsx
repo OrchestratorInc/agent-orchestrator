@@ -1141,6 +1141,7 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
+			delete session.lastUserMessageAt;
 			delete session.cloud;
 			delete session.previewUrl;
 			delete session.previewRevision;
@@ -7605,6 +7606,39 @@ describe("SessionView", () => {
 		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+	});
+
+	it("reveals Browser once per user message for browser_run", () => {
+		const worker = workerSession("sess-1");
+		worker.lastUserMessageAt = "2026-06-10T00:00:00Z";
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		const run = (commandId: string) => {
+			browserViewState.agentBrowserActive = true;
+			browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId, startObserved: true };
+			rerender(<SessionView sessionId="sess-1" />);
+		};
+		run("run-1");
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		run("run-2");
+		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(browserUnseen("sess-1")).toBe(true);
+
+		worker.lastUserMessageAt = "2026-06-10T00:01:00Z";
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(false);
+		run("run-3");
+		expect(inspectorOpen("sess-1")).toBe(true);
+	});
+
+	it("only badges Browser for a browser_run that started before the user switched in", () => {
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "run", phase: "started", commandId: "run-1", startObserved: false };
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+		expect(browserUnseen("sess-1")).toBe(true);
 	});
 
 	it("does not reveal an open command that started before the user switched in", () => {

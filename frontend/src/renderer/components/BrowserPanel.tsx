@@ -1187,6 +1187,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
 									key={tab.id}
 									onClose={handleCloseTab}
 									onMute={handleMuteTab}
@@ -1938,12 +1939,14 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking,
 	onSelect,
 	onClose,
 	onMute,
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking: boolean;
 	onSelect: (tabId: string) => void;
 	onClose: (tabId: string) => void;
 	onMute: (tabId: string, muted: boolean) => void;
@@ -2009,7 +2012,9 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				icon={<BrowserTabIcon favicon={tab.favicon} />}
 				label={label.title}
 				onClose={close}
-			/>
+			>
+				{agentWorking && <span aria-hidden="true" className="browser-panel__tab-agent-ring" />}
+			</TerminalTabFrame>
 		</div>
 	);
 });

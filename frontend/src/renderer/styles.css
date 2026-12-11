@@ -6906,6 +6906,44 @@ html[data-shell-linux] body > .files-popout-overlay {
 	flex: 1 1 auto;
 }
 
+/* The tab the agent is working in: a light circling the tab's edge. A turning
+ * square behind a ring-shaped mask, so it runs on the compositor. */
+.browser-panel__tab-agent-ring {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	overflow: hidden;
+	padding: 1.5px;
+	border-radius: var(--radius-md);
+	pointer-events: none;
+	mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+html[data-new-desktop-ui] .browser-panel__tab-agent-ring {
+	border-radius: var(--radius-control);
+}
+
+.browser-panel__tab-agent-ring::before {
+	--ring-dim: color-mix(in oklab, var(--color-status-working) 24%, transparent);
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 120%;
+	aspect-ratio: 1;
+	translate: -50% -50%;
+	background: conic-gradient(var(--ring-dim) 220deg, color-mix(in oklab, var(--color-status-working) 95%, var(--color-foreground)) 332deg, var(--ring-dim));
+	animation: var(--animate-spin);
+	animation-duration: 2.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-panel__tab-agent-ring::before {
+		animation: none;
+		background: color-mix(in oklab, var(--color-status-working) 75%, transparent);
+	}
+}
+
 /* Past seven tabs only the selected tab keeps its close button, so titles keep
  * their room. */
 .browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-action] {

@@ -265,7 +265,7 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new"]);
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -945,7 +945,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		openedSession.current = { key: "", checked: true };
 	}, []);
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
-	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
+	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string>; runTurn?: string }>({ sessionId: uiSessionId, commands: new Set() });
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
@@ -3323,7 +3323,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Later completion and UI changes must not override a user's close. Only a
 	// command whose start arrived while this session was on screen counts: one
 	// begun while the user was elsewhere would otherwise pop Browser open a
-	// moment after they switch in.
+	// moment after they switch in. browser_run reveals once per user message;
+	// its later commands in that turn only badge Browser, as passive ones do.
 	useEffect(() => {
 		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
 			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
@@ -3340,8 +3341,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			commands.add(activity.commandId);
 			// Bound deduplication memory while retaining recent overlapping commands.
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
-			revealBrowserPanel();
-			return;
+			const turn = session?.lastUserMessageAt ?? "";
+			const isRun = activity.action === "run";
+			if (!isRun || revealedBrowserCommandsRef.current.runTurn !== turn) {
+				if (isRun) revealedBrowserCommandsRef.current.runTurn = turn;
+				revealBrowserPanel();
+				return;
+			}
 		}
 		if (!browserView.agentBrowserActive) return;
 		// Passive activity only badges Browser, including an orchestrator's.
@@ -3357,6 +3363,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		hasInspector,
 		inspectorView,
 		browserInspectorOpen,
+		session?.lastUserMessageAt,
 		uiSessionId,
 		setBrowserUnseen,
 		terminated,
