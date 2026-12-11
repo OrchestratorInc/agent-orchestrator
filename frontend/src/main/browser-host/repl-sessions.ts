@@ -52,6 +52,11 @@ function needsAgentFocusEmulation(
   return entry.agentTab === undefined && !isTabOnScreen(session, entry);
 }
 
+// The engine cannot see a dialog the page opened while loading, before it
+// attached, and Chromium answers no command until that closes.
+const unlessUnanswered = (command: Promise<void>): Promise<unknown> =>
+  Promise.race([command.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1_000))]);
+
 /**
  * Reports whether the optional `@orchestratorinc/browser-engine` package is
  * active in this build (false when aliased to the OSS `engine-stub.ts`).
@@ -172,7 +177,10 @@ export type ReplSessionManagerDeps = {
 type ActiveReplRun = {
   session: BrowserSessionEntry;
   requestApproval: BrowserRuntimeExecuteContext["requestApproval"] | undefined;
-  signal: AbortSignal | undefined;
+  /** Aborts when the run is canceled or over. */
+  signal: AbortSignal;
+  /** Added to the run's output. */
+  notes: string[];
 };
 
 type ManagedReplSession = {
@@ -279,12 +287,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     const hasPendingDialog = Boolean(frameManager.getPendingDialog(entry.tabId));
     const emulateFocus = needsAgentFocusEmulation(session, entry);
     if (emulateFocus && !hasPendingDialog) {
-      await ensureDebugger(entry).catch(() => undefined);
+      await unlessUnanswered(ensureDebugger(entry));
     }
     await keepAgentTabPainted(session, entry);
     reconcileZoom(session, entry);
     if (emulateFocus && !hasPendingDialog) {
-      await emulateAgentFocus(entry);
+      await unlessUnanswered(emulateAgentFocus(entry));
     }
   };
 
@@ -349,9 +357,12 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       createTarget: async (url) => {
         assertOpen();
         const liveSession = currentSession();
+        const run = managed.activeRun;
         liveSession.agentOpeningTab = true;
         try {
-          const created = await agentBrowserTargets(liveSession).createTarget(url);
+          const created = await agentBrowserTargets(liveSession).createTarget(url, run?.signal);
+          if (url !== "about:blank" && created.url === "about:blank")
+            run?.notes.push(`[system] openTab: ${sanitizeBrowserURL(url)} did not respond within 15 s, so its tab was returned still loading`);
           liveSession.snapshotDeltaBaseline = undefined;
           const entry = liveSession.tabs.get(created.id);
           if (entry) {
@@ -584,7 +595,13 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         }
       }
 
-      const activeRun: ActiveReplRun = { session, requestApproval: context?.requestApproval, signal };
+      const over = new AbortController();
+      const activeRun: ActiveReplRun = {
+        session,
+        requestApproval: context?.requestApproval,
+        signal: signal ? AbortSignal.any([signal, over.signal]) : over.signal,
+        notes: retargetNote ? [retargetNote] : [],
+      };
       managed.activeRun = activeRun;
       let result: ReplRunResult;
       try {
@@ -596,6 +613,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
           ...(enableApprovals ? { approvalMode, siteRules } : {}),
         });
       } finally {
+        over.abort();
         if (managed.activeRun === activeRun) {
           managed.activeRun = null;
           // A dialog the run left open on a user's tab is shown to the user.
@@ -605,11 +623,11 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         }
       }
 
-      if (retargetNote) {
+      for (const note of activeRun.notes) {
         result = {
           ...result,
-          logs: [...result.logs, { level: "log", text: retargetNote }],
-          output: result.output ? `${result.output}\n${retargetNote}` : retargetNote,
+          logs: [...result.logs, { level: "log", text: note }],
+          output: result.output ? `${result.output}\n${note}` : note,
         };
       }
       return { ...result, ...(reset ? { reset: true } : {}), untrustedExternalContent: true };

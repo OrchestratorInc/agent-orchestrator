@@ -172,6 +172,9 @@ import {
   wireNavEvents,
 } from "./browser-host/webcontents-wiring";
 
+/** How long `browser_run`'s openTab waits for a page to arrive. */
+const AGENT_PAGE_ARRIVAL_TIMEOUT_MS = 15_000;
+
 export type {
   BrowserAgentActivityState,
   BrowserDevToolsInput,
@@ -1668,6 +1671,8 @@ export function createBrowserViewHost(
     // The agent's own `tab new`: the tab is the agent's from creation, before
     // its page can open popups.
     forAgent = false,
+    // `browser_run` only: wait for the page to arrive, not to fully load.
+    runSignal?: AbortSignal,
   ): Promise<BrowserEntry> => {
     assertTabsNotReplacing(session);
     return withBrowserOperation(session, async () => {
@@ -1680,6 +1685,7 @@ export function createBrowserViewHost(
         normalizedURL = normalized.href;
       }
       const entry = createTab(session, activate, syncNativeOnActivate);
+      const agentTabBefore = session.agentTargetTabId;
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
@@ -1709,7 +1715,45 @@ export function createBrowserViewHost(
         // rollback treating the failed load as "nothing happened," which
         // resurrected the entry and restored it, forever, on every retry,
         // while the tab it claimed didn't exist sat open with an error page.
-        await navigation;
+        if (!runSignal) {
+          await navigation;
+          return entry;
+        }
+        const contents = entry.view.webContents;
+        let arrive = (): void => undefined;
+        let timer: NodeJS.Timeout | undefined;
+        const arrival = new Promise<void>((resolve, reject) => {
+          const fail = (message: string) => reject(browserError("NAVIGATION_FAILED", message));
+          arrive = resolve;
+          contents.on("did-navigate", arrive);
+          timer = setTimeout(arrive, AGENT_PAGE_ARRIVAL_TIMEOUT_MS);
+          navigation.then(
+            ({ error }) => {
+              // Chromium ends a download or a 204 with a bare ERR_FAILED.
+              if (error && !error.startsWith("ERR_FAILED")) fail(`openTab failed: ${error}`);
+              else if (!isBlankBrowserEntry(entry)) resolve();
+              // Still loading: another navigation took over, so wait for its page.
+              else if (!contents.isLoading()) fail("openTab opened no page: it may be a download or an empty response");
+            },
+            () => fail("openTab failed: the tab was closed"),
+          );
+        });
+        arrival.catch(() => undefined); // It can still fail after a cancel.
+        try {
+          await abortableBrowserResult(arrival, runSignal);
+        } catch (error) {
+          if (session.agentTargetTabId === entry.tabId) {
+            session.agentTargetTabId = agentTabBefore;
+            updateAgentBrowserActivityTab(session, agentTabBefore);
+          }
+          // A failed tab closes, unless it is the one in front.
+          if (!runSignal.aborted && session.activeTabId !== entry.tabId && session.tabs.has(entry.tabId))
+            closeTab(session, entry.tabId);
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          contents.removeListener?.("did-navigate", arrive);
+        }
       } else {
         pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
       }
@@ -2399,7 +2443,7 @@ export function createBrowserViewHost(
         [...session.tabs.values()]
           .filter((entry) => entry.agentTab === undefined && !entry.view.webContents.isDestroyed?.())
           .map(target),
-      createTarget: async (url) => {
+      createTarget: async (url, runSignal) => {
         // The agent's own `tab new` opens behind the person's tab (in front
         // only when no tab is) and becomes the agent's; the person's "+"
         // opens in front.
@@ -2412,6 +2456,7 @@ export function createBrowserViewHost(
           false,
           false,
           forAgent,
+          runSignal,
         );
         return target(entry);
       },
@@ -2853,7 +2898,9 @@ export function createBrowserViewHost(
       if (loadOptions) await entry.view.webContents.loadURL(href, loadOptions);
       else await entry.view.webContents.loadURL(href);
     } catch (err) {
-      if ((err as { errorCode?: number })?.errorCode === -3)
+      const { errorCode, code } = err as { errorCode?: number; code?: string };
+      // ERR_ABORTED on the agent's tab: it moved on mid-load, not a failure.
+      if (errorCode === -3 || (entry.openedByAgent && code === "ERR_ABORTED"))
         return announce(readNavState(entry));
       entry.view.setVisible?.(false);
       return announce({

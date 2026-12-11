@@ -1,0 +1,185 @@
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Provider = import("./engine-contract").AgentBrowserTargetProvider;
+
+// Stands in for the optional engine: a run calls `script` with the host's
+// target provider. Both module names resolve to one stub file without the engine.
+const engine = vi.hoisted(() => {
+	const state = { script: async (_provider: Provider): Promise<unknown> => undefined };
+	class PanelBrowserRuntime {
+		getFrameManager = () => ({ getPendingDialog: () => undefined });
+		getActiveTargetId = () => undefined;
+		setActiveTargetId = () => undefined;
+		reconcileTargets = () => undefined;
+		runAction = (_session: string, _action: "tab-new", { url }: { url: string }, provider: Provider) => provider.createTarget(url);
+	}
+	class BrowserReplSession {
+		constructor(private readonly options: { targetProvider: Provider }) {}
+		emitPageEvent = () => undefined;
+		run = async () => {
+			await state.script(this.options.targetProvider);
+			return { output: "", logs: [] };
+		};
+	}
+	class SerialTaskQueue {
+		run = (task: () => Promise<unknown>) => task();
+	}
+	return { state, module: () => ({ PanelBrowserRuntime, BrowserReplSession, SerialTaskQueue, validateReplRunTimeoutMs: () => 60_000 }) };
+});
+vi.mock("@ao/browser-engine-optional/cdp", engine.module);
+vi.mock("@ao/browser-engine-optional/repl", engine.module);
+
+import { createBrowserViewHost } from "../browser-view-host";
+
+const SLOW = "https://slow.example.test/";
+const FAST = "https://fast.example.test/";
+const noop = () => undefined;
+
+// Electron's loadURL: pending until the test says how the navigation went.
+class FakeContents extends EventEmitter {
+	url = "";
+	loading = false;
+	alerting = false;
+	load = { resolve: noop as () => void, reject: noop as (error: Error) => void };
+	debugger = { attach: noop, detach: noop, isAttached: () => true, on: noop, removeListener: noop, sendCommand: () => (this.alerting ? new Promise(noop) : Promise.resolve({})) };
+	id = Math.random();
+	getURL = () => this.url;
+	getTitle = () => "";
+	canGoBack = () => false;
+	canGoForward = () => false;
+	isLoading = () => this.loading;
+	isAudioMuted = () => false;
+	setWindowOpenHandler = noop;
+	loadURL = async (url: string) => {
+		if (url === "about:blank") return;
+		this.loading = true;
+		await new Promise<void>((resolve, reject) => (this.load = { resolve, reject }));
+	};
+	commit(url: string) {
+		this.url = url;
+		this.emit("did-navigate", {}, url, 200, "OK");
+	}
+}
+
+function setup() {
+	const pages: FakeContents[] = [];
+	const handlers = new Map<string, (event: unknown, input: unknown) => Promise<never>>();
+	const host = createBrowserViewHost({
+		mainWindow: {
+			contentView: { children: [], addChildView: noop, removeChildView: noop },
+			webContents: { id: 1, focus: noop, send: noop },
+		} as never,
+		ipcMain: { handle: (channel: string, fn: never) => handlers.set(channel, fn), on: noop, removeHandler: noop, off: noop } as never,
+		shell: { openExternal: async () => undefined },
+		WebContentsView: function () {
+			pages.push(new FakeContents());
+			return { webContents: pages.at(-1), setBounds: noop, setBorderRadius: noop, setVisible: noop };
+		} as never,
+		annotatePreloadPath: "/preload.js",
+		rendererOrigin: "http://localhost:5173",
+		agentBrowserRuntime: new (engine.module().PanelBrowserRuntime)() as never,
+		agentTabPrimeMs: 0,
+	});
+	const invoke = (channel: string, input: unknown) => handlers.get(channel)!({ sender: { id: 1 } }, input);
+	// A run's openTab: what has come of the call, and of the run, by now.
+	const open = async (url: string, signal?: AbortSignal, awaited = true) => {
+		let opened: ReturnType<typeof track> = {};
+		engine.state.script = async (provider) => {
+			const opening = provider.createTarget(url);
+			opened = track(opening);
+			if (awaited) await opening.catch(noop);
+		};
+		const running = track(host.execute("sess-1", "run", { code: "script" }, signal));
+		await tick();
+		return { running, opened };
+	};
+	return { host, invoke, open, last: () => pages.at(-1)! };
+}
+
+function track<T>(promise: Promise<T>) {
+	const seen: { value?: T; error?: Error } = {};
+	promise.then((value) => (seen.value = value), (error) => (seen.error = error));
+	return seen;
+}
+const tick = (ms = 1) => vi.advanceTimersByTimeAsync(ms);
+
+describe("browser_run openTab", () => {
+	let test: ReturnType<typeof setup>;
+	// The agent's earlier tab is t2, behind the person's blank t1; a test opens t3.
+	beforeEach(async () => {
+		vi.useFakeTimers();
+		test = setup();
+		const { opened } = await test.open(FAST);
+		test.last().commit(FAST);
+		await tick();
+		// Returned at commit: the page's load never ends in these tests.
+		expect(opened.value).toMatchObject({ url: FAST });
+	});
+	afterEach(() => void vi.useRealTimers());
+
+	it.each([
+		["a refused load", "ERR_CONNECTION_REFUSED (-102)", "openTab failed: ERR_CONNECTION_REFUSED (-102)"],
+		["a download or a 204", "ERR_FAILED (-2)", "openTab opened no page: it may be a download or an empty response"],
+	])("rejects %s, closes its tab, and keeps the earlier one", async (_name, error, message) => {
+		const { opened } = await test.open(SLOW);
+		const listeners = test.last().listenerCount("did-navigate");
+		test.last().loading = false;
+		test.last().load.reject(new Error(error));
+		await tick();
+		expect(opened.error?.message).toBe(message);
+		expect(test.last().listenerCount("did-navigate")).toBe(listeners - 1);
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ tabs: [{ id: "t1" }, { id: "t2" }], activeTabId: "t2" });
+	});
+
+	it("returns a silent tab after 15 s and says so in the output", async () => {
+		const { opened, running } = await test.open(SLOW);
+		await tick(14_900);
+		expect(opened).toEqual({});
+		await tick(200);
+		expect(opened.value).toMatchObject({ url: "about:blank" });
+		expect(running.value).toMatchObject({ output: expect.stringContaining(`${SLOW} did not respond within 15 s`) });
+	});
+
+	it("does not hang this run or the next when the page opens an alert() while loading", async () => {
+		const { running } = await test.open(SLOW);
+		test.last().alerting = true;
+		test.last().commit(SLOW);
+		await tick(2_500);
+		expect(running.value).toBeDefined();
+
+		const next = await test.open(FAST);
+		await tick(2_500);
+		test.last().commit(FAST);
+		await tick();
+		expect(next.running.value).toBeDefined();
+	});
+
+	it.each(["canceled", "over"])("stops waiting once its run is %s, and the next call works", async (how) => {
+		const canceled = new AbortController();
+		const { opened } = await test.open(SLOW, canceled.signal, how === "canceled");
+		if (how === "canceled") canceled.abort();
+		await tick();
+		expect(opened.error).toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t2" });
+
+		const next = await test.open(FAST);
+		test.last().commit(FAST);
+		await tick();
+		expect(next.opened.value).toMatchObject({ url: FAST });
+	});
+
+	it.each(["the person's tab", "ao browser tab new"])("%s still waits for the full load", async (who) => {
+		const { viewId } = (await test.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		const opened = track<unknown>(
+			who === "the person's tab" ? test.invoke("browser:openTab", { viewId, url: SLOW }) : test.host.execute("sess-1", "tab-new", { url: SLOW }),
+		);
+		await tick();
+		test.last().commit(SLOW);
+		await tick(20_000);
+		expect(opened).toEqual({});
+		test.last().load.resolve();
+		await tick();
+		expect(opened.value).toBeDefined();
+	});
+});
