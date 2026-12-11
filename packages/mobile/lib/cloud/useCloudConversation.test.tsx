@@ -5,6 +5,7 @@ import type { ConversationSnapshot } from "../chat/types";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
+import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
@@ -772,6 +773,18 @@ describe("queued messages", () => {
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 		expect(chat.snapshot!.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer")).toHaveLength(1);
+	});
+
+	it("puts a message back in the queue when its steer goes unanswered, with no event to say so", async () => {
+		const { client, log } = queuedCloud(() => []);
+		const expiresSoon = new Date(Date.now() - QUEUED_STEER_STALE_MS + 1_000).toISOString();
+		log.push({ ...at(5, "chat.turn_steer_requested", { turnId: "run", queuedTurnId: "later", text: "Use staging" }), createdAt: expiresSoon });
+		await open(client);
+		await settle();
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBe(true);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
+		expect(queuedIds()).toEqual(["later"]);
 	});
 
 	it("says why the agent didn't take a steer, and keeps the message queued", async () => {

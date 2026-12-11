@@ -27,7 +27,20 @@ function payloadOf(event: CloudClientEvent): Payload {
 	return event.payload && typeof event.payload === "object" ? event.payload as Payload : {};
 }
 
-export type QueuedSteerOutcome = { kind: "steered" } | { kind: "failed"; message: string };
+/** When the next unanswered queued-message steer expires after `after`, or undefined with none left. */
+export function nextQueuedSteerDeadline(events: readonly CloudClientEvent[], after: number): number | undefined {
+	const pending = new Map<string, string>();
+	for (const event of events) {
+		const queuedTurnId = payloadOf(event).queuedTurnId;
+		if (typeof queuedTurnId !== "string" || !queuedTurnId) continue;
+		if (event.type === "chat.turn_steer_requested") pending.set(queuedTurnId, event.createdAt);
+		else if (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed") pending.delete(queuedTurnId);
+	}
+	const deadlines = [...pending.values()].map((requestedAt) => Date.parse(requestedAt) + QUEUED_STEER_STALE_MS).filter((deadline) => deadline > after);
+	return deadlines.length ? Math.min(...deadlines) : undefined;
+}
+
+export type QueuedSteerOutcome ={ kind: "steered" } | { kind: "failed"; message: string };
 
 export function queuedSteerOutcome(event: CloudClientEvent, queuedTurnId: string): QueuedSteerOutcome | undefined {
 	const payload = payloadOf(event);
