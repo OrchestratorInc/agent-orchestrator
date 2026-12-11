@@ -43,12 +43,15 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
-	cmd := NewRootCommand(deps)
+	cmd, cmdCtx := newRootCommand(deps)
 	if err := findUnknownCommand(cmd, args); err != nil {
 		return err
 	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
+	if hint, fromDaemon := findHint(err); fromDaemon {
+		err = hintedError{err, cmdCtx.onHost(hint)}
+	}
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -298,6 +301,11 @@ var hostCommands = map[string]bool{
 
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
+	root, _ := newRootCommand(deps)
+	return root
+}
+
+func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	deps = deps.withDefaults()
 	ctx := &commandContext{deps: deps}
 
@@ -412,7 +420,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		}
 	}
 
-	return root
+	return root, ctx
 }
 
 type commandContext struct {

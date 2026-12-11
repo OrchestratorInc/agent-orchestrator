@@ -30,12 +30,18 @@ func (e unknownNameError) Unwrap() error     { return e.err }
 func (e unknownNameError) errorHint() string { return e.hint }
 
 func hintFor(err error) string {
+	hint, _ := findHint(err)
+	return hint
+}
+
+func findHint(err error) (hint string, fromDaemon bool) {
 	for ; err != nil; err = errors.Unwrap(err) {
 		if h, ok := err.(interface{ errorHint() string }); ok && h.errorHint() != "" {
-			return h.errorHint()
+			_, fromDaemon = err.(apiResponseError)
+			return h.errorHint(), fromDaemon
 		}
 	}
-	return ""
+	return "", false
 }
 
 func suggestionsFor(err error) []string {

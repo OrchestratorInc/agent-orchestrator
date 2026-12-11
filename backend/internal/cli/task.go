@@ -413,6 +413,13 @@ func parseTaskID(raw string) (taskID, error) {
 
 func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 	res.Fix = c.onHost(res.Fix)
+	if res.Fix == "" {
+		hint, fromDaemon := findHint(res.cause)
+		if fromDaemon {
+			hint = c.onHost(hint)
+		}
+		res.Fix = hint
+	}
 	if res.SessionIDs == nil {
 		res.SessionIDs = []string{}
 	}
@@ -482,7 +489,6 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 
 func (r taskResult) withCause(err error) taskResult {
 	r.cause = err
-	r.Fix = cmp.Or(r.Fix, hintFor(err))
 	return r
 }
 

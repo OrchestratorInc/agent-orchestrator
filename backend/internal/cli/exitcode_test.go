@@ -69,3 +69,14 @@ func TestMistypedCommandsAndFlagsSuggestAndHint(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyDaemonHintsFollowTheHost(t *testing.T) {
+	c := &commandContext{host: "build", hostID: "h_b"}
+	hint, fromDaemon := findHint(fmt.Errorf("get: %w", apiResponseError{StatusCode: 404, ErrorBody: apiError{Code: "SESSION_NOT_FOUND"}}))
+	if got := c.onHost(hint); !fromDaemon || got != "list session ids with `ao session ls --host h_b`" {
+		t.Fatalf("daemon hint = %q (fromDaemon %v)", got, fromDaemon)
+	}
+	if hint, fromDaemon := findHint(errNotSignedIn); fromDaemon || hint != "run `ao login`" {
+		t.Fatalf("local hint = %q (fromDaemon %v)", hint, fromDaemon)
+	}
+}
