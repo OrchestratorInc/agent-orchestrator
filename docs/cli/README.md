@@ -306,12 +306,24 @@ submitted and may still be running.
 A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
 [`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
-These commands print JSON with `--json`: `ao task start|status|wait`,
-`ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
-`ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`,
-`ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
-`ao actions show` always prints JSON, and `ao call` prints it whenever the
-action answers with a body.
+Every command takes `--json`, a flag of `ao` itself. A command that succeeds
+prints one JSON value on stdout, except `ao serve --foreground`, which can run
+the daemon itself and then exits with no result (use `ao serve --json` for one); a command with no data of its own prints a
+small object that says what it did, such as `{"key": "github", "removed": true}`
+for `ao connector remove`. Text meant for a person, such as a sign-in link or a
+warning, goes to stderr. A command that fails prints one object on one line of
+stderr, and the exit code stays as in the table above. `code` and `requestId`
+come from the daemon's error and are left out when it sent none:
+
+```json
+{"error": {"message": "Unknown session (SESSION_NOT_FOUND) [request r-1]", "code": "SESSION_NOT_FOUND", "requestId": "r-1", "exitCode": 1, "hint": "list session ids with `ao session ls`", "suggestions": []}}
+```
+
+A few commands refuse `--json` with exit `2`: the command groups `ao task`,
+`ao artifact` and `ao service` (run one of their subcommands), `ao help`,
+`ao completion`, `ao mcp`, `ao update`, `ao triage`, and the internal processes
+Orchestrator starts itself. `ao actions show` always prints JSON, and `ao call`
+prints the action's JSON answer, or `{"action", "done"}` when it has none.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
   `ao task start` adds `agent`, `model` and `effort`, each `{value, source}`,
@@ -321,8 +333,11 @@ action answers with a body.
   `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
   When the agent's turn failed, `wait.state` is `turn_failed` and the error is
   on stderr.
-- `ao session delete` and `ao session cleanup` ask a question, so `--json`
+- `ao session delete`, `ao session cleanup`, `ao project rm`,
+  `ao automation delete` and `ao bot delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `--dry-run --json` prints the verdict as one object:
+  `{action, level, grant, target, allowed, message}`.
 
 ### How the person sees a token's messages
 
@@ -728,7 +743,7 @@ Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
 `branchChanged: false` renders as `checkout: not performed; workspace unchanged`
 without asserting that HEAD matches the provider PR. `ao session claim-pr --json`
-preserves that field; `spawn` has no JSON mode. Verify the branch and HEAD before
+keeps that field; `ao spawn --json` leaves it out when it is false. Verify the branch and HEAD before
 editing or pushing. Automatic checkout is deferred until exact-head verification,
 takeover, concurrent provider changes, and worktree preservation can be handled
 together.

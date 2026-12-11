@@ -219,7 +219,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
-	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -237,7 +237,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -262,7 +262,7 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
