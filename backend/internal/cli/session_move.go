@@ -100,7 +100,7 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the move starts")
 	cmd.Flags().BoolVar(&status, "status", false, "Show where the last move of this session stands")
 	cmd.Flags().BoolVar(&cancel, "cancel", false, "Stop a move waiting for its turn, or keep an unfinished one here")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	cmd.MarkFlagsMutuallyExclusive("after-turn", "stop-turn")
 	return cmd
 }

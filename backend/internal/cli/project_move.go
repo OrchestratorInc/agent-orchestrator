@@ -67,7 +67,7 @@ func newProjectMoveCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&toProject, "to-project", "", "Project on that machine, when several have this repository")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return once the move starts")
 	cmd.Flags().BoolVar(&status, "status", false, "Show where the last move of this project stands")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
