@@ -13,10 +13,10 @@ export type ConversationMenuAction = "shell" | "preview" | "device" | "artifacts
 
 /**
  * What only an Orchestrator Cloud session's sheet offers: its agent's own
- * terminal (a Terminal UI session's view, beside the chat), its project, and
- * Restore for an archived one. See lib/cloud/sessionMenu.
+ * terminal (a Terminal UI session's view, beside the chat), its project,
+ * sharing it, and Restore for an archived one. See lib/cloud/sessionMenu.
  */
-export type CloudConversationMenuAction = "agent_terminal" | "project" | "restore" | "switch_chat";
+export type CloudConversationMenuAction = "agent_terminal" | "browser" | "project" | "restore" | "switch_chat" | "share";
 
 export type ConversationMenuSection = {
 	// Switching to Terminal UI and Archive act on the session, not the
@@ -102,6 +102,7 @@ export function conversationMenuGroups(state: ConversationMenuState): Conversati
 export function conversationMenuItem(action: ConversationMenuAction, state: ConversationMenuState): ConversationMenuItem {
 	switch (action) {
 		case "shell": return { action, label: state.openingShell ? "Opening shell…" : "Shell", disabled: state.openingShell, icon: { ios: "chevron.left.forwardslash.chevron.right", android: "code" } };
+		case "browser": return { action, label: "Browser", subtitle: "The agent's browser in the sandbox", icon: { ios: "safari", android: "language" } };
 		case "preview": return { action, label: "Preview", subtitle: state.previewReady ? "Ready to open" : undefined, icon: { ios: "globe", android: "language" } };
 		case "device": return { action, label: "Device", subtitle: state.deviceName, icon: { ios: "iphone", android: "smartphone" } };
 		case "artifacts": return { action, label: "Artifacts", subtitle: `${state.artifactCount} ${state.artifactCount === 1 ? "file" : "files"}`, icon: { ios: "doc.text", android: "description" } };
@@ -132,6 +133,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 		case "delete": return { action, label: "Archive", subtitle: ARCHIVE_SESSION_HINT, destructive: true, icon: { ios: "archivebox", android: "archive" } };
 		case "agent_terminal": return { action, label: "Agent terminal", subtitle: "The agent's own Terminal UI", icon: { ios: "terminal", android: "terminal" } };
 		case "project": return { action, label: "Project", icon: { ios: "folder", android: "folder" } };
+		case "share": return { action, label: "Share", subtitle: "People, teams and link access", icon: { ios: "person.badge.plus", android: "person_add" } };
 		case "restore": return { action, label: "Restore", subtitle: "Start its sandbox again where it left off", icon: { ios: "arrow.uturn.backward", android: "history" } };
 		case "switch_chat": return {
 			action,

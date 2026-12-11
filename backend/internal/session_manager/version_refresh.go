@@ -2,12 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // staleBinaryStore is the durable stale-release mark. It is optional so stores
@@ -31,7 +31,7 @@ type ChatWakeWaiter interface {
 
 // versionMoveWakeTimeout bounds how long a move waits for its provider to
 // start: the wake's own limit plus delivering what queued meanwhile.
-const versionMoveWakeTimeout = 2 * time.Minute
+const versionMoveWakeTimeout = ports.ChatStartLimit + time.Minute
 
 // MarkHarnessUpdated records that an update to version replaced the release
 // every live launch of harness started from. The installer calls it while it
@@ -82,7 +82,7 @@ func (m *Manager) RefreshStaleChats(ctx context.Context, minIdle time.Duration) 
 	}
 	return m.forEachVersionMove(ctx, ids, func(ctx context.Context, id domain.SessionID) error {
 		if err := m.refreshStaleChat(ctx, refresher, id, minIdle); err != nil {
-			return fmt.Errorf("move chat %s to the installed release: %w", id, err)
+			return errors.Errorf("move chat %s to the installed release: %w", id, err)
 		}
 		return nil
 	})
@@ -103,7 +103,10 @@ func (m *Manager) refreshStaleChat(ctx context.Context, refresher ChatVersionRef
 	waitCtx, cancel := context.WithTimeout(ctx, versionMoveWakeTimeout)
 	defer cancel()
 	if err := waiter.WaitForWake(waitCtx, id); err != nil {
-		return fmt.Errorf("wait for the provider to start: %w", err)
+		return errors.Errorf("wait for the provider to start: %w", err)
+	}
+	if m.chat.HasLiveChatController(id) {
+		return m.completeVersionMove(ctx, id)
 	}
 	return nil
 }
@@ -234,11 +237,28 @@ func (r *versionRetries) done(id domain.SessionID) {
 // start again. A session that came back on its own, was resumed by the user,
 // or was ended no longer needs it.
 func (m *Manager) RetryVersionMoves(ctx context.Context) error {
+	moves, err := m.recoverVersionMoves(ctx)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, id := range m.versionRetries.pending() {
+		if moves != nil {
+			if _, ok := moves[id]; !ok {
+				m.versionRetries.done(id)
+				continue
+			}
+		}
 		rec, err := m.getRecord(ctx, id)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			errs = append(errs, err)
+			continue
+		}
 		if err != nil || rec.IsTerminated {
 			m.versionRetries.done(id)
+			if err := m.completeVersionMove(ctx, id); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		if !versionMoveStopped(rec, m.chat) {
@@ -251,21 +271,52 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 				continue
 			}
 			m.versionRetries.done(id)
+			if err := m.completeVersionMove(ctx, id); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		release, err := m.versionMoves.acquire(ctx)
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		if !m.versionRetries.attempt(id) {
+		// Update-stop journals exist while installation still owns the harness.
+		// Reserve it without waiting, before spending budget or claiming resume.
+		var releaseHarness func()
+		if gate, ok := m.harnessUseGate.(interface {
+			TryBeginHarnessUseNow(domain.AgentHarness) (func(), bool)
+		}); ok {
+			var available bool
+			releaseHarness, available = gate.TryBeginHarnessUseNow(rec.Harness)
+			if !available {
+				release()
+				continue
+			}
+		} else {
+			releaseHarness, err = m.beginHarnessUse(rec.Harness)
+			if err != nil {
+				release()
+				continue
+			}
+		}
+		allowed, err := m.attemptVersionMove(ctx, id, moves)
+		if err != nil || !allowed {
+			releaseHarness()
 			release()
+			if err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		// Automatic terminal restarts must never replace missing native history
 		// with a fresh task, even when an update stop has no stale-binary mark.
-		if _, err := m.resumeAgentWithMode(ctx, id, domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI); err != nil {
+		var expected []domain.SessionVersionMove
+		if move, ok := moves[id]; ok {
+			expected = []domain.SessionVersionMove{move}
+		}
+		if _, err := m.resumeAgentWithMode(ctx, id, true, releaseHarness, expected...); err != nil {
 			release()
-			errs = append(errs, fmt.Errorf("resume %s after a failed version move: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after a failed version move: %w", id, err))
 			continue
 		}
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && m.chat != nil {
@@ -275,16 +326,27 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 				cancel()
 				if err != nil {
 					release()
-					errs = append(errs, fmt.Errorf("wait for retry %s: %w", id, err))
+					errs = append(errs, errors.Errorf("wait for retry %s: %w", id, err))
 					continue
 				}
 			}
 			// Messages sent while it was stopped stayed queued for this start.
+			if !m.chat.HasLiveChatController(id) {
+				release()
+				errs = append(errs, errors.Errorf("retry %s has no published chat controller: %w", id, ports.ErrChatRecoveryInconclusive))
+				continue
+			}
 			if err := m.chat.DrainChatQueue(ctx, id); err != nil {
 				m.logger.Warn("could not deliver messages queued while the session was stopped", "sessionID", id, "error", err)
+				release()
+				errs = append(errs, errors.Errorf("deliver retry queue for %s: %w", id, err))
+				continue
 			}
 		}
 		release()
+		if err := m.completeVersionMove(ctx, id); err != nil {
+			errs = append(errs, err)
+		}
 		m.versionRetries.done(id)
 	}
 	return errors.Join(errs...)

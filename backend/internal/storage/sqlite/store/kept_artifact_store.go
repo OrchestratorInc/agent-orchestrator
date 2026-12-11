@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -33,7 +32,7 @@ func (s *Store) KeepSessionArtifacts(ctx context.Context, kept domain.KeptArtifa
 		return q.CopySessionArtifactsToKept(ctx, kept.SessionID)
 	})
 	if err != nil {
-		return fmt.Errorf("keep artifacts of %s: %w", kept.SessionID, err)
+		return errors.Errorf("keep artifacts of %s: %w", kept.SessionID, err)
 	}
 	return nil
 }
@@ -43,7 +42,7 @@ func (s *Store) KeepSessionArtifacts(ctx context.Context, kept domain.KeptArtifa
 func (s *Store) ListKeptArtifactSessions(ctx context.Context) ([]domain.KeptArtifactSession, error) {
 	rows, err := s.qr.ListKeptArtifactSessions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list kept artifact sessions: %w", err)
+		return nil, errors.Errorf("list kept artifact sessions: %w", err)
 	}
 	out := make([]domain.KeptArtifactSession, 0, len(rows))
 	for _, row := range rows {
@@ -62,7 +61,7 @@ func (s *Store) GetKeptArtifactSession(ctx context.Context, id domain.SessionID)
 		return domain.KeptArtifactSession{}, false, nil
 	}
 	if err != nil {
-		return domain.KeptArtifactSession{}, false, fmt.Errorf("get kept artifact session %s: %w", id, err)
+		return domain.KeptArtifactSession{}, false, errors.Errorf("get kept artifact session %s: %w", id, err)
 	}
 	return domain.KeptArtifactSession{
 		SessionID: domain.SessionID(row.SessionID), ProjectID: domain.ProjectID(row.ProjectID), Title: row.Title, KeptAt: row.KeptAt,
@@ -74,7 +73,7 @@ func (s *Store) GetKeptArtifactSession(ctx context.Context, id domain.SessionID)
 func (s *Store) ListKeptArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error) {
 	rows, err := s.qr.ListKeptArtifacts(ctx, string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list kept artifacts of %s: %w", id, err)
+		return nil, errors.Errorf("list kept artifacts of %s: %w", id, err)
 	}
 	out := make([]domain.SessionArtifactRecord, 0, len(rows))
 	for _, row := range rows {
@@ -96,7 +95,7 @@ func (s *Store) RemoveKeptArtifact(ctx context.Context, id domain.SessionID, pat
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.DeleteKeptArtifact(ctx, gen.DeleteKeptArtifactParams{SessionID: string(id), Path: path}); err != nil {
-		return fmt.Errorf("remove kept artifact of %s: %w", id, err)
+		return errors.Errorf("remove kept artifact of %s: %w", id, err)
 	}
 	return nil
 }
@@ -106,7 +105,7 @@ func (s *Store) ForgetKeptArtifactSession(ctx context.Context, id domain.Session
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.DeleteKeptArtifactSession(ctx, string(id)); err != nil {
-		return fmt.Errorf("forget kept artifacts of %s: %w", id, err)
+		return errors.Errorf("forget kept artifacts of %s: %w", id, err)
 	}
 	return nil
 }
@@ -116,7 +115,7 @@ func (s *Store) ForgetKeptArtifactSession(ctx context.Context, id domain.Session
 func (s *Store) ListRemovedProjectSessionIDs(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListRemovedProjectSessionIDs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list removed project sessions: %w", err)
+		return nil, errors.Errorf("list removed project sessions: %w", err)
 	}
 	return ids, nil
 }

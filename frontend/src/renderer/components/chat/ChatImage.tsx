@@ -12,7 +12,7 @@
  * Images mixed into a sentence stay in the sentence.
  */
 
-import { mediaCrossOrigin } from "../../lib/file-media";
+import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
@@ -41,8 +41,11 @@ export function isImageOnlyParagraph(node: ExtraProps["node"]): boolean {
 	if (!node) return false;
 	let images = 0;
 	for (const child of node.children) {
-		if (child.type === "element" && child.tagName === "img") images++;
-		else if (child.type === "element" && child.tagName === "br") continue;
+		if (child.type === "element" && child.tagName === "img") {
+			const src = typeof child.properties?.src === "string" ? child.properties.src : "";
+			if (fileMediaKind(src.replace(/[?#].*$/, "")) === "video") return false;
+			images++;
+		} else if (child.type === "element" && child.tagName === "br") continue;
 		else if (!(child.type === "text" && child.value.trim() === "")) return false;
 	}
 	return images >= 2;
@@ -160,7 +163,7 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 					onClick={() => setOpen(true)}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
 						// A tile's edge is on the image, so its border counts inside the 64px.
 						!inAttachmentRow && "border border-border bg-background",
 						inline

@@ -56,6 +56,7 @@ import {
 	type SettingsAccountRowProps,
 } from "./SettingsForm.types";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { useGlassBarInset } from "./useHeaderOverlap";
 import { materialDrawable } from "./toolbarIcon.android";
 import { font as typeface, gutter, iconSize, radius, space, stateOpacity } from "./tokens";
 
@@ -114,11 +115,13 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const insets = useSafeAreaInsets();
+	// Under a clear pill bar the list starts below it, and scrolls up under it.
+	const barInset = useGlassBarInset();
 	return (
 		<Host style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
 			<LazyColumn
 				verticalArrangement={{ spacedBy: space.xxl }}
-				contentPadding={{ start: gutter, end: gutter, top: gutter, bottom: gutter + insets.bottom }}
+				contentPadding={{ start: gutter, end: gutter, top: gutter + barInset, bottom: gutter + insets.bottom }}
 				modifiers={[fillMaxSize(), background(t.bgBase), ...(testID ? [testIDModifier(testID)] : [])]}
 			>
 				{children}
@@ -242,14 +245,20 @@ function Row({
 }
 
 /** The signed-in account: photo or initials, the name, and the email under it. */
-export function SettingsAccountRow({ name, email, avatar, loading = false, testID }: SettingsAccountRowProps) {
+export function SettingsAccountRow({ name, email, avatar, status, action, onPress, loading = false, testID }: SettingsAccountRowProps) {
 	const t = useTheme();
+	// A session that needs attention says so in place of the email; with an
+	// action the whole row is the button, its action named at the end.
+	const supporting = status
+		? <Supporting color={settingsToneColor(t, status.tone)}>{status.label}</Supporting>
+		: email ? <Supporting color={t.textSecondary}>{email}</Supporting> : undefined;
 	return (
 		<Row
 			leading={<RNHostView matchContents>{avatar}</RNHostView>}
 			label={name}
-			supporting={email ? <Supporting color={t.textSecondary}>{email}</Supporting> : undefined}
-			trailing={loading ? <RowSpinner /> : undefined}
+			supporting={supporting}
+			trailing={loading ? <RowSpinner /> : action ? <Text color={t.accent} style={{ typography: "labelLarge", fontFamily: typeface.semibold }}>{action}</Text> : undefined}
+			press={onPress && !loading ? clickable(onPress) : undefined}
 			testID={testID}
 		/>
 	);
@@ -484,12 +493,13 @@ function SegmentedPickerRow<T extends string>({ icon, label, options, selectedVa
 /**
  * A radio-button list. Each row is selectable with the radio role and the
  * group is one selectable group, so TalkBack reads "n of m" and the state.
- * Compose has no label for the group here; the page's title names it.
+ * Compose has no label for the group here; the page's or section's title names it.
  */
-export function SettingsChoiceSection<T extends string>({ options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
+export function SettingsChoiceSection<T extends string>({ title, options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
 	const t = useTheme();
 	return (
 		<Column verticalArrangement={{ spacedBy: space.xxs }} modifiers={[fillMaxWidth(), ...(testID ? [testIDModifier(testID)] : [])]}>
+			{title ? <SectionTitle>{title}</SectionTitle> : null}
 			<Column verticalArrangement={{ spacedBy: space.hair }} modifiers={[fillMaxWidth(), selectableGroup()]}>
 				{options.map((option, index) => {
 					const chosen = option.value === selectedValue;

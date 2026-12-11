@@ -25,8 +25,8 @@ function taskSummary(tasks: BackgroundTask[], t: TFunction): string | null {
 	return t("backgroundTasks.tasks", { count: live.length });
 }
 
-export function supportsLocalBackgroundTasks(session: WorkspaceSession) {
-	return session.mode === "chat" && !session.isTerminated && !session.hostId && !session.cloud;
+export function supportsBackgroundTasks(session: WorkspaceSession) {
+	return session.mode === "chat" && !session.isTerminated && !session.cloud;
 }
 
 /** The board supplies its shared batch reading; cards never create a poller. Plain text: it opens nothing. */
@@ -36,12 +36,12 @@ export function BackgroundTasksBadge({ session, reading, stale = false }: {
 	stale?: boolean;
 }) {
 	const { t } = useTranslation();
-	if (!supportsLocalBackgroundTasks(session)) return null;
+	if (session.hostId || !supportsBackgroundTasks(session)) return null;
 	const summary = reading && reading.availability !== "unavailable" ? taskSummary(reading.tasks, t) : null;
 	if (!summary) return null;
 	return (
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1 px-3 text-xs text-muted-foreground">
-			<ListTodo aria-hidden="true" className="size-3 shrink-0" />
+			<ListTodo aria-hidden="true" className="size-icon-xs shrink-0" />
 			<span className="truncate">{summary}{stale ? ` · ${t("backgroundTasks.stale")}` : ""}</span>
 		</span>
 	);
@@ -139,8 +139,15 @@ export function useNow(tasks: BackgroundTask[]): number {
 	const ticking = live.some((task) => !!task.startedAt);
 	useEffect(() => {
 		if (!ticking) return;
-		const timer = window.setInterval(() => setNow(Date.now()), young ? 1_000 : 10_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setNow(Date.now());
+		};
+		const timer = window.setInterval(update, young ? 1_000 : 10_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [ticking, young]);
 	return now;
 }
@@ -186,13 +193,14 @@ export function resetStopsInFlightForTest(): void {
 }
 
 /** Stop requests in flight, per task (shared by every control for this session), and the one that last failed here. */
-export function useTaskStops(sessionId: string, liveIds: string) {
-	const mutation = useStopBackgroundTask(sessionId);
+export function useTaskStops(sessionId: string, liveIds: string, hostId?: string) {
+	const mutation = useStopBackgroundTask(sessionId, hostId);
+	const stopsFor = sessionUiKey(sessionId, hostId);
 	const keys = useStopsInFlight((state) => state.keys);
 	const stopping = useMemo(() => {
-		const prefix = stopKey(sessionId, "");
+		const prefix = stopKey(stopsFor, "");
 		return new Set([...keys.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)));
-	}, [keys, sessionId]);
+	}, [keys, stopsFor]);
 	const [failed, setFailed] = useState<string | null>(null);
 	// The stops this control started, by task: a stopped task leaves the live set and lets its stop go.
 	const started = useRef(new Map<string, number>());
@@ -201,9 +209,9 @@ export function useTaskStops(sessionId: string, liveIds: string) {
 		for (const [id, request] of [...started.current]) {
 			if (live.has(id)) continue;
 			started.current.delete(id);
-			releaseStop(stopKey(sessionId, id), request);
+			releaseStop(stopKey(stopsFor, id), request);
 		}
-	}, [liveIds, sessionId]);
+	}, [liveIds, stopsFor]);
 	useEffect(() => {
 		if (!failed) return;
 		const timer = window.setTimeout(() => setFailed(null), STOP_ERROR_MS);
@@ -212,7 +220,7 @@ export function useTaskStops(sessionId: string, liveIds: string) {
 	const stop = (id: string) => {
 		if (stopping.has(id)) return;
 		setFailed(null);
-		const key = stopKey(sessionId, id);
+		const key = stopKey(stopsFor, id);
 		const request = takeStop(key);
 		started.current.set(id, request);
 		void mutation.mutateAsync(id).catch(() => {
@@ -224,17 +232,18 @@ export function useTaskStops(sessionId: string, liveIds: string) {
 }
 
 /** Chat entry point: a tab on the composer's top edge. Renders nothing while no work shows. */
-export function SessionBackgroundTasks({ session, onOpenTask }: { session: WorkspaceSession; onOpenTask?: (task: BackgroundTask) => void }) {
-	const enabled = supportsLocalBackgroundTasks(session);
-	const query = useBackgroundTasks(session.id, enabled);
-	const seenFailures = useUiStore((state) => state.inspectorSessions[sessionUiKey(session.id, session.hostId)]?.seenFailedTasks);
+export function SessionBackgroundTasks({ session, hostId, onOpenTask }: { session: WorkspaceSession; hostId?: string; onOpenTask?: (task: BackgroundTask) => void }) {
+	const enabled = supportsBackgroundTasks(session);
+	const query = useBackgroundTasks(session.id, enabled, false, hostId);
+	const seenFailures = useUiStore((state) => state.inspectorSessions[sessionUiKey(session.id, hostId)]?.seenFailedTasks);
 	if (!enabled) return null;
-	return <ComposerBackgroundTasks sessionId={session.id} reading={query.isError ? undefined : query.data} onOpenTask={onOpenTask} seenFailures={seenFailures} />;
+	return <ComposerBackgroundTasks sessionId={session.id} hostId={hostId} reading={query.isError ? undefined : query.data} onOpenTask={onOpenTask} seenFailures={seenFailures} />;
 }
 
 /** `onOpenTask` opens a task in the side panel; without it, tasks are not clickable. */
-export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFailures }: {
+export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask, seenFailures }: {
 	sessionId: string;
+	hostId?: string;
 	reading?: BackgroundTaskReading;
 	onOpenTask?: (task: BackgroundTask) => void;
 	/** Failed runs already shown in their tab (`failedTaskKey`), left out of the strip. */
@@ -249,7 +258,7 @@ export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFa
 	const live = tasks.filter(isLive);
 	const failedCount = tasks.length - live.length;
 	const now = useNow(tasks);
-	const { stopping, failed, stop } = useTaskStops(sessionId, live.map((task) => task.id).join("\n"));
+	const { stopping, failed, stop } = useTaskStops(sessionId, live.map((task) => task.id).join("\n"), hostId);
 	const [open, setOpen] = useState(false);
 	const several = tasks.length > 1;
 	// Back to one line, the list has nothing to hold: start closed next time.
@@ -276,7 +285,9 @@ export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFa
 		};
 	}, []);
 	useLayoutEffect(() => {
-		if (region.current) scope.current = region.current.parentElement;
+		if (region.current) {
+			scope.current = region.current.closest<HTMLElement>("[data-chat-composer-stack]") ?? region.current.parentElement;
+		}
 		// A poll must not move focus that still belongs to a mounted control.
 		if (!focusedElement.current || focusedElement.current.isConnected || document.activeElement !== document.body) return;
 		focusedElement.current = null;
@@ -325,7 +336,7 @@ export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFa
 				disabled={stopping.has(task.id)}
 				onClick={() => stop(task.id)}
 			>
-				<span aria-hidden="true" className="size-2 rounded-[2px] bg-current" />
+				<span aria-hidden="true" className="size-2 rounded-(--radius-swatch) bg-current" />
 			</Button>
 		);
 	};
@@ -364,10 +375,10 @@ export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFa
 					className="flex h-8 w-full min-w-0 items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					{/* Leads the row like the queued-messages toggle above it. */}
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
-					<SquareTerminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", open ? "rotate-0" : "-rotate-90")} />
+					<SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 					{live.length ? (
-						<span className="shrink-0 text-xs font-medium text-foreground/90">{t("backgroundTasks.runningCount", { count: live.length })}</span>
+						<span className="shrink-0 text-xs font-medium text-foreground">{t("backgroundTasks.runningCount", { count: live.length })}</span>
 					) : null}
 					{live.length > 0 && failedCount > 0 ? (
 						<span aria-hidden="true" className="text-caption text-muted-foreground">
@@ -383,9 +394,9 @@ export function ComposerBackgroundTasks({ sessionId, reading, onOpenTask, seenFa
 				{!several || open
 					? tasks.map((task) => (
 							<li key={`${task.id}:${task.runId ?? ""}`} data-task-id={task.id} className="flex h-8 min-w-0 items-center gap-2">
-								{!several ? <SquareTerminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : null}
+								{!several ? <SquareTerminal aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" /> : null}
 								{opener(task, <>
-									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground/90" title={task.description?.trim() || name(task)}>
+									<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={task.description?.trim() || name(task)}>
 										{name(task)}
 									</span>
 									{/* A live task shows no mark; say its state to screen readers, as failures say theirs. */}

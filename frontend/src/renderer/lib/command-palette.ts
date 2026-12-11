@@ -23,6 +23,7 @@ import {
 } from "./session-reviews";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
+import { withoutBotSessions } from "./bots";
 import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
@@ -30,6 +31,8 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
+import type { ArtifactRow } from "./artifacts";
+import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
 export type CommandGroupId =
@@ -44,6 +47,8 @@ export type CommandGroupId =
 	| "prs"
 	| "settings"
 	| "global"
+	/** The person's artifacts, by name; listed only while searching. */
+	| "artifacts"
 	/** Session-text matches from the local search index. */
 	| "search";
 
@@ -90,6 +95,8 @@ export type CommandAction =
 	| { kind: "resume-session"; projectId: string; sessionId: string }
 	| { kind: "copy-branch"; branch: string }
 	| { kind: "open-pr"; url: string }
+	/** Opens an artifact's preview on the Artifacts page. */
+	| { kind: "open-artifact"; row: ArtifactRow; projectName: string }
 	| { kind: "copy-pr-url"; url: string }
 	| { kind: "trigger-review"; sessionId: string }
 	| { kind: "toggle-theme" }
@@ -195,7 +202,7 @@ export type CommandPaletteContext = {
 
 // Sessions sit above Projects, as in the sidebar. The palette places
 // session-text matches itself (see CommandPalette's groups).
-export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "prs", "settings", "global"];
+export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "artifacts", "prs", "settings", "global"];
 
 const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	// The palette draws this heading as the session itself.
@@ -207,6 +214,7 @@ const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	content: "command.group.content",
 	messages: "command.group.messages",
 	projects: "command.group.projects",
+	artifacts: "command.group.artifacts",
 	sessions: "command.group.sessions",
 	prs: "command.group.prs",
 	settings: "command.group.settings",
@@ -532,7 +540,10 @@ export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectAct
 		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id }, { disabled: ctx.restarting });
 	}
 	if (!isStandalone && !isAgent) {
-		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } });
+		// It was "Open dashboard" until it took the app's own word. A search for the
+		// old name still finds it: the English word, and the old word and whole old
+		// label in the language on screen (never shown, only matched).
+		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
 	}
 	if (archivedCount > 0) {
 		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id }, { state: String(archivedCount) });
@@ -679,7 +690,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// person now (input, CI, conflicts, changes requested), then their review
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)).map((session) => ({ workspace, session })))
 		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
@@ -707,7 +718,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// Most recently worked in first, so the blank palette's few rows are the
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions)
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))
 			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
@@ -978,6 +989,14 @@ function wordAnchoredSubsequence(q: string, title: string): boolean {
  * Developer mode's "debug", and "keys" no keyword "monkeys".
  */
 export function matchScore(query: string, item: CommandItem): number {
+	const score = commandMatchScore(query, item);
+	// An artifact row is listed only once searchArtifacts matched it (by name,
+	// project, sharer or session, inside a word too), so it stays, below every
+	// stronger match.
+	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
+}
+
+function commandMatchScore(query: string, item: CommandItem): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
@@ -1120,14 +1139,22 @@ export function displayGroups(
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => {
+			const ranked = group.items
+				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
+			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
 }
 
-const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];
+const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "artifacts", "prs"];
 
 function searchGroupRank(id: string): number {
 	const rank = SEARCH_GROUP_ORDER.indexOf(id as CommandGroupId);
@@ -1329,3 +1356,30 @@ const SEARCH_KIND_LABELS: Record<string, string> = {
 	command: "command",
 	path: "file",
 };
+
+/** Artifact rows a search lists at most, so a large library never crowds out commands. */
+export const PALETTE_ARTIFACT_ROWS = 5;
+
+/**
+ * Palette rows for artifacts a search matched (best first, see
+ * searchArtifacts): each opens the artifact's preview. They only show while
+ * searching, under their own heading.
+ */
+export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLabels?: ReadonlyMap<string, string>): CommandItem[] {
+	return matches.slice(0, PALETTE_ARTIFACT_ROWS).map((item) => {
+		const { row } = item;
+		const place = row.sessionTitle && !row.shared ? `${row.sessionTitle} · ${item.groupName}` : item.groupName;
+		// A remote host's artifact can share every visible label with this computer's.
+		const machine = row.hostId ? hostLabels?.get(row.hostId) ?? row.hostId : undefined;
+		return {
+			id: `artifact:${item.key}`,
+			group: "artifacts",
+			title: row.name,
+			...(place ? { subtitle: place } : {}),
+			...(machine ? { machine } : {}),
+			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),
+			searchOnly: true,
+			action: { kind: "open-artifact", row, projectName: item.groupName },
+		};
+	});
+}

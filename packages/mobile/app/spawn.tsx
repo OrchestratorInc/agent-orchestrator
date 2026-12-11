@@ -11,23 +11,28 @@ import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
 import { defaultAgent, rankAgents } from "../lib/agentPicker";
 import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
+import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
 import { chatErrorCopy, isChatPreflightError } from "../lib/chatError";
 import { haptics } from "../lib/haptics";
-import { connectedSpawnHosts, initialSpawnHostId, selectSpawnHost, spawnHostRequestIsCurrent, spawnHostSelectionReady } from "../lib/hostRoute";
+import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
-import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged } from "../lib/spawnModel";
-import { appendSpawnAttachments, joinAttachmentErrors, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
+import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
+import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
+import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-composer";
 import { errorAfterEdit, spawnHostState, spawnNotices, START_DROPPED_NOTICE } from "../lib/spawnNotices";
-import { createAgentModelCache, nextConnectionEpoch, type ConnectionEpoch } from "../lib/spawnLoads";
+import { createAgentModelCache, nextConnectionEpoch, provenSpawnConfig, type ConnectionEpoch } from "../lib/spawnLoads";
+import { loadSpawnSkills } from "../lib/spawnSkills";
 import { spawnEffortChoices, spawnEffortToSend } from "../lib/modelEffort";
 import { useApp } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
+import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
 import { connectedAgents } from "../lib/cloud/agents";
+import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { cloudPlanBlock, cloudSessionBilled, planBlocksCloudSetup } from "../lib/cloud/plan";
 import { useCloudPlan } from "../lib/cloud/planStore";
@@ -42,21 +47,36 @@ import { Button } from "../lib/ui";
 import { iconSize, radius, space, type } from "../lib/tokens";
 import { approvalOptions, isApprovalMode, resolveApprovalMode, type ApprovalMode } from "../lib/spawnApproval";
 import { modelSheetRoute } from "../lib/sheetResult";
-import { agentAccountLabel, useAgentAccounts } from "../lib/agentAccounts";
+import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
+import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
+import { chatSheetRoute, type AccountPickerState } from "../lib/chat/chatSheetRegistry";
+import { useValueFeed } from "../lib/useValueFeed";
+import { SpawnAccountButton } from "../lib/SpawnAccountButton";
 import { useChatKeyboard } from "../lib/chat/useChatKeyboard";
 import { SYSTEM_GLASS_HEADER } from "../lib/stackScreenOptions";
+import { PillHeaderFrame } from "../lib/headerPill";
 import { useGlassBarInset } from "../lib/useHeaderOverlap";
 import { KEYBOARD_DOCK_GAP } from "../lib/session/keyboardInset";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";
 
+// Android: the chat's pill bar (see `pillHeaderOptions` on the route) over its
+// frost; the page holds itself below the bar through `useGlassBarInset`.
 export default function SpawnScreen() {
+	return (
+		<PillHeaderFrame>
+			<SpawnPage />
+		</PillHeaderFrame>
+	);
+}
+
+function SpawnPage() {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
 	const { projectId: routeProjectId, hostId: routeHostId } = useLocalSearchParams<{ projectId?: string; hostId?: string }>();
-	const { hostStates, cloud, activeProjectId, currentHostId, configForHost, switchHost, setActiveProject, spawn, configResolved, phoneNetwork } = useApp();
+	const { hostStates, cloud, activeProjectId, currentHostId, configForHost, switchHost, setActiveProject, spawn, configResolved, phoneNetwork, refreshHost } = useApp();
 	const cloudState = useCloud();
 	// Orchestrator Cloud is the picker's last choice, after the connected machines, while signed in.
 	const machineHosts = useMemo(() => connectedSpawnHosts(hostStates), [hostStates]);
@@ -65,7 +85,21 @@ export default function SpawnScreen() {
 	// out, or failed. A Cloud draft's page waits for it before picking.
 	const cloudResolved = Boolean(cloud) || (cloudState.status !== "loading" && cloudState.status !== "connecting");
 	const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+	// The machine the page last asked for. Until a render shows it, effects later
+	// in the same commit still see the machine being left (see the project seed).
+	const selectionTarget = useRef<string | null>(null);
+	const selectHost = (hostId: string | null) => {
+		selectionTarget.current = hostId;
+		setSelectedHostId(hostId);
+	};
 	const hostSelectionInitialized = useRef(false);
+	// Set once a machine is picked by hand, or the one chosen for the person can
+	// be used: until then the page keeps choosing (see autoSpawnHostId).
+	const hostSettled = useRef(false);
+	// The person has edited the form (any control, typing or dictation). From
+	// then on the chosen machine stays: a move would clear their choices and
+	// send Start to a machine they never picked.
+	const formEdited = useRef(false);
 	// State, not a ref: what was typed while the saved New task draft was being
 	// read is saved as soon as the read is done (see the draft below).
 	const [draftRestored, setDraftRestored] = useState(false);
@@ -74,7 +108,12 @@ export default function SpawnScreen() {
 	const catalogGeneration = useRef(0);
 	const selectedHost = hostStates.find((host) => host.hostId === selectedHostId);
 	const cloudSelected = isCloudHost(selectedHostId);
-	const config = selectedHostId && !cloudSelected ? configForHost(selectedHostId) : null;
+	const liveConfig = selectedHostId && !cloudSelected ? configForHost(selectedHostId) : null;
+	// A machine can be chosen while it reconnects, so the page's own requests
+	// wait for a connection the machine has answered a poll on (provenSpawnConfig).
+	const provenConfig = useRef<ServerConfig | null>(null);
+	const config = provenSpawnConfig(provenConfig.current, liveConfig, selectedHost?.connection ?? "closed");
+	if (config) provenConfig.current = config;
 	// The pickers load once per machine, not once per connection. An app switch
 	// drops the connection and brings it back, and the loads below used to empty
 	// every picker and fetch it all again each time. Each remembers what it last
@@ -116,19 +155,53 @@ export default function SpawnScreen() {
 		return selected ? [{ id: selected.hostId, label: selected.name }, ...connectedHosts] : connectedHosts;
 	}, [connectedHosts, hostStates, selectedHostId]);
 
+	// Back from the background every machine is reconnecting, and a choice made
+	// once then stuck: no machine, another machine or Cloud. The page keeps
+	// choosing until a machine is picked or the chosen one can be used, so the
+	// default (or the route's, or the draft's) shows at once and is ready as
+	// soon as it answers.
 	useEffect(() => {
-		if (hostSelectionInitialized.current) return;
+		if (hostSettled.current) return;
+		// Read here, not where the edit happened, so an edit made before any
+		// machine was chosen never leaves the page on none.
+		if (formEdited.current && selectedHostId !== null) {
+			hostSettled.current = true;
+			return;
+		}
 		// The saved draft is read first: restored, it goes back to its own machine.
 		if (!draftRestored) return;
-		const draftHostId = restoredHostId.current;
-		// Unrouted, a restored draft's machine is the one waited for: picking
-		// another while it is still connecting would move its draft there.
-		const awaitedHostId = routeHostId ?? draftHostId ?? undefined;
-		if (!spawnHostSelectionReady({ routeHostId: awaitedHostId, configResolved, hosts: hostStates, connectedMachineCount: machineHosts.length, cloudResolved })) return;
+		const now = Date.now();
+		const auto = autoSpawnHostId({
+			routeHostId,
+			draftHostId: restoredHostId.current ?? undefined,
+			currentHostId: currentHostId ?? undefined,
+			hosts: hostStates.map((host) => ({ hostId: host.hostId, ready: machineHosts.some((item) => item.id === host.hostId), state: spawnHostState(host, phoneNetwork, now) })),
+			cloud: Boolean(cloud),
+			configResolved,
+			cloudResolved,
+		});
+		if (!auto.settled) return;
 		hostSelectionInitialized.current = true;
-		const preferredHostId = draftHostId && connectedHosts.some((host) => host.id === draftHostId) ? draftHostId : currentHostId ?? undefined;
-		setSelectedHostId(initialSpawnHostId({ routeHostId, currentHostId: preferredHostId, hosts: connectedHosts }));
-	}, [cloudResolved, configResolved, connectedHosts, currentHostId, draftRestored, hostStates, machineHosts, routeHostId]);
+		if (auto.hostId !== selectedHostId) {
+			if (selectedHostId !== null) resetHostChoice();
+			selectHost(auto.hostId);
+		}
+		// Usable now: kept from here on, so a later blip never moves the page.
+		if (isCloudHost(auto.hostId) || machineHosts.some((host) => host.id === auto.hostId)) hostSettled.current = true;
+		// resetHostChoice only clears state; it changes with every render.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [cloud, cloudResolved, configResolved, currentHostId, draftRestored, hostStates, machineHosts, phoneNetwork, routeHostId, selectedHostId]);
+
+	// Opened on a machine whose last try failed, ask again now instead of at the
+	// next recovery try: the person is waiting to use it. Once per machine; the
+	// store's own retries take over after that.
+	const retriedHost = useRef<string | null>(null);
+	useEffect(() => {
+		if (!selectedHostId || cloudSelected || retriedHost.current === selectedHostId) return;
+		if (!spawnHostNeedsRetry(selectedHost && { connection: selectedHost.connection, loading: selectedHost.loading, config: liveConfig })) return;
+		retriedHost.current = selectedHostId;
+		void refreshHost(selectedHostId).catch(() => {});
+	}, [cloudSelected, liveConfig, refreshHost, selectedHost, selectedHostId]);
 
 	const [projectId, setProjectId] = useState<string | null>(null);
 	// Only a session the plan pays for is the plan's to stop: Coder the
@@ -172,6 +245,8 @@ export default function SpawnScreen() {
 	// A paste that came in while a pick was loading, said again when it ends.
 	const missedPaste = useRef(false);
 	const [attachmentError, setAttachmentError] = useState<string>();
+	// A Cloud task's files going up, shown while a slow link sends them.
+	const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number }>();
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
 	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
@@ -206,8 +281,8 @@ export default function SpawnScreen() {
 		const settingUp = restoredAccount && (selectedHostId === null || (selectedHostId === restoredAccount.hostId && !harness));
 		if (restoredAccount && !settingUp) setRestoredAccount(null);
 	}, [restoredAccount, selectedHostId, harness]);
-	const accountOptions = useMemo(() => spawnAccounts.accounts.filter((account) => account.signedIn).map((account) => ({ id: account.id, label: agentAccountLabel(account, spawnAccounts.accounts) })), [spawnAccounts.accounts]);
 	const shownAccountId = accountPick || spawnAccounts.accounts.find((account) => account.default)?.id;
+	const shownAccount = spawnAccounts.accounts.find((account) => account.id === shownAccountId);
 	const [projectDetail, setProjectDetail] = useState<ProjectDetail>();
 	const [projectDetailLoadedFor, setProjectDetailLoadedFor] = useState<string | null>(null);
 	const [modelLoading, setModelLoading] = useState(false);
@@ -245,6 +320,8 @@ export default function SpawnScreen() {
 			? { ...draftOwner, hostId: restoredHostId.current }
 			: draftOwner;
 		draftSaver.schedule({ prompt, attachments, owner, selections: draftSelections, ...(current ? { request: current } : {}) });
+		// A Cloud start with files kept for this request id lives as long as the draft that can send it again.
+		if (current) keepCloudFileStart(current.id);
 	}, [accountKnown, attachments, draftOwner, draftRestored, draftSaver, draftSelections, prompt, selectedHostId]);
 	// Puts back what a restored draft had picked. The machine is picked once the
 	// list of machines is known (above); a model or agent picked stays picked.
@@ -280,6 +357,9 @@ export default function SpawnScreen() {
 			// Text typed or files added before the draft was read are the page's
 			// now: the old draft neither replaces nor joins them.
 			if (promptRef.current || attachmentsRef.current.length) return;
+			// What the person chose for the draft's machine: the page keeps that
+			// machine, as after an edit, so a move never clears or overwrites it.
+			formEdited.current = true;
 			setPrompt(draft.prompt);
 			attachmentsRef.current = draft.attachments;
 			setAttachments(draft.attachments);
@@ -335,12 +415,14 @@ export default function SpawnScreen() {
 	// Dictation edits the form too, so it clears a dropped Start's notice.
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => {
 		setError(errorAfterEdit);
+		formEdited.current = true;
 		setPrompt((old) => old ? `${old} ${spoken}` : spoken);
 	}, []) });
 	const listening = voice.state === "starting" || voice.state === "recording";
 	// The composer docks to the bottom as the chat's does, on the same keyboard
 	// avoidance: its resting inset closes to the keyboard gap as the keys rise.
-	// The page sits below the stack's opaque bar, so the avoider counts it.
+	// On iOS the page sits below the stack's bar, so the avoider counts it; on
+	// Android it runs under the clear pill bar, and the offset is iOS's alone.
 	const chatKeyboard = useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER });
 	const glassInset = useGlassBarInset();
 	const keyboard = useReanimatedKeyboardAnimation();
@@ -362,6 +444,9 @@ export default function SpawnScreen() {
 	// seeded first would stick.
 	const lastProject = useLastProject(selectedHostId);
 	useEffect(() => {
+		// Moved this commit by the choosing effect: these values are still the
+		// machine being left, and its project would replace the reset's.
+		if (selectionTarget.current !== selectedHostId) return;
 		if (!lastProject.loaded) return;
 		const resolved = resolveSpawnProject(
 			// Standalone holds only where it is offered: a machine always, Cloud when its control plane says so.
@@ -439,7 +524,7 @@ export default function SpawnScreen() {
 	// "Default model" when nothing is picked and the project pins nothing: the
 	// default row then names the catalog's default, which the task sends
 	// (modelOverride). Not "Automatic", which reads as an approval mode.
-	const displayedModelLabel = displayedModel ? menuModelName(currentModels.find((item) => item.id === displayedModel)?.label ?? displayedModel) : "Default model";
+	const displayedModelLabel = displayedModel ? spawnModelLabel(harness, currentModels, displayedModel) : "Default model";
 	const projectApproval = projectDetail?.config?.worker?.agentConfig?.permissions ?? projectDetail?.config?.agentConfig?.permissions;
 	const approvalMode = resolveApprovalMode({ harness, chosen: approvalChoice, projectMode: projectApproval });
 	const modelSelection = modelTouched ? model : "__auto__";
@@ -469,17 +554,23 @@ export default function SpawnScreen() {
 	// model's levels. With nothing picked and no default named, the levels are
 	// a stand-in's, which picking one pins.
 	const aliasModel = harness === "claude-code" && runningModel && !runningModel.efforts?.length ? claudeAliasModel(currentModels, runningModel.id) : undefined;
-	const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
-	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, effort), [effort, effortModel]);
+	const variantModel = variantEffortModel(harness, currentModels, runningModel?.id);
+	const effortModel = variantModel ?? aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
+	// A variant's level is its id's, so an effort restored from an older draft cannot show another one.
+	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, variantModel ? undefined : effort), [effort, effortModel, variantModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
-	// names no default. Not a stand-in's fallback: no model is sent with it.
+	// names no default, and on Cloud any level shown. Not a stand-in's
+	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
-	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);
+	// A variant's level is in its model id, so none is sent, as on desktop.
+	const chosenEffort = variantModel ? undefined : spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	// The level the person picked, of the one sent: what a Start's identity compares.
+	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
 		agent.id,
-		menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__"),
+		menuModels(agent.id === harness ? currentModels : agentModelLists[agent.id] ?? [], agent.id === harness ? modelSelection : "__auto__", MENU_MODEL_LIMIT, agent.id),
 	])), [agentModelLists, agents, currentModels, harness, modelSelection]);
 	const hostNotices = selectedHostId === null && hostSelectionInitialized.current
 		? [routeHostId ? "That machine is not connected." : "No connected machines are available."]
@@ -487,8 +578,22 @@ export default function SpawnScreen() {
 	// On Free the plan is the only thing to say: the project and agent hints
 	// point at entries Free hides, so they would send the person nowhere.
 	const setupBlocked = planBlocksCloudSetup(planBlock);
+	// Cloud takes files where the organization's plan does, on the task's first
+	// Chat message; elsewhere attaching is off rather than refused after a pick.
+	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
+	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
+	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
+	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
+	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
+	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
+	const cloudFileNotice = !cloudSelected || attachments.length === 0 || !cloudState.org ? undefined
+		: cloudFileLimit === undefined ? "Cloud doesn't take files on this plan. Remove them to start."
+		: mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
+		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
+		: undefined;
 	const cloudNotices = [
 		...(planBlock ? [planBlock.message] : []),
+		...(cloudFileNotice ? [cloudFileNotice] : []),
 		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? ["Create a cloud project first: choose New cloud project from the project menu."] : []),
 	];
 	const notices = [...hostNotices, ...cloudNotices, ...(setupBlocked ? [] : spawnNotices({
@@ -503,8 +608,10 @@ export default function SpawnScreen() {
 		agentCount: agents.length,
 		modelError,
 	}))];
+	const uploading = busy && uploadProgress !== undefined && uploadProgress.uploaded < uploadProgress.total;
 	const hasComposerMessage = Boolean(
-		notices.length > 0
+		uploading
+		|| notices.length > 0
 		|| attachmentError
 		|| listening
 		|| voice.error
@@ -684,6 +791,19 @@ export default function SpawnScreen() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [cloudSelected, connected, epoch, harness, projectId, reloadKey, selectedHostId]);
 
+	// The "/" list's skills, read from the machine when it opens, as a new chat
+	// on the desktop lists them before the agent starts. A Cloud task's agent
+	// runs in its sandbox, away from this machine's skill folders.
+	// The open "/" list, drawn over the page above the composer (see below).
+	const [suggestionOverlay, setSuggestionOverlay] = useState<SpawnSuggestionOverlay | null>(null);
+	const latestConfig = useRef(config);
+	latestConfig.current = config;
+	const skillsProjectId = !projectId || projectId === STANDALONE_PROJECT ? undefined : projectId;
+	const loadSkills = useMemo(() => {
+		if (cloudSelected || !selectedHostId || !harness) return undefined;
+		return () => loadSpawnSkills(latestConfig.current, selectedHostId, harness, skillsProjectId);
+	}, [cloudSelected, harness, selectedHostId, skillsProjectId]);
+
 	// Loads that failed while the desktop was unreachable run again once the
 	// board's poll reconnects. Keyed on the reconnect, not on the errors, so an
 	// endpoint that keeps failing while connected can't loop.
@@ -700,6 +820,7 @@ export default function SpawnScreen() {
 	// change emptying the composer) leave it.
 	const edited = <A extends unknown[]>(change: (...args: A) => void) => (...args: A) => {
 		setError(errorAfterEdit);
+		formEdited.current = true;
 		change(...args);
 	};
 
@@ -708,8 +829,9 @@ export default function SpawnScreen() {
 	// A cleared catalog is not loaded any more: picking the same agent or
 	// project again (A, B, then A) loads it again rather than leaving it empty.
 	const resetModelSource = () => { clearModelOverride(); loadedFor.current.models = undefined; setModelCatalog(undefined); setModelError(undefined); };
-	const chooseHost = (nextHostId: string) => {
-		if (nextHostId === selectedHostId) return;
+	// Clears what was chosen for the machine being left: a project id is never
+	// carried across machines. Shared by a pick by hand and the page's own choice.
+	const resetHostChoice = () => {
 		catalogGeneration.current += 1;
 		setProjectId(null);
 		setHarness("");
@@ -728,8 +850,14 @@ export default function SpawnScreen() {
 		setError(null);
 		setOfferTUI(false);
 		requestRef.current = undefined;
+	};
+	const chooseHost = (nextHostId: string) => {
+		if (nextHostId === selectedHostId) return;
+		// Picked by hand: the page stops choosing for the person.
+		hostSettled.current = true;
+		resetHostChoice();
 		// Cloud is never the default machine: choosing it here leaves that alone.
-		void selectSpawnHost(nextHostId, { select: setSelectedHostId, persistDefault: isCloudHost(nextHostId) ? async () => {} : switchHost })
+		void selectSpawnHost(nextHostId, { select: selectHost, persistDefault: isCloudHost(nextHostId) ? async () => {} : switchHost })
 			.catch(() => setError("Could not make that machine the default. Try again."));
 	};
 	const changeProject = (nextProjectId: string | null) => {
@@ -775,6 +903,11 @@ export default function SpawnScreen() {
 		setModelTouched(true);
 	};
 	const selectEffort = (nextEffort: string) => {
+		if (variantModel) {
+			const variant = modelVariantAtEffort(currentModels, variantModel.id, nextEffort);
+			if (variant) selectModel(variant);
+			return;
+		}
 		if (!runningModel && effortModel) {
 			setModel(effortModel.id);
 			setModelTouched(true);
@@ -801,10 +934,8 @@ export default function SpawnScreen() {
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
 	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string): Promise<number> => {
 		if (pickingAttachments.current) return 0;
-		if (cloudSelected) {
-			setAttachmentError("Cloud tasks can't take attachments yet. Start the task, then add files in its chat.");
-			return 0;
-		}
+		// The attach button is off where these files can't go; a paste lands nowhere.
+		if (!takesFiles) return 0;
 		pickingAttachments.current = true;
 		setAttachmentError(undefined);
 		// The pick's own result would replace the paste-again notice, so it is
@@ -822,9 +953,9 @@ export default function SpawnScreen() {
 			if (draftAccountRef.current !== pickedFor) return 0;
 			if (!picked) { setAttachmentError(missed()); return 0; }
 			const before = attachmentsRef.current;
-			const next = await readSpawnAttachments(before, picked);
+			const next = await readSpawnAttachments(before, picked, fileLimit);
 			if (draftAccountRef.current !== pickedFor) return 0;
-			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length));
+			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length), fileLimit);
 			const added = merged.attachments.length - attachmentsRef.current.length;
 			attachmentsRef.current = merged.attachments;
 			setAttachments(merged.attachments);
@@ -903,6 +1034,7 @@ export default function SpawnScreen() {
 		holding.current = true;
 		setError(null);
 		setOfferTUI(false);
+		setUploadProgress(undefined);
 		try {
 			const request = {
 				hostId: selectedHostId,
@@ -917,19 +1049,20 @@ export default function SpawnScreen() {
 				// picker names the project's mode, which the daemon applies anyway.
 				approvalMode: approvalChoice === approvalMode ? approvalChoice : undefined,
 				mode,
-				attachments: attachmentsRef.current.map(({ mimeType, data }) => ({ mimeType, data })),
+				attachments: attachmentsRef.current.map(({ mimeType, data, name }) => ({ mimeType, data, name })),
 			};
 			const { attachments: _, ...requestFields } = request;
 			// A request is what the person chose. The default row's model is the
 			// catalog's, which a re-read can change between a Start whose answer
 			// was lost and its retry: the retry keeps the id, and the model it
 			// went with, so the server matches it instead of starting a second worker.
-			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched) });
+			// So does an unpicked effort, the catalog's default on Cloud.
+			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });
 			// Compared by content, not by object: attachments read back from a
 			// restored draft are the same files the last Start sent.
 			const sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
 				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}) };
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };
 			requestRef.current = sent;
 			// The request id is on the phone before the request leaves: closed
 			// after the daemon took the task but before the draft is cleared, the
@@ -947,7 +1080,7 @@ export default function SpawnScreen() {
 				setBusy(false);
 				return;
 			}
-			const session = await spawn({ ...request, model: sent.model, clientRequestId: sent.id });
+			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
 			// Start's: another open page's draft saved meanwhile stays.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
@@ -982,6 +1115,7 @@ export default function SpawnScreen() {
 			if (startRefused(e)) requestRef.current = undefined;
 			setError(spawnErrorCopy(e));
 			setOfferTUI(mode === "chat" && isChatPreflightError(e));
+			setUploadProgress(undefined);
 			setBusy(false);
 		}
 	};
@@ -995,6 +1129,29 @@ export default function SpawnScreen() {
 	}, [busy, navigation]);
 
 	const harnessLabel = agents.find((item) => item.id === harness)?.label;
+
+	// The account's avatar in the bar opens the machine's accounts, each with
+	// its usage. Read through a ref so the bar's button stays the same one.
+	// The sheet follows the accounts while it is up, so the reload it starts
+	// (fresh usage, an account signed out) reaches the rows it shows.
+	const accountPicker = useMemo<AccountPickerState>(() => ({
+		options: agentAccountOptions(spawnAccounts.accounts, shownAccountId, (account) => <AccountUsageAvatar account={account} size={28} />),
+		selected: shownAccountId ?? "",
+	}), [shownAccountId, spawnAccounts.accounts]);
+	const subscribeAccountPicker = useValueFeed(accountPicker);
+	const openAccountsRef = useRef<() => void>(() => {});
+	openAccountsRef.current = () => {
+		const machine = hostOptions.find((host) => host.id === selectedHostId)?.label;
+		void spawnAccounts.reload().catch(() => undefined);
+		router.push(chatSheetRoute({
+			kind: "account-picker",
+			subtitle: [harnessLabel, machine].filter(Boolean).join(" on "),
+			...accountPicker,
+			subscribe: subscribeAccountPicker,
+			onSelect: edited(setAccountPick),
+		}));
+	};
+	const openAccounts = useCallback(() => openAccountsRef.current(), []);
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
@@ -1008,14 +1165,20 @@ export default function SpawnScreen() {
 			behavior={chatKeyboard.behavior}
 			keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}
 		>
+			<SpawnAccountButton account={shownAccount} accounts={spawnAccounts.accounts} onPress={openAccounts} />
+			{/* The room and the dock share one unpadded frame, so the "/" list's
+			    layer below can be measured from the dock's own bottom. */}
+			<View style={styles.stage}>
 			{/* The empty conversation the task will become. A tap there puts the
 			    keyboard away, as it does over a conversation. */}
 			<Pressable accessible={false} style={styles.room} onPress={Keyboard.dismiss} />
 
+			<SpawnSuggestionHost.Provider value={setSuggestionOverlay}>
 			<Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
 				{hasComposerMessage ? <View style={styles.messages}>
 					{notices.map((notice) => <Text key={notice} style={styles.warn}>{notice}</Text>)}
 					{attachmentError ? <Text style={styles.warn}>{attachmentError}</Text> : null}
+					{uploading ? <Text accessibilityLiveRegion="polite" style={styles.status}>{uploadProgress.total > 1 ? `Uploading ${uploadProgress.uploaded + 1} of ${uploadProgress.total}…` : "Uploading…"}</Text> : null}
 					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
 					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
@@ -1036,9 +1199,6 @@ export default function SpawnScreen() {
 						: [...unlistedProject, ...projects.map((item) => ({ id: item.id, label: item.name, icon: "folder" as const })), { id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: true }]}
 					projectId={projectId}
 					onSelectProject={edited(changeProject)}
-					accounts={accountOptions}
-					accountId={shownAccountId}
-					onSelectAccount={edited(setAccountPick)}
 					agents={agents.filter((item) => item.selectable).map((item) => ({ id: item.id, label: item.label }))}
 					harness={harness}
 					onSelectHarness={edited(selectAgent)}
@@ -1057,10 +1217,12 @@ export default function SpawnScreen() {
 					onSelectEffort={edited(selectEffort)}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
-					onPasteImages={busy ? null : edited(pasteImages)}
+					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}
+					attachDisabled={!takesFiles}
 					voice={{ state: voice.state, partial: voice.partial, subscribeLevel: voice.subscribeLevel, onToggleLatched: voice.toggleLatched }}
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
+					onLoadSkills={loadSkills}
 					placeholder={harnessLabel ? `Ask ${harnessLabel}` : "What should this worker do?"}
 					attachments={<ComposerAttachmentTray
 						items={trayItems}
@@ -1073,9 +1235,24 @@ export default function SpawnScreen() {
 					/>}
 					onSpawn={() => { void onSpawn(); }}
 					busy={busy}
-					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock)}
+					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
 			</Animated.View>
+			</SpawnSuggestionHost.Provider>
+
+			{/* The "/" list floats over the page, just above the composer, rather
+			    than taking room in the dock: the machine and project rows stay put
+			    under it. It rises with the dock over the keyboard, and only the list
+			    itself takes touches. It stands on the page's own colour, as the
+			    chat's list stands on its dock's fade, so the rows under it don't
+			    show through its glass. */}
+			{suggestionOverlay ? <Animated.View
+				pointerEvents="box-none"
+				style={[styles.suggestionLayer, { paddingBottom: restingInset + suggestionOverlay.composerHeight + space.xs }, dockRise]}
+			>
+				<View style={styles.suggestionBackdrop}>{suggestionOverlay.panel}</View>
+			</Animated.View> : null}
+			</View>
 		</KeyboardAvoidingView>
 	);
 }
@@ -1094,10 +1271,17 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		// The page a conversation is drawn on, since this is where one begins.
 		screen: { flex: 1, backgroundColor: t.bgBase },
+		stage: { flex: 1 },
 		room: { flex: 1 },
+		// Spans the stage, the list at its foot: in the dock's side margin, and
+		// over the composer by the composer's height and the dock's gap.
+		suggestionLayer: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, paddingHorizontal: space.sm, justifyContent: "flex-end" },
+		// The list's own corners (ComposerSuggestionPanel), filled with the page.
+		suggestionBackdrop: { backgroundColor: t.bgBase, borderRadius: radius.xl, borderCurve: "continuous" },
 		// The chat composer's dock: its side margin and the gap to the keyboard.
-		dock: { paddingHorizontal: space.md, paddingTop: space.xs, gap: space.xs },
+		dock: { paddingHorizontal: space.sm, paddingTop: space.xs, gap: space.xs },
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
+		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

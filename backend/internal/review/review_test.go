@@ -728,6 +728,83 @@ func TestTriggerSpawnsNewReviewerAndRecordsRunAfterLaunch(t *testing.T) {
 	}
 }
 
+// stubKiroEffortProbe replaces the Kiro CLI version probe for one test.
+func stubKiroEffortProbe(t *testing.T, supported, known bool, version string) {
+	t.Helper()
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { return supported, known, version }
+	t.Cleanup(func() { kiroEffortProbe = original })
+}
+
+func TestTriggerChecksPerPassKiroEffort(t *testing.T) {
+	// Kiro only warns about an unknown level and runs at the model default, so
+	// a per-pass level for a Kiro reviewer must fail before anything launches.
+	stubKiroEffortProbe(t, true, true, "2.37.1")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "hihg"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `effort "hihg" is not a Kiro level`) {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the Kiro levels", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	res, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if err != nil || !launcher.spawned || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger high = %+v, %v, spawned=%v effort=%q; want a Kiro pass at high", res, err, launcher.spawned, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerRefusesPerPassKiroEffortOnCLIWithoutEffort(t *testing.T) {
+	// Kiro CLI before 2.6 has no `chat --effort`, and the reviewer adapter drops
+	// the level there. A level the pass asked for must fail the trigger, as it
+	// fails a Kiro worker spawn, instead of running at the model default (#9356).
+	stubKiroEffortProbe(t, false, true, "2.5.0")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Kiro CLI 2.5.0 has no --effort; it needs 2.6.0 or newer") {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the minimum version", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	// A pass without its own level still runs: inherited levels are dropped by
+	// the adapter on such a CLI, as before.
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{}); err != nil || !launcher.spawned {
+		t.Fatalf("Trigger without effort = %v, spawned=%v; want the pass to run", err, launcher.spawned)
+	}
+}
+
+func TestTriggerLeavesPerPassKiroEffortToTheCLIWhenTheVersionIsUnknown(t *testing.T) {
+	stubKiroEffortProbe(t, false, false, "")
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"}); err != nil || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger = %v, effort=%q; want the pass to run at high", err, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
+func TestTriggerDoesNotProbeKiroForOtherReviewers(t *testing.T) {
+	probes := 0
+	original := kiroEffortProbe
+	kiroEffortProbe = func(context.Context) (bool, bool, string) { probes++; return false, true, "2.5.0" }
+	t.Cleanup(func() { kiroEffortProbe = original })
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerCodex, domain.AgentConfig{Effort: "high"}); err != nil || probes != 0 {
+		t.Fatalf("Codex trigger = %v with %d Kiro probes, want it to run without probing", err, probes)
+	}
+}
+
 func TestTriggerPersistsChatModeBeforeCreatingReviewerConversation(t *testing.T) {
 	ctx := context.Background()
 	store := newSQLiteReviewStore(t)
@@ -2140,6 +2217,118 @@ func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 	}
 	if store.review.AgentSessionID != "" {
 		t.Fatalf("replacement should clear stale native session id when launch reports none, got %q", store.review.AgentSessionID)
+	}
+}
+
+// A live pane or resumed native session keeps the model it started with, so a
+// reviewer model that changed since the last launch (here the worker's own
+// reviewer config, with no trigger override) relaunches without resuming.
+func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lastModel string
+		wantFresh bool
+	}{
+		{name: "changed", lastModel: "model-a", wantFresh: true},
+		{name: "unchanged", lastModel: "model-b", wantFresh: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+				runs: []domain.ReviewRun{{
+					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
+					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel,
+					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
+				}},
+			}
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+			launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+				t.Fatalf("Trigger: %v", err)
+			}
+			if !tc.wantFresh {
+				if launcher.spawned || !launcher.notified {
+					t.Fatalf("unchanged model should notify the live pane: %+v", launcher)
+				}
+				return
+			}
+			if !launcher.spawned || launcher.notified {
+				t.Fatalf("changed model should relaunch, not notify the live pane: %+v", launcher)
+			}
+			if got := launcher.gotSpec.AgentSessionID; got != "" {
+				t.Fatalf("changed model resumed native session %q", got)
+			}
+			if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+				t.Fatalf("spawn model = %q, want model-b", got)
+			}
+			if store.review.AgentSessionID != "" {
+				t.Fatalf("stale native session id kept: %q", store.review.AgentSessionID)
+			}
+		})
+	}
+}
+
+// A changed model must not replace a reviewer that is still running another
+// PR's pass: that would kill the running review, which is not restarted. The
+// new task queues behind it on the live pane.
+func TestTriggerChangedReviewerModelKeepsRunningReviewer(t *testing.T) {
+	store := &fakeStore{
+		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+		runs: []domain.ReviewRun{{
+			ID: "run-a", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha-a",
+			Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
+		}},
+	}
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerClaudeCode
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+	prs := fakePRs{prs: []domain.PullRequest{
+		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"},
+		{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha-a"},
+	}}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if launcher.spawned || launcher.destroyed || !launcher.notified {
+		t.Fatalf("running reviewer should be notified, not replaced: %+v", launcher)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-a" && run.Status != domain.ReviewRunRunning {
+			t.Fatalf("running pass on PR 2 changed to %q", run.Status)
+		}
+		// The kept pane serves the new pass on its own model.
+		if run.ID != "run-a" && run.ReviewerModel != "model-a" {
+			t.Fatalf("queued pass recorded model %q, want the serving model-a", run.ReviewerModel)
+		}
+	}
+
+	// Once both passes end, the model change still applies: the next pass
+	// starts a fresh reviewer instead of resuming the model-a session.
+	for i := range store.runs {
+		store.runs[i].Status = domain.ReviewRunCompleted
+		store.runs[i].Verdict = domain.VerdictApproved
+	}
+	prs.prs[0].HeadSHA = "sha2"
+	launcher.notified, launcher.spawned, launcher.destroyed = false, false, false
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("second Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("changed model should relaunch after the running pass ends: %+v", launcher)
+	}
+	if got := launcher.gotSpec.AgentSessionID; got != "" {
+		t.Fatalf("relaunch resumed native session %q", got)
+	}
+	if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+		t.Fatalf("relaunch model = %q, want model-b", got)
 	}
 }
 

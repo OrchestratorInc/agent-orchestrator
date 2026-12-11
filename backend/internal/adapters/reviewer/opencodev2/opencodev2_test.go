@@ -59,9 +59,14 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	if slicesContain(spec.Argv, "--auto") || slicesContain(spec.Argv, "--dangerously-skip-permissions") {
 		t.Fatalf("reviewer used permissive CLI flag: %#v", spec.Argv)
 	}
-	if !slicesContain(spec.Argv, "--prompt=Review this task.") {
-		t.Fatalf("argv missing task prompt: %#v", spec.Argv)
+	// The task waits for the reviewer agent instead of racing OpenCode's config
+	// load through --prompt.
+	if argvHasPrompt(spec.Argv) || spec.InitialMessage != "Review this task." {
+		t.Fatalf("task delivery = argv %#v, InitialMessage %q; want InitialMessage only", spec.Argv, spec.InitialMessage)
 	}
+	// A release-highlights dialog would cover the agent marker and swallow
+	// the typed task.
+	assertHighlightsOff(t, spec)
 
 	content := inlineConfig(t, spec)
 	var config struct {
@@ -155,10 +160,14 @@ func TestReviewRestoreCommandReappliesReadOnlyPolicy(t *testing.T) {
 	if !spec.NativeResumed || spec.AgentSessionID != "ses_native" {
 		t.Fatalf("restore metadata = %+v", spec)
 	}
-	wantTail := []string{binary, "--standalone", "--session", "ses_native", "--prompt=Resume review."}
+	wantTail := []string{binary, "--standalone", "--session", "ses_native"}
 	if !reflect.DeepEqual(spec.Argv[len(spec.Argv)-len(wantTail):], wantTail) {
 		t.Fatalf("restore argv = %#v, want tail %#v", spec.Argv, wantTail)
 	}
+	if argvHasPrompt(spec.Argv) || spec.InitialMessage != "Resume review." {
+		t.Fatalf("restore task delivery = argv %#v, InitialMessage %q; want InitialMessage only", spec.Argv, spec.InitialMessage)
+	}
+	assertHighlightsOff(t, spec)
 	var config struct {
 		DefaultAgent string `json:"default_agent"`
 		Agents       map[string]struct {
@@ -194,6 +203,129 @@ func TestWrongMajorRejectedBeforeLaunchOrRestore(t *testing.T) {
 	}
 }
 
+func TestIdleRestoreSendsNoTask(t *testing.T) {
+	fakeOpenCode(t, "2.0.0")
+	spec, ok, err := opencodev2.New().ReviewRestoreCommand(context.Background(), ports.ReviewInvocation{
+		ReviewerID:     "review-w1",
+		AgentSessionID: "ses_native",
+		Prompt:         "Reviewer terminal restored; wait for the next task.",
+		SystemPrompt:   "Read only.",
+	})
+	if err != nil || !ok {
+		t.Fatalf("ReviewRestoreCommand = ok %v, err %v", ok, err)
+	}
+	if argvHasPrompt(spec.Argv) || spec.InitialMessage != "" {
+		t.Fatalf("idle restore delivered a task: argv %#v, InitialMessage %q", spec.Argv, spec.InitialMessage)
+	}
+}
+
+func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
+	var provider ports.ReviewerPromptReadinessProvider = opencodev2.New()
+	hints, err := provider.ReviewPromptReadinessHints(context.Background())
+	if err != nil {
+		t.Fatalf("ReviewPromptReadinessHints: %v", err)
+	}
+	// OpenCode 2 renders the selected agent ao-review-<worker> as
+	// Ao-Review-<Worker> once the inline config is active.
+	if hints.MatchRenderedScreen == nil || len(hints.Patterns) != 0 {
+		t.Fatal("expected a structured footer matcher without a raw readiness marker")
+	}
+	if !hints.MatchRenderedScreen("review-w1", "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀\n  commands") {
+		t.Fatal("configured reviewer footer was not recognized")
+	}
+	// 2.4.1 places the composer in the middle of the home screen, with the
+	// version on the bottom row, unlike a resumed conversation.
+	centeredPrompt := "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀" + strings.Repeat("\n", 18)
+	centered := centeredPrompt + "  2.4.1"
+	for _, tc := range []struct {
+		name, bottomRow string
+		want            bool
+	}{
+		{name: "version only", bottomRow: "  2.4.1", want: true},
+		{name: "MCP connected", bottomRow: "  ⊙ 1 MCP /mcps                      2.4.1", want: true},
+		{name: "MCP failed", bottomRow: "  ⊙ 1 MCP failed /mcps               2.4.1", want: true},
+		{name: "wide failed plugins", bottomRow: "  ⊙ 2 plugins failed /plugins                      2.4.1", want: true},
+		{name: "medium failed plugin without command", bottomRow: "  ⊙ 1 plugin failed                         2.4.1", want: true},
+		{name: "MCP and plugins", bottomRow: "  ⊙ 1 MCP /mcps  ⊙ 2 plugins failed /plugins       2.4.1", want: true},
+		{name: "MCP and extension status", bottomRow: "  ⊙ 1 MCP /mcps  index ready                        2.4.1", want: true},
+		{name: "narrow MCP count only", bottomRow: "  ⊙ 1 MCP", want: true},
+		{name: "narrow MCP and plugin counts", bottomRow: "  ⊙ 1 MCP failed  ⊙ 2 plugins failed", want: true},
+		{name: "narrow failed plugin count", bottomRow: "  ⊙ 1 plugin failed", want: true},
+		{name: "unrelated marker without version", bottomRow: "  ⊙ Settings"},
+		{name: "unrelated version suffix", bottomRow: "  Settings                         2.4.1"},
+		{name: "MCP status without version", bottomRow: "  ⊙ 1 MCP /mcps"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hints.MatchRenderedScreen("review-w1", centeredPrompt+tc.bottomRow); got != tc.want {
+				t.Fatalf("centered prompt with bottom row %q ready = %t, want %t", tc.bottomRow, got, tc.want)
+			}
+		})
+	}
+	if hints.MatchRenderedScreen("review-w1", centered+"\n  ┃  Build · Test model\n  ╹▀▀▀▀▀") {
+		t.Fatal("older reviewer box hid the currently selected agent")
+	}
+	for _, box := range []string{
+		"  ┃  Build · Test model\n  ╹▀▀▀▀▀",
+		"  ┃  Ao-Review-W2 · Test model\n  ╹▀▀▀▀▀",
+		"  ┃  Ao-Review-W1 ·\n  ╹▀▀▀▀▀",
+	} {
+		for _, bottomRow := range []string{"  ⊙ 1 MCP", "  ⊙ 2 plugins failed /plugins      2.4.1"} {
+			if hints.MatchRenderedScreen("review-w1", box+strings.Repeat("\n", 18)+bottomRow) {
+				t.Fatalf("status row %q made the wrong or incomplete prompt ready: %q", bottomRow, box)
+			}
+		}
+	}
+	if hints.MatchRenderedScreen("review-w1", centered+"\n  Settings") {
+		t.Fatal("reviewer box above unrelated rendered UI was recognized")
+	}
+	if hints.Timeout < time.Minute || hints.PollInterval <= 0 || hints.Lines <= 0 {
+		t.Fatalf("hints = %+v, want a bounded poll long enough for a slow OpenCode 2 start", hints)
+	}
+	// The marker is drawn in the footer, which raw completed-line output
+	// never contains.
+	if !hints.RenderedScreen {
+		t.Fatalf("hints = %+v, want the rendered screen", hints)
+	}
+	// Before a provider loads, the footer can name the reviewer agent while
+	// Enter opens the connect dialog, so that state holds the task.
+	if !reflect.DeepEqual(hints.BlockingPatterns, []string{"No provider selected"}) {
+		t.Fatalf("blocking patterns = %#v, want the no-provider footer", hints.BlockingPatterns)
+	}
+	// Without the marker the task could run on OpenCode's default agent, so
+	// an expired wait fails the review instead of typing it.
+	if !hints.RequireReady {
+		t.Fatalf("hints = %+v, want RequireReady", hints)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := provider.ReviewPromptReadinessHints(ctx); err == nil {
+		t.Fatal("ReviewPromptReadinessHints ignored a cancelled context")
+	}
+}
+
+func TestReviewCommandKeepsUserTUISettings(t *testing.T) {
+	fakeOpenCode(t, "2.0.0")
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", `{"theme":"mine","highlights":true}`)
+	spec, err := opencodev2.New().ReviewCommand(context.Background(), ports.ReviewInvocation{
+		ReviewerID: "review-w1", WorkspacePath: "/worker", Prompt: "Review.", SystemPrompt: "Read only.",
+	})
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	var cli map[string]any
+	if err := json.Unmarshal([]byte(spec.Env["OPENCODE_CLI_CONFIG_CONTENT"]), &cli); err != nil || cli["highlights"] != false || cli["theme"] != "mine" {
+		t.Fatalf("OPENCODE_CLI_CONFIG_CONTENT = %q, want the user's theme kept and highlights off", spec.Env["OPENCODE_CLI_CONFIG_CONTENT"])
+	}
+
+	t.Setenv("OPENCODE_CLI_CONFIG_CONTENT", `[1]`)
+	if _, err := opencodev2.New().ReviewCommand(context.Background(), ports.ReviewInvocation{
+		ReviewerID: "review-w1", WorkspacePath: "/worker", Prompt: "Review.", SystemPrompt: "Read only.",
+	}); err == nil {
+		t.Fatal("ReviewCommand accepted a non-object OPENCODE_CLI_CONFIG_CONTENT")
+	}
+}
+
 func TestReviewMessageAndCancellation(t *testing.T) {
 	reviewer := opencodev2.New()
 	message, err := reviewer.ReviewMessage(context.Background(), ports.ReviewInvocation{Prompt: "next review"})
@@ -225,6 +357,14 @@ func fakeOpenCode(t *testing.T, version string) (string, string) {
 	return binary, logPath
 }
 
+func assertHighlightsOff(t *testing.T, spec ports.ReviewCommandSpec) {
+	t.Helper()
+	var cli map[string]any
+	if err := json.Unmarshal([]byte(spec.Env["OPENCODE_CLI_CONFIG_CONTENT"]), &cli); err != nil || cli["highlights"] != false {
+		t.Fatalf("OPENCODE_CLI_CONFIG_CONTENT = %q, want release highlights off", spec.Env["OPENCODE_CLI_CONFIG_CONTENT"])
+	}
+}
+
 func inlineConfig(t *testing.T, spec ports.ReviewCommandSpec) string {
 	t.Helper()
 	const prefix = "OPENCODE_CONFIG_CONTENT="
@@ -239,6 +379,15 @@ func inlineConfig(t *testing.T, spec ports.ReviewCommandSpec) string {
 	}
 	t.Fatalf("argv has no %s assignment: %#v", prefix, spec.Argv)
 	return ""
+}
+
+func argvHasPrompt(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--prompt" || strings.HasPrefix(arg, "--prompt=") {
+			return true
+		}
+	}
+	return false
 }
 
 func slicesContain(values []string, want string) bool {
@@ -267,10 +416,12 @@ func globMatches(pattern, value string) bool {
 	return regexp.MustCompile("(?s)^" + expr + "$").MatchString(value)
 }
 
+// dropDataHome drops the worker's data-home and TUI-settings assignments,
+// leaving the config overlay and the OpenCode command.
 func dropDataHome(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	for _, arg := range argv {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") {
 			out = append(out, arg)
 		}
 	}

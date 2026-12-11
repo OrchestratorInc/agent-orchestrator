@@ -97,6 +97,10 @@ func TestCleanup_RecordsReleaseAndSkipsItOnTheNextRun(t *testing.T) {
 			if ws.destroyed != 1 {
 				t.Fatalf("destroyed = %d, want 1", ws.destroyed)
 			}
+			// The session can still be restored, so its agent's conversation stays.
+			if ws.lastDestroyInfo.ReleaseAgentState {
+				t.Fatal("cleanup released the agent's restorable state of a session that can still be restored")
+			}
 		})
 	}
 }
@@ -397,6 +401,28 @@ func TestDeleteSession(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionRemovesPersistedBackgroundTasks(t *testing.T) {
+	m, st, _, _ := newManager()
+	m.dataDir = t.TempDir()
+
+	hostDir := filepath.Join(m.dataDir, "chat-hosts", "mer-1")
+	if err := os.MkdirAll(hostDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	taskFile := filepath.Join(hostDir, "background-tasks.json")
+	if err := os.WriteFile(taskFile, []byte(`[{"taskId":"t","runId":"r","startedAt":"2026-01-01T00:00:00Z"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(taskFile); !os.IsNotExist(err) {
+		t.Fatalf("background task start times survived the session delete: %v", err)
+	}
+}
+
 func TestDeleteImportedKimiSessionCleansPrivateCredentialLinks(t *testing.T) {
 	m, st, _, _ := newManager()
 	agent := &cleaningAgent{}
@@ -438,6 +464,9 @@ func TestDeleteSession_CleansUpFirst(t *testing.T) {
 			if tc.wantCode == "" {
 				if err != nil || ws.destroyed != 1 {
 					t.Fatalf("delete with cleanup = %v, destroyed = %d; want deleted after one teardown", err, ws.destroyed)
+				}
+				if !ws.lastDestroyInfo.ReleaseAgentState {
+					t.Fatal("delete teardown kept the agent's restorable state; nothing can restore it after the delete")
 				}
 				if _, ok := st.sessions["mer-1"]; ok {
 					t.Fatal("session survived its delete")

@@ -15,9 +15,18 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestUsageStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now().UTC()
+	err := s.ApplyUsageChunk(context.Background(), 999, 0, now,
+		domain.SourceCursorState{UpdatedAt: now}, nil)
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
 
 func TestUsageBindingAndSourceIdempotency(t *testing.T) {
 	s := newTestStore(t)
@@ -516,8 +525,8 @@ func TestUsageMutationsEmitSessionUpdatedCDC(t *testing.T) {
 		canonicalUsageTokens(10, 0, 10, 2),
 	)})
 	mustNoError(t, err)
-	// New totals invalidate usage once after the transaction commits.
-	assertUsageSessionUpdatedEvents(t, s, base, sess, 1)
+	// New totals only touch the binding's updated_at, which emits nothing.
+	assertUsageSessionUpdatedEvents(t, s, base, sess, 0)
 
 	base, err = s.LatestSeq(ctx)
 	mustNoError(t, err)
@@ -887,10 +896,9 @@ func tokenOrNil(value *int64) int64 {
 	return *value
 }
 
-// Break caught: per-row enrichment transactions would emit duplicate CDC
-// invalidations for one binding, while a partial transaction could expose only
-// some estimates from one bounded batch.
-func TestApplyUsageCostUpdatesCommitsBatchAndTouchesEachBindingOnce(t *testing.T) {
+// Break caught: a partial transaction could expose only some estimates from one
+// bounded batch.
+func TestApplyUsageCostUpdatesCommitsBatch(t *testing.T) {
 	dataDir := t.TempDir()
 	s := sqlitetest.MustOpenAt(t, dataDir)
 	ctx := context.Background()
@@ -941,18 +949,8 @@ func TestApplyUsageCostUpdatesCommitsBatchAndTouchesEachBindingOnce(t *testing.T
 	}
 	changes, err := s.EventsAfter(ctx, base, 100)
 	mustNoError(t, err)
-	if len(changes) != 2 {
-		t.Fatalf("CDC changes = %+v, want one per affected binding", changes)
-	}
-	seenSessions := map[string]int{}
-	for _, change := range changes {
-		if change.Type != cdc.EventSessionUpdated {
-			t.Fatalf("CDC change = %+v", change)
-		}
-		seenSessions[change.SessionID]++
-	}
-	if seenSessions[string(firstSession.ID)] != 1 || seenSessions[string(secondSession.ID)] != 1 {
-		t.Fatalf("CDC sessions = %+v, want each affected session once", seenSessions)
+	if len(changes) != 0 {
+		t.Fatalf("CDC changes = %+v, want none for cost-only updates", changes)
 	}
 
 	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
@@ -1107,7 +1105,7 @@ WHERE source_event_key = 'legacy-repair'`)
 	if applied != 1 {
 		t.Fatalf("applied legacy repairs = %d, want 1", applied)
 	}
-	assertUsageSessionUpdatedEvents(t, s, base, sess, 1)
+	assertUsageSessionUpdatedEvents(t, s, base, sess, 0)
 
 	var billingProvider, version string
 	var gotTotal int64

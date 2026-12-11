@@ -6,7 +6,7 @@ import { freshMachineSimActive, simulateFreshMachine } from "./fresh-machine-sim
 import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { isExpectedTimeout, markApiError, withApiErrorOwnership } from "./reported-errors";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -106,6 +106,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/readiness",
 	"/api/v1/agents/readiness/ensure",
 	"/api/v1/agents/{agent}/auth",
+	"/api/v1/agents/{agent}/endpoint",
 	"/api/v1/agents/{agent}/auth/operations",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
@@ -139,10 +140,21 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/skills",
 	"/api/v1/agents/{agent}/verify",
 	"/api/v1/desktop/sessions/{sessionId}/workspace",
+	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice",
+	"/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests",
+	"/api/v1/desktop/cloud-suggestions/state",
+	"/api/v1/desktop/cloud-suggestions/requests",
+	"/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome",
 	"/api/v1/events",
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",
 	"/api/v1/imports/validate",
+	"/api/v1/approvals",
+	"/api/v1/approvals/stream",
+	"/api/v1/approvals/{id}/decision",
+	"/api/v1/approvals/audit",
+	"/api/v1/approvals/policy",
+	"/api/v1/approvals/sites",
 	"/api/v1/notifications",
 	"/api/v1/notifications/{id}",
 	"/api/v1/notifications/read-all",
@@ -163,6 +175,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/prs/{id}/state",
 	"/api/v1/prs/{id}/comments",
 	"/api/v1/prs/{id}/attachment-access",
+	"/api/v1/prs/{id}/merge-access",
 	"/api/v1/sessions",
 	"/api/v1/sessions/background-tasks",
 	"/api/v1/sessions/{sessionId}/background-tasks",
@@ -170,9 +183,20 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop",
 	"/api/v1/sessions/{sessionId}",
 	"/api/v1/sessions/{sessionId}/activity",
+	"/api/v1/sessions/{sessionId}/canvas",
+	"/api/v1/sessions/{sessionId}/canvas/comments",
+	"/api/v1/sessions/{sessionId}/canvas/comments/resolve",
+	"/api/v1/sessions/{sessionId}/canvas/comments/sent",
+	"/api/v1/sessions/{sessionId}/canvas/events",
+	"/api/v1/sessions/{sessionId}/canvas/export",
+	"/api/v1/sessions/{sessionId}/canvas/frames",
+	"/api/v1/sessions/{sessionId}/canvas/frames/delete",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}",
+	"/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source",
 	"/api/v1/sessions/{sessionId}/exit-agent",
 	"/api/v1/sessions/{sessionId}/interface-transition",
 	"/api/v1/sessions/{sessionId}/kill",
+	"/api/v1/sessions/{sessionId}/media/{mediaId}/artifact",
 	"/api/v1/sessions/{sessionId}/pr",
 	"/api/v1/sessions/{sessionId}/pr/claim",
 	"/api/v1/sessions/{sessionId}/preview",
@@ -205,6 +229,7 @@ const RESOURCE_SEGMENTS = new Set([
 	"notifications",
 	"workspaces",
 	"prs",
+	"media",
 	"orchestrators",
 ]);
 
@@ -275,6 +300,10 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// A page or pull request its host would not return to a link hover. The
+	// daemon keeps these 502s out of its own Sentry too.
+	"LINK_PREVIEW_FETCH_FAILED",
+	"PR_PREVIEW_FETCH_FAILED",
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -440,8 +469,9 @@ async function runtimeFetch(input: Request): Promise<Response> {
 		response = await send();
 	} catch (error) {
 		markApiError(error);
-		// Caller-initiated aborts (unmounted components cancelling queries) are not failures.
-		if (!(error instanceof DOMException && error.name === "AbortError")) {
+		// Caller-initiated aborts (unmounted components cancelling queries) are not
+		// failures, nor is a deadline the caller set and shows (Try again).
+		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) {
 			reportApiError(operation, "network_error");
 		}
 		throw error;

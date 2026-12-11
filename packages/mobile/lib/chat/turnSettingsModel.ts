@@ -1,5 +1,7 @@
 import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import { can } from "./types";
+import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
+import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
 
 export type TurnSettingChoice = {
 	value: string;
@@ -42,8 +44,6 @@ export type TurnSettingRow = {
  */
 export const NOT_REPORTED = "Not reported";
 
-const USE_AGENT_PERMISSIONS = "Use agent permissions";
-
 /** Labels for a provider's `default` choice when nothing says what it resolves to (desktop's wording, #5849). */
 const FOLLOW_AGENT = {
 	model: "Use agent model",
@@ -51,26 +51,19 @@ const FOLLOW_AGENT = {
 	other: "Use agent setting",
 } as const;
 
-const APPROVALS: Array<{ value: ApprovalMode; label: string; description: string }> = [
-	{ value: "default", label: USE_AGENT_PERMISSIONS, description: "The worktree is the safety boundary" },
-	{ value: "accept-edits", label: "Ask outside worktree", description: "Edits here are allowed; anything else asks" },
-	{ value: "auto", label: "Ask when unsure", description: "The agent decides when to check with you" },
-	{ value: "bypass-permissions", label: "Never ask", description: "No approvals or sandbox prompts" },
-];
-
 /**
- * AO's own approval modes, by name. Codex's default is full access: AO runs it
- * with approval "never" and sandbox "danger-full-access" (codexappserver
- * `approvalSettings`), so it is not the agent's own permissions there. Same
- * split as desktop's CODEX_APPROVAL_COPY / APPROVAL_COPY.
+ * AO's own approval modes, by name, in desktop's words for the agent (see
+ * approvalCopy). Codex's default is full access: AO runs it with approval
+ * "never" and sandbox "danger-full-access" (codexappserver
+ * `approvalSettings`), so it is not the agent's own permissions there.
  */
 export function approvalLabel(mode: ApprovalMode, harness: string): string {
-	if (mode === "default" && harness === "codex") return "Full access";
-	return approvalModeLabel(mode);
+	return approvalChoiceCopy(harness, mode)?.label ?? mode;
 }
 
+/** A mode by AO's generic name, for a provider's own choice that maps to it. */
 function approvalModeLabel(mode: ApprovalMode): string {
-	return APPROVALS.find((item) => item.value === mode)?.label ?? mode;
+	return approvalCopy(undefined)[mode]?.label ?? mode;
 }
 
 /** A native catalog's effort level by name; "default" names no level. */
@@ -198,7 +191,7 @@ function isDefaultPlaceholderLabel(label: string): boolean {
 /**
  * A permission choice whose name says nothing is named by the mode the daemon
  * maps it to, because picking it applies that mode: a "Default" mapped to
- * bypass-permissions reads "Never ask", not "Default" (review on #6071). An
+ * bypass-permissions reads "Bypass permissions", not "Default" (review on #6071). An
  * unmapped one reads "Use agent permissions". "Default approvals" is what
  * daemons before #5849 call OpenCode's default tier, and a phone can be paired
  * with one. The wire value is kept.
@@ -278,7 +271,9 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	if ((!providerControls || !providerModel) && models.length) {
+	const variants = (!providerControls || !providerModel) && snapshot.harness === "agy" ? foldModelList(models, selectedModel, snapshot.settings.model) : undefined;
+	if (variants) rows.push(...variants);
+	else if ((!providerControls || !providerModel) && models.length) {
 		rows.push({
 			id: "model",
 			label: "Model",
@@ -315,12 +310,12 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 			label: "Approvals",
 			value: approvalLabel(approval, snapshot.harness),
 			kind: "select",
-			choices: APPROVALS.map((item) => ({
-				value: item.value,
-				label: approvalLabel(item.value, snapshot.harness),
-				description: item.description,
-				selected: item.value === approval,
-				permissionMode: item.value,
+			choices: approvalOrder(snapshot.harness, approval).map((mode) => ({
+				value: mode,
+				label: approvalLabel(mode, snapshot.harness),
+				description: approvalChoiceCopy(snapshot.harness, mode).description,
+				selected: mode === approval,
+				permissionMode: mode,
 			})),
 			target: { kind: "settings", key: "approvalMode" },
 		});
@@ -329,8 +324,79 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// Nothing picked: the provider's model is the agent's own, whatever it
 	// reports running, so the choice that follows the agent is the one ticked.
 	const followsAgentModel = !sentValue(snapshot.settings.model);
-	rows.push(...options.map((option) => providerRow(option, followsAgentModel)));
+	const folded = snapshot.harness === "agy" ? foldModelVariants(options) : { options };
+	rows.push(...folded.options.map((option) => providerRow(option, followsAgentModel)));
+	if (folded.effort) rows.push(folded.effort);
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+// A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
+	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
+	if (families.length === models.length) return undefined;
+	const running = selected ? findModelVariant(families, selected.id) : undefined;
+	const effort = running?.variant.effort;
+	const rows: TurnSettingRow[] = [{
+		id: "model",
+		label: "Model",
+		value: running?.family.label ?? nativeModelLabel(selected, savedModel),
+		kind: "select",
+		choices: families.map((family) => {
+			const variant = family === running?.family ? running.variant
+				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+				: family.defaultVariant;
+			return { value: variant.id, label: family.label, selected: family === running?.family };
+		}),
+		target: { kind: "settings", key: "model" },
+	}];
+	if (!running || running.family.efforts.length < 2) return rows;
+	rows.push({
+		id: "variant-effort",
+		label: "Effort",
+		value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+		kind: "select",
+		choices: running.family.efforts.map((level) => {
+			const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+			return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === running.variant.id };
+		}),
+		target: { kind: "settings", key: "model" },
+		providerKind: "effort",
+	});
+	return rows;
+}
+
+// AGY lists a model once per effort: one choice per model plus an Effort row, as desktop's agyComposerOptions.
+function foldModelVariants(options: ChatConfigOption[]): { options: ChatConfigOption[]; effort?: TurnSettingRow } {
+	const model = options.find(isModelOption);
+	if (!model || model.type !== "select" || options.some((option) => providerTurnControlKind(option) === "effort")) return { options };
+	const families = groupModelsByVendor(collapseModelVariants(model.choices.map((choice) => ({ id: choice.value, label: choice.name }))));
+	const running = findModelVariant(families, model.currentValue);
+	if (!running || families.length === model.choices.length) return { options };
+	const byId = new Map(model.choices.map((choice) => [choice.value, choice]));
+	const effort = running.variant.effort;
+	const choices = families.map((family) => {
+		const variant = family === running.family ? running.variant
+			: effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+			: family.defaultVariant;
+		return { ...byId.get(variant.id)!, name: family.label };
+	});
+	const folded = options.map((option) => option === model ? { ...model, choices } : option);
+	if (running.family.efforts.length < 2) return { options: folded };
+	return {
+		options: folded,
+		effort: {
+			id: "variant-effort",
+			label: "Effort",
+			value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+			kind: "select",
+			choices: running.family.efforts.map((level) => {
+				const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+				return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === model.currentValue };
+			}),
+			target: { kind: "option", optionId: model.id },
+			providerKind: "effort",
+		},
+	};
 }
 
 /**
@@ -371,12 +437,12 @@ function isDefaultValue(value: string): boolean {
 }
 
 function isModelRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "model";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "model";
 	return row.providerKind === "model";
 }
 
 function isEffortRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "reasoningEffort";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "reasoningEffort";
 	return row.providerKind === "effort";
 }
 
@@ -386,14 +452,20 @@ function isPermissionRow(row: TurnSettingRow): boolean {
 }
 
 /**
- * `followsAgentModel`: no model was picked in AO (the daemon saves every pick),
- * so a model row ticks its "Use agent model" choice even while the provider
- * reports the model that resolves to. Claude Code reports "opus" for a session
- * nobody pointed at Opus when its own settings name it.
+ * The ticked choice is the one the provider reports, which is also the one the
+ * capsule names. `followsAgentModel`: no model was picked in AO (the daemon
+ * saves every pick), so when the reported model is none of the choices, the
+ * model row ticks the agent's own choice rather than nothing. A reported model
+ * the agent's own choice resolves to was folded into it already (see
+ * `resolveDefaultChoices`). One it does not resolve to keeps its own tick:
+ * Claude Code runs Opus when its own settings name it, whatever the account's
+ * default, and ticking the default then named another model than the capsule
+ * (#9295). Same as desktop.
  */
 function providerRow(option: ChatConfigOption, followsAgentModel: boolean): TurnSettingRow {
 	const model = isModelOption(option);
-	const follows = followsAgentModel && model && option.choices.some((choice) => choice.value === "default");
+	const reported = option.choices.some((choice) => choice.value === option.currentValue);
+	const follows = followsAgentModel && model && !reported && option.choices.some((choice) => choice.value === "default");
 	return {
 		id: `option:${option.id}`,
 		label: option.name,
@@ -423,7 +495,7 @@ function modelChoiceLabel(choice: ChatConfigChoice): string {
 }
 
 function controlPriority(row: TurnSettingRow): number {
-	if (row.target.kind === "option") {
+	if (row.target.kind === "option" || row.providerKind) {
 		return { fast: 0, model: 1, effort: 2, permissions: 3, other: 10 }[row.providerKind ?? "other"];
 	}
 	const key = row.id;
@@ -481,8 +553,8 @@ const SPLIT_MODEL_MENU_OVER = 6;
  * first word is its newest. The running model stays on top wherever it is
  * listed. A short menu, or one with no older versions, is left whole.
  */
-export function splitModelChoices(choices: readonly TurnSettingChoice[]): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
-	if (choices.length <= SPLIT_MODEL_MENU_OVER) return { latest: [...choices], older: [] };
+export function splitModelChoices(choices: readonly TurnSettingChoice[], harness?: string): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
+	if (choices.length <= SPLIT_MODEL_MENU_OVER || listsModelVariants(harness)) return { latest: [...choices], older: [] };
 	const families = new Set<string>();
 	const latest: TurnSettingChoice[] = [];
 	const older: TurnSettingChoice[] = [];

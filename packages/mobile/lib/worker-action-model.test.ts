@@ -50,6 +50,14 @@ describe("workerContextActions", () => {
 		expect(ids({ terminated: true })).not.toContain("resume");
 	});
 
+	// A session whose spawn failed before it had a workspace is refused by the
+	// daemon on every restore, so the menu must not offer one (or a resume).
+	it("offers no restore for a terminated session the daemon cannot restore", () => {
+		expect(ids({ terminated: true, restorable: false })).not.toContain("restore");
+		expect(ids({ terminated: true, restorable: false })).not.toContain("resume");
+		expect(ids({ terminated: true, restorable: true })).toContain("restore");
+	});
+
 	it("prefers restore when a session is both terminated and stopped", () => {
 		expect(ids({ terminated: true, stopped: true })).toContain("restore");
 		expect(ids({ terminated: true, stopped: true })).not.toContain("resume");
@@ -90,6 +98,14 @@ describe("workerContextActions", () => {
 
 	it("opens with Open, so the menu's first item is the row's own tap", () => {
 		expect(ids({ terminated: true, hasPr: true, pinned: true })[0]).toBe("open");
+	});
+
+	// A session someone shared is its owner's: as on the desktop, a guest
+	// doesn't pin, rename, resume, restore or archive it.
+	it("offers only Open and the pull request on a shared session", () => {
+		expect(ids({ shared: true })).toEqual(["open"]);
+		expect(ids({ shared: true, hasPr: true, pinned: true, stopped: true })).toEqual(["open", "openPr"]);
+		expect(ids({ shared: true, terminated: true })).toEqual(["open"]);
 	});
 });
 

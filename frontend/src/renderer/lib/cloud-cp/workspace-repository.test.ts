@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpClient } from "./client";
 import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, workspaceRepositoryOf } from "./workspace-repository";
@@ -16,6 +17,19 @@ describe("workspace repository scoping", () => {
 		await scoped.getWorkspaceReviewTree("org", "s", "src");
 		expect(getWorkspaceReview).toHaveBeenCalledWith("org", "s", { repository: "11x" });
 		expect(getWorkspaceReviewTree).toHaveBeenCalledWith("org", "s", "src", { repository: "11x" });
+	});
+
+	it("scopes the branch, history and selection calls of a review view", async () => {
+		const getWorkspaceBranches = vi.fn().mockResolvedValue({});
+		const getWorkspaceHistory = vi.fn().mockResolvedValue({});
+		const getWorkspaceCommitSelection = vi.fn().mockResolvedValue({});
+		const scoped = withWorkspaceRepository({ getWorkspaceBranches, getWorkspaceHistory, getWorkspaceCommitSelection } as unknown as CloudCpClient, "docs");
+		await scoped.getWorkspaceBranches("org", "s");
+		await scoped.getWorkspaceHistory("org", "s", { branch: "main" });
+		await scoped.getWorkspaceCommitSelection("org", "s", { branch: "main", commitShas: [] });
+		expect(getWorkspaceBranches).toHaveBeenCalledWith("org", "s", { repository: "docs" });
+		expect(getWorkspaceHistory).toHaveBeenCalledWith("org", "s", { branch: "main" }, { repository: "docs" });
+		expect(getWorkspaceCommitSelection).toHaveBeenCalledWith("org", "s", { branch: "main", commitShas: [] }, { repository: "docs" });
 	});
 
 	it("addresses sibling files as ../<repository>/<path>", () => {

@@ -1,17 +1,18 @@
 package acp
 
 import (
+	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -51,6 +52,34 @@ func (r *gatedReader) Open() { r.once.Do(func() { close(r.ready) }) }
 
 type spawnFunc func(Launch, string) (*process, error)
 
+// probeCommandTimeout bounds a provider CLI that removes a discovery probe.
+const probeCommandTimeout = 15 * time.Second
+
+// CommandProbeCleanup removes a discovery probe session with the provider's
+// own CLI, run like the discovery launch: same binary and environment, in
+// workdir. args returns the CLI arguments that delete sessionID.
+func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID string) []string) ProbeSessionCleanup {
+	return func(ctx context.Context, sessionID string) error {
+		ctx, cancel := context.WithTimeout(ctx, probeCommandTimeout)
+		defer cancel()
+		argv := args(sessionID)
+		cmd := aoprocess.CommandContext(ctx, launch.Command, argv...)
+		cmd.Dir = workdir
+		cmd.Env = processenv.Merge(launch.Env)
+		// A child the CLI leaves behind can hold its output pipes open; without
+		// a bound, the wait outlives probeCommandTimeout.
+		cmd.WaitDelay = time.Second
+		if out, err := cmd.CombinedOutput(); err != nil {
+			if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+				// The CLI itself exited 0; only a leftover child kept the pipes open.
+				return nil
+			}
+			return errors.Errorf("%s %s: %w: %s", launch.Command, strings.Join(argv, " "), err, bytes.TrimSpace(out))
+		}
+		return nil
+	}
+}
+
 func spawnAgent(launch Launch, workdir string) (*process, error) {
 	cmd := aoprocess.Command(launch.Command, launch.Args...)
 	cmd.Dir = workdir
@@ -59,18 +88,18 @@ func spawnAgent(launch Launch, workdir string) (*process, error) {
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdin pipe: %w", err)
+		return nil, errors.Errorf("stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdout pipe: %w", err)
+		return nil, errors.Errorf("stdout pipe: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+		return nil, errors.Errorf("stderr pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", launch.Command, err)
+		return nil, errors.Errorf("start %s: %w", launch.Command, err)
 	}
 
 	// ACP owns stdout. Always drain stderr separately so a verbose adapter cannot

@@ -1,9 +1,9 @@
 -- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count
+    settlement_deadline, repeat_count, target_session_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: CreateReportOutput :exec
@@ -36,22 +36,22 @@ LIMIT ?;
 
 -- name: ListPendingReportsByProjectSchedule :many
 SELECT * FROM reports
-WHERE project_id = ? AND delivery_state = 'pending'
+WHERE project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
 ORDER BY available_at, created_at, id
 LIMIT ?;
 
 -- name: ListPendingReportsOfDoneProjects :many
 SELECT * FROM reports
-WHERE delivery_state = 'pending' AND project_id IN (
-  SELECT project_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
+  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
 )
-ORDER BY project_id, available_at, created_at, id;
+ORDER BY project_id, target_session_id, available_at, created_at, id;
 
 -- name: AssignPendingReportsToBatch :exec
 UPDATE reports
 SET delivery_batch_id = sqlc.arg(delivery_batch_id)
-WHERE project_id = sqlc.arg(project_id) AND delivery_state = 'pending'
-  AND delivery_batch_id = '';
+WHERE project_id = sqlc.arg(project_id) AND target_session_id = sqlc.arg(target_session_id)
+  AND delivery_state = 'pending' AND delivery_batch_id = '';
 
 -- name: ClaimPendingReportsByBatch :many
 UPDATE reports

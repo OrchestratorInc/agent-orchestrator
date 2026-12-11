@@ -123,6 +123,51 @@ func TestProjectAddCommand_RequiresPath(t *testing.T) {
 	}
 }
 
+func TestProjectAddResolvesRelativePathFromCallerDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{path: "sub", want: filepath.Join(wd, "sub")},
+		{path: "../repo", want: filepath.Join(filepath.Dir(wd), "repo")},
+		{path: "~/x", want: "~/x"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			var body addProjectRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"project":{"id":"demo","path":"/repo/demo","repo":"https://example.com/demo.git"}}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "project", "add", "--path", tc.path); err != nil {
+				t.Fatal(err)
+			}
+			if body.Path != tc.want {
+				t.Fatalf("posted path = %q, want %q", body.Path, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectAddWithHostSendsPathUnchanged(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok", &calls)
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"})
+	clearCallerEnv(t)
+	_, _ = f.exec(t, "project", "add", "--path", "sub", "--host", "box")
+	var body addProjectRequest
+	if len(calls) != 1 || json.Unmarshal([]byte(calls[0].body), &body) != nil || body.Path != "sub" {
+		t.Fatalf("calls = %+v, want one POST with path %q", calls, "sub")
+	}
+}
+
 // A repository with no remote and no resolvable default branch is still
 // registered, with a warning naming the command that sets one. --default-branch
 // sets it up front.
@@ -1283,6 +1328,58 @@ func TestSpawnEffortFlagWiring(t *testing.T) {
 	}
 	if req.Effort != "high" {
 		t.Fatalf("spawn request effort = %q, want high", req.Effort)
+	}
+}
+
+// TestSpawnPermissionFlagWiring asserts `ao spawn --permission` reaches the
+// daemon as the spawn's own approval mode, and that leaving it out sends none,
+// so the project's role setting (or the spawning orchestrator's) applies (#5954).
+func TestSpawnPermissionFlagWiring(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"flag set", []string{"--permission", " bypass-permissions "}, "bypass-permissions"},
+		{"flag omitted", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			var req spawnRequest
+			var raw map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
+					_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo"}}`)
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+					_, _ = io.WriteString(w, authorizedAgentsJSON("codex"))
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+					body, _ := io.ReadAll(r.Body)
+					if err := json.Unmarshal(body, &req); err != nil {
+						t.Fatal(err)
+					}
+					_ = json.Unmarshal(body, &raw)
+					_, _ = io.WriteString(w, `{"session":{"id":"demo-21","status":"idle"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+
+			args := append([]string{"spawn", "--project", "demo", "--agent", "codex", "--name", "worker"}, tc.args...)
+			_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+			if err != nil {
+				t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
+			}
+			if req.ApprovalMode != tc.want {
+				t.Fatalf("spawn request approvalMode = %q, want %q", req.ApprovalMode, tc.want)
+			}
+			if _, sent := raw["approvalMode"]; sent != (tc.want != "") {
+				t.Fatalf("approvalMode sent = %v, want %v", sent, tc.want != "")
+			}
+		})
 	}
 }
 

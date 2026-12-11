@@ -8,6 +8,7 @@ import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQuery
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
 import type { ArtifactRow } from "../lib/artifacts";
+import { isArtifactPlainTextPath } from "../lib/artifact-preview";
 import { isMermaidPath, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { isMarkdownPreviewPath, stripMarkdownFrontmatter } from "../lib/markdown-frontmatter";
@@ -24,11 +25,26 @@ import { LOCAL_HOST } from "../lib/hosts";
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 const MARKDOWN_PAGE_WIDTH = 700;
+const VISIBILITY_MARGIN_PX = 200;
 
-const PLAIN_TEXT = /\.(?:txt|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch)$/i;
+function visibleContainerRect(element: HTMLElement): DOMRect | null {
+	if (typeof window === "undefined") return null;
+	const rect = element.getBoundingClientRect();
+	if (rect.width <= 0 && rect.height <= 0) return null;
+	const inView =
+		rect.bottom >= -VISIBILITY_MARGIN_PX
+		&& rect.top <= window.innerHeight + VISIBILITY_MARGIN_PX
+		&& rect.right >= -VISIBILITY_MARGIN_PX
+		&& rect.left <= window.innerWidth + VISIBILITY_MARGIN_PX;
+	return inView ? rect : null;
+}
+
+function versionedUrl(url: string, version: string): string {
+	return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`;
+}
 
 /** Gallery previews load near the viewport; local pages keep the isolated inline origin, Cloud and remote pages an opaque sandbox. */
-export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT }: { row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number }) {
+export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT, panelVisible = true }: { row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number; panelVisible?: boolean }) {
 	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
 	const [visible, setVisible] = useState(false);
@@ -41,7 +57,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const remote = !cloud && Boolean(row.hostId && row.hostId !== LOCAL_HOST);
 	const framed = cloud || remote;
 	const imagePath = isRasterImagePath(row.path) || isSvgPath(row.path);
-	const plainText = PLAIN_TEXT.test(row.path);
+	const plainText = isArtifactPlainTextPath(row.path);
 	const table = isDelimitedTextPath(row.path);
 	const mermaid = isMermaidPath(row.path);
 	const isMarkdown = row.kind === "markdown" || isMarkdownPreviewPath(row.path);
@@ -85,7 +101,18 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const frameState = framed && page ? (frame.url === page ? frame.state : "loading") : undefined;
 	// A local video shows the frame Chromium paints after a metadata preload,
 	// which reads only the ranges it needs rather than the whole file.
-	const video = !cloud && fileMediaKind(row.path) === "video" ? contentUrl : undefined;
+	const localVideo = !cloud && fileMediaKind(row.path) === "video";
+	const video = localVideo && previewLive && panelVisible && contentUrl ? versionedUrl(contentUrl, row.updatedAt) : undefined;
+	const [videoReady, setVideoReady] = useState(false);
+	useLayoutEffect(() => setVideoReady(false), [video]);
+	// A removed video keeps its connection unless its source is cleared; Activity reveals the same element without it.
+	const videoRef = useCallback((element: HTMLVideoElement) => {
+		if (video && element.getAttribute("src") !== video) element.src = video;
+		return () => {
+			element.removeAttribute("src");
+			element.load();
+		};
+	}, [video]);
 	// A cloud PDF card keeps the link it loaded with, so an access renewal does
 	// not download and parse the whole file again.
 	const pinnedPdf = usePinnedArtifactUrl(cloud && pdfPath ? access.data : undefined, cloud && pdfPath ? row.path : undefined, row.updatedAt);
@@ -129,30 +156,36 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 		if (imageStatus.data === 401 || imageStatus.data === 403) refreshAccess();
 		else if (imageStatus.data !== undefined && imageStatus.data >= 200 && imageStatus.data < 400) accessGranted();
 	}, [checkImage, imageStatus.data, imageStatus.dataUpdatedAt, refreshAccess, accessGranted]);
-	useEffect(() => setFailed(false), [contentUrl, pdf]);
+	useEffect(() => setFailed(false), [contentUrl, pdf, video]);
 	useLayoutEffect(() => {
+		if (visible) return;
 		const element = container.current;
 		if (!element) return;
-		// The observer reports a card already in view before it is painted. Measuring here instead
-		// would force a layout of the whole page for every card mounted, as each one scrolls in.
+		const rect = visibleContainerRect(element);
+		if (rect) {
+			setVisible(true);
+			return;
+		}
 		const observer = new IntersectionObserver(([entry]) => {
 			if (!entry?.isIntersecting) return;
 			setVisible(true);
+			if (entry.boundingClientRect && entry.boundingClientRect.width > 0) setWidth(entry.boundingClientRect.width);
 			observer.disconnect();
-		}, { rootMargin: "200px" });
+		}, { rootMargin: `${VISIBILITY_MARGIN_PX}px` });
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [visible, previewLive, panelVisible]);
 	useLayoutEffect(() => {
 		const element = container.current;
 		if (!element || (!page && !isMarkdown)) return;
-		// The first observation brings the width, before the card is painted, without forcing a layout.
+		const measured = element.getBoundingClientRect().width;
+		if (measured > 0) setWidth(measured);
 		const observer = new ResizeObserver(([entry]) => {
 			if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width);
 		});
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, [page, isMarkdown]);
+	}, [page, isMarkdown, previewLive, panelVisible]);
 	const content = file.data && !file.data.binary ? file.data.content : "";
 	const preview = isMarkdown ? stripMarkdownFrontmatter(content) : content;
 	const text = plainText && content.trim() ? content.slice(0, 4000) : "";
@@ -166,7 +199,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	// A preview that failed to load for a reason that may pass (the network, an expired access link, a read error).
 	const loadFailed = failed || access.isError || (!framed && Boolean(page) && pageCheck.isError) || (readText && file.isError) || (checkImage && (imageStatus.isError || (imageStatus.data !== undefined && imageStatus.data >= 400))) || frameState === "failed";
 	// What a snapshot of this card may wait for: the preview drawn, nothing worth drawing for good, or a failure to try again later.
-	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading"
+	const previewState = accessPending || imagePending || downscaling || !visible || (readText && file.isPending) || (page && !framed && pageAvailable === undefined) || frameState === "loading" || (localVideo && !panelVisible) || (video && !videoReady && !failed)
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
@@ -177,9 +210,12 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	return (
 		<span inert ref={container} data-preview-state={previewState} className={cn("pointer-events-none absolute inset-0 block overflow-hidden", isMarkdown || plainText ? "ao-document-surface" : "bg-[var(--solid-muted,var(--muted))]")} aria-hidden="true">
 			{accessPending || imagePending || unavailable ? placeholder : !visible || downscaling ? null : image ? (
-				<img src={imageSrc} alt="" decoding="async" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
+				<img src={imageSrc} alt="" decoding="sync" onError={() => setFailed(true)} className="h-full w-full object-cover object-top" />
 			) : video ? (
-				<video crossOrigin={mediaCrossOrigin(video)} muted onError={() => setFailed(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="h-full w-full object-cover object-top" />
+				<>
+					{videoReady ? null : <span className="absolute inset-0 grid place-items-center text-passive"><Icon className="size-icon-lg" /></span>}
+					<video ref={videoRef} crossOrigin={mediaCrossOrigin(video)} muted onCanPlay={() => setVideoReady(true)} onError={() => setFailed(true)} onLoadedData={() => setVideoReady(true)} playsInline preload="metadata" src={video} tabIndex={-1} className="relative h-full w-full object-cover object-top" />
+				</>
 			) : page ? (
 				framed ? (
 					<CloudArtifactFrame
@@ -210,12 +246,12 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 						if (!cloud) return;
 						pinnedPdf.repin();
 						refreshAccess();
-					}} path={row.path} src={cloud ? pdf : `${pdf}${pdf.includes("?") ? "&" : "?"}v=${encodeURIComponent(row.updatedAt)}`} />
+					}} path={row.path} src={cloud ? pdf : versionedUrl(pdf, row.updatedAt)} />
 				</div>
 			) : table ? (
 				<TableFileView content={content.slice(0, 4000)} path={row.path} />
 			) : mermaid ? (
-				<div className="h-full overflow-hidden p-3"><MermaidBlock code={content} /></div>
+				<div className="h-full overflow-hidden p-3"><MermaidBlock code={content} interactive={false} /></div>
 			) : plainText ? (
 				<pre className="m-0 h-full overflow-hidden whitespace-pre-wrap break-words p-4 font-mono text-caption leading-relaxed text-foreground [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">{text}</pre>
 			) : (

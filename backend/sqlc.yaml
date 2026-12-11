@@ -140,10 +140,12 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "AutomationID"
+          # Nullable: a Scratchpad automation has no project row to point at.
           - column: "automations.project_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
+              pointer: true
           - column: "automations.kind"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -245,6 +247,12 @@ sql:
             go_type: "bool"
           - column: "app_settings.commit_attribution"
             go_type: "bool"
+          - column: "app_settings.bots_experience"
+            go_type: "bool"
+          - column: "app_settings.skill_sharing"
+            go_type: "bool"
+          - column: "app_settings.canvas"
+            go_type: "bool"
           - column: "app_settings.limit_history"
             go_type: "bool"
           - column: "app_settings.account_handoff"
@@ -342,15 +350,47 @@ sql:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "ProjectID"
               pointer: true
-          - column: "cues.id"
+          - column: "bots.id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueID"
-          - column: "cues.project_id"
+              type: "BotID"
+          - column: "bots.runtime"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "ProjectID"
-          - column: "cues.type"
+              type: "BotRuntime"
+          - column: "bots.home_session_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
-              type: "CueType"
+              type: "SessionID"
+              pointer: true
+          - column: "bot_repos.id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotRepoID"
+          - column: "bot_repos.bot_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotID"
+          - column: "session_bot_repos.session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "session_bot_repos.bot_repo_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotRepoID"
+          - column: "sessions.bot_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotID"
+              pointer: true
+          - column: "sessions.bot_repo_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotRepoID"
+              pointer: true
+          - column: "sessions.parent_session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+              pointer: true

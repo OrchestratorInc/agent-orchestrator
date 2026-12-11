@@ -1,3 +1,4 @@
+import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
@@ -16,7 +17,7 @@ import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
-import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
+import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -44,10 +45,20 @@ function relativeTime(timestamp: string | undefined, format: (key: "shell.update
 
 const SESSION_CARD_CLASS = "w-64 max-h-48 overflow-y-auto p-2";
 
-function LoadingCard() {
+/** Where a session link's card opens, and one extra line it shows under the status. */
+export type SessionLinkPreview = {
+	side?: "top" | "bottom";
+	align?: "start" | "center";
+	/** A line the link's own surface has no room for, clamped to two lines. */
+	detail?: string;
+};
+
+type CardPlacement = Pick<SessionLinkPreview, "side" | "align">;
+
+function LoadingCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
 			<div role="status" aria-label={t("session.statusChecking")} className="flex items-center gap-2">
 				<Skeleton className="size-6 shrink-0 rounded-md" />
 				<div className="min-w-0 flex-1 space-y-1.5"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-24" /></div>
@@ -56,19 +67,19 @@ function LoadingCard() {
 	);
 }
 
-function UnavailableCard() {
+function UnavailableCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
 			<p role="status" className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
 		</HoverCardContent>
 	);
 }
 
-function ErrorCard() {
+function ErrorCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
 			<div role="alert" className="space-y-0.5">
 				<p className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
 				<p className="text-caption leading-4 text-muted-foreground">{t("shell.couldNotLoadSessions")}</p>
@@ -88,7 +99,12 @@ function compactPRStatus(
 ): { label: string; tone: PRDisplayTone } {
 	const primary = prCardPresentation(pr).primary;
 	if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return primary;
-	if (prCanMerge(pr)) return { label: t("pr.card.readyToMerge"), tone: "success" };
+	if (prCanMerge(pr)) {
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		return prMergeRoute(pr) === "maintainer"
+			? { label: t("pr.card.readyForMaintainer"), tone: "neutral" }
+			: { label: t("pr.card.readyToMerge"), tone: "success" };
+	}
 	const blocked = pr.ci.state === "failing"
 		|| pr.mergeability.state === "conflicting"
 		|| pr.mergeability.state === "blocked"
@@ -101,9 +117,10 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session }: { session: WorkspaceSession }) {
+function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
 	const { t } = useTranslation();
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
+	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
 		? t("session.statusUnavailable")
 		: session.needsResume && !session.isTerminated
@@ -126,11 +143,12 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 				<span className="min-w-0 truncate font-medium text-popover-foreground">{status}</span>
 				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
 			</div>
+			{detail ? <p className="line-clamp-2 text-xs leading-[1.45] text-muted-foreground">{detail}</p> : null}
 			{prs.length > 0 && (
 				<div className="border-t border-border pt-1.5">
 					<p className="sr-only">{t("pr.count", { count: prs.length })}</p>
 					<div className="space-y-1">
-						{prs.map((pr) => {
+						{visiblePRs.map((pr) => {
 							const status = compactPRStatus(pr, t);
 							const tone = prToneClasses[status.tone];
 							return (
@@ -141,6 +159,11 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 								</div>
 							);
 						})}
+						{hiddenPRCount > 0 && (
+							<p className="text-caption text-muted-foreground">
+								{t("pr.checks.more", { count: hiddenPRCount })}
+							</p>
+						)}
 					</div>
 				</div>
 			)}
@@ -153,13 +176,16 @@ export function SessionLinkPreviewCard({
 	sourceHostId,
 	sourceKind,
 	onOpen,
+	side,
+	align,
+	detail,
 }: {
 	href: string;
 	sourceHostId?: string;
 	sourceKind?: "cloud";
 	/** Opens the session through the same path as clicking the link itself. */
 	onOpen?: () => void;
-}) {
+} & SessionLinkPreview) {
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
@@ -171,19 +197,22 @@ export function SessionLinkPreviewCard({
 			<HoverCardContent
 				collisionPadding={8}
 				sideOffset={6}
-				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
+				side={side}
+				align={align}
+				data-pointer-control={onOpen ? "" : undefined}
+				className={cn(SESSION_CARD_CLASS, onOpen && "transition-colors hover:bg-accent")}
 				onClick={onOpen ? () => {
 					dismiss();
 					onOpen();
 				} : undefined}
 			>
-				<SessionCardBody session={session} />
+				<SessionCardBody session={session} detail={detail} />
 			</HoverCardContent>
 		);
 	}
-	if (source.isLoading) return <LoadingCard />;
-	if (source.isError) return <ErrorCard />;
-	return <UnavailableCard />;
+	if (source.isLoading) return <LoadingCard side={side} align={align} />;
+	if (source.isError) return <ErrorCard side={side} align={align} />;
+	return <UnavailableCard side={side} align={align} />;
 }
 
 const ARTIFACT_EXCERPT_CHARS = 480;
@@ -233,7 +262,7 @@ const MARKDOWN_PREVIEW_COMPONENTS: Components = {
 	ul: ({ children }) => <ul className="mt-1 list-disc space-y-0.5 pl-4 first:mt-0">{children}</ul>,
 	ol: ({ children, start }) => <ol start={start} className="mt-1 list-decimal space-y-0.5 pl-4 first:mt-0">{children}</ol>,
 	blockquote: ({ children }) => <blockquote className="mt-1 border-l-2 border-border pl-2 text-muted-foreground first:mt-0">{children}</blockquote>,
-	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-[11px] first:mt-0">{children}</pre>,
+	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-caption first:mt-0">{children}</pre>,
 	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
 	a: ({ children }) => <span className="text-markdown-link">{children}</span>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,

@@ -2,6 +2,7 @@ import { act, create } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({ platform: { OS: "android" }, theme: new Proxy({}, { get: () => "#000000" }) }));
+vi.mock("./headerPill", () => ({ pillHeaderOptions: () => ({}), pillScreenLayout: undefined, PillHeaderFrame: ({ children }: { children: unknown }) => children }));
 vi.mock("react-native", () => ({ Platform: fixtures.platform, View: "View" }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
@@ -20,7 +21,9 @@ vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
 vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
-vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
+vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
+vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
+vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));

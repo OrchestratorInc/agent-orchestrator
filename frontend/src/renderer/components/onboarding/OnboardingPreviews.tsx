@@ -6,7 +6,7 @@ import {
 	type KanbanColumn,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, ArrowUp, Bell, CalendarClock, ChevronDown, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Play, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
+import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
 import { AnimatePresence, animate as animateElement, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +24,6 @@ import { NavRowHighlight } from "../NavRowHighlight";
 import { topbarTitleClass } from "../PageTopbar";
 import { ProductExternalLink } from "../ProductExternalLink";
 import { sessionsBoardLabels } from "../SessionsBoardAdapters";
-import { TargetIcon } from "../TopbarOpenEditorButton";
 import { Button } from "../ui/button";
 
 // The right half of each onboarding step: the real desktop window, drawn at
@@ -347,16 +346,16 @@ function TitlebarCluster() {
 		<div className="absolute top-0 left-titlebar-cluster-left z-titlebar flex h-traffic-light-clearance items-center gap-1">
 			<span className="inline-flex">
 				<button type="button" tabIndex={-1} className="grid size-control-md place-items-center rounded-md text-passive">
-					<PanelLeft className="size-icon-lg" aria-hidden="true" />
+					<PanelLeft className="size-icon-md" aria-hidden="true" />
 				</button>
 			</span>
 			<div className="flex items-center">
 				<div className="overflow-hidden">
-					<span className="inline-flex select-none items-center gap-1.5 translate-y-0.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
+					<span className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
 						<span className="inline-flex min-w-0">
 							<span className="inline-flex min-w-0 items-center gap-1.5">
-								<AOMascot className="h-5.5 w-5.5 shrink-0" />
-								<span className="min-w-0 truncate">Orchestrator</span>
+								<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+								<span className="min-w-0 truncate -translate-y-px">Orchestrator</span>
 							</span>
 						</span>
 					</span>
@@ -379,12 +378,12 @@ function PanelTrailingControls({ inspector }: { inspector: boolean }) {
 		<div className="workspace-topbar-actions shrink-0 panel-topbar-controls">
 			{inspector ? (
 				<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-					<PanelRight className="size-icon-md" aria-hidden="true" />
+					<PanelRight className="size-icon-sm" aria-hidden="true" />
 				</Button>
 			) : null}
 			<span className="inline-flex shrink-0">
 				<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-					<Bell className="size-icon-base" aria-hidden="true" />
+					<Bell className="size-icon-md" aria-hidden="true" />
 				</Button>
 			</span>
 		</div>
@@ -446,11 +445,11 @@ export function PreviewWindow({
 // ── Sidebar ─────────────────────────────────────────────────────────────────
 
 // Sidebar.tsx / ui/sidebar.tsx class strings as rendered (static states only).
-const NAV_ROW_CLASS = "flex w-full items-center overflow-hidden p-2 text-left [&>span:last-child]:truncate [&>svg]:size-icon-base [&>svg]:shrink-0 h-control-form rounded-lg px-2.5 text-sm font-medium text-muted-foreground relative h-8 gap-2 [&_svg]:size-icon-md";
-const SECTION_ROW_CLASS = "flex h-8 w-full min-w-0 items-center gap-2 px-2.5 text-sm font-medium text-muted-foreground [&_svg]:size-icon-md [&_svg]:shrink-0 relative rounded-lg pr-1";
-const ICON_ACTION_CLASS = "sidebar-icon-action grid size-6 shrink-0 place-items-center rounded-md !bg-transparent text-passive [&_svg]:size-icon-md";
+const NAV_ROW_CLASS = "flex w-full items-center overflow-hidden p-2 text-left [&>span:last-child]:truncate [&>svg]:size-icon-md [&>svg]:shrink-0 h-control-form rounded-lg px-2.5 text-sm font-medium text-muted-foreground relative h-8 gap-2 [&_svg]:size-icon-sm";
+const SECTION_ROW_CLASS = "flex h-8 w-full min-w-0 items-center gap-2 px-2.5 text-sm font-medium text-muted-foreground [&_svg]:size-icon-sm [&_svg]:shrink-0 relative rounded-lg pr-1";
+const ICON_ACTION_CLASS = "sidebar-icon-action grid size-6 shrink-0 place-items-center rounded-md !bg-transparent text-passive [&_svg]:size-icon-sm";
 const FOOTER_ROW_CLASS = "gap-2.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground relative flex h-9 w-full items-center text-left";
-const FOOTER_ROW_INNER_CLASS = "relative z-[1] flex min-w-0 flex-1 items-center gap-2.5 [&_svg]:size-icon-md [&_svg]:shrink-0";
+const FOOTER_ROW_INNER_CLASS = "relative z-[1] flex min-w-0 flex-1 items-center gap-2.5 [&_svg]:size-icon-sm [&_svg]:shrink-0";
 
 function NavRow({ icon, label, trailing }: { icon: ReactNode; label: string; trailing?: string }) {
 	return (
@@ -470,7 +469,7 @@ function SectionHeader({ label, className }: { label: string; className?: string
 		<div className={cn(SECTION_ROW_CLASS, className)}>
 			<button type="button" tabIndex={-1} className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 text-left">
 				<span className="truncate">{label}</span>
-				<ChevronRight className="size-3.5! shrink-0 rotate-90" aria-hidden="true" />
+				<ChevronRight className="size-icon-sm! shrink-0 rotate-90" aria-hidden="true" />
 			</button>
 			<span className="relative z-[1] shrink-0">
 				<button type="button" tabIndex={-1} className={ICON_ACTION_CLASS}>
@@ -577,7 +576,7 @@ export function PreviewSidebar({
 							</button>
 							<button type="button" tabIndex={-1} className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-transparent bg-clip-padding text-sm font-normal select-none relative h-9 w-9 rounded-lg border-0 text-muted-foreground">
 								<span className="relative z-[1] grid place-items-center">
-									<Coffee className="size-icon-md" aria-hidden="true" />
+									<Coffee className="size-icon-sm" aria-hidden="true" />
 								</span>
 							</button>
 						</div>
@@ -598,8 +597,8 @@ function PreviewProjectRow({ project }: { project: PreviewSidebarProject }) {
 			<div className="relative">
 				<button type="button" tabIndex={-1} className={cn(NAV_ROW_CLASS, "pr-sidebar-project-actions", project.active && "text-foreground")}>
 					{project.active ? <NavRowHighlight active /> : null}
-					<span className="relative z-[1] inline-flex size-icon-md shrink-0 translate-y-px items-center justify-center">
-						<span className="inline-flex size-icon-md items-center justify-center">
+					<span className="relative z-[1] inline-flex size-icon-sm shrink-0 translate-y-px items-center justify-center">
+						<span className="inline-flex size-icon-sm items-center justify-center">
 							{expanded ? <FolderOpen strokeWidth={1.75} aria-hidden="true" /> : <Folder strokeWidth={1.75} aria-hidden="true" />}
 						</span>
 					</span>
@@ -643,7 +642,7 @@ function PreviewSessionRow({ session, now, index }: { session: PreviewSidebarSes
 				<div className="relative z-[1] flex min-w-0 flex-1">
 					<button type="button" tabIndex={-1} className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 pl-1.5 text-left text-sm pr-[36px]">
 						<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
-							<span className={cn("size-2 rounded-full transition-colors duration-300", dot.className, dot.breathe && "animate-status-pulse")} />
+							<span className={cn("size-2 rounded-full transition-colors duration-slow", dot.className, dot.breathe && "animate-status-pulse")} />
 						</span>
 						<span className="flex min-w-0 flex-1 items-center gap-1.5">
 							<span className={cn("min-w-0 flex-1 truncate", session.active ? "text-foreground" : "text-muted-foreground")}>{session.title}</span>
@@ -651,7 +650,7 @@ function PreviewSessionRow({ session, now, index }: { session: PreviewSidebarSes
 					</button>
 				</div>
 				<div className="pointer-events-none absolute inset-y-0 right-0 z-chrome">
-					<time className="absolute inset-y-0 right-2 z-[1] flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-micro tabular-nums text-passive" dateTime={at}>
+					<time className="absolute inset-y-0 right-2 z-[1] flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-passive" dateTime={at}>
 						{formatTimeTerse(at, now)}
 					</time>
 				</div>
@@ -691,13 +690,13 @@ export function SidebarAccountRow({ account }: { account: { name: string; avatar
 function PreviewAccountAvatar({ account }: { account: { name: string; avatarUrl?: string } }) {
 	const [broken, setBroken] = useState(false);
 	if (account.avatarUrl && !broken) {
-		return <img src={account.avatarUrl} alt="" referrerPolicy="no-referrer" className="size-icon-md shrink-0 rounded-full object-cover" onError={() => setBroken(true)} />;
+		return <img src={account.avatarUrl} alt="" referrerPolicy="no-referrer" className="size-icon-sm shrink-0 rounded-full object-cover" onError={() => setBroken(true)} />;
 	}
 	const initials = account.name.includes("@")
 		? account.name.charAt(0).toUpperCase()
 		: account.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
 	return (
-		<span className="grid size-icon-md shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-micro font-medium leading-none text-settings-label">
+		<span className="grid size-icon-sm shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label">
 			{initials}
 		</span>
 	);
@@ -815,13 +814,13 @@ export function PreviewBoard({
 				<div className="workspace-topbar-actions shrink-0">
 					<span className="inline-flex">
 						<Button type="button" size="sm" variant="quiet" data-priority="primary" tabIndex={-1}>
-							<Plus className="size-icon-md" aria-hidden="true" />
+							<Plus className="size-icon-sm" aria-hidden="true" />
 							<span data-compact-label="">{t("newTask.task")}</span>
 						</Button>
 					</span>
 					<span className="inline-flex">
 						<Button type="button" size="sm" variant="primary" data-priority="secondary" tabIndex={-1}>
-							<OrchestratorIcon className="size-icon-md" aria-hidden="true" />
+							<OrchestratorIcon className="size-icon-sm" aria-hidden="true" />
 							<span data-compact-label="">{t("shell.orchestrator")}</span>
 						</Button>
 					</span>
@@ -836,13 +835,13 @@ export function PreviewBoard({
 							<div className="mt-5 flex items-center gap-2">
 								<span className="inline-flex">
 									<Button type="button" size="sm" variant="primary" tabIndex={-1}>
-										<OrchestratorIcon className="size-icon-md" aria-hidden="true" />
+										<OrchestratorIcon className="size-icon-sm" aria-hidden="true" />
 										<span>{t("shell.orchestrator")}</span>
 									</Button>
 								</span>
 								<span className="inline-flex">
 									<Button type="button" size="sm" variant="secondary" tabIndex={-1}>
-										<Plus className="size-icon-md" aria-hidden="true" />
+										<Plus className="size-icon-sm" aria-hidden="true" />
 										<span>{t("shell.newTask")}</span>
 									</Button>
 								</span>
@@ -865,6 +864,7 @@ export function PreviewBoard({
 										labels={{
 											formatTime: (timestamp) => formatTimeCompact(timestamp, { now }),
 											intakeIssue: (id) => t("shell.intakeIssue", { id }),
+											issue: (id) => t("shell.issueLink", { id }),
 											pr: prLabels,
 											updatedAt: (timestamp) => t("shell.lastMessageAt", { time: formatTimeCompact(timestamp, { now }) }),
 										}}
@@ -914,8 +914,8 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 										<div className="flex w-max items-stretch">
 											<div className="flex shrink-0 self-stretch">
 												<span className="group relative inline-flex h-full min-w-shell-tab-min max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border bg-overlay text-foreground">
-													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-none">
-														<span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">
+													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-4">
+														<span className="pointer-events-none grid size-icon-md shrink-0 place-items-center">
 															{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm!" /> : null}
 														</span>
 														<span className="truncate">{title}</span>
@@ -936,8 +936,7 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 	);
 }
 
-/** Mirrors SessionTopbarActions for an orchestrator: Task, Open Kanban, the
- * editor hand-off split button, and Run. */
+/** Mirrors SessionTopbarActions for an orchestrator: Task and Open Kanban. */
 function OrchestratorTopbarActions() {
 	const { t } = useTranslation();
 	return (
@@ -945,31 +944,14 @@ function OrchestratorTopbarActions() {
 			<div className="workspace-topbar-actions shrink-0">
 				<span className="inline-flex">
 					<Button type="button" size="sm" variant="primary" data-priority="primary" tabIndex={-1}>
-						<Plus className="size-icon-md" aria-hidden="true" />
+						<Plus className="size-icon-sm" aria-hidden="true" />
 						<span data-compact-label="">{t("newTask.task")}</span>
 					</Button>
 				</span>
 				<Button type="button" size="sm" variant="quiet" data-priority="secondary" tabIndex={-1}>
-					<LayoutDashboard className="size-icon-md" aria-hidden="true" />
+					<LayoutDashboard className="size-icon-sm" aria-hidden="true" />
 					<span data-compact-label="">{t("shell.board")}</span>
 				</Button>
-				<div className="relative isolate inline-flex items-center gap-0 rounded-md bg-transparent">
-					<span className="inline-flex">
-						<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-							<TargetIcon className="size-icon-md" />
-						</Button>
-					</span>
-					<span className="inline-flex">
-						<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-							<ChevronDown className="size-icon-sm" aria-hidden="true" />
-						</Button>
-					</span>
-				</div>
-				<span className="inline-flex">
-					<Button type="button" size="icon-sm" variant="quiet" data-priority="secondary" tabIndex={-1}>
-						<Play className="size-icon-md" aria-hidden="true" />
-					</Button>
-				</span>
 			</div>
 		</div>
 	);
@@ -995,7 +977,7 @@ function ComposerToolbar({
 		<div className="flex h-7 items-center gap-1.5">
 			<div className="flex min-w-0 flex-1 items-center gap-0.5">
 				<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground")}>
-					<Plus className="size-3.5" aria-hidden="true" />
+					<Plus className="size-icon-sm" aria-hidden="true" />
 				</button>
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<div className="flex h-7 min-w-0 flex-1 items-center justify-between gap-2">
@@ -1015,10 +997,10 @@ function ComposerToolbar({
 									<button
 										type="button"
 										tabIndex={-1}
-										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground data-[state=open]:bg-interactive-active")}
+										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-4 text-foreground data-[state=open]:bg-interactive-active")}
 										data-state={menuOpen ? "open" : "closed"}
 									>
-										<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 size-3.5" />
+										<AgentAvatar provider={agent.id} decorative className="size-icon-md shrink-0 size-3.5" />
 										<span className="min-w-0 max-w-[28ch] truncate">{agent.label}</span>
 										{agent.detail ? <span className="shrink-0 text-muted-foreground">{agent.detail}</span> : null}
 									</button>
@@ -1027,8 +1009,8 @@ function ComposerToolbar({
 							) : null}
 						</div>
 						<div className="flex h-7 shrink-0 items-center gap-1">
-							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-none text-muted-foreground px-2")}>
-								<ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-4 text-muted-foreground px-2")}>
+								<ShieldCheck className="size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0 max-w-[16ch] truncate">{permission}</span>
 							</button>
 						</div>
@@ -1038,7 +1020,7 @@ function ComposerToolbar({
 			<div className="flex h-7 shrink-0 items-center">
 				<span className="inline-flex">
 					<button className={SEND_BUTTON_CLASS} disabled tabIndex={-1} type="button">
-						<ArrowUp className="size-3.5" aria-hidden="true" />
+						<ArrowUp className="size-icon-sm" aria-hidden="true" />
 					</button>
 				</span>
 			</div>
@@ -1114,11 +1096,11 @@ function ChatExchange({ message, reply }: { message: string; reply?: string }) {
 							<span className="shrink-0 font-sans text-sm leading-none tabular-nums text-muted-foreground pl-1.5 pr-0.5">4s</span>
 							<div className="size-7 shrink-0">
 								<button type="button" tabIndex={-1} className="flex shrink-0 items-center justify-center rounded-md text-muted-foreground size-7 px-0 py-0">
-									<Copy className="size-3" aria-hidden="true" />
+									<Copy className="size-icon-xs" aria-hidden="true" />
 								</button>
 							</div>
 							<button type="button" tabIndex={-1} className="flex shrink-0 items-center justify-center rounded-md text-muted-foreground size-7">
-								<Undo2 className="size-3" aria-hidden="true" />
+								<Undo2 className="size-icon-xs" aria-hidden="true" />
 							</button>
 						</motion.div>
 					</div>
@@ -1202,7 +1184,7 @@ function composerAgent(provider: string, label?: string): { id: string; label: s
 }
 
 const MENU_ROW_CLASS = "relative isolate flex min-w-0 items-center rounded-none px-2 py-1.5 whitespace-nowrap before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-md data-highlighted:before:bg-interactive-hover data-highlighted:text-foreground text-xs text-foreground";
-const MENU_SURFACE_CLASS = "z-overlay settings-menu-surface rounded-(--radius-settings-panel) border border-(--color-border-overlay) bg-settings-menu shadow-(--shadow-popover) chat-settings-menu text-[12px]!";
+const MENU_SURFACE_CLASS = "z-overlay settings-menu-surface rounded-(--radius-settings-panel) border border-(--color-border-overlay) bg-settings-menu shadow-(--shadow-popover) chat-settings-menu text-label!";
 
 /** Mirrors AgentSwitchPicker open on its Agent submenu (option-menu surface,
  * search field, Agent / Model / Effort rows, the agent list). */
@@ -1235,7 +1217,7 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 					<div className="relative shrink-0 pb-1 mb-1 border-b border-border">
 						<div className="relative">
 							<Search className="pointer-events-none absolute left-3 top-1/2 size-icon-sm -translate-y-1/2 text-settings-muted" aria-hidden="true" />
-							<input className="menu-search-input h-auto! rounded-[10px] py-[7px]! pl-8! text-xs!" placeholder={t("agentSwitch.search")} readOnly tabIndex={-1} />
+							<input className="menu-search-input h-auto! rounded-lg py-[7px]! pl-8! text-xs!" placeholder={t("agentSwitch.search")} readOnly tabIndex={-1} />
 						</div>
 					</div>
 					<div className="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden">
@@ -1248,7 +1230,7 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 										<span>{label}</span>
 										<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
 											<span className="min-w-0 truncate">{value}</span>
-											<ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+											<ChevronRight className="size-icon-xs shrink-0" aria-hidden="true" />
 										</span>
 									</div>
 								))}
@@ -1260,7 +1242,7 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 										<span>{label}</span>
 										<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
 											<span className="min-w-0 truncate">{value}</span>
-											<ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+											<ChevronRight className="size-icon-xs shrink-0" aria-hidden="true" />
 										</span>
 									</div>
 								))}
@@ -1293,10 +1275,10 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 								transition={ROW_SPRING}
 							>
 								<div
-									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-300", agent.dimmed && "opacity-50")}
+									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-slow", agent.dimmed && "opacity-50")}
 									data-highlighted={agent.id === selectedId ? "" : undefined}
 								>
-									<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 mr-2 size-3.5" />
+									<AgentAvatar provider={agent.id} decorative className="size-icon-md shrink-0 mr-2 size-3.5" />
 									<span className="min-w-0 truncate">{agent.label}</span>
 								</div>
 							</motion.div>
@@ -1380,9 +1362,9 @@ export function PreviewNewChat({
 									</div>
 								</div>
 								<div className="chat-composer-tray flex items-center">
-									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-none text-muted-foreground w-fit shrink-0">
+									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-4 text-muted-foreground w-fit shrink-0">
 										<span className="inline-flex min-w-0 items-center gap-1.5">
-											<Folder className="shrink-0 size-3.5 text-muted-foreground" aria-hidden="true" />
+											<Folder className="shrink-0 size-icon-sm text-muted-foreground" aria-hidden="true" />
 											<span className="min-w-0 truncate">{project}</span>
 										</span>
 									</button>

@@ -7,7 +7,7 @@ import { takeComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
-import type { PickerSource } from "./chat/AgentSwitchPicker";
+import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
 import { useUiStore } from "../stores/ui-store";
@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
+	chooseTurnSettings: vi.fn(),
+	switchAgent: vi.fn(),
 	fallbackAction: undefined as string | undefined,
 	isCloudProject: false,
 	error: undefined as string | undefined,
@@ -37,18 +39,24 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	preparedSessionId: "",
+	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => h.navigate,
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
+// In-app link navigation is tested on its own (app-links, chat-app-links e2e).
+vi.mock("../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => () => true }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
-const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
+const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./chat/AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current }: { current: PickerSource }) => {
+	AgentModelPicker: ({ current, agentSwitch, autoCompact }: { current: PickerSource; agentSwitch?: AgentSwitchProps; autoCompact?: typeof modelPicker.autoCompact }) => {
 		modelPicker.current = current;
+		modelPicker.agentSwitch = agentSwitch;
+		modelPicker.autoCompact = autoCompact;
 		return null;
 	},
 }));
@@ -78,12 +86,15 @@ vi.mock("./TaskComposer", () => ({
 		effectiveInterface: "chat",
 		refreshModels: async () => undefined,
 		notePreparationUsed: () => undefined,
+		preparedSessionId: h.preparedSessionId,
 		modelWarning: h.modelWarning,
 		modelWarningRetries: h.modelWarningRetries,
 		chatModels: h.chatModels,
 		turnSettings: { model: h.model, reasoningEffort: "high", approvalMode: h.approvalMode },
 		approvalModes: h.approvalModes,
-		chooseTurnSettings: vi.fn(),
+		chooseTurnSettings: h.chooseTurnSettings,
+		switchAgent: h.switchAgent,
+		autoCompact: h.autoCompact,
 		agent: { value: h.harness },
 		model: {},
 		effort: {},
@@ -96,6 +107,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: [] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
@@ -114,6 +126,8 @@ beforeEach(() => {
 	h.navigate.mockReset();
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
+	h.chooseTurnSettings.mockReset();
+	h.switchAgent.mockReset();
 	h.fallbackAction = undefined;
 	h.isCloudProject = false;
 	h.error = undefined;
@@ -128,16 +142,30 @@ beforeEach(() => {
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
 	h.model = "gpt-6";
 	modelPicker.current = undefined;
+	modelPicker.autoCompact = undefined;
+	h.autoCompact = undefined;
 	h.approvalMode = "auto";
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
 
 describe("NewChatPage", () => {
+	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
+		h.isCloudProject = true;
+		const page = renderPage();
+		expect(h.workspace?.skills).toEqual([]);
+		expect(h.workspace?.emptyComposerPlaceholder).toBe("Ask anything, / for commands, @ for context");
+
+		h.isCloudProject = false;
+		page.refresh();
+		expect(h.workspace?.emptyComposerPlaceholder).toBeUndefined();
+	});
+
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },
@@ -153,17 +181,25 @@ describe("NewChatPage", () => {
 	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {
-		h.modelWarning = "Couldn't load Cloud's models for Codex.";
+		h.modelWarning = "Couldn't load Orchestrator Cloud's models for Codex.";
 		renderPage();
-		expect(screen.getByText("Couldn't load Cloud's models for Codex.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load Orchestrator Cloud's models for Codex.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		cleanup();
-		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.";
+		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.";
 		h.modelWarningRetries = false;
 		renderPage();
-		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
+		expect(screen.getByText(/isn't available to your Codex account on Orchestrator Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
+	it("passes the prepared session id as assetSessionId instead of the synthetic draft id", () => {
+		const page = renderPage();
+		expect(h.workspace?.assetSessionId).toBe("");
+		h.preparedSessionId = "proj-1-42";
+		page.refresh();
+		expect(h.workspace?.assetSessionId).toBe("proj-1-42");
+	});
+
 	it("shows a confirmed branch choice as status before the next send", () => {
 		h.status = "Branch fix/login selected for your next task.";
 		renderPage();
@@ -273,7 +309,7 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "cloud-sess-1" } })));
 	});
 
-	it("offers Cloud sessions beside the local one where Cloud starts standalone agents", async () => {
+	it("offers a Cloud session beside the local one where Cloud starts standalone agents", async () => {
 		const user = userEvent.setup();
 		// The project picker sits in the composer's tray.
 		const openPicker = async () => {
@@ -282,16 +318,39 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Sessions" }));
+			await user.click(screen.getByRole("button", { name: "Project: Session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Sessions" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "Cloud sessions" })).toBeNull();
+		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
 		await openPicker();
-		await user.click(await screen.findByRole("menuitem", { name: "Cloud sessions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Cloud session" }));
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
+	});
+
+	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {
+		const user = userEvent.setup();
+		h.workspaces = [
+			{ id: "idle-1", name: "Idle repo", kind: "project", sessions: [] },
+			{ id: "proj-1", name: "Local repo", kind: "project", sessions: [{ id: "s-1", updatedAt: "2026-11-30T00:00:00Z", lastInteractionAt: "2026-11-20T00:00:00Z" }] },
+			{ id: "cloud-1", name: "Cloud repo", kind: "cloud", sessions: [{ id: "s-2", updatedAt: "2026-11-25T00:00:00Z", createdAt: "2026-11-25T00:00:00Z" }] },
+			// Shared from another organization: a new task cannot launch there.
+			{ id: "cloud-shared", name: "Their repo", kind: "cloud", shared: { source: "link" }, sessions: [{ id: "s-3", updatedAt: "2026-11-28T00:00:00Z" }] },
+		];
+		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await screen.findByRole("menuitem", { name: "Local repo" });
+		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
+		// project's name ends with its Cloud mark.
+		const items = screen.getAllByRole("menuitem");
+		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		expect(order).toEqual([...order].sort((left, right) => left - right));
+		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
 
 	// A Cloud session of its own takes files as a project's task does: they
@@ -449,6 +508,23 @@ describe("NewChatPage", () => {
 		expect(button).toBeEnabled();
 		fireEvent.click(button);
 		expect(chooseBranch).toHaveBeenCalledOnce();
+	});
+
+	it("keeps only the way out when the composer already shows the refused send's reason", async () => {
+		const reason = "Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud.";
+		h.launch.mockRejectedValue(Object.assign(new Error(reason), { name: "TaskCreateError", code: "CREDITS_REQUIRED", status: 402 }));
+		const page = renderPage();
+		await act(async () => {
+			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
+		});
+		const runOnCloud = vi.fn();
+		h.error = reason;
+		h.errorAction = { label: "Run on Orchestrator Cloud", onClick: runOnCloud };
+		act(() => page.refresh());
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByText(reason)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Run on Orchestrator Cloud" }));
+		expect(runOnCloud).toHaveBeenCalledOnce();
 	});
 
 	it("shows the install action after a primary send reports a missing agent", async () => {
@@ -745,6 +821,40 @@ describe("New Chat model menu", () => {
 			["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.5"],
 		]);
 		expect(modelPicker.current?.modelId).toBe("sonnet");
+		// Cloud's chat does not keep Ultracode for later messages, so a Cloud task does not offer it.
+		expect(modelPicker.current?.onToggleUltracode).toBeUndefined();
+	});
+
+	it("asks for Ultracode in the opening message and keeps it on in the session's chat", async () => {
+		h.harness = "claude-code";
+		h.chatModels = catalog;
+		h.model = "sonnet";
+		h.launch.mockResolvedValue("sess-1");
+		const queryClient = renderPage();
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(modelPicker.current?.ultracode).toBe(false);
+		act(() => modelPicker.current?.onToggleUltracode?.(true));
+
+		await act(async () => { await h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
+		expect(h.launch).toHaveBeenCalledWith("Ultracode:\nFix the build", expect.objectContaining({ clientRequestId: "cid-1" }));
+		// The brief shows what was typed; the session's chat starts with Ultracode on.
+		expect(h.workspace?.localEchos).toEqual([expect.objectContaining({ text: "Fix the build" })]);
+		expect(queryClient.getQueryData(["session-launch-settings", "sess-1"])).toEqual(expect.objectContaining({ ultracode: true }));
+	});
+
+	it("offers Claude Code's compaction window before the task starts", () => {
+		h.harness = "claude-code";
+		h.chatModels = catalog;
+		h.model = "sonnet";
+		const onChange = vi.fn();
+		h.autoCompact = { value: "1m", beforeStart: true, onChange };
+		const queryClient = renderPage();
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(modelPicker.autoCompact).toEqual(expect.objectContaining({ kind: "window", value: "1m" }));
+		// Nothing is running yet, so the hint does not warn of a restart.
+		expect(modelPicker.autoCompact?.title).not.toContain("restarts the agent");
+		modelPicker.autoCompact?.onChange("200k");
+		expect(onChange).toHaveBeenCalledWith("200k");
 	});
 
 	it("keeps the model this computer's agent defaults to in a local task's menu", () => {
@@ -761,5 +871,40 @@ describe("New Chat model menu", () => {
 		expect(modelPicker.current?.models.map((model) => [model.id, model.label])).toEqual([
 			["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.5"],
 		]);
+	});
+
+	it("keeps a project-pinned model the account's catalog lacks re-selectable after picking a listed one", () => {
+		const note = "Set for this project · Codex doesn't list it for this account";
+		h.chatModels = [
+			{ id: "gpt-6", displayName: "GPT-6", default: true },
+			{ id: "gpt-5.4-mini", displayName: "gpt-5.4-mini", default: false, hint: note },
+		];
+		h.model = "gpt-5.4-mini";
+		const page = renderPage();
+		const showBar = () => render(<QueryClientProvider client={page}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		showBar();
+		expect(modelPicker.current?.modelId).toBe("gpt-5.4-mini");
+		expect(modelPicker.current?.models.find((model) => model.id === "gpt-5.4-mini")).toEqual(expect.objectContaining({ hint: note }));
+		act(() => modelPicker.current?.onPickModel?.("gpt-6"));
+		expect(h.chooseTurnSettings).toHaveBeenLastCalledWith(expect.objectContaining({ model: "gpt-6" }));
+
+		h.model = "gpt-6";
+		page.refresh();
+		showBar();
+		expect(modelPicker.current?.modelId).toBe("gpt-6");
+		expect(modelPicker.current?.models.map((model) => model.id)).toEqual(["gpt-6", "gpt-5.4-mini"]);
+		act(() => modelPicker.current?.onPickModel?.("gpt-5.4-mini"));
+		expect(h.chooseTurnSettings).toHaveBeenLastCalledWith(expect.objectContaining({ model: "gpt-5.4-mini" }));
+	});
+
+	it.each([
+		{ harness: "agy", model: "gemini-4-neon-high", shownEffort: "high", expectedEffort: undefined },
+		{ harness: "cursor", model: "claude-opus-4-7-high", shownEffort: "high", expectedEffort: undefined },
+		{ harness: "codex", model: "gpt-6", shownEffort: "high", expectedEffort: "high" },
+	])("switches to $harness with effort $expectedEffort when the picker reports shownEffort $shownEffort", ({ harness, model, shownEffort, expectedEffort }) => {
+		const page = renderPage();
+		render(<QueryClientProvider client={page}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		act(() => modelPicker.agentSwitch?.onPendingChange({ harness, model, shownEffort }));
+		expect(h.switchAgent).toHaveBeenLastCalledWith(harness, { model, effort: expectedEffort });
 	});
 });

@@ -10,9 +10,13 @@ import { disposeAgentLogin, retainAgentLoginDisposal, runAgentLoginTask } from "
 import { aoBridge } from "../../../lib/bridge";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
+import type { AgentAccountColor } from "../../../hooks/useAgentAccounts";
+import { AccountColorPicker } from "../AccountColorPicker";
 import { Input } from "../../ui/input";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
+import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
+import { CustomEndpointMethod } from "./CustomEndpointMethod";
 import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, providerKeyNeedsModel, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 
@@ -31,13 +35,28 @@ type MenuAction = "previous" | "next" | "select" | "1" | "2" | "3" | "4" | "5" |
 export type AccountLoginMode = {
 	/** Runs method for the account and returns its sign-in. One that finished
 	 * at once (an API key or setup token) has no id: nothing is left to follow. */
-	start: (method: string, secret: string, name: string) => Promise<AgentLoginSnapshot>;
+	start: (method: string, secret: string, name: string, color?: AgentAccountColor) => Promise<AgentLoginSnapshot>;
 	/** A new account takes a name for a key or token; a saved one keeps its own. */
 	named: boolean;
+	/** The method that saves a key account, which can also be given a color. */
+	colorMethod?: string;
+	/** The colors the provider's accounts already use, which a new one cannot take. */
+	takenColors?: ReadonlyMap<AgentAccountColor, string>;
 };
 
-export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, account }: {
+/** The harness's custom base URL, offered as one more option beside its API keys. */
+export type EndpointLoginOption = {
+	status: AgentEndpointStatus;
+	/** Opens with the base URL row expanded, as Edit on a saved endpoint does. */
+	initiallyOpen?: boolean;
+	/** Runs after the endpoint was saved or removed. */
+	onChanged: () => void | Promise<void>;
+};
+
+export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, account, endpoint }: {
 	agentId: AgentId;
+	/** Offers a custom base URL beside the API keys. */
+	endpoint?: EndpointLoginOption;
 	/** Signs an account in instead of the computer's own login. */
 	account?: AccountLoginMode;
 	methods: components["schemas"]["AgentLoginMethod"][];
@@ -59,10 +78,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const panelRef = useRef<HTMLElement>(null);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
-	const [methodId, setMethodId] = useState(availableMethods[0]?.id ?? "browser");
+	const [methodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
+	// The base URL row is not one of the harness's methods, so it opens on its
+	// own; opening it or a method closes the other.
+	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	const [secret, setSecret] = useState("");
 	// The label of a new account added with a key or token.
 	const [accountName, setAccountName] = useState("");
+	const [accountColor, setAccountColor] = useState<AgentAccountColor | undefined>();
 	const [model, setModel] = useState("");
 	const [device, setDevice] = useState(false);
 	const [models, setModels] = useState<string[]>([]);
@@ -265,7 +288,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				// The device choice is sent only where it is shown; otherwise the
 				// key keeps its current setting.
 				const next = account
-					? await account.start(target.id, credential, accountName.trim())
+					? await account.start(target.id, credential, accountName.trim(), account.colorMethod === target.id ? accountColor : undefined)
 					: targetCatalog
 					? await startCatalogKeyLogin(agentId, catalogProvider, credential, hostId)
 					: targetKey?.deviceAvailable
@@ -374,8 +397,17 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		return () => window.clearTimeout(timer);
 	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
+	const toggleEndpoint = () => {
+		if (locked) return;
+		setEndpointOpen((wasOpen) => !wasOpen);
+		setMethodId("");
+		setSecret("");
+		setError("");
+		updateOperation(undefined);
+	};
 	const choose = (item: components["schemas"]["AgentLoginMethod"]) => {
 		if (locked) return;
+		setEndpointOpen(false);
 		// Clicking an open credential row again collapses it.
 		setMethodId(item.secret && selectedMethodId === item.id ? "" : item.id);
 		setSecret("");
@@ -513,7 +545,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// sign-in, the API keys come first. A real account sign-in (Claude,
 	// ChatGPT, GitHub, Kimi) keeps its place at the top.
 	const nativeOnlySignIn = signInGroup.items.length > 0 && signInGroup.items.every((item) => item.id === "native");
-	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0);
+	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0 || (group.id === "keys" && endpoint));
+	const offersMethods = availableMethods.length > 0 || Boolean(endpoint);
 	// Beside other methods, native sign-in takes a lighter, compact row.
 	const secondaryMethod = (id: string) => id === "native" && availableMethods.length > 1;
 	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : agentId === "cline" ? "cline" : `${agentId}_browser`;
@@ -547,12 +580,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 
 	return <section ref={panelRef} aria-labelledby={titleId} className="@container min-w-0 space-y-3 px-3 py-3" data-settings-inline-edit="">
 		{/* While the method list shows, the Account heading and group captions already say what this is. */}
-		<div className={availableMethods.length > 0 && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
+		<div className={offersMethods && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agentId) })}</h4>
-			{!connected && !locked && (availableMethods.length === 0 || methodGroups.length < 2) && <p className="text-xs leading-4 text-settings-muted">{availableMethods.length ? t("settings.harness.loginUi.method") : t("settings.harness.loginUi.nativeInteractive")}</p>}
+			{!connected && !locked && (!offersMethods || methodGroups.length < 2) && <p className="text-xs leading-4 text-settings-muted">{offersMethods ? t("settings.harness.loginUi.method") : t("settings.harness.loginUi.nativeInteractive")}</p>}
 			{remote && !connected && <p className="max-w-prose text-xs leading-4 text-settings-muted">{t(agentId === "codex" ? "settings.harness.loginUi.remoteCodex" : "settings.harness.loginUi.remoteClaude")}</p>}
 		</div>
-		{availableMethods.length > 0 && !connected && !running && !verifying && <form id={titleId + "-form"} className="space-y-3" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+		{offersMethods && !connected && !running && !verifying && <form id={titleId + "-form"} className="space-y-3" onSubmit={(event) => { event.preventDefault(); void start(); }}>
 			<fieldset disabled={locked} className="space-y-3">
 				<legend className="sr-only">{t("settings.harness.loginUi.method")}</legend>
 				{methodGroups.map((group) => <div key={group.id} className="space-y-1.5">
@@ -576,14 +609,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const trailing = item.id === CATALOG_METHOD ? (catalog ? t("settings.harness.loginUi.catalogCount", { total: catalog.length }) : "")
 						: item.id.startsWith("env_") && !account ? savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet")
 						: "";
-					return <div key={item.id}><button type="button" data-login-method="" aria-label={label} aria-expanded={item.secret ? selected : undefined} aria-describedby={titleId + "-" + item.id} onClick={() => choose(item)} className="group/method relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
-						<MethodIcon className="size-3.5 shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
+					return <div key={item.id}><button type="button" data-login-method="" aria-label={label} aria-expanded={item.secret ? selected : undefined} aria-describedby={titleId + "-" + item.id} onClick={() => choose(item)} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
+						<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
 						<span className={`min-w-0 flex-1 truncate text-control leading-5 ${secondaryMethod(item.id) ? "text-settings-muted group-hover/method:text-settings-label" : "text-settings-label"}`}>{label}</span>
 						<span id={titleId + "-" + item.id} className={trailing ? "shrink-0 truncate text-xs leading-4 text-settings-muted" : "sr-only"}>{trailing || methodHint(item, key)}</span>
-						{busy && selected ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-							: item.secret ? <ChevronDown className="size-3.5 shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
-							: item.id === "native" ? <ChevronRight className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
-							: <ExternalLink className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />}
+						{busy && selected ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+							: item.secret ? <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
+							: item.id === "native" ? <ChevronRight className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
+							: <ExternalLink className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />}
 					</button>
 					{open && <div ref={secretRowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(item); } }}>
 						{item.id === CATALOG_METHOD && <>
@@ -595,7 +628,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						</>}
 						{account?.named && <>
 							<label htmlFor={titleId + "-name"} className={fieldLabelClass}>{t("settings.agentAccounts.apiKeyName")}</label>
-							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => setAccountName(event.target.value)} />
+							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => { setAccountName(event.target.value); setError(""); }} />
+						</>}
+						{/* Editing the name or color clears an error such as a name or color another account took meanwhile. */}
+							{account?.named && account.colorMethod === item.id && <>
+							<span id={titleId + "-color"} className={fieldLabelClass}>{t("settings.agentAccounts.colorLabel")}</span>
+							<AccountColorPicker value={accountColor} onChange={(color) => { setAccountColor(color); setError(""); }} taken={account.takenColors} disabled={locked} labelledBy={titleId + "-color"} />
 						</>}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
@@ -625,7 +663,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 								<span>{providerKeysError}</span>
 								{onRetryProviderKeys && <Button type="button" size="sm" variant="ghost" className="-my-1" onClick={onRetryProviderKeys}>{t("settings.harness.retry")}</Button>}
 							</div>
-							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
+							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
 						{selectedKey?.deviceAvailable ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
 						{removableKey ? <div className="col-start-2 flex justify-end">
 							<Button type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
@@ -639,6 +677,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					</div>}
 					</div>;
 				})}
+				{group.id === "keys" && endpoint ? <CustomEndpointMethod agentId={agentId} endpoint={endpoint.status} hostId={hostId} open={endpointOpen} disabled={locked} onToggle={toggleEndpoint} onChanged={endpoint.onChanged} /> : null}
 				</div>
 				{group.note && <p className="text-xs leading-4 text-settings-muted">{group.note}</p>}
 				</div>)}
@@ -647,9 +686,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		{(running || verifying || connected) && <div className="space-y-3">
 			{!operation?.deviceCode && <p className="text-xs leading-4 text-settings-muted">{methodLabel}</p>}
 			<div className="space-y-1">
-				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-[15px] leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-[13px] leading-5 text-settings-label"}>
-					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
-						: <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
+				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-subtitle leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-control leading-5 text-settings-label"}>
+					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-icon-md" aria-hidden="true" /> : <Check className="size-icon-md" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />
+						: <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
 					{status}
 				</p>
 				{connected && <p className="pl-8.5 text-xs leading-4 text-settings-muted">{configured ? t("settings.harness.models.configuredProviderHint") : t("settings.harness.loginUi.connectedDescription")}</p>}
@@ -658,14 +697,14 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				{operation?.withdrawFailed && <KeyWarning className="pl-8.5">{t("settings.apiKeys.savedWithdrawFailed")}</KeyWarning>}
 			</div>
 			{operation?.deviceCode && running && <div className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-(--color-bg-secondary) py-1 pr-1 pl-3">
-				<code className="break-all font-mono text-[15px] leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
+				<code className="break-all font-mono text-subtitle leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
 				<Button size="sm" variant="ghost" onClick={() => act(async () => { await aoBridge.clipboard.writeText(operation.deviceCode!); setCopied(true); })}>{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.loginUi.copied" : "settings.harness.loginUi.copyCode")}</Button>
 			</div>}
 			{running && operation?.nativePrompt === "menu" && nativeOptions.length > 0 && <div className="space-y-2 rounded-md bg-(--color-bg-secondary) p-3">
 				<p id={titleId + "-native-options"} className="text-control leading-5 text-settings-label">{t("settings.harness.loginUi.nativeChoose")}</p>
 				{/* One shared list with dividers, like the method list above it. */}
 				<div role="group" aria-labelledby={titleId + "-native-options"} className="flex flex-col divide-y divide-border overflow-hidden rounded-md bg-(--color-bg-primary)">
-					{nativeOptions.map((option, index) => <button key={`${index}-${option}`} type="button" disabled={busy} onClick={() => void menuAction(String(index + 1) as MenuAction, option)} className="flex min-h-8 w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-control leading-5 text-settings-label outline-none transition-colors hover:bg-(--color-interactive-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
+					{nativeOptions.map((option, index) => <button key={`${index}-${option}`} type="button" disabled={busy} onClick={() => void menuAction(String(index + 1) as MenuAction, option)} className="flex min-h-8 w-full items-center gap-2 px-3 py-1.5 text-left text-control leading-5 text-settings-label outline-none transition-colors hover:bg-(--color-interactive-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
 						<span className="tabular-nums text-settings-muted">{index + 1}.</span> {option}
 					</button>)}
 				</div>
@@ -691,8 +730,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			<p className="text-xs leading-4 text-settings-muted">{t("settings.harness.loginUi.codeHint")}</p>
 			<Button type="submit" size="sm" disabled={busy || !loginCode.trim()}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}{t("settings.harness.loginUi.submitCode")}</Button>
 		</form>}
-		{status && !running && !verifying && !connected && <p role="status" className="text-[13px] leading-5 text-settings-muted">{status}</p>}
-		{error && !errorInForm && <p role="alert" className="text-[13px] leading-5 text-error">{error}</p>}
+		{status && !running && !verifying && !connected && <p role="status" className="text-control leading-5 text-settings-muted">{status}</p>}
+		{error && !errorInForm && <p role="alert" className="text-control leading-5 text-error">{error}</p>}
 		{/* The panel's own actions sit together at the trailing edge, as outline
 		    buttons like Log in again and Log out on the Account card. */}
 		<div className="flex flex-wrap items-center justify-end gap-2">

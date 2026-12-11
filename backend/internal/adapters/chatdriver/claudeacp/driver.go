@@ -9,7 +9,6 @@ package claudeacp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -27,6 +26,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -106,6 +107,8 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		AsyncTasks:            true,
 		StopBackgroundTask:    claudeStopBackgroundTask,
 		BackgroundTaskOutput:  claudeBackgroundTaskOutput,
+		MCPSignIn:             claudeMCPSignIn,
+		MCPToggle:             claudeMCPToggle,
 		HistoryNotice:         claudeTranscriptNotice,
 		// claude-agent-acp keeps one TaskCreate/TaskUpdate list for the session
 		// and re-sends it at the start of every prompt while a task is unfinished.
@@ -121,31 +124,33 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			ports.ChatCapabilityDiffs:        true,
 			ports.ChatCapabilityPlans:        true,
 			ports.ChatCapabilityCompaction:   true,
+			ports.ChatCapabilityMCPSignIn:    true,
+			ports.ChatCapabilityMCPToggle:    true,
 		},
 		Probe: func(ctx context.Context) error {
 			if _, err := resolveRuntime(ctx); err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			claudeBinary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			return nil
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			runtimeLaunch, err := resolveRuntime(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			claudeBinary, err := plugin.ResolveBinary(ctx)
 			if err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
-				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			authStarted := time.Now()
 			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
@@ -153,13 +158,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			authDuration := time.Since(authStarted)
 			var models []ports.AgentModelInfo
+			configuredOnly := false
 			modelsStarted := time.Now()
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
 				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
 				cancel()
-				if modelErr != nil && log != nil {
+				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					configuredOnly = len(models) > 0
+				}
+				if modelErr != nil && len(models) == 0 && log != nil {
 					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
 				}
 			}
@@ -168,12 +178,22 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
 			aliases.record(cfg.SessionID, models)
-			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, cfg.Model, models)
+			selected := cfg.Model
+			if selected == "" && configuredOnly && models[0].IsDefault {
+				// The configured model of a gateway that lists none is the
+				// model the session runs; name it as such so Claude Code can
+				// select an ID outside its own catalog.
+				selected = models[0].ID
+			}
+			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
 			return acpdriver.Launch{
 				Command: runtimeLaunch.command,
 				Args:    runtimeLaunch.args,
 				Env:     env,
 			}, nil
+		},
+		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
+			return claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
 		},
 		ServedModel:    aliases.servedModel,
 		SessionMeta:    claudeSessionMeta,
@@ -353,7 +373,7 @@ func claudeValidateModel(ctx context.Context, plugin claudePlugin, model string)
 	// A binary AO cannot resolve has no known version, so the model may be tried.
 	if binary, err := plugin.ResolveBinary(ctx); err == nil {
 		if reason := claudecode.UnsupportedModelReason(ctx, binary, model); reason != "" {
-			return fmt.Errorf("%w: model %q: %s", ports.ErrAgentVersionTooOld, model, reason)
+			return errors.Errorf("%w: model %q: %s", ports.ErrAgentVersionTooOld, model, reason)
 		}
 	}
 	return nil
@@ -365,6 +385,30 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 	}
 	value, _ := meta[key].(map[string]any)
 	return value
+}
+
+// claudeConfiguredModels is the model list of a Claude provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or
+// ANTHROPIC_MODEL in Claude settings), marked as the default, then the model
+// IDs the user added to the endpoint. Offering Claude Code's own aliases there
+// would let a session pick a model the gateway does not serve, so a native
+// alias is left out; with no other model the list is nil and Claude Code
+// keeps its own picker.
+func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
+	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
+	ids := append([]string{configured}, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
+	var models []ports.AgentModelInfo
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || isClaudeNativeModelAlias(id) {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == configured})
+	}
+	return models
 }
 
 // claudeACPLaunchEnv gives claude-agent-acp the same provider model IDs AO
@@ -497,7 +541,7 @@ func validateClaudeACPExecutable(binary, goos string) error {
 	}
 	switch strings.ToLower(filepath.Ext(binary)) {
 	case ".cmd", ".bat":
-		return fmt.Errorf("resolved Claude Code command shim %q, but chat requires the native claude.exe; reinstall or update Claude Code", binary)
+		return errors.Errorf("resolved Claude Code command shim %q, but chat requires the native claude.exe; reinstall or update Claude Code", binary)
 	default:
 		return nil
 	}
@@ -512,7 +556,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		}
 		standing += claudePlanGuidance
 	}
-	if standing != "" {
+	if standing != "" && cfg.DisableTools {
+		meta["systemPrompt"] = standing
+	} else if standing != "" {
 		// Append AO's standing instructions to Claude Code's own prompt. Replacing
 		// the preset would discard Claude's native coding/tool instructions.
 		meta["systemPrompt"] = map[string]any{
@@ -522,16 +568,24 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// Claude Code starts cycles on its own after an AO turn, for example to answer
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
-	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}},
-	}
-	meta["claudeCode"] = claudeCode
+	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
 	options := map[string]any{}
+	if cfg.PromptSuggestions && !cfg.DisableTools {
+		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
+		// the adapter drops it unless it is forwarded raw.
+		options["promptSuggestions"] = true
+		rawMessages = append(rawMessages, map[string]string{"type": "prompt_suggestion"})
+	}
+	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
+	meta["claudeCode"] = claudeCode
+	env := map[string]string{}
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
-		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
+		env[claudeAutoCompactWindowEnv] = window
 	}
 	if cfg.DisableTools {
+		env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+		env["DISABLE_PROMPT_CACHING"] = "1"
 		options["tools"] = []string{}
 		options["strictMcpConfig"] = true
 		options["disallowedTools"] = []string{"mcp__*"}
@@ -540,6 +594,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 		// --disallowedTools; deny rules hold in every permission mode.
 		options["allowedTools"] = claudecode.ReviewerAllowedTools
 		options["disallowedTools"] = claudecode.ReviewerDisallowedTools
+	}
+	if len(env) > 0 {
+		options["env"] = env
 	}
 	if len(options) > 0 {
 		claudeCode["options"] = options
@@ -610,7 +667,7 @@ func resolveRuntime(ctx context.Context) (runtimeLaunch, error) {
 	if command := strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")); command != "" {
 		resolved, err := exec.LookPath(command)
 		if err != nil {
-			return runtimeLaunch{}, fmt.Errorf("resolve AO_CLAUDE_ACP_COMMAND %q: %w", command, err)
+			return runtimeLaunch{}, errors.Errorf("resolve AO_CLAUDE_ACP_COMMAND %q: %w", command, err)
 		}
 		return runtimeLaunch{command: resolved}, nil
 	}
@@ -665,10 +722,10 @@ func runtimeDirectoryBesideExecutable() string {
 func requireFile(path, label string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("%s at %s: %w", label, path, err)
+		return errors.Errorf("%s at %s: %w", label, path, err)
 	}
 	if info.IsDir() {
-		return fmt.Errorf("%s at %s is a directory", label, path)
+		return errors.Errorf("%s at %s is a directory", label, path)
 	}
 	return nil
 }
@@ -686,13 +743,13 @@ func requireNodeVersion(ctx context.Context, node string) error {
 	// packaged resources, never prompt/provider input.
 	out, err := aoprocess.CommandContext(ctx, node, "--version").Output() //nolint:gosec // Resolved local executable, not provider input.
 	if err != nil {
-		return fmt.Errorf("run packaged Node: %w", err)
+		return errors.Errorf("run packaged Node: %w", err)
 	}
 	version := strings.TrimSpace(strings.TrimPrefix(string(out), "v"))
 	majorText, _, _ := strings.Cut(version, ".")
 	major, err := strconv.Atoi(majorText)
 	if err != nil || major < minimumNodeMajor {
-		return fmt.Errorf("claude-agent-acp requires Node %d+; found %q", minimumNodeMajor, strings.TrimSpace(string(out)))
+		return errors.Errorf("claude-agent-acp requires Node %d+; found %q", minimumNodeMajor, strings.TrimSpace(string(out)))
 	}
 	nodeVersionsChecked.Store(node, struct{}{})
 	return nil

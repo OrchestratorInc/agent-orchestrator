@@ -2,7 +2,8 @@ package chat
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -13,7 +14,7 @@ import (
 // (turn dispatch, event projection, provider errors, hibernation wake) to
 // Sentry. Signed-out agents, usage limits and canceled work are expected and stay out.
 func captureChatFault(ctx context.Context, err error, harness domain.AgentHarness, operation, reason string) {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ports.ErrAgentAuthRequired) || errors.Is(err, ports.ErrChatAuthRequired) ||
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ports.ErrAgentAuthRequired) || errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrChatUsageLimited) ||
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {
 		return
 	}

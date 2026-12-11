@@ -33,7 +33,8 @@ export type ModelEffortSelection = Pick<ModelTuningControlsProps,
 	"effort" | "effortsWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
 >;
 
-type AgentModel = NonNullable<AgentModelCatalog["models"]>[number];
+// note is a quiet line under the name, such as why a kept model is not listed.
+type AgentModel = NonNullable<AgentModelCatalog["models"]>[number] & { note?: string };
 
 type IndexedModel = {
 	model: AgentModel;
@@ -73,6 +74,8 @@ export function AgentModelCombobox({
 	onChange,
 	onCustom,
 	onUseDefault,
+	useDefaultLabel,
+	preserveDefaultSelection = false,
 	emptyLabel,
 	footer,
 	modelHint,
@@ -105,6 +108,14 @@ export function AgentModelCombobox({
 	onCustom?: (value: string) => void;
 	/** Offers the agent's native default as a choice, above the listed models. */
 	onUseDefault?: () => void;
+	/** Names the onUseDefault choice where "project or agent default" does not fit. */
+	useDefaultLabel?: string;
+	/**
+	 * Reports a pick of the catalog's default model or effort as that value
+	 * rather than as "" (inherit), so a caller can pin it. Project settings
+	 * use this; the composer keeps "default means follow the agent".
+	 */
+	preserveDefaultSelection?: boolean;
 	/** Shown when the agent does not report a concrete model. */
 	emptyLabel?: string;
 	/** A note under the models, such as where they come from. */
@@ -170,9 +181,12 @@ export function AgentModelCombobox({
 	// model is chosen, so the control never reads as unset.
 	const aoDefaultEffort = fallbackEffort(effortOptions, providerEffort);
 	const effectiveEffort = explicitEffort || defaultEffort || aoDefaultEffort || "";
+	// A caller that pins choices treats an unset model as "follow the agent", so
+	// AO's fallback level is not written for it: that would pin an effort right
+	// after the choices were cleared.
 	useApplyEffortDefault(
 		explicitModel,
-		tuning && !explicitEffort ? aoDefaultEffort : undefined,
+		tuning && !explicitEffort && !(preserveDefaultSelection && !explicitModel) ? aoDefaultEffort : undefined,
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
@@ -270,7 +284,7 @@ export function AgentModelCombobox({
 			const next = rememberRecentModel(recentScope, modelID);
 			setSessionRecentModels((current) => ({ ...current, [recentScope]: next }));
 		}
-		onChange(modelID === defaultModel ? "" : modelID);
+		onChange(!preserveDefaultSelection && modelID === defaultModel ? "" : modelID);
 	};
 	const selectCatalogModel = (event: Event, item: IndexedModel) => {
 		const family = families?.find((entry) => entry.id === item.id);
@@ -313,7 +327,7 @@ export function AgentModelCombobox({
 				<Pressable
 					className={cn(
 						"group/agent-model-trigger settings-option-trigger max-w-full min-w-0 hover:text-settings-label",
-						disabled && "cursor-not-allowed opacity-50",
+						disabled && "opacity-50",
 						triggerClassName,
 					)}
 					aria-label={ariaLabel}
@@ -327,7 +341,7 @@ export function AgentModelCombobox({
 					{effortInMenu && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {currentEffortLabel}</span>}
 					{variant?.variant.effort && tuning && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {formatEffortLabel(variant.variant.effort, t)}</span>}
 					<ChevronDown
-						className="size-icon-sm shrink-0 opacity-70 transition-transform duration-300 ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
+						className="size-icon-sm shrink-0 text-muted-foreground transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
 						aria-hidden="true"
 					/>
 				</Pressable>
@@ -393,7 +407,7 @@ export function AgentModelCombobox({
 						)}
 						{showManualRefresh && (
 							<DropdownMenuItem
-								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:cursor-not-allowed disabled:opacity-50"
+								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
 								onSelect={(event) => {
@@ -436,9 +450,9 @@ export function AgentModelCombobox({
 					>
 						{onUseDefault && normalizedSearch === "" && (
 							<>
-								<DropdownMenuItem onSelect={onUseDefault} className={modelItemClass(explicitModel === "")}>
+								<DropdownMenuItem onSelect={onUseDefault} className={modelItemClass(explicitModel === "" && !(preserveDefaultSelection && explicitEffort))}>
 									<span className="truncate text-settings-label">
-										{t("settings.models.useConfiguredDefault")}
+										{useDefaultLabel ?? t("settings.models.useConfiguredDefault")}
 									</span>
 								</DropdownMenuItem>
 								{visibleModels.length > 0 && <DropdownMenuSeparator />}
@@ -465,6 +479,9 @@ export function AgentModelCombobox({
 												{item.model.unavailableReason && (
 													<p className="text-xs text-settings-muted">{item.model.unavailableReason}</p>
 												)}
+												{item.model.note && !item.model.unavailableReason && (
+													<p className="text-xs text-settings-muted">{item.model.note}</p>
+												)}
 											</div>
 											{modelHint?.id === item.id && (
 												<span className="ml-2 shrink-0 text-xs text-settings-muted">{modelHint.label}</span>
@@ -485,6 +502,9 @@ export function AgentModelCombobox({
 													)}
 													{item.model.unavailableReason && (
 														<p className="text-xs text-settings-muted">{item.model.unavailableReason}</p>
+													)}
+													{item.model.note && !item.model.unavailableReason && (
+														<p className="text-xs text-settings-muted">{item.model.note}</p>
 													)}
 												</div>
 												{modelHint?.id === item.id && (
@@ -520,7 +540,7 @@ export function AgentModelCombobox({
 								aria-expanded={otherOpen}
 							>
 								<span className="truncate text-settings-muted">{t("settings.models.otherModels")}</span>
-								<ChevronDown className={cn("ml-auto opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+								<ChevronDown className={cn("ml-auto text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 							</DropdownMenuItem>
 						) : null}
 
@@ -546,7 +566,7 @@ export function AgentModelCombobox({
 									</p>
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
-											className="text-settings-label underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+											className="text-settings-label underline underline-offset-2 disabled:opacity-50"
 											onSelect={(event) => {
 												event.preventDefault();
 												runRefresh();
@@ -617,7 +637,7 @@ export function AgentModelCombobox({
 								{effortOptions.map((effort) => (
 									<OptionMenuItem key={effort} role="menuitemradio" aria-checked={effort === effectiveEffort}
 										active={effort === effectiveEffort} onSelect={() => {
-											tuning.onEffortChange(effort === defaultEffort ? "" : effort);
+											tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
 											setEffortMenuOpen(false);
 											setAwaitingEffort(false);
 											setMenuOpen(false);
@@ -647,6 +667,7 @@ export function AgentModelCombobox({
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
+						keepDefaultPick={preserveDefaultSelection}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"
@@ -953,7 +974,7 @@ function groupModels(
 
 function modelItemClass(selected: boolean): string {
 	return cn(
-		"settings-menu-item min-w-0 cursor-default outline-none",
+		"settings-menu-item min-w-0 outline-none",
 		"focus:bg-interactive-hover focus:text-foreground",
 		"data-highlighted:bg-interactive-hover data-highlighted:text-foreground",
 		selected && "bg-interactive-active text-foreground",

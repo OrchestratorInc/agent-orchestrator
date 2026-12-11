@@ -36,7 +36,7 @@ vi.mock("./api", () => ({
 	announceDevice: vi.fn(async () => {}),
 }));
 
-const { getPushStatus, onManualPushRegistration, registerForPush, unregisterFromPush, retryPendingUnpairs, announcePairedDevice } = await import("./push");
+const { expoPushToken, getPushStatus, onManualPushRegistration, registerForPush, unregisterFromPush, retryPendingUnpairs, announcePairedDevice } = await import("./push");
 const { registerPushDevice, unpairFromDaemon, unregisterPushDevice, announceDevice } = await import("./api");
 const { forgetServer } = await import("./disconnect");
 const { loadHosts, saveHost, setActiveHost } = await import("./hosts");
@@ -58,6 +58,23 @@ describe("push registration across machines", () => {
 		vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ hostId: "h_b", apiVersion: 1 }) })));
 		for (const id of ["h_a", "h_b"]) {
 			await saveHost({ id, name: id, platform: "linux", endpoints: [], token: `token-${id}`, lastConnected: 1 });
+		}
+	});
+
+	// The token comes from FCM/APNs and Expo's push service, neither of which
+	// answers to our timeouts. Cloud sign-out waits for a registration still
+	// out, so a token that never came used to keep Sign out spinning forever.
+	it("gives up on a push token that never arrives", async () => {
+		const Notifications = await import("expo-notifications");
+		vi.mocked(Notifications.getExpoPushTokenAsync).mockImplementationOnce(() => new Promise(() => {}));
+		vi.useFakeTimers();
+		try {
+			let token: unknown = "pending";
+			void expoPushToken({ ask: false }).then((value) => { token = value; });
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(token).toBeNull();
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 

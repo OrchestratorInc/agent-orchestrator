@@ -2,12 +2,14 @@ import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus, Star } from "@/components/app-icons";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
+import { takeEarlierLaunchQuitIntroChat, useIntroChat } from "../lib/intro-chat";
+import { reportOnboardingStep } from "../lib/onboarding-telemetry";
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -21,12 +23,15 @@ import {
 } from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
+import { IntroChat } from "./onboarding/IntroChat";
+import { openAddProjectForFunnel } from "./onboarding/FirstTaskFunnel";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { dragStyle } from "./PageTopbar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { ReengageNudge } from "./nudges/Nudges";
 
 /**
  * Home landing layout contracts (do not regress without explicit design sign-off):
@@ -34,7 +39,7 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
  * - "Star us" is a quiet text link with dashed underline on hover — NOT a
  *   filled button / accent pill / bordered card.
  * - Primary actions are always a 2×2 grid. The fourth cell is the
- *   standalone-agent action, or Clone to the cloud when Developer Mode and
+ *   standalone-agent action, or New cloud project when Developer Mode and
  *   Cloud are both enabled (standalone stays reachable from the sidebar's
  *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
  * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
@@ -51,9 +56,9 @@ const RECENT_PROJECT_LIMIT = 3;
 const HOME_BUTTON_CLASS =
 	"flex w-full items-center gap-3 rounded-lg bg-card px-4 py-3 transition-[background-color] duration-fast ease-out hover:bg-accent hover:text-foreground";
 const HOME_ICON_SLOT_CLASS =
-	"grid size-8 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center text-muted-foreground [&_svg]:size-icon-md";
 const HOME_PROJECT_ICON_CLASS =
-	"grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground [&_svg]:size-4";
+	"grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-md";
 const HOME_SECTION_TITLE_CLASS =
 	"text-base font-medium tracking-tight text-foreground";
 
@@ -80,7 +85,7 @@ function sortProjectsByActivity(projects: WorkspaceSummary[]): WorkspaceSummary[
 		.sort((left, right) => latestProjectTimestamp(right).localeCompare(latestProjectTimestamp(left)));
 }
 
-function ProjectRow({ project, onClick, emptyTimeLabel, tourTarget }: { project: WorkspaceSummary; onClick: () => void; emptyTimeLabel: string; tourTarget?: string }) {
+function ProjectRow({ project, onClick, emptyTimeLabel }: { project: WorkspaceSummary; onClick: () => void; emptyTimeLabel: string }) {
 	const { t } = useTranslation();
 	const lastOpenedAt = getProjectLastOpenedAt(project.id);
 	const latestProjectFact = latestProjectTimestamp(project) || lastOpenedAt;
@@ -93,7 +98,6 @@ function ProjectRow({ project, onClick, emptyTimeLabel, tourTarget }: { project:
 				NAV_ROW_HIGHLIGHT_HOST_CLASS,
 			)}
 			onClick={onClick}
-			data-tour={tourTarget}
 		>
 			<NavRowHighlight className="bg-card" />
 			<span className={cn(HOME_PROJECT_ICON_CLASS, "relative z-[1]")} aria-hidden="true">
@@ -103,7 +107,7 @@ function ProjectRow({ project, onClick, emptyTimeLabel, tourTarget }: { project:
 				<span className="flex items-center gap-1.5">
 					<span className="block truncate font-medium text-foreground">{project.name}</span>
 					{project.folderMissing ? (
-						<Badge variant="warning" className="h-4 shrink-0 px-1.5 text-2xs">{t("home.folderMissing")}</Badge>
+						<Badge variant="warning" className="h-4 shrink-0 px-1.5 text-caption">{t("home.folderMissing")}</Badge>
 					) : null}
 				</span>
 			</span>
@@ -140,12 +144,14 @@ function HomeActionCard({
 }
 
 export function HomePage() {
+	// The chat-first onboarding's chat takes Home's place until it ends.
+	const introChat = useIntroChat();
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
 			{/* The welcome page has no header. On macOS an invisible strip keeps
 			    the top edge draggable without moving the content. */}
 			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 z-chrome h-toolbar" style={dragStyle} /> : null}
-			<HomePageContent />
+			{introChat.open ? <IntroChat /> : <HomePageContent />}
 		</div>
 	);
 }
@@ -179,6 +185,13 @@ function HomePageContent() {
 			workspaceStartupState === "loading" ||
 			(!workspaceQuery.isSuccess && !workspaceQuery.isError) ||
 			requirementsBlocked);
+	// The launch after one that quit mid-chat: the chat is shown once, so Home
+	// opens with Add Project, as for control.
+	useEffect(() => {
+		if (showStartup || !takeEarlierLaunchQuitIntroChat()) return;
+		reportOnboardingStep("intro_chat", "abandoned");
+		openAddProjectForFunnel();
+	}, [showStartup]);
 	if (showStartup) return <DaemonStartupLoader />;
 
 	const requestSource = (source: ProjectSource | "cloud") => {
@@ -205,8 +218,7 @@ function HomePageContent() {
 		<div ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-16">
 			<div className="w-full max-w-[640px]">
 				<div className="space-y-6">
-					{/* The guided tour's first stop, add actions and recent projects together (GuidedTour). */}
-					<section className="space-y-3 px-3" data-tour="add-project">
+					<section className="space-y-3 px-3">
 						<div className="flex items-baseline justify-between gap-4">
 							<h1 className={HOME_SECTION_TITLE_CLASS}>{recentProjects.length === 0 ? t("home.getStarted") : t("home.jumpBack")}</h1>
 							{/* Quiet text link — not filled button / accent. Dashed underline only on hover. */}
@@ -216,7 +228,7 @@ function HomePageContent() {
 								type="button"
 								variant="link"
 							>
-								<Star className="size-3.5" aria-hidden="true" />
+								<Star className="size-icon-sm" aria-hidden="true" />
 								{t("home.starUs")}
 							</Button>
 						</div>
@@ -253,15 +265,15 @@ function HomePageContent() {
 							)}
 						</div>
 
+						<ReengageNudge />
+
 						{/* Same section as the grid so the gap matches the grid's gap-3. */}
 						{recentProjects.length > 0 && (
 							<div>
-								{recentProjects.map((project, index) => (
+								{recentProjects.map((project) => (
 									<ProjectRow
 										key={project.id}
 										project={project}
-										// Tells the guided tour there are projects to open (GuidedTour).
-										tourTarget={index === 0 ? "recent-project" : undefined}
 										onClick={() => {
 										if (project.kind === STANDALONE_PROJECT_KIND) {
 											const session = project.sessions.find((candidate) => candidate.kind === "worker");

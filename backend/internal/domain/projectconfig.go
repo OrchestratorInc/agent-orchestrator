@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ProjectConfig is the typed per-project configuration — the SQLite twin of the
@@ -87,6 +88,17 @@ type ProjectConfig struct {
 	// user/global default. Users can still override the per-session toggle after spawn.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 
+	// AutoInjectCI controls whether new sessions spawned for this project start
+	// with failing CI checks and merge conflicts sent to their agent to fix.
+	// Nil keeps the default (on). Users can still change the per-session toggle
+	// after spawn.
+	AutoInjectCI *bool `json:"autoInjectCI,omitempty"`
+
+	// AutoInjectReview controls whether new sessions spawned for this project
+	// start with PR review comments sent to their agent to fix. Nil keeps the
+	// default (on). Users can still change the per-session toggle after spawn.
+	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+
 	// WorkersRequestReview changes what worker sessions are told about AO's
 	// native reviewer. When set, a worker requests an AO review of its own PR
 	// (`ao review trigger`) once the PR is pushed and verified, and again after
@@ -94,6 +106,12 @@ type ProjectConfig struct {
 	// the feature but check with the user or orchestrator before using it.
 	// Read at spawn, when the worker prompt is built.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
+
+	// BrowserTemporary opens every session's desktop browser in a Temporary,
+	// signed-out profile that is cleared when the session ends, instead of the
+	// user's persistent default profile. A profile the user picks for one
+	// session still wins. Read by the desktop app when a session's browser opens.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// Attribution turns off parts of Orchestrator's credit on this project's
 	// commits and PRs. It only matters while the Orchestrator attribution beta
@@ -254,28 +272,28 @@ func (c ProjectConfig) Validate() error {
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {
 		if !validEnvName(key) || strings.ContainsRune(value, '\x00') {
-			return fmt.Errorf("env %q: invalid variable name or value", key)
+			return errors.Errorf("env %q: invalid variable name or value", key)
 		}
 		folded := strings.ToUpper(key)
 		if strings.HasPrefix(folded, "AO_") {
-			return fmt.Errorf("env %q: AO_ prefix is reserved", key)
+			return errors.Errorf("env %q: AO_ prefix is reserved", key)
 		}
 		if seenEnv[folded] {
-			return fmt.Errorf("env %q: duplicate variable name", key)
+			return errors.Errorf("env %q: duplicate variable name", key)
 		}
 		seenEnv[folded] = true
 	}
 	for role, ro := range map[string]RoleOverride{"worker": c.Worker, "orchestrator": c.Orchestrator} {
 		if ro.Harness != "" && !ro.Harness.IsKnown() {
-			return fmt.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
+			return errors.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
 		}
 		if err := ro.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("%s.%w", role, err)
+			return errors.Errorf("%s.%w", role, err)
 		}
 	}
 	for _, s := range c.Symlinks {
 		if err := validateRepoRelative(s); err != nil {
-			return fmt.Errorf("symlink %q: %w", s, err)
+			return errors.Errorf("symlink %q: %w", s, err)
 		}
 	}
 	if err := validateScriptSteps("postCreate", c.PostCreate); err != nil {
@@ -285,17 +303,17 @@ func (c ProjectConfig) Validate() error {
 		return err
 	}
 	if err := validateRepoRelative(c.AgentRulesFile); err != nil {
-		return fmt.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
+		return errors.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
 	}
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
-		return fmt.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
-			return fmt.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
+			return errors.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
 		}
 		if err := rv.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("reviewers[%d].agentConfig: %w", i, err)
+			return errors.Errorf("reviewers[%d].agentConfig: %w", i, err)
 		}
 	}
 	if err := c.TrackerIntake.Validate(); err != nil {
@@ -322,7 +340,7 @@ func validateNoWhitespaceField(name, value string) error {
 		return nil
 	}
 	if strings.TrimSpace(value) != value {
-		return fmt.Errorf("%s: must not have leading or trailing whitespace", name)
+		return errors.Errorf("%s: must not have leading or trailing whitespace", name)
 	}
 	return nil
 }
@@ -333,7 +351,7 @@ func validateNameComponent(name, value string) error {
 		return nil
 	}
 	if strings.ContainsAny(trimmed, `/\`) || trimmed == "." || trimmed == ".." {
-		return fmt.Errorf("%s: must not contain path separators or traversal components", name)
+		return errors.Errorf("%s: must not contain path separators or traversal components", name)
 	}
 	return nil
 }
@@ -348,15 +366,15 @@ func validateRepoRelative(p string) error {
 		return nil
 	}
 	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	clean := filepath.Clean(trimmed)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
 		if seg == ".." {
-			return fmt.Errorf("path must be repo-relative and must not escape the project root")
+			return errors.Errorf("path must be repo-relative and must not escape the project root")
 		}
 	}
 	return nil

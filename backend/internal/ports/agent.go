@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -56,6 +57,17 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
+
+// ErrAgentModelConfigurationMissing marks a discovery that found no model
+// configuration for an agent that reads its models from config files. It is
+// setup state, not a transient failure: nothing changes it but the user.
+var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
 
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model
@@ -268,6 +280,31 @@ type AgentAuthChecker interface {
 // caches; unknown or uncheckable credentials remain advisory.
 type AgentLaunchAuthValidator interface {
 	ValidateLaunchAuth(ctx context.Context, workingDir string, env map[string]string) (AgentAuthStatus, error)
+}
+
+// AgentSkillRequest describes the session an agent's skills are asked about.
+type AgentSkillRequest struct {
+	WorkspacePath string
+	Env           map[string]string
+	// Chat is true for a chat session, false for a terminal one.
+	Chat bool
+}
+
+// AgentSkillSupport is how an agent finds the user's skills.
+type AgentSkillSupport struct {
+	// Native are the folders of user skills the agent loads itself, whatever
+	// its workspace.
+	Native []string
+	// Layout is where the agent looks for skills in a directory its adapter
+	// adds to one session, as a skillbridge layout. Empty means the adapter
+	// adds none, and the session is pointed at a list of skills instead.
+	Layout string
+}
+
+// AgentSkillSource is the optional capability of an adapter that knows where
+// its agent finds skills.
+type AgentSkillSource interface {
+	SkillSupport(context.Context, AgentSkillRequest) AgentSkillSupport
 }
 
 // AgentBinaryResolver is the optional capability adapters expose when their
@@ -771,6 +808,10 @@ type PromptReadinessHints struct {
 	// contiguous run in raw output. Runtimes without a rendered view for the
 	// handle fall back to raw output.
 	RenderedScreen bool
+	// MatchRenderedScreen lets a reviewer recognize a structured prompt footer.
+	// It receives the reviewer ID and an ANSI-stripped rendered frame, never raw output or scrollback
+	// alone, and replaces Patterns as the readiness test when set.
+	MatchRenderedScreen func(reviewerID, screen string) bool
 	// BlockingPatterns hold readiness while any of them is visible, for startup
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
@@ -937,6 +978,11 @@ type LaunchConfig struct {
 	// read (for example a project CLAUDE_CONFIG_DIR). A key set to "" is unset
 	// in the launch; a key absent here keeps the daemon's value. Read-only.
 	Env map[string]string
+}
+
+// AgentConnectorArgs is implemented by adapters whose CLI takes extra tool servers on its command line.
+type AgentConnectorArgs interface {
+	ConnectorArgs(ctx context.Context, servers []ChatMCPServerConfig, token, file string) (args []string, env map[string]string, err error)
 }
 
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.

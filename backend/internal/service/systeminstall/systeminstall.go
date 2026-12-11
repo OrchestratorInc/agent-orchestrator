@@ -10,7 +10,6 @@ package systeminstall
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -356,7 +357,10 @@ type Job struct {
 	Output              string    `json:"output,omitempty" description:"Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs."`
 	Progress            *Progress `json:"progress,omitempty" description:"While installing, the phase and percentage the installer's output reports. Absent in every other status."`
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
-	Notice              string    `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
+	// FailureCause is derived from Error and Output and carries none of
+	// their text, so the desktop may send it as analytics.
+	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
+	Notice       string       `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
 	// timestamp) even when nothing has happened yet. A nil pointer actually
@@ -703,7 +707,7 @@ func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	if IsAgentTarget(target) {
 		return s.StartAgent(ctx, target, "")
@@ -785,7 +789,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, err
 	}
 	if !operation.valid() {
-		return Job{}, fmt.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
+		return Job{}, errors.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
 	}
 	if expected != "" {
 		if _, ok := parseUpdateVersion(expected); !ok || operation != AgentOperationUpdate {
@@ -793,7 +797,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		}
 	}
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
 	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
@@ -1064,6 +1068,27 @@ func (s *Service) TryBeginHarnessUse(harness domain.AgentHarness) (func(), bool)
 	return gate.RUnlock, true
 }
 
+// TryBeginHarnessUseNow lets background recovery skip an active installer
+// without waiting or claiming a stopped session that the installer will resume.
+func (s *Service) TryBeginHarnessUseNow(harness domain.AgentHarness) (func(), bool) {
+	gate := s.harnessGate(harness)
+	if !gate.TryRLock() {
+		return nil, false
+	}
+	s.mu.Lock()
+	job := s.jobs[Target(harness)]
+	installing := job != nil && activeStatus(job.Status) && job.Status != StatusWaitingForIdle
+	s.mu.Unlock()
+	if installing {
+		gate.RUnlock()
+		return nil, false
+	}
+	if IsAgentTarget(Target(harness)) {
+		s.forgetReplacedBinary(Target(harness))
+	}
+	return gate.RUnlock, true
+}
+
 // Status returns the current or last known Job for target. A target that has
 // never been started returns a plan preview: Idle when the daemon can run it,
 // or Unsupported with a manual command/reason when it cannot. An error is
@@ -1073,7 +1098,7 @@ func (s *Service) Status(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	s.mu.Lock()
 	inMemory, ok := s.jobs[target]
@@ -1184,7 +1209,7 @@ func (s *Service) Recover(ctx context.Context) error {
 // Verify starts adapter-backed verification without rerunning an installer.
 func (s *Service) Verify(ctx context.Context, target Target) (Job, error) {
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	s.mu.Lock()
 	if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {
@@ -1271,7 +1296,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("systeminstall: drain workers: %w", ctx.Err())
+		return errors.Errorf("systeminstall: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -1323,6 +1348,7 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	if ctx.Err() == context.DeadlineExceeded {
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("install timed out after %s", s.installTimeout)
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
@@ -1335,12 +1361,14 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	if runErr != nil {
 		job.Status = StatusFailed
 		job.Error = runErr.Error()
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
 	if !found {
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("install command finished but %s is still not in PATH", job.Target)
+		job.FailureCause = classifyFailure(job.Status, job.Error, job.Output)
 		s.mu.Unlock()
 		return
 	}
@@ -1463,7 +1491,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
 				if runErr == nil && ctx.Err() == nil {
-					runErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					runErr = errors.Errorf("%s: %w", strings.Join(argv, " "), err)
 				}
 			}
 		}
@@ -1647,6 +1675,7 @@ func (s *Service) transitionAgentJob(job *Job, status Status, output, errorMessa
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
 	job.Error = errorMessage
+	job.FailureCause = classifyFailure(status, errorMessage, job.Output)
 	if resolvedPath != "" {
 		job.ExpectedDestination = resolvedPath
 	}
@@ -1662,6 +1691,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 	job.Status = status
 	job.Output = combineOutput(job.Output, output)
 	job.Error = errorMessage
+	job.FailureCause = classifyFailure(status, errorMessage, job.Output)
 	if resolvedPath != "" {
 		job.ExpectedDestination = resolvedPath
 	}
@@ -1681,6 +1711,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 		s.mu.Lock()
 		job.Status = StatusFailed
 		job.Error = fmt.Sprintf("persist terminal operation state: %v", err)
+		job.FailureCause = FailureOther
 		s.mu.Unlock()
 		return
 	}
@@ -1707,7 +1738,7 @@ func (s *Service) persistJob(ctx context.Context, job Job) error {
 		return nil
 	}
 	if job.StartedAt == nil {
-		return fmt.Errorf("systeminstall: persist job without startedAt")
+		return errors.Errorf("systeminstall: persist job without startedAt")
 	}
 	updatedAt := *job.StartedAt
 	if job.UpdatedAt != nil {
@@ -1729,6 +1760,8 @@ func jobFromRecord(record ports.AgentInstallJobRecord) Job {
 		Command: record.Command, ExpectedDestination: record.ExpectedDestination,
 		Output: record.Output, Error: record.Error, StartedAt: &startedAt,
 		FinishedAt: record.FinishedAt, UpdatedAt: &updatedAt,
+		// Not stored: read again from the error and output it came from.
+		FailureCause: classifyFailure(Status(record.Status), record.Error, record.Output),
 	}
 }
 
