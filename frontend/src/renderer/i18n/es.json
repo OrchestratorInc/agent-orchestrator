@@ -7487,11 +7487,12 @@
 	"cloudSignInLink.finishing": "Terminando…",
 	"cloudSignInLink.cancel": "Cancelar",
 	"cloudSignInLink.error.invalidLink": "Eso no es un enlace de inicio de sesión. Copia el enlace del botón \"Return to Agent Orchestrator\", no la dirección de la página.",
+	"cloudSignInLink.error.alreadyUsed": "Este enlace es de un inicio de sesión que ya terminó. Usa el enlace de tu último inicio de sesión.",
 	"cloudSignInLink.error.expired": "Este enlace de inicio de sesión caducó. Vuelve a iniciar sesión.",
 	"cloudSignInLink.error.unverified": "Este enlace es de un inicio de sesión anterior. Usa el enlace de tu último inicio de sesión o vuelve a empezar.",
 	"cloudSignInLink.error.cancelled": "Se canceló el inicio de sesión. Vuelve a iniciarlo cuando quieras.",
 	"cloudSignInLink.error.network": "Orchestrator no pudo conectar con el servicio de inicio de sesión. Revisa tu conexión e inténtalo de nuevo.",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator no pudo guardar el inicio de sesión ahora. Inténtalo de nuevo en un momento.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator no pudo leer el inicio de sesión guardado en este momento. No se cambió nada. Inténtalo de nuevo en un momento.",
 	"cloudSignInLink.error.other": "Orchestrator no pudo terminar el inicio de sesión. Inténtalo de nuevo.",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

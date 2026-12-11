@@ -1,5 +1,4 @@
-// Cloud sign-in progress shared by main (cloud-auth.ts), the preload bridge and
-// the renderer (CloudSignInLinkPrompt).
+// Cloud sign-in progress shared by main (cloud-auth.ts), the preload bridge and the renderer.
 
 /** Why a sign-in callback failed, as a fixed code (never a message or a URL). */
 export type CloudSignInFailureReason =
@@ -19,17 +18,19 @@ export const CLOUD_SIGN_IN_FAILURE_REASONS: readonly CloudSignInFailureReason[] 
 	"other",
 ];
 
-/**
- * Where a Cloud sign-in started from this app stands: waiting once the browser
- * opened, then completed or failed when its return link arrives (from the
- * browser, or pasted into the app).
- */
-export type CloudSignInState =
-	| { phase: "waiting"; startedAt: number }
-	| { phase: "completed" }
-	| { phase: "failed"; reason: CloudSignInFailureReason };
+/** Where a return link came from: the browser opening ao-app://, or pasted into the app. */
+export type CloudSignInLinkSource = "browser" | "paste";
 
-/** The answer to a pasted return link; invalid_link is text that is not one. */
+export type CloudSignInState =
+	/** linkPrompt: offer to take the return link by hand if the browser never hands it back (Linux only). */
+	| { phase: "waiting"; startedAt: number; linkPrompt: boolean }
+	/** Sent only when a callback completed a new sign-in, never for a replayed one. */
+	| { phase: "completed" }
+	| { phase: "failed"; reason: CloudSignInFailureReason; source: CloudSignInLinkSource };
+
+/** invalid_link: not a return link; already_used: an earlier sign-in's link while a newer one is pending. */
 export type CloudSignInLinkResult =
 	| { ok: true }
-	| { ok: false; reason: CloudSignInFailureReason | "invalid_link" };
+	| { ok: false; reason: CloudSignInFailureReason | "invalid_link" | "already_used" };
+
+export const CLOUD_SIGN_IN_LINK_RESULTS: readonly string[] = ["completed", "invalid_link", "already_used", ...CLOUD_SIGN_IN_FAILURE_REASONS];

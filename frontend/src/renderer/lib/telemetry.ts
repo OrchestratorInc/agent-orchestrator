@@ -1,4 +1,4 @@
-import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS } from "../../shared/cloud-sign-in";
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS, CLOUD_SIGN_IN_LINK_RESULTS as SHARED_CLOUD_SIGN_IN_LINK_RESULTS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
@@ -1123,6 +1123,7 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			break;
 		case "ao.renderer.cloud_sign_in_failed":
 			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			safe.source = enumValue(properties?.source, CLOUD_SIGN_IN_LINK_SOURCES, "browser");
 			break;
 		case "ao.renderer.cloud_sign_in_link_submitted":
 			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
@@ -1242,7 +1243,8 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 }
 
 const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
-const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(["completed", "invalid_link", ...SHARED_CLOUD_SIGN_IN_FAILURE_REASONS]);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(SHARED_CLOUD_SIGN_IN_LINK_RESULTS);
+const CLOUD_SIGN_IN_LINK_SOURCES = new Set<string>(["browser", "paste"]);
 
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",

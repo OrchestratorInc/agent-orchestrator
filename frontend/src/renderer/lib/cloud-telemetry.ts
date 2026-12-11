@@ -623,22 +623,16 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 	return instrumented;
 }
 
-/**
- * How sign-ins started from this app end, so a hand-off that never comes back
- * shows up (started without signed_in), by operating system ($os). Only fixed
- * codes: never a link, a code or a message.
- */
+// Fixed codes only: never a link, a code or a message.
 export function noteCloudSignInState(state: CloudSignInState): void {
 	if (state.phase === "waiting") void captureRendererEvent("ao.renderer.cloud_sign_in_started", {});
-	else if (state.phase === "failed") void captureRendererEvent("ao.renderer.cloud_sign_in_failed", { reason: state.reason });
+	else if (state.phase === "failed") void captureRendererEvent("ao.renderer.cloud_sign_in_failed", { reason: state.reason, source: state.source });
 }
 
-/** The app offered to take a sign-in's return link by hand (CloudSignInLinkPrompt). */
 export function noteCloudSignInLinkPromptShown(): void {
 	void captureRendererEvent("ao.renderer.cloud_sign_in_link_prompt_shown", {});
 }
 
-/** A pasted return link was tried: completed, or why not. */
 export function noteCloudSignInLinkSubmitted(result: CloudSignInLinkResult): void {
 	void captureRendererEvent("ao.renderer.cloud_sign_in_link_submitted", { result: result.ok ? "completed" : result.reason });
 }

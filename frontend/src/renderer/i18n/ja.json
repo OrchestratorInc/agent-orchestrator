@@ -7250,11 +7250,12 @@
 	"cloudSignInLink.finishing": "完了しています…",
 	"cloudSignInLink.cancel": "キャンセル",
 	"cloudSignInLink.error.invalidLink": "サインインリンクではありません。ページのアドレスではなく、\"Return to Agent Orchestrator\" ボタンのリンクをコピーしてください。",
+	"cloudSignInLink.error.alreadyUsed": "このリンクは、すでに完了したサインインのものです。最新のサインインのリンクを使ってください。",
 	"cloudSignInLink.error.expired": "このサインインリンクは期限切れです。もう一度サインインしてください。",
 	"cloudSignInLink.error.unverified": "このリンクは以前のサインインのものです。最新のサインインのリンクを使うか、もう一度サインインしてください。",
 	"cloudSignInLink.error.cancelled": "サインインはキャンセルされました。準備ができたらもう一度サインインしてください。",
 	"cloudSignInLink.error.network": "Orchestrator がサインインサービスに接続できませんでした。接続を確認してもう一度お試しください。",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator は今サインインを保存できませんでした。少し待ってからもう一度お試しください。",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator は保存済みのサインイン情報を今は読み込めませんでした。何も変更されていません。しばらくしてからもう一度お試しください。",
 	"cloudSignInLink.error.other": "Orchestrator はサインインを完了できませんでした。もう一度お試しください。",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

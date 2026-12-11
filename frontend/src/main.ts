@@ -196,7 +196,7 @@ import {
 import { DEFAULT_TERMINAL_SHELL, type TerminalShellPreference } from "./shared/ui-locale";
 import { bundledTmuxBinaryPath, stableBundledTmuxBinaryPath } from "./shared/bundled-tmux";
 import {
-	cloudSignInLinkFromText,
+	completeCloudSignInFromPaste,
 	handleCloudDeepLink,
 	getCloudAccessToken,
 	getCloudSession,
@@ -210,10 +210,9 @@ import {
 	readAuthStore,
 	recheckSavedSignIn,
 	setCloudSignInStateListener,
-	signInFailureReason,
 } from "./main/cloud-auth";
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
-import { ensureLinuxUrlHandler, isAppImageMountPath, nodeLinuxUrlHandlerDeps } from "./main/linux-url-handler";
+import { ensureLinuxUrlHandler, nodeLinuxUrlHandlerDeps, runningAppImagePath } from "./main/linux-url-handler";
 import type { CloudSignInLinkResult } from "./shared/cloud-sign-in";
 import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
 import {
@@ -885,10 +884,7 @@ if (!app.requestSingleInstanceLock()) {
 	registerLinuxUrlHandler();
 }
 
-// A packaged Linux build makes its own desktop entry the handler for ao-app://
-// and ao:// on every start (linux-url-handler.ts), so an update, a moved
-// AppImage or an entry `ao start` once pointed at a temporary mount repairs
-// itself before the next sign-in needs it.
+// Repairs the Linux link handler on every start (linux-url-handler.ts).
 function registerLinuxUrlHandler(): void {
 	if (process.platform !== "linux" || !app.isPackaged) return;
 	void nodeLinuxUrlHandlerDeps()
@@ -5120,30 +5116,34 @@ installCloudIPC(cloudDataDir, notifyRenderersOfCloudSession, async () => {
 // CP inside the handlers; a no-op surface for production/WorkOS users.
 installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
 
-// Sign-in progress for the renderer, which offers to finish a sign-in whose
-// return link never reached the app (CloudSignInLinkPrompt).
 setCloudSignInStateListener((state) => {
 	const contents = getShellWebContents();
 	if (contents && !contents.isDestroyed()) contents.send("cloud:signInState", state);
 });
 
-// A sign-in return link the user pasted because the browser could not open it
-// (a Linux browser whose xdg-open cannot launch the app): handled exactly as
-// the browser's delivery would be, so it signs in only with this app's PKCE
-// verifier, for the sign-in it started.
 ipcMain.handle("cloud:completeSignInLink", async (_event, text: unknown): Promise<CloudSignInLinkResult> => {
-	const link = cloudSignInLinkFromText(text);
-	if (!link) return { ok: false, reason: "invalid_link" };
-	try {
-		const result = await handleCloudDeepLink(link, cloudDataDir());
-		if (!result) return { ok: false, reason: "invalid_link" };
-		notifyRenderersOfCloudSession(result.account, result.signIn);
-		return { ok: true };
-	} catch (error) {
-		console.error("WorkOS callback failed:", error);
-		return { ok: false, reason: signInFailureReason(error) };
-	}
+	const { result, signedIn } = await completeCloudSignInFromPaste(text, cloudDataDir());
+	if (signedIn) notifyRenderersOfCloudSession(signedIn.account, signedIn.signIn);
+	return result;
 });
+
+// While the paste prompt is open it shows a browser hand-off's failure itself, instead of a second dialog.
+let signInLinkPrompt: { contents: Electron.WebContents; clear: () => void } | null = null;
+ipcMain.on("cloud:signInLinkPromptOpen", (event, open: unknown) => {
+	if (signInLinkPrompt && !signInLinkPrompt.contents.isDestroyed()) signInLinkPrompt.contents.off("did-finish-load", signInLinkPrompt.clear);
+	signInLinkPrompt = null;
+	if (open !== true) return;
+	const contents = event.sender;
+	const clear = () => {
+		if (signInLinkPrompt?.contents === contents) signInLinkPrompt = null;
+	};
+	// A reloaded page has no prompt open.
+	contents.once("did-finish-load", clear);
+	signInLinkPrompt = { contents, clear };
+});
+function signInLinkPromptShowing(): boolean {
+	return signInLinkPrompt !== null && !signInLinkPrompt.contents.isDestroyed();
+}
 
 // Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
 // CP calls go through main so the WorkOS bearer token never reaches a renderer.
@@ -5347,7 +5347,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		notifyRenderersOfCloudSession(result.account, result.signIn);
 	} catch (error) {
 		console.error("WorkOS callback failed:", error);
-		await showCloudSignInFailure(error);
+		if (!signInLinkPromptShowing()) await showCloudSignInFailure(error);
 	}
 }
 
@@ -5439,21 +5439,9 @@ function resolveBundlePath(): string {
 	if (process.platform === "darwin") {
 		return path.resolve(process.execPath, "..", "..", "..");
 	}
-	// An AppImage runs from a temporary mount whose name changes on every launch;
-	// the .AppImage file is what launches it again. `ao start` registers this
-	// path as the ao-app:// handler, so a mount path broke sign-in after the
-	// next restart.
-	const appImage = process.env.APPIMAGE;
-	if (
-		process.platform === "linux" &&
-		appImage &&
-		path.isAbsolute(appImage) &&
-		!isAppImageMountPath(appImage) &&
-		existsSync(appImage)
-	) {
-		return appImage;
-	}
-	return process.execPath;
+	// An AppImage's executable sits in a mount that changes every launch; the .AppImage file is stable.
+	const appImage = process.platform === "linux" ? runningAppImagePath(process.env, process.execPath) : null;
+	return appImage ?? process.execPath;
 }
 
 // `ao start` opens the app with `--installed-via=<value>` so the app can record

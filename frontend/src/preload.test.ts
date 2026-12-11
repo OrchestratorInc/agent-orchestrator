@@ -294,15 +294,21 @@ describe("preload cloud sign-in bridge", () => {
 		const listener = vi.fn();
 		const dispose = exposedBridge().cloud.onSignInState(listener);
 		const wrapped = electronMocks.listeners.get("cloud:signInState");
-		wrapped?.({}, { phase: "waiting", startedAt: 1 });
-		wrapped?.({}, { phase: "failed", reason: "expired" });
-		expect(listener.mock.calls).toEqual([[{ phase: "waiting", startedAt: 1 }], [{ phase: "failed", reason: "expired" }]]);
+		wrapped?.({}, { phase: "waiting", startedAt: 1, linkPrompt: true });
+		wrapped?.({}, { phase: "failed", reason: "expired", source: "browser" });
+		expect(listener.mock.calls).toEqual([
+			[{ phase: "waiting", startedAt: 1, linkPrompt: true }],
+			[{ phase: "failed", reason: "expired", source: "browser" }],
+		]);
 		dispose();
 		expect(electronMocks.off).toHaveBeenCalledWith("cloud:signInState", wrapped);
 
 		electronMocks.invoke.mockResolvedValueOnce({ ok: true });
 		await expect(exposedBridge().cloud.completeSignInLink("ao-app://callback?code=c&state=s")).resolves.toEqual({ ok: true });
 		expect(electronMocks.invoke).toHaveBeenLastCalledWith("cloud:completeSignInLink", "ao-app://callback?code=c&state=s");
+
+		exposedBridge().cloud.setSignInLinkPromptOpen(true);
+		expect(electronMocks.send).toHaveBeenLastCalledWith("cloud:signInLinkPromptOpen", true);
 	});
 
 	it("takes the pending sign-in's context from main and hands back what main returns", async () => {

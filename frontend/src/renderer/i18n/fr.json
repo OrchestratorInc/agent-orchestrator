@@ -7487,11 +7487,12 @@
 	"cloudSignInLink.finishing": "Connexion en cours…",
 	"cloudSignInLink.cancel": "Annuler",
 	"cloudSignInLink.error.invalidLink": "Ce n'est pas un lien de connexion. Copiez le lien du bouton \"Return to Agent Orchestrator\", pas l'adresse de la page.",
+	"cloudSignInLink.error.alreadyUsed": "Ce lien provient d'une connexion déjà terminée. Utilisez le lien de votre dernière connexion.",
 	"cloudSignInLink.error.expired": "Ce lien de connexion a expiré. Recommencez la connexion.",
 	"cloudSignInLink.error.unverified": "Ce lien appartient à une connexion précédente. Utilisez le lien de votre dernière connexion ou recommencez.",
 	"cloudSignInLink.error.cancelled": "La connexion a été annulée. Recommencez quand vous êtes prêt.",
 	"cloudSignInLink.error.network": "Orchestrator n'a pas pu joindre le service de connexion. Vérifiez votre connexion et réessayez.",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator n'a pas pu enregistrer la connexion pour le moment. Réessayez dans un instant.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator n'a pas pu lire la connexion enregistrée pour le moment. Rien n'a été modifié. Réessayez dans un instant.",
 	"cloudSignInLink.error.other": "Orchestrator n'a pas pu terminer la connexion. Réessayez.",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

@@ -120,17 +120,7 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	res.AppPath = appPath
 
 	if runtime.GOOS == "linux" {
-		if handlerPath := stableLinuxAppPath(appPath); handlerPath != "" {
-			if err := c.registerLinuxProtocolHandler(ctx, handlerPath); err != nil {
-				return err
-			}
-		} else {
-			// The app recorded the temporary mount of the AppImage it ran from
-			// (desktop builds before 2026-12-10): registering that path breaks
-			// sign-in once the app restarts. The app registers its own handler,
-			// with the .AppImage file, every time it starts.
-			fmt.Fprintln(cmd.ErrOrStderr(), "Skipped the ao-app:// link handler: Orchestrator is running from a temporary AppImage mount. It registers the handler itself when it starts.")
-		}
+		c.registerLinuxLinkHandler(ctx, cmd.ErrOrStderr(), appPath)
 	}
 
 	// npm-bootstrap means `ao start` itself downloaded the app. An app that was
@@ -389,15 +379,44 @@ func linuxAppImagePath() string {
 
 const linuxDesktopEntryName = "agent-orchestrator-ao-app.desktop"
 
-// linuxURLSchemes are the schemes the entry claims: ao-app:// (the browser's
-// return from Cloud sign-in, billing returns) and ao:// (session links). The
-// desktop app writes the same entry on every start
-// (frontend/src/main/linux-url-handler.ts), so the two never disagree.
+// The same entry the AppImage writes on every start (frontend/src/main/linux-url-handler.ts).
 var linuxURLSchemes = []string{"ao-app", "ao"}
 
-// isAppImageMountPath reports whether p lies inside a mounted AppImage
-// (/tmp/.mount_XXXXXX/…), whose directory is created for one launch and
-// removed when that launch exits.
+// registerLinuxLinkHandler makes an AppImage the handler for its links; a deb/rpm install
+// keeps its package's registration. Best effort: the app repairs the handler when it starts.
+func (c *commandContext) registerLinuxLinkHandler(ctx context.Context, stderr io.Writer, appPath string) {
+	handlerPath := stableLinuxAppPath(ctx, appPath)
+	if handlerPath == "" {
+		_, _ = fmt.Fprintln(stderr, "Skipped the ao-app:// link handler: Orchestrator is running from a temporary AppImage mount. It registers the handler itself when it starts.")
+		return
+	}
+	if !isAppImageFile(handlerPath) {
+		return
+	}
+	// GLib checks the program exists before it un-escapes %%, so it ignores an entry whose path has a %.
+	if strings.ContainsAny(handlerPath, "%\n\r") {
+		_, _ = fmt.Fprintln(stderr, "Skipped the ao-app:// link handler: the AppImage's path holds a character a desktop entry cannot launch (% or a line break). Move or rename the AppImage to register it.")
+		return
+	}
+	if err := c.registerLinuxProtocolHandler(ctx, handlerPath); err != nil {
+		_, _ = fmt.Fprintf(stderr, "Could not register the ao-app:// link handler (Orchestrator retries when it starts): %v\n", err)
+	}
+}
+
+// isAppImageFile reports whether p carries the AppImage magic (ELF with "AI" and the type at offset 8).
+func isAppImageFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	header := make([]byte, 11)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return false
+	}
+	return string(header[:4]) == "\x7fELF" && header[8] == 'A' && header[9] == 'I' && (header[10] == 1 || header[10] == 2)
+}
+
 func isAppImageMountPath(p string) bool {
 	dir := filepath.Dir(filepath.Clean(p))
 	for _, part := range strings.Split(dir, string(filepath.Separator)) {
@@ -408,12 +427,11 @@ func isAppImageMountPath(p string) bool {
 	return false
 }
 
-// stableLinuxAppPath is the path that launches the app across restarts, for
-// the URL handler: appPath itself, or, when appPath is the binary inside a
-// running AppImage's temporary mount, the .AppImage file named by APPIMAGE
-// (set in every process the app starts, so in agent sessions). "" when only
-// the temporary path is known: registering it breaks once the app restarts.
-func stableLinuxAppPath(appPath string) string {
+// stableLinuxAppPath maps a temporary AppImage mount path to the .AppImage file (APPIMAGE); "" when only the mount is known.
+func stableLinuxAppPath(ctx context.Context, appPath string) string {
+	if ctx.Err() != nil {
+		return ""
+	}
 	if !isAppImageMountPath(appPath) {
 		return appPath
 	}
@@ -441,15 +459,11 @@ func linuxApplicationsDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "applications"), nil
 }
 
+// desktopExecPath quotes per the Desktop Entry spec's two layers: the quoting rule escapes
+// " ` $ \ inside the quotes, then the string rule escapes every backslash again.
 func desktopExecPath(appPath string) string {
-	escaped := strings.NewReplacer(
-		`\`, `\\`,
-		`"`, `\"`,
-		"`", "\\`",
-		"$", `\$`,
-		"%", "%%",
-	).Replace(appPath)
-	return `"` + escaped + `"`
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", "$", `\$`).Replace(appPath)
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(quoted, `\`, `\\`), "%", "%%") + `"`
 }
 
 func (c *commandContext) registerLinuxProtocolHandler(
@@ -523,7 +537,6 @@ MimeType=%s
 	return nil
 }
 
-// linuxMimeTypes is the entry's MimeType= value for linuxURLSchemes.
 func linuxMimeTypes() string {
 	var b strings.Builder
 	for _, scheme := range linuxURLSchemes {

@@ -1,12 +1,17 @@
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	LINUX_URL_HANDLER_ENTRY,
 	desktopExecPath,
 	ensureLinuxUrlHandler,
+	execPathFromEntry,
 	isAppImageMountPath,
 	linuxUrlHandlerEntry,
-	stableLinuxAppPath,
+	runningAppImagePath,
 	systemToolEnv,
+	writeEntryFile,
 	type LinuxUrlHandlerDeps,
 } from "./linux-url-handler";
 
@@ -14,8 +19,8 @@ const HOME = "/home/dev";
 const ENTRY_FILE = `${HOME}/.local/share/applications/${LINUX_URL_HANDLER_ENTRY}`;
 const APPIMAGE = "/home/dev/Apps/agent-orchestrator.AppImage";
 const MOUNT_EXEC = "/tmp/.mount_agentaacDpP/agent-orchestrator";
+const DEB_EXEC = "/opt/Agent Orchestrator/agent-orchestrator";
 
-// A fake system: files on disk, and xdg-mime's defaults per scheme.
 function fakeSystem(options: {
 	env?: Record<string, string | undefined>;
 	execPath?: string;
@@ -23,6 +28,7 @@ function fakeSystem(options: {
 	defaults?: Record<string, string>;
 	xdgMimeMissing?: boolean;
 	ignoreDefault?: boolean;
+	existing?: string[];
 }) {
 	const files = new Map(Object.entries(options.files ?? {}));
 	const defaults = new Map(Object.entries(options.defaults ?? {}));
@@ -31,10 +37,13 @@ function fakeSystem(options: {
 		env: options.env ?? { APPIMAGE },
 		execPath: options.execPath ?? MOUNT_EXEC,
 		homeDir: HOME,
-		fileExists: async (file) => files.has(file) || file === APPIMAGE,
+		fileExists: async (file) => files.has(file) || file === APPIMAGE || file === DEB_EXEC || (options.existing ?? []).includes(file),
 		readFile: async (file) => files.get(file) ?? null,
 		writeFile: async (file, contents) => {
 			files.set(file, contents);
+		},
+		removeFile: async (file) => {
+			files.delete(file);
 		},
 		run: async (command, args) => {
 			commands.push([command, ...args].join(" "));
@@ -53,23 +62,21 @@ function fakeSystem(options: {
 	return { deps, files, defaults, commands };
 }
 
-describe("stableLinuxAppPath", () => {
-	const exists = async (file: string) => file === APPIMAGE;
+describe("runningAppImagePath", () => {
+	const exists = (file: string) => file === APPIMAGE;
 
-	it("prefers the .AppImage file over the binary inside its temporary mount", async () => {
-		expect(await stableLinuxAppPath({ APPIMAGE }, MOUNT_EXEC, exists)).toBe(APPIMAGE);
+	it("is the .AppImage file while the executable runs from its mount", () => {
+		expect(runningAppImagePath({ APPIMAGE }, MOUNT_EXEC, exists)).toBe(APPIMAGE);
 	});
 
-	it("never returns a temporary mount path", async () => {
-		expect(await stableLinuxAppPath({}, MOUNT_EXEC, exists)).toBeNull();
-		expect(await stableLinuxAppPath({ APPIMAGE: "/home/dev/gone.AppImage" }, MOUNT_EXEC, exists)).toBeNull();
-		expect(await stableLinuxAppPath({ APPIMAGE: "relative.AppImage" }, MOUNT_EXEC, exists)).toBeNull();
+	it("is null without a usable APPIMAGE", () => {
+		expect(runningAppImagePath({}, MOUNT_EXEC, exists)).toBeNull();
+		expect(runningAppImagePath({ APPIMAGE: "/home/dev/gone.AppImage" }, MOUNT_EXEC, exists)).toBeNull();
+		expect(runningAppImagePath({ APPIMAGE: "relative.AppImage" }, MOUNT_EXEC, exists)).toBeNull();
 	});
 
-	it("uses the installed binary of a deb or rpm install", async () => {
-		expect(await stableLinuxAppPath({}, "/opt/Agent Orchestrator/agent-orchestrator", exists)).toBe(
-			"/opt/Agent Orchestrator/agent-orchestrator",
-		);
+	it("ignores an APPIMAGE another application passed to an installed binary", () => {
+		expect(runningAppImagePath({ APPIMAGE }, DEB_EXEC, exists)).toBeNull();
 	});
 
 	it("recognizes an AppImage mount anywhere in the path", () => {
@@ -88,10 +95,18 @@ describe("linuxUrlHandlerEntry", () => {
 		expect(entry).toContain("NoDisplay=true\n");
 	});
 
-	it("quotes a path as `ao start` does, so the two write the same entry", () => {
+	it("escapes both Desktop Entry layers as `ao start` does (a $ is \\\\$, a backslash four)", () => {
+		expect(desktopExecPath("/home/dev/d$x/AO.AppImage")).toBe('"/home/dev/d\\\\$x/AO.AppImage"');
 		expect(desktopExecPath('/home/dev/My "Apps"/a$b`c%d\\e.AppImage')).toBe(
-			'"/home/dev/My \\"Apps\\"/a\\$b\\`c%%d\\\\e.AppImage"',
+			'"/home/dev/My \\\\"Apps\\\\"/a\\\\$b\\\\`c%%d\\\\\\\\e.AppImage"',
 		);
+	});
+
+	it("reads back the path it wrote", () => {
+		for (const file of [APPIMAGE, '/home/dev/My "Apps"/a$b`c%d\\e.AppImage', "/tmp/Agent Orchestrator 100%.AppImage"]) {
+			expect(execPathFromEntry(linuxUrlHandlerEntry(file))).toBe(file);
+		}
+		expect(execPathFromEntry("[Desktop Entry]\nExec=other --flag\n")).toBeNull();
 	});
 });
 
@@ -142,11 +157,48 @@ describe("ensureLinuxUrlHandler", () => {
 	it("never registers a temporary mount path", async () => {
 		const system = fakeSystem({ env: {}, files: { [ENTRY_FILE]: linuxUrlHandlerEntry(APPIMAGE) } });
 
-		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "skipped", reason: "temporary_path" });
+		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "skipped", reason: "not_appimage" });
 
 		expect(system.files.get(ENTRY_FILE)).toBe(linuxUrlHandlerEntry(APPIMAGE));
 		expect(system.commands).toEqual([]);
 	});
+
+	it("leaves a deb/rpm build to its package's registration, even with an inherited APPIMAGE", async () => {
+		const system = fakeSystem({ env: { APPIMAGE }, execPath: DEB_EXEC });
+
+		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "skipped", reason: "not_appimage" });
+
+		expect(system.files.has(ENTRY_FILE)).toBe(false);
+		expect(system.commands).toEqual([]);
+	});
+
+	it("removes its own entry once the executable it names is gone (deleted AppImage, removed package)", async () => {
+		const system = fakeSystem({ env: {}, execPath: DEB_EXEC, files: { [ENTRY_FILE]: linuxUrlHandlerEntry("/home/dev/Old/gone.AppImage") } });
+
+		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "removed_stale" });
+
+		expect(system.files.has(ENTRY_FILE)).toBe(false);
+	});
+
+	it("keeps an entry with that name that is not one of ours", async () => {
+		const foreign = "[Desktop Entry]\nType=Application\nName=Something else\nExec=\"/home/dev/gone\" %u\n";
+		const system = fakeSystem({ env: {}, execPath: DEB_EXEC, files: { [ENTRY_FILE]: foreign } });
+
+		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "skipped", reason: "not_appimage" });
+
+		expect(system.files.get(ENTRY_FILE)).toBe(foreign);
+	});
+
+	it.each(["/home/dev/a\nb.AppImage", "/home/dev/Agent Orchestrator 100%.AppImage"])(
+		"refuses a path no launcher can run from an Exec line (%j)",
+		async (unsafe) => {
+			const system = fakeSystem({ env: { APPIMAGE: unsafe }, existing: [unsafe] });
+
+			await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "skipped", reason: "unsafe_path" });
+
+			expect(system.files.has(ENTRY_FILE)).toBe(false);
+		},
+	);
 
 	it("reports a missing xdg-mime instead of throwing", async () => {
 		const system = fakeSystem({ xdgMimeMissing: true });
@@ -167,6 +219,32 @@ describe("ensureLinuxUrlHandler", () => {
 		};
 
 		await expect(ensureLinuxUrlHandler(system.deps)).resolves.toEqual({ status: "failed", reason: "write_failed" });
+	});
+});
+
+describe("writeEntryFile", () => {
+	it("writes the entry world-readable (0644), like `ao start`", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-url-handler-"));
+		try {
+			const file = path.join(dir, "applications", LINUX_URL_HANDLER_ENTRY);
+			await writeEntryFile(file, linuxUrlHandlerEntry(APPIMAGE));
+			expect((await stat(file)).mode & 0o777).toBe(0o644);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("removes its temporary file when the rename fails", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-url-handler-"));
+		try {
+			const file = path.join(dir, LINUX_URL_HANDLER_ENTRY);
+			await mkdir(file);
+			await writeFile(path.join(file, "keep"), "x");
+			await expect(writeEntryFile(file, "entry")).rejects.toThrow();
+			expect((await readdir(dir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });
 

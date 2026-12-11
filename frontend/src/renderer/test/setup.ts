@@ -649,6 +649,7 @@ if (typeof window !== "undefined") {
 			onSessionChanged: () => () => undefined,
 			onSignInState: () => () => undefined,
 			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,

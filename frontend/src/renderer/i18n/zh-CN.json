@@ -7232,11 +7232,12 @@
 	"cloudSignInLink.finishing": "正在完成…",
 	"cloudSignInLink.cancel": "取消",
 	"cloudSignInLink.error.invalidLink": "这不是登录链接。请复制 \"Return to Agent Orchestrator\" 按钮的链接，而不是页面地址。",
+	"cloudSignInLink.error.alreadyUsed": "此链接属于一次已完成的登录。请使用你最近一次登录的链接。",
 	"cloudSignInLink.error.expired": "此登录链接已过期。请重新登录。",
 	"cloudSignInLink.error.unverified": "此链接属于之前的一次登录。请使用最近一次登录的链接，或重新登录。",
 	"cloudSignInLink.error.cancelled": "登录已取消。准备好后请重新登录。",
 	"cloudSignInLink.error.network": "Orchestrator 无法连接登录服务。请检查网络连接后重试。",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator 现在无法保存登录。请稍后重试。",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator 暂时无法读取已保存的登录信息。未做任何更改。请稍后再试。",
 	"cloudSignInLink.error.other": "Orchestrator 未能完成登录。请重试。",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

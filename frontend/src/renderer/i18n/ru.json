@@ -7716,11 +7716,12 @@
 	"cloudSignInLink.finishing": "Завершаем…",
 	"cloudSignInLink.cancel": "Отмена",
 	"cloudSignInLink.error.invalidLink": "Это не ссылка для входа. Скопируйте ссылку кнопки \"Return to Agent Orchestrator\", а не адрес страницы.",
+	"cloudSignInLink.error.alreadyUsed": "Эта ссылка относится к уже завершённому входу. Используйте ссылку из последнего входа.",
 	"cloudSignInLink.error.expired": "Срок действия ссылки истёк. Начните вход заново.",
 	"cloudSignInLink.error.unverified": "Эта ссылка от предыдущего входа. Используйте ссылку последнего входа или начните вход заново.",
 	"cloudSignInLink.error.cancelled": "Вход отменён. Начните его заново, когда будете готовы.",
 	"cloudSignInLink.error.network": "Orchestrator не смог связаться со службой входа. Проверьте подключение и повторите попытку.",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не смог сохранить вход. Повторите попытку через минуту.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator сейчас не может прочитать сохранённый вход. Ничего не изменено. Попробуйте ещё раз через минуту.",
 	"cloudSignInLink.error.other": "Orchestrator не смог завершить вход. Повторите попытку.",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }

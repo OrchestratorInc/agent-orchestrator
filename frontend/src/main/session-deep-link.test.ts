@@ -84,13 +84,13 @@ describe("findSessionDeepLinkArg", () => {
 describe("registerSessionProtocol", () => {
 	beforeEach(() => electron.app.setAsDefaultProtocolClient.mockClear());
 
-	it.each(["darwin", "win32"] as const)("claims ao:// for a packaged app on %s", (platform) => {
-		expect(registerSessionProtocol(true, platform)).toBe(true);
+	it("claims ao:// for a packaged app (macOS, Windows, a Linux deb/rpm)", () => {
+		expect(registerSessionProtocol(true, false)).toBe(true);
 		expect(electron.app.setAsDefaultProtocolClient).toHaveBeenCalledWith("ao");
 	});
 
-	it("leaves a packaged Linux build's claim to its own desktop entry", () => {
-		expect(registerSessionProtocol(true, "linux")).toBe(true);
+	it("leaves an AppImage's claim to its own desktop entry", () => {
+		expect(registerSessionProtocol(true, true)).toBe(true);
 		expect(electron.app.setAsDefaultProtocolClient).not.toHaveBeenCalled();
 	});
 

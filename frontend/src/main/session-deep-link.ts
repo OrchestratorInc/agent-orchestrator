@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { isLinuxAppImage } from "./linux-url-handler";
 import { artifactLink, parseArtifactLink, parseSessionLink, sessionLink } from "../renderer/lib/session-links";
 
 // ao://sessions/{project}/{session} opens a session from outside the app. The
@@ -56,12 +57,10 @@ export function classifySessionDeepLink(raw: string): SessionDeepLinkVerdict {
  */
 export function registerSessionProtocol(
 	isPackaged: boolean = app.isPackaged,
-	platform: NodeJS.Platform = process.platform,
+	ownLinuxHandler: boolean = isLinuxAppImage(process.platform, isPackaged),
 ): boolean {
 	if (!isPackaged) return false;
-	// A packaged Linux build claims ao:// with ao-app:// through its own desktop
-	// entry (linux-url-handler.ts): Electron's registration names a desktop file
-	// an AppImage never installs.
-	if (platform !== "linux") app.setAsDefaultProtocolClient("ao");
+	// An AppImage claims ao:// through its own desktop entry (linux-url-handler.ts).
+	if (!ownLinuxHandler) app.setAsDefaultProtocolClient("ao");
 	return true;
 }

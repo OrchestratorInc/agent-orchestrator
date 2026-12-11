@@ -1200,7 +1200,6 @@ const api = {
 				ipcRenderer.off("cloud:sessionChanged", wrapped);
 			};
 		},
-		// How a sign-in started from this app is going (waiting for the browser, completed, failed).
 		onSignInState: (listener: (state: CloudSignInState) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, state: CloudSignInState) => listener(state);
 			ipcRenderer.on("cloud:signInState", wrapped);
@@ -1208,9 +1207,9 @@ const api = {
 				ipcRenderer.off("cloud:signInState", wrapped);
 			};
 		},
-		// Finishes a sign-in from its return link, pasted when the browser could not open it.
 		completeSignInLink: (text: string) =>
 			ipcRenderer.invoke("cloud:completeSignInLink", text) as Promise<CloudSignInLinkResult>,
+		setSignInLinkPromptOpen: (open: boolean) => ipcRenderer.send("cloud:signInLinkPromptOpen", open === true),
 		// A shared session's link opened while the app runs (ao-app://share/...).
 		onOpenShareLink: (listener: (url: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);

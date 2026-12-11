@@ -7250,11 +7250,12 @@
 	"cloudSignInLink.finishing": "Wird abgeschlossen…",
 	"cloudSignInLink.cancel": "Abbrechen",
 	"cloudSignInLink.error.invalidLink": "Das ist kein Anmeldelink. Kopiere den Link der Schaltfläche \"Return to Agent Orchestrator\", nicht die Adresse der Seite.",
+	"cloudSignInLink.error.alreadyUsed": "Dieser Link gehört zu einer bereits abgeschlossenen Anmeldung. Verwende den Link deiner letzten Anmeldung.",
 	"cloudSignInLink.error.expired": "Dieser Anmeldelink ist abgelaufen. Starte die Anmeldung erneut.",
 	"cloudSignInLink.error.unverified": "Dieser Link gehört zu einer früheren Anmeldung. Verwende den Link deiner letzten Anmeldung oder starte die Anmeldung erneut.",
 	"cloudSignInLink.error.cancelled": "Die Anmeldung wurde abgebrochen. Starte sie erneut, wenn du so weit bist.",
 	"cloudSignInLink.error.network": "Orchestrator konnte den Anmeldedienst nicht erreichen. Prüfe deine Verbindung und versuche es erneut.",
-	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die Anmeldung gerade nicht speichern. Versuche es gleich noch einmal.",
+	"cloudSignInLink.error.storeUnreadable": "Orchestrator konnte die gespeicherte Anmeldung gerade nicht lesen. Es wurde nichts geändert. Versuche es gleich noch einmal.",
 	"cloudSignInLink.error.other": "Orchestrator konnte die Anmeldung nicht abschließen. Versuche es erneut.",
 	"cloudSignInLink.inputPlaceholder": "ao-app://callback?…"
 }
