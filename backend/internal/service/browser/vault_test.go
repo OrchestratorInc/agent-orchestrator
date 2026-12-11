@@ -161,3 +161,34 @@ func TestCredentialDescribeFailurePropagates(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCredentialFillsAreRefusedOnLoopbackOrigins(t *testing.T) {
+	for _, origin := range []string{
+		"http://localhost:4173",
+		"https://localhost:8443",
+		"http://app.localhost:3000",
+		"http://localhost.:3000",
+		"http://127.0.0.1:8080",
+		"http://127.0.0.2:3000",
+		"http://[::1]:3000",
+		"http://[::ffff:127.0.0.1]:3000",
+		"http://0.0.0.0:3000",
+	} {
+		for _, action := range []string{"login", "fill-secret"} {
+			rt := &vaultRuntime{describe: map[string]interface{}{
+				"origin":    origin,
+				"pageUrl":   origin + "/login",
+				"pageTitle": "Sign in",
+				"item":      map[string]interface{}{"id": "i1", "label": "Local app", "username": "alice@example.test"},
+			}}
+			svc, token := vaultServiceWithRuntime(t, rt, "proj-a")
+			_, _, err := svc.Execute(context.Background(), "s1", token, action, map[string]interface{}{"ref": "e2", "itemId": "i1", "field": "password"})
+			if apiErrorCode(err) != "BROWSER_VAULT_LOOPBACK_REFUSED" {
+				t.Fatalf("%s %s: err = %v, want BROWSER_VAULT_LOOPBACK_REFUSED", action, origin, err)
+			}
+			if got := strings.Join(rt.calls, ","); got != "vault-describe" {
+				t.Fatalf("%s %s: calls = %s, want fill never dispatched", action, origin, got)
+			}
+		}
+	}
+}
