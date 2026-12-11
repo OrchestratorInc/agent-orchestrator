@@ -7871,7 +7871,7 @@ describe("hidden browser background throttling", () => {
 	const throttled = (view: { webContents: { setBackgroundThrottling: ReturnType<typeof vi.fn> } }) =>
 		view.webContents.setBackgroundThrottling.mock.calls.at(-1)?.[0] as boolean | undefined;
 
-	it("lets Chromium throttle a hidden session's pages, never while its panel is shown", async () => {
+	it("throttles background tabs and restores the selected tab when visible", async () => {
 		const { emit, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		await invoke("browser:openTab", { viewId });
@@ -7880,7 +7880,9 @@ describe("hidden browser background throttling", () => {
 		expect(views.map(throttled)).toEqual([true, true]);
 
 		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
-		expect(views.map(throttled)).toEqual([false, false]);
+		expect(views.map(throttled)).toEqual([true, false]);
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(views.map(throttled)).toEqual([false, true]);
 
 		emit("browser:setBounds", { viewId, revision: 102, rect: hiddenRect, visible: false });
 		expect(views.map(throttled)).toEqual([true, true]);
