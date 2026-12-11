@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 const generation = "7f80c8a9-ec67-4a16-a067-a444ffcc5cca"
@@ -110,4 +112,9 @@ func TestEventsAllowedDefaultsOnUnlessOptedOut(t *testing.T) {
 			t.Fatal("unsafe file: want events off")
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(t.TempDir()).Read(context.Background())
+	errorstest.RequireOriginStack(t, err, "adapters/telemetry/policyauthority")
 }
