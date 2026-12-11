@@ -322,6 +322,7 @@ type accountRefresh struct {
 	done    chan struct{}
 	waiters int
 	result  *reading
+	retry   bool
 }
 
 // List returns every account, the computer's own first per provider. refresh
@@ -421,42 +422,47 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 }
 
 func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
-	if ctx.Err() != nil {
-		return nil
-	}
-	s.mu.Lock()
-	if !s.needsReadingLocked(account.ID, refresh) {
-		r := s.readings[account.ID]
-		s.mu.Unlock()
-		return r
-	}
-	f := s.refreshes[account.ID]
-	if f != nil && f.account != account {
-		s.cancelRefreshLocked(account.ID)
-		f = nil
-	}
-	if f == nil {
-		shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
-		if s.refreshes == nil {
-			s.refreshes = make(map[string]*accountRefresh)
-		}
-		s.refreshes[account.ID] = f
-		go func() {
-			r := s.probe(shared, account)
-			s.mu.Lock()
-			f.result = r
-			if s.refreshes[account.ID] == f {
-				delete(s.refreshes, account.ID)
-			}
-			close(f.done)
-			s.mu.Unlock()
-		}()
-	}
-	f.waiters++
-	s.mu.Unlock()
-	defer func() {
+	for ctx.Err() == nil {
 		s.mu.Lock()
+		if !s.needsReadingLocked(account.ID, refresh) {
+			r := s.readings[account.ID]
+			s.mu.Unlock()
+			return r
+		}
+		f := s.refreshes[account.ID]
+		if f != nil && f.account != account {
+			s.cancelRefreshLocked(account.ID)
+			f = nil
+		}
+		if f == nil {
+			shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
+			if s.refreshes == nil {
+				s.refreshes = make(map[string]*accountRefresh)
+			}
+			s.refreshes[account.ID] = f
+			go func() {
+				r := s.probe(shared, account)
+				s.mu.Lock()
+				f.result = r
+				if s.refreshes[account.ID] == f {
+					delete(s.refreshes, account.ID)
+				}
+				close(f.done)
+				s.mu.Unlock()
+			}()
+		}
+		f.waiters++
+		s.mu.Unlock()
+		var result *reading
+		select {
+		case <-ctx.Done():
+		case <-f.ctx.Done():
+		case <-f.done:
+			result = f.result
+		}
+		s.mu.Lock()
+		retry := f.retry && f.ctx.Err() != nil
 		f.waiters--
 		if f.waiters == 0 {
 			f.cancel()
@@ -465,15 +471,11 @@ func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccoun
 			}
 		}
 		s.mu.Unlock()
-	}()
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-f.ctx.Done():
-		return nil
-	case <-f.done:
-		return f.result
+		if !retry {
+			return result
+		}
 	}
+	return nil
 }
 
 func (s *Service) cancelRefreshLocked(id string) {
@@ -486,6 +488,9 @@ func (s *Service) cancelRefreshLocked(id string) {
 // read asks the provider's CLI for the account's identity and limits.
 func (s *Service) read(ctx context.Context, account domain.AgentAccount) *reading {
 	s.mu.Lock()
+	if f := s.refreshes[account.ID]; f != nil {
+		f.retry = true
+	}
 	s.cancelRefreshLocked(account.ID)
 	s.mu.Unlock()
 	return s.probe(ctx, account)
@@ -628,6 +633,16 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.mu.Unlock()
 		return r
 	}
+	if err == nil && r.limits != nil && r.limitsErr == "" {
+		email, plan := identity.Email, identity.Plan
+		if email == "" {
+			email = account.Email
+		}
+		if plan == "" {
+			plan = account.Plan
+		}
+		defer s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
+	}
 	if prev := s.readings[account.ID]; prev != nil {
 		if prev.confirmedSeq > r.seq {
 			s.mu.Unlock()
@@ -658,16 +673,6 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	}
 	confirmed := s.loginConfirmed
 	s.mu.Unlock()
-	if err == nil && r.limits != nil && r.limitsErr == "" {
-		email, plan := identity.Email, identity.Plan
-		if email == "" {
-			email = account.Email
-		}
-		if plan == "" {
-			plan = account.Plan
-		}
-		s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
-	}
 	// The limits come from the provider's API under this login, so a reading
 	// that has them shows the login worked when the reading began.
 	if confirmed != nil && err == nil && r.identity.SignedIn && r.limits != nil && r.limitsErr == "" {

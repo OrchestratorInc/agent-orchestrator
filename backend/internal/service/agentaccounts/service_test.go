@@ -1661,8 +1661,13 @@ func TestAccountRefreshInvalidationAndIsolation(t *testing.T) {
 	refreshListResult(t, first)
 	release <- struct{}{}
 	waitRefreshSignal(t, old.done)
-	if svc.cachedReading(id) != fresh || len(log.all()) != 2 {
-		t.Fatal("invalidated refresh replaced cache or added history")
+	if got := svc.cachedReading(id); got == nil || got.limits == nil || got.limits.Windows[0].UsedPercent != 90 {
+		t.Fatalf("cached reading = %+v, want current limits", got)
+	}
+	for _, row := range log.all() {
+		if row.UsedPercent == 10 {
+			t.Fatal("invalidated refresh added history")
+		}
 	}
 }
 
@@ -1700,5 +1705,107 @@ func TestAccountRefreshRemoval(t *testing.T) {
 		if row.AccountID == account.ID {
 			t.Fatal("removed account added history from its invalidated refresh")
 		}
+	}
+}
+
+func TestColdListWaitsAfterSessionLimitsSupersedesItsRefresh(t *testing.T) {
+	started, superseding, retried := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	oldRelease, release := make(chan struct{}), make(chan struct{})
+	var oldOnce, releaseOnce sync.Once
+	releaseOld := func() { oldOnce.Do(func() { close(oldRelease) }) }
+	releaseCurrent := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseOld)
+	t.Cleanup(releaseCurrent)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		switch calls.Add(1) {
+		case 1:
+			close(started)
+			<-oldRelease
+		case 2:
+			close(superseding)
+			<-release
+		default:
+			close(retried)
+			<-release
+		}
+		return refreshProbe(42)
+	}
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	store := &memStore{bindings: map[domain.SessionID]string{"session": id}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	listed := startRefreshList(context.Background(), t, svc, false)
+	waitRefreshSignal(t, started)
+	limitsDone := make(chan error, 1)
+	go func() {
+		_, limits, err := svc.SessionLimits(context.Background(), "session", domain.HarnessAgy, true)
+		if err == nil && (len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42) {
+			err = fmt.Errorf("limits = %+v", limits)
+		}
+		limitsDone <- err
+	}()
+	waitRefreshSignal(t, superseding)
+	waitRefreshSignal(t, retried)
+	select {
+	case views := <-listed:
+		t.Fatalf("List returned before replacement limits: %+v", views)
+	default:
+	}
+	releaseCurrent()
+	views := refreshListResult(t, listed)
+	if len(views) != 1 || !views[0].SignedIn || views[0].Limits == nil || views[0].Limits.Windows[0].UsedPercent != 42 {
+		t.Fatalf("List after replacement = %+v", views)
+	}
+	select {
+	case err := <-limitsDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SessionLimits did not finish")
+	}
+	releaseOld()
+}
+
+func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	var calls atomic.Int32
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+			return refreshProbe(42)
+		}
+		result := refreshProbe(0)
+		result.Limits, result.LimitsErr = nil, context.DeadlineExceeded
+		return result
+	}
+	id := domain.DeviceAgentAccountID(provider.Provider())
+	store := &memStore{bindings: map[domain.SessionID]string{"first": id, "second": id}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	log := &fakeLimitLog{}
+	svc.SetLimitLog(log)
+	first := make(chan struct{})
+	go func() {
+		_, _, _ = svc.SessionLimits(context.Background(), "first", domain.HarnessAgy, true)
+		close(first)
+	}()
+	waitRefreshSignal(t, started)
+	if _, _, err := svc.SessionLimits(context.Background(), "second", domain.HarnessAgy, true); err == nil {
+		t.Fatal("later limits failure was lost")
+	}
+	latest := svc.cachedReading(id)
+	unblock()
+	waitRefreshSignal(t, first)
+	if svc.cachedReading(id) != latest || latest.limitsErr == "" {
+		t.Fatal("older successful limits replaced the newer cache entry")
+	}
+	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {
+		t.Fatalf("history = %+v, want the successful sample", rows)
 	}
 }
