@@ -1418,6 +1418,7 @@
 	"device.guideSdkAt": "Android SDK 위치: {{path}}",
 	"device.noIosDevices": "iOS 시뮬레이터가 없습니다. Xcode → Window → Devices and Simulators에서 추가하세요.",
 	"device.noAndroidDevices": "Android 에뮬레이터가 없습니다. Android Studio → Device Manager에서 만드세요.",
+	"device.noPhones": "연결된 휴대폰이 없습니다. USB 디버깅을 켜고 연결하세요.",
 	"device.pickHint": "이 세션에서 기기를 열거나 에이전트에게 열어 달라고 요청하세요.",
 	"device.inUse": "{{session}}에서 사용 중",
 	"device.running": "실행 중",
