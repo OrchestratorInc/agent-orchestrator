@@ -1,8 +1,12 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b41..65e2b31 100644
+index 0fa5b41..db9fe61 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-@@ -53,13 +53,57 @@ export type CellMetricProps = {
+@@ -50,16 +50,62 @@ export type CellMetricProps = {
+   getItem: VirtualizedListProps['getItem'],
+   getItemLayout?: VirtualizedListProps['getItemLayout'],
+   keyExtractor?: VirtualizedListProps['keyExtractor'],
++  extraData?: VirtualizedListProps['extraData'],
    ...
  };
  
@@ -11,6 +15,7 @@ index 0fa5b41..65e2b31 100644
 +  count: number,
 +  getItem: unknown,
 +  keyExtractor: unknown,
++  extraData: unknown,
 +  keys: Array<string>,
 +};
 +
@@ -60,7 +65,7 @@ index 0fa5b41..65e2b31 100644
    _highestMeasuredCellIndex = 0;
    _measuredCellsLength = 0;
    _measuredCellsCount = 0;
-@@ -85,6 +129,12 @@ export default class ListMetricsAggregator {
+@@ -85,6 +131,12 @@ export default class ListMetricsAggregator {
      layout: LayoutRectangle,
    }): boolean {
      this._invalidateIfOrientationChanged(orientation);
@@ -73,7 +78,7 @@ index 0fa5b41..65e2b31 100644
  
      const next: CellMetrics = {
        index: cellIndex,
-@@ -95,6 +145,12 @@ export default class ListMetricsAggregator {
+@@ -95,6 +147,12 @@ export default class ListMetricsAggregator {
      const curr = this._cellMetrics.get(cellKey);
  
      if (!curr || next.offset !== curr.offset || next.length !== curr.length) {
@@ -86,7 +91,7 @@ index 0fa5b41..65e2b31 100644
        if (curr) {
          const dLength = next.length - curr.length;
          this._measuredCellsLength += dLength;
-@@ -112,9 +168,109 @@ export default class ListMetricsAggregator {
+@@ -112,9 +170,109 @@ export default class ListMetricsAggregator {
        );
        return true;
      } else {
@@ -153,8 +158,8 @@ index 0fa5b41..65e2b31 100644
 +  ): boolean {
 +    this._expirePrepended();
 +    if (this._prependedPending <= 0) {
-       return false;
-     }
++      return false;
++    }
 +    const curr = this._cellMetrics.get(cellKey);
 +    if (
 +      curr == null ||
@@ -162,8 +167,8 @@ index 0fa5b41..65e2b31 100644
 +      cellIndex - curr.index !== this._prependedPending
 +    ) {
 +      this._measuredSincePrepend.add(cellKey);
-+      return false;
-+    }
+       return false;
+     }
 +    const places = this._prependedPending;
 +    const distance = this.flowRelativeOffset(layout) - curr.offset;
 +    // Only cells on screen now: their place is from the current layout. A
@@ -196,7 +201,7 @@ index 0fa5b41..65e2b31 100644
    }
  
    /**
-@@ -124,6 +280,33 @@ export default class ListMetricsAggregator {
+@@ -124,6 +282,33 @@ export default class ListMetricsAggregator {
      const curr = this._cellMetrics.get(cellKey);
      if (curr) {
        curr.isMounted = false;
@@ -230,7 +235,7 @@ index 0fa5b41..65e2b31 100644
      }
    }
  
-@@ -162,47 +345,187 @@ export default class ListMetricsAggregator {
+@@ -162,47 +347,194 @@ export default class ListMetricsAggregator {
     * cells
     */
    getCellMetricsApprox(index: number, props: CellMetricProps): CellMetrics {
@@ -426,9 +431,12 @@ index 0fa5b41..65e2b31 100644
 -      };
 +  // Every cell's key, kept for as long as the data: the layout above is taken
 +  // again as cells measure, and keying each item again each time cost as
-+  // much as the rest of it.
++  // much as the rest of it. Taken again when anything the list re-renders
++  // for changes (extraData included: data mutated in place keeps its
++  // identity); the same keys as before keep the same array, and with it the
++  // sums and places kept for it.
 +  _cellKeysFor(props: CellMetricProps): Array<string> {
-+    const {data, getItem, getItemCount} = props;
++    const {data, getItem, getItemCount, extraData} = props;
 +    const keyExtractor = props.keyExtractor ?? defaultKeyExtractor;
 +    const count = getItemCount(data);
 +    const cached = this._cellKeys;
@@ -437,20 +445,24 @@ index 0fa5b41..65e2b31 100644
 +      cached.data === data &&
 +      cached.count === count &&
 +      cached.getItem === getItem &&
-+      cached.keyExtractor === keyExtractor
++      cached.keyExtractor === keyExtractor &&
++      cached.extraData === extraData
 +    ) {
 +      return cached.keys;
-+    }
-+    const keys: Array<string> = new Array(count);
+     }
++    let keys: Array<string> = new Array(count);
 +    for (let ii = 0; ii < count; ii++) {
 +      keys[ii] = keyExtractor(getItem(data, ii), ii);
-     }
-+    this._cellKeys = {data, count, getItem, keyExtractor, keys};
++    }
++    if (cached != null && sameKeys(cached.keys, keys)) {
++      keys = cached.keys;
++    }
++    this._cellKeys = {data, count, getItem, keyExtractor, extraData, keys};
 +    return keys;
    }
  
    /**
-@@ -232,6 +555,24 @@ export default class ListMetricsAggregator {
+@@ -232,6 +564,24 @@ export default class ListMetricsAggregator {
      return null;
    }
  
@@ -475,7 +487,7 @@ index 0fa5b41..65e2b31 100644
    /**
     * Gets an approximate offset to an item at a given index. Supports
     * fractional indices.
-@@ -305,11 +646,15 @@ export default class ListMetricsAggregator {
+@@ -305,11 +655,15 @@ export default class ListMetricsAggregator {
    _invalidateIfOrientationChanged(orientation: ListOrientation): void {
      if (orientation.rtl !== this._orientation.rtl) {
        this._cellMetrics.clear();
@@ -491,10 +503,22 @@ index 0fa5b41..65e2b31 100644
        this._measuredCellsLength = 0;
        this._measuredCellsCount = 0;
      }
-@@ -328,3 +673,18 @@ export default class ListMetricsAggregator {
+@@ -328,3 +682,30 @@ export default class ListMetricsAggregator {
      return this._orientation.horizontal ? x : y;
    }
  }
++
++function sameKeys(a: Array<string>, b: Array<string>): boolean {
++  if (a.length !== b.length) {
++    return false;
++  }
++  for (let ii = 0; ii < a.length; ii++) {
++    if (a[ii] !== b[ii]) {
++      return false;
++    }
++  }
++  return true;
++}
 +
 +function fenwickAdd(tree: Float64Array, at: number, delta: number): void {
 +  for (let ii = at + 1; ii < tree.length; ii += ii & -ii) {
@@ -509,6 +533,102 @@ index 0fa5b41..65e2b31 100644
 +    sum += tree[ii];
 +  }
 +  return sum;
++}
+diff --git a/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js b/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js
+new file mode 100644
+index 0000000..a5c5622
+--- /dev/null
++++ b/node_modules/@react-native/virtualized-lists/Lists/ScrollLanding.js
+@@ -0,0 +1,90 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ * @flow strict
++ * @format
++ */
++
++// Rows put in above that the scroll view has not yet reported moving for:
++// the content sizes and offset from before, when, and how far the rows
++// measured before moved once they measured again, and whether any row has
++// laid out since (the wait runs from then).
++export type PendingScrollUpdate = {
++  contentLengths: Array<number>,
++  offset: number,
++  at: number,
++  shift?: number,
++  laidOut?: boolean,
++};
++
++// Half a second: how long a scroll event can still be from before the rows
++// put in above mounted.
++export const LANDING_WAIT_MS = 500;
++
++function sameContentLength(
++  waiting: PendingScrollUpdate,
++  contentLength: number,
++): boolean {
++  // Within a point: Android lays out in whole pixels and reports in points.
++  return waiting.contentLengths.some(
++    before => Math.abs(contentLength - before) <= 1,
++  );
++}
++
++/**
++ * Whether a scroll position is still from before the rows put in above
++ * mounted, so that it moves with them: within the wait, not a screen below
++ * where the list was, and with a content size from before.
++ */
++export function isFromBeforeLanding(
++  waiting: PendingScrollUpdate,
++  contentLength: number,
++  offset: number,
++  visibleLength: number,
++  now: number,
++): boolean {
++  return (
++    now - waiting.at < LANDING_WAIT_MS &&
++    offset < waiting.offset + visibleLength &&
++    sameContentLength(waiting, contentLength)
++  );
++}
++
++/**
++ * Whether a scroll event, while a window waits for where the scroll view
++ * moved the content for rows put in above, is from before the move.
++ *
++ * Events sent before those rows mounted still report the content size from
++ * before, and an offset from before: read as current, the window went where
++ * that old offset falls among the new rows and dropped the rows on screen.
++ * Once the rows mount, the scroll view moves the offset down by their
++ * height: one not a screen below where it was is from before. So is a
++ * content size from before, should a fast fling have carried the old offset
++ * far up first. Rows still measuring resize the content either side of the
++ * landing, so the offset decides first.
++ *
++ * The wait ends after half a second; but until the rows put in above first
++ * lay out (`mounting`), the scroll view has not moved for them, and time
++ * alone does not end it (the metrics cap that wait).
++ */
++export function isStaleForLanding(
++  waiting: ?PendingScrollUpdate,
++  contentLength: number,
++  offset: number,
++  visibleLength: number,
++  now: number,
++  awaitsPrependedMount: boolean,
++): boolean {
++  if (waiting == null) {
++    return false;
++  }
++  const mounting = waiting.laidOut !== true && awaitsPrependedMount;
++  return (
++    (mounting || now - waiting.at < LANDING_WAIT_MS) &&
++    (offset < waiting.offset + visibleLength ||
++      sameContentLength(waiting, contentLength))
++  );
 +}
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 index 2264507..f1a0a65 100644
@@ -530,32 +650,36 @@ index 2264507..f1a0a65 100644
  
    return result;
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-index df53cc7..99f1333 100644
+index df53cc7..330549e 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
-@@ -83,6 +83,21 @@ type ViewabilityHelperCallbackTuple = {
+@@ -9,6 +9,7 @@
+  */
+ 
+ import type {CellMetricProps, ListOrientation} from './ListMetricsAggregator';
++import type {PendingScrollUpdate} from './ScrollLanding';
+ import type {ViewToken} from './ViewabilityHelper';
+ import type {
+   Item,
+@@ -31,6 +32,7 @@ import {CellRenderMask} from './CellRenderMask';
+ import ChildListCollection from './ChildListCollection';
+ import FillRateHelper from './FillRateHelper';
+ import ListMetricsAggregator from './ListMetricsAggregator';
++import {isFromBeforeLanding, isStaleForLanding} from './ScrollLanding';
+ import StateSafePureComponent from './StateSafePureComponent';
+ import ViewabilityHelper from './ViewabilityHelper';
+ import CellRenderer from './VirtualizedListCellRenderer';
+@@ -83,6 +85,9 @@ type ViewabilityHelperCallbackTuple = {
    ...
  };
  
-+// Rows put in above that the scroll view has not yet reported moving for:
-+// the content sizes and offset from before, when, and how far the rows
-+// measured before moved once they measured again, and whether any row has
-+// laid out since (the wait runs from then).
 +// A spacer as last rendered: the cells it stands for and its size.
 +type RenderedSpacer = {first: number, last: number, size: number};
-+
-+type PendingScrollUpdate = {
-+  contentLengths: Array<number>,
-+  offset: number,
-+  at: number,
-+  shift?: number,
-+  laidOut?: boolean,
-+};
 +
  type State = {
    renderMask: CellRenderMask,
    cellsAroundViewport: {first: number, last: number},
-@@ -627,7 +642,11 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -627,7 +632,11 @@ class VirtualizedList extends StateSafePureComponent<
      } else {
        // If we have a pending scroll update, we should not adjust the render window as it
        // might override the correct window.
@@ -568,7 +692,7 @@ index df53cc7..99f1333 100644
          return cellsAroundViewport.last >= getItemCount(data)
            ? VirtualizedList._constrainToItemCount(cellsAroundViewport, props)
            : cellsAroundViewport;
-@@ -695,6 +714,12 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -695,6 +704,12 @@ class VirtualizedList extends StateSafePureComponent<
        this.context.unregisterAsNestedChild({ref: this});
      }
      clearTimeout(this._updateCellsToRenderTimeoutID);
@@ -581,7 +705,7 @@ index df53cc7..99f1333 100644
      this._viewabilityTuples.forEach(tuple => {
        tuple.viewabilityHelper.dispose();
      });
-@@ -709,7 +734,20 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -709,7 +724,20 @@ class VirtualizedList extends StateSafePureComponent<
      // sure we're rendering a reasonable range here.
      const itemCount = newProps.getItemCount(newProps.data);
      if (itemCount === prevState.renderMask.numCells()) {
@@ -603,7 +727,7 @@ index df53cc7..99f1333 100644
      }
  
      let maintainVisibleContentPositionAdjustment: ?number = null;
-@@ -743,12 +781,27 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -743,12 +771,27 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -632,7 +756,7 @@ index df53cc7..99f1333 100644
              last:
                prevState.cellsAroundViewport.last +
                maintainVisibleContentPositionAdjustment,
-@@ -990,6 +1043,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -990,6 +1033,7 @@ class VirtualizedList extends StateSafePureComponent<
      }
  
      // 2b. Add cells and spacers for each item
@@ -640,7 +764,7 @@ index df53cc7..99f1333 100644
      if (itemCount > 0) {
        _usedIndexForKey = false;
        _keylessItemComponentName = '';
-@@ -999,6 +1053,8 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -999,6 +1043,8 @@ class VirtualizedList extends StateSafePureComponent<
        const lastRegion = renderRegions[renderRegions.length - 1];
        const lastSpacer = lastRegion?.isSpacer ? lastRegion : null;
  
@@ -649,7 +773,7 @@ index df53cc7..99f1333 100644
        for (const section of renderRegions) {
          if (section.isSpacer) {
            // Legacy behavior is to avoid spacers when virtualization is
-@@ -1020,16 +1076,8 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1020,16 +1066,8 @@ class VirtualizedList extends StateSafePureComponent<
                )
              : section.last;
  
@@ -668,7 +792,7 @@ index df53cc7..99f1333 100644
            cells.push(
              <View
                key={`$spacer-${section.first}`}
-@@ -1059,6 +1107,16 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1059,6 +1097,16 @@ class VirtualizedList extends StateSafePureComponent<
        }
      }
  
@@ -685,7 +809,7 @@ index df53cc7..99f1333 100644
      // 3. Add cell for ListFooterComponent
      if (ListFooterComponent) {
        const element = isValidElement(ListFooterComponent) ? (
-@@ -1116,7 +1174,8 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1116,7 +1164,8 @@ class VirtualizedList extends StateSafePureComponent<
                // Adjust index to account for ListHeaderComponent.
                minIndexForVisible:
                  this.props.maintainVisibleContentPosition.minIndexForVisible +
@@ -695,7 +819,7 @@ index df53cc7..99f1333 100644
              }
            : undefined,
      };
-@@ -1185,7 +1244,37 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1185,7 +1234,37 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -734,7 +858,7 @@ index df53cc7..99f1333 100644
      const {data, extraData, getItemLayout} = this.props;
      if (data !== prevProps.data || extraData !== prevProps.extraData) {
        // clear the viewableIndices cache to also trigger
-@@ -1227,7 +1316,18 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1227,7 +1306,18 @@ class VirtualizedList extends StateSafePureComponent<
    _hasMore = false;
    _hasWarned: {[string]: boolean} = {};
    _headerLength = 0;
@@ -753,7 +877,7 @@ index df53cc7..99f1333 100644
    _indicesToKeys: Map<number, string> = new Map();
    _lastFocusedCellKey: ?string = null;
    _nestedChildLists: ChildListCollection<VirtualizedList> =
-@@ -1317,15 +1417,34 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1317,15 +1407,34 @@ class VirtualizedList extends StateSafePureComponent<
      cellKey: string,
      cellIndex: number,
    ): void => {
@@ -788,7 +912,7 @@ index df53cc7..99f1333 100644
      }
  
      this._triggerRemeasureForChildListsInCell(cellKey);
-@@ -1333,6 +1452,128 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1333,6 +1442,128 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
    };
  
@@ -846,12 +970,12 @@ index df53cc7..99f1333 100644
 +    contentLength: number,
 +    offset: number,
 +  ): boolean {
-+    return (
-+      Date.now() - waiting.at < 500 &&
-+      offset < waiting.offset + this._scrollMetrics.visibleLength &&
-+      waiting.contentLengths.some(
-+        before => Math.abs(contentLength - before) <= 1,
-+      )
++    return isFromBeforeLanding(
++      waiting,
++      contentLength,
++      offset,
++      this._scrollMetrics.visibleLength,
++      Date.now(),
 +    );
 +  }
 +
@@ -917,7 +1041,7 @@ index df53cc7..99f1333 100644
    _onCellFocusCapture = (cellKey: string) => {
      this._lastFocusedCellKey = cellKey;
      if (ReactNativeFeatureFlags.deferFlatListFocusChangeRenderUpdate()) {
-@@ -1435,6 +1676,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1435,6 +1666,7 @@ class VirtualizedList extends StateSafePureComponent<
  
    _onLayoutHeader = (e: LayoutChangeEvent) => {
      this._headerLength = this._selectLength(e.nativeEvent.layout);
@@ -925,7 +1049,7 @@ index df53cc7..99f1333 100644
    };
  
    // $FlowFixMe[missing-local-annot]
-@@ -1613,11 +1855,74 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1613,11 +1845,74 @@ class VirtualizedList extends StateSafePureComponent<
      }
    }
  
@@ -1000,7 +1124,7 @@ index df53cc7..99f1333 100644
  
      this._maybeScrollToInitialScrollIndex(width, height);
  
-@@ -1734,6 +2039,15 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1734,6 +2029,15 @@ class VirtualizedList extends StateSafePureComponent<
        this._hasWarned.perf = true;
      }
  
@@ -1016,7 +1140,7 @@ index df53cc7..99f1333 100644
      // For invalid negative values (w/ RTL), set this to 1.
      const zoomScale = e.nativeEvent.zoomScale < 0 ? 1 : e.nativeEvent.zoomScale;
      this._scrollMetrics = {
-@@ -1745,11 +2059,9 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1745,11 +2049,9 @@ class VirtualizedList extends StateSafePureComponent<
        visibleLength,
        zoomScale,
      };
@@ -1031,7 +1155,7 @@ index df53cc7..99f1333 100644
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
      if (!this.props) {
        return;
-@@ -1762,6 +2074,89 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1762,6 +2064,73 @@ class VirtualizedList extends StateSafePureComponent<
      this._scheduleCellsToRenderUpdate();
    };
  
@@ -1042,32 +1166,16 @@ index df53cc7..99f1333 100644
 +  ) {
 +    if (this.state.pendingScrollUpdateCount > 0) {
 +      // A window moved for rows put in above waits for the event that
-+      // reports where the scroll view moved the content. Events sent before
-+      // those rows mounted still report the content size from before, and an
-+      // offset from before: read as current, the window went where that old
-+      // offset falls among the new rows and dropped the rows on screen. The
-+      // wait ends anyway after half a second, should the size not change.
-+      // Once the rows mount, the scroll view moves the offset down by their
-+      // height: one not a screen below where it was is from before. So is a
-+      // content size from before, should a fast fling have carried the old
-+      // offset far up first (within a point: Android lays out in whole
-+      // pixels and reports in points). Rows still measuring resize the
-+      // content either side of the landing, so the offset decides first.
-+      // Until the rows put in above first lay out, the scroll view has not
-+      // moved for them: time alone does not end the wait then (the rows can
-+      // take longer than half a second to mount; the metrics cap it).
++      // reports where the scroll view moved the content (see ScrollLanding).
 +      const waiting = this._pendingScrollUpdate;
-+      const mounting =
-+        waiting != null &&
-+        waiting.laidOut !== true &&
-+        this._listMetrics.awaitsPrependedMount();
-+      const stale =
-+        waiting != null &&
-+        (mounting || Date.now() - waiting.at < 500) &&
-+        (offset < waiting.offset + visibleLength ||
-+          waiting.contentLengths.some(
-+            before => Math.abs(contentLength - before) <= 1,
-+          ));
++      const stale = isStaleForLanding(
++        waiting,
++        contentLength,
++        offset,
++        visibleLength,
++        Date.now(),
++        waiting != null && this._listMetrics.awaitsPrependedMount(),
++      );
 +      if (!stale) {
 +        this._pendingScrollUpdate = null;
 +        // One event reports every adjustment mounted so far. Counting down
@@ -1121,7 +1229,7 @@ index df53cc7..99f1333 100644
    _offsetFromScrollEvent(e: ScrollEvent): number {
      const {contentOffset, contentSize, layoutMeasurement} = e.nativeEvent;
      const {horizontal, rtl} = this._orientation();
-@@ -1899,6 +2294,7 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1899,6 +2268,7 @@ class VirtualizedList extends StateSafePureComponent<
        childList._onMomentumScrollEnd(e);
      });
      this._scrollMetrics.velocity = 0;
@@ -1129,7 +1237,7 @@ index df53cc7..99f1333 100644
      this._computeBlankness();
      this.props.onMomentumScrollEnd && this.props.onMomentumScrollEnd(e);
    };
-@@ -1907,6 +2303,14 @@ class VirtualizedList extends StateSafePureComponent<
+@@ -1907,6 +2277,14 @@ class VirtualizedList extends StateSafePureComponent<
      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
  
      this.setState<'cellsAroundViewport' | 'renderMask'>((state, props) => {
