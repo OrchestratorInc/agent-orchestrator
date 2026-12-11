@@ -395,7 +395,7 @@ function SubagentConversation({
 								<SubagentTranscript
 									agent={shown}
 									nested={nested}
-									disclosureKey={`subagent-panel:${agent.launch.id}`}
+									disclosureKey={`subagent-panel:${childSession ?? agent.launch.id}`}
 									disclosureOverrides={disclosureOverrides}
 									onDisclosureChange={onDisclosureChange}
 								/>
