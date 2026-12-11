@@ -180,11 +180,21 @@ func (s *GLabTokenSource) ttl() time.Duration {
 // Transient failures (timeouts, network/CLI errors) fall back to a bounded
 // local glab config lookup and otherwise return a non-ErrNoToken error so the
 // observer retries instead of permanently disabling.
+func glabTargetHost() string {
+	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
+		if host := strings.TrimSpace(os.Getenv(envKey)); host != "" {
+			return host
+		}
+	}
+	return "gitlab.com"
+}
+
 func glabAuthToken(ctx context.Context) (string, error) {
+	host := glabTargetHost()
 	return glabAuthTokenWith(ctx, func(ctx context.Context) ([]byte, error) {
 		// glab writes auth status output to stderr, not stdout — use CombinedOutput
 		// to capture both streams so the token is not lost.
-		return aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token").CombinedOutput()
+		return aoprocess.CommandContext(ctx, "glab", "auth", "status", "--show-token", "--hostname", host).CombinedOutput()
 	}, glabConfigToken)
 }
 
@@ -194,7 +204,7 @@ func glabAuthTokenWith(
 	localFallback func() string,
 ) (string, error) {
 	out, err := run(ctx)
-	token := parseGLabTokenLine(string(out))
+	token := parseGLabTokenLineForHost(string(out), glabTargetHost())
 	if token != "" {
 		return token, nil
 	}
@@ -239,29 +249,33 @@ func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
 const maxGLabConfigBytes = 64 * 1024
 
 func glabConfigToken() string {
-	for _, path := range glabConfigPaths() {
-		if tok := readGLabConfigToken(path); tok != "" {
-			return tok
+	path := effectiveGLabConfigPath()
+	if path == "" {
+		return ""
+	}
+	return readGLabConfigToken(path)
+}
+
+func effectiveGLabConfigPath() string {
+	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
+		return filepath.Join(dir, "config.yml")
+	}
+	var candidates []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "glab-cli", "config.yml"))
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "glab-cli", "config.yml"))
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		candidates = append(candidates, filepath.Join(cfgDir, "glab-cli", "config.yml"))
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
 		}
 	}
 	return ""
-}
-
-func glabConfigPaths() []string {
-	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
-		return []string{filepath.Join(dir, "config.yml")}
-	}
-	var paths []string
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		paths = append(paths, filepath.Join(xdg, "glab-cli", "config.yml"))
-	}
-	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
-		paths = append(paths, filepath.Join(cfgDir, "glab-cli", "config.yml"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		paths = append(paths, filepath.Join(home, ".config", "glab-cli", "config.yml"))
-	}
-	return paths
 }
 
 func readGLabConfigToken(path string) string {
@@ -308,12 +322,34 @@ func readGLabConfigToken(path string) string {
 // output. The token appears on a line whose label is "Token:" or "Token found:"
 // (e.g. "✓ Token found: glpat-xxx").
 func parseGLabTokenLine(output string) string {
+	return parseGLabTokenLineForHost(output, "")
+}
+
+func parseGLabTokenLineForHost(output, targetHost string) string {
+	currentHost := ""
 	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimLeftFunc(strings.TrimSpace(line), func(r rune) bool {
 			return !unicode.IsLetter(r)
 		})
+		if rest, ok := strings.CutPrefix(trimmed, "Hostname:"); ok {
+			currentHost = strings.TrimSpace(rest)
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "Logged in to "); ok {
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				currentHost = fields[0]
+			}
+			continue
+		}
+		if trimmed != "" && !strings.ContainsAny(trimmed, " \t:") && strings.Contains(trimmed, ".") {
+			currentHost = trimmed
+			continue
+		}
 		for _, prefix := range []string{"Token found:", "Token:"} {
 			if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
+				if targetHost != "" && currentHost != "" && !strings.EqualFold(currentHost, targetHost) {
+					continue
+				}
 				if val := strings.TrimSpace(rest); val != "" {
 					return val
 				}
