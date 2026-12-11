@@ -162,7 +162,6 @@ import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "
 import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -370,12 +369,13 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 
 
 
-/** How the sidebar collapses. Only the "icon" mode shows a rail where every list
- *  must be fully open; "offcanvas" slides the whole sidebar away, and its lists
- *  must keep their open/closed and Show more state while it is hidden. */
-// Asserted rather than annotated: an annotation narrows to "offcanvas" inside
-// the memoized Sidebar, and the "icon" branches would no longer typecheck.
-const SIDEBAR_COLLAPSIBLE = "offcanvas" as "offcanvas" | "icon";
+/** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
+ *  the lists fade away. Only the unused "icon" mode shows a rail where every
+ *  list must be fully open; "offcanvas" slides the whole sidebar away, and its
+ *  lists must keep their open/closed and Show more state while it is hidden. */
+// Asserted rather than annotated: an annotation narrows to "rail" inside the
+// memoized Sidebar, and the other branches would no longer typecheck.
+const SIDEBAR_COLLAPSIBLE = "rail" as "offcanvas" | "icon" | "rail";
 export const SIDEBAR_DEFAULT_WIDTH = 240;
 /** Floor/ceiling for sidebar resize — pass the same values to useResizable. */
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -391,7 +391,7 @@ function sidebarMinWidthKey(brand: HTMLElement): string {
 	const shellFullscreen = document.querySelector(".app-shell-root")?.classList.contains("native-fullscreen") ? "1" : "0";
 	const navClass = brand.closest('[data-slot="titlebar-nav"]')?.className ?? "";
 	const brandHidden = brand.closest('[data-slot="titlebar-brand"]')?.getAttribute("aria-hidden") ?? "";
-	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${root.dataset.newDesktopUi ?? ""}|${navClass}|${brandHidden}`;
+	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${navClass}|${brandHidden}`;
 }
 
 function measureSidebarMinWidth(
@@ -575,7 +575,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -776,9 +776,7 @@ export const Sidebar = memo(function Sidebar({
 	const selection = useSelection();
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
-	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
+	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
@@ -1816,8 +1814,6 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
-	// The session tree rail is part of Interface v2; off, the list keeps its indent.
-	const tree = useUiStore(newDesktopUiEnabled);
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -2558,29 +2554,29 @@ const ProjectItem = memo(function ProjectItem({
 						</div>
 						{/* end outer relative */}
 					</div>
-					{/* project-sidebar__sessions: indented under the project parent. Under
-					    Interface v2 it is a tree: a muted spine drops from the project icon
+					{/* project-sidebar__sessions: indented under the project parent as a
+					    tree: a muted spine drops from the project icon
 					    and branches into each row (see .sidebar-tree in styles.css). The
 					    list opens, closes and gains its first session at full height in one
 					    frame, so the projects below never slide. */}
 					{expanded && sessions.length > 0 && (
 						<div
 							ref={projectSessionsRef}
-							className={cn(tree && "sidebar-tree", "sidebar-expanded-chrome overflow-hidden")}
-							data-tree-more={tree && hiddenSessionCount > 0 ? "" : undefined}
+							className="sidebar-tree sidebar-expanded-chrome overflow-hidden"
+							data-tree-more={hiddenSessionCount > 0 ? "" : undefined}
 						>
 							<SessionReorderList
 								dndId={sessionDndId(projectKey)}
 								testId={`session-list-${projectKey}`}
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									tree ? "ml-0" : "ml-3.5",
+									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
-								tree={tree}
+								tree
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
 								onOpen={openSession}
@@ -2588,9 +2584,9 @@ const ProjectItem = memo(function ProjectItem({
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
-								<div className={tree ? "sidebar-tree-item" : "pl-4"} data-tree-more={tree ? "" : undefined}>
+								<div className="sidebar-tree-item" data-tree-more="">
 									<ShowMoreRow
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "px-3"}
+										className={cn("px-2", TREE_ROW_HIT_CLASS)}
 										expanded={showAllSessions}
 										label={
 											showAllSessions

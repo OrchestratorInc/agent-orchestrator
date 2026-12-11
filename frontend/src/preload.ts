@@ -73,6 +73,7 @@ import type { NotificationShowResult } from "./shared/notification-holdout";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
+import type { CloudSignInLinkResult, CloudSignInState } from "./shared/cloud-sign-in";
 import {
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	type CloudShareAccess,
@@ -569,9 +570,6 @@ const api = {
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
 			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
-		// macOS only: Interface v2 moves the native window buttons with its wider
-		// edge spacing.
-		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
 	},
 	menu: {
 		action: (action: string) => ipcRenderer.invoke("menu:action", action) as Promise<void>,
@@ -1202,6 +1200,16 @@ const api = {
 				ipcRenderer.off("cloud:sessionChanged", wrapped);
 			};
 		},
+		onSignInState: (listener: (state: CloudSignInState) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, state: CloudSignInState) => listener(state);
+			ipcRenderer.on("cloud:signInState", wrapped);
+			return () => {
+				ipcRenderer.off("cloud:signInState", wrapped);
+			};
+		},
+		completeSignInLink: (text: string) =>
+			ipcRenderer.invoke("cloud:completeSignInLink", text) as Promise<CloudSignInLinkResult>,
+		setSignInLinkPromptOpen: (open: boolean) => ipcRenderer.send("cloud:signInLinkPromptOpen", open === true),
 		// A shared session's link opened while the app runs (ao-app://share/...).
 		onOpenShareLink: (listener: (url: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);

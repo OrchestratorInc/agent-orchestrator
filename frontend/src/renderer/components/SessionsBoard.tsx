@@ -53,7 +53,8 @@ import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
-import { HostOfflineStatus, hostOfflineReasonKey } from "./HostOfflineStatus";
+import { HostOfflineStatus } from "./HostOfflineStatus";
+import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
@@ -422,7 +423,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
-							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{offlineReason(savedHost, t)}</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (

@@ -21,6 +21,7 @@ import { checkKeys, checkTone, listedChecks, PR_CHECKS_SHOWN, sortedChecks } fro
 import { Button } from "./ui/button";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
 import { PRDescriptionBody } from "./PRDescriptionBody";
+import { PRFiles } from "./PRFiles";
 import { prStateIcon } from "./PRPills";
 import { PRStackSection, usePRStackSection } from "./PRStack";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -76,6 +77,8 @@ export function PRTabChip({ active, hostId, onActivate, onClose, session, url }:
 
 // Underlined tabs: the word carries the state, and the line sits on the strip's rule.
 const tabClass = "relative h-9 flex-none rounded-none border-0 px-0.5 py-0 text-control text-muted-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:after:bg-foreground dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent";
+
+const countClass = "rounded-full bg-muted px-1.5 text-caption font-medium tabular-nums text-muted-foreground";
 
 // Marks are the PR card's glyphs: an outline in the state's colour, so the tab and
 // the card say a state the same way.
@@ -300,11 +303,13 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 
 /**
  * A PR in its own tab, beside the chat: its state (changed from the pill), title
- * and who opened it on top, then its description and its conversation as two
- * tabs, the things the sidebar's card only previews, with its reviewers, checks,
- * stack and merge state in a column beside them. Both tabs stay mounted so a
- * half-written comment survives a look at the description. Merge is here so the
- * tab works with the sidebar closed; labels and the branch's work stay on the card.
+ * and who opened it on top, then its description, its conversation and its
+ * changed files as tabs, the things the sidebar's card only previews, with its
+ * reviewers, checks, stack and merge state in a column beside the first two.
+ * The tabs stay mounted so a half-written comment survives a look at the
+ * description; the files load the first time they are shown. Merge is here so
+ * the tab works with the sidebar closed; labels and the branch's work stay on
+ * the card.
  */
 export function PRTabPane({ active = true, hostId, onViewInDiff, request, session, url, variant = "tab" }: {
 	/** Whether this PR is the tab on screen; others stay mounted behind it. */
@@ -349,6 +354,14 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		notePRTabSection(uiKey, variant, url, section);
 	}, [section, uiKey, url, variant]);
 	const ready = Boolean(pr);
+	// A Cloud session's files are read elsewhere, so its PR has no Files tab.
+	const hasFiles = !session.cloud;
+	const shownSection: PRTabSection = !hasFiles && section === "files" ? "summary" : section;
+	const filesShown = shownSection === "files";
+	const [filesOpened, setFilesOpened] = useState(filesShown);
+	useEffect(() => {
+		if (filesShown) setFilesOpened(true);
+	}, [filesShown]);
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is
 	// clipped at the tabs' lower edge instead, which holds in every theme.
@@ -360,26 +373,49 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		const clip = () => {
 			const under = strip.getBoundingClientRect().bottom - body.getBoundingClientRect().top;
 			body.style.clipPath = under > 0 ? `inset(${under}px 0 0 0)` : "";
+			// The files scroll inside a box that fills the pane under the stuck tabs.
+			scroller.style.setProperty("--pr-files-height", `${Math.max(0, scroller.clientHeight - strip.offsetHeight)}px`);
 		};
 		clip();
 		scroller.addEventListener("scroll", clip, { passive: true });
 		const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(clip);
 		resize?.observe(scroller);
+		resize?.observe(strip);
 		resize?.observe(body);
 		return () => {
 			scroller.removeEventListener("scroll", clip);
 			resize?.disconnect();
 		};
 	}, [ready]);
+	// Where the pane has scrolled the header away and the tabs stick at its top.
+	const stuckAt = (scroller: HTMLElement, body: HTMLElement) =>
+		scroller.scrollTop + body.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (stripRef.current?.offsetHeight ?? 0);
 	// Past the top, the tabs are stuck under the window's edge: the other tab starts at its own top.
 	const show = (next: string) => {
 		setSection(next as PRTabSection);
 		const scroller = scrollerRef.current;
 		const body = bodyRef.current;
 		if (!scroller || !body) return;
-		const stuckAt = scroller.scrollTop + body.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (stripRef.current?.offsetHeight ?? 0);
-		scroller.scrollTop = Math.min(scroller.scrollTop, stuckAt);
+		scroller.scrollTop = Math.min(scroller.scrollTop, stuckAt(scroller, body));
 	};
+	// The files scroll in their own box, which would scroll before the pane
+	// does. Scrolling down tucks the header away first, as a page would, and
+	// only then reaches the diff; scrolling up at its top brings the header back.
+	useEffect(() => {
+		const scroller = scrollerRef.current;
+		const body = bodyRef.current;
+		if (!ready || !filesShown || !scroller || !body) return;
+		const onWheel = (event: WheelEvent) => {
+			if (event.deltaY <= 0 || event.ctrlKey) return;
+			const stop = stuckAt(scroller, body);
+			if (scroller.scrollTop >= stop - 0.5) return;
+			event.preventDefault();
+			scroller.scrollTop = Math.min(stop, scroller.scrollTop + event.deltaY);
+		};
+		body.addEventListener("wheel", onWheel, { passive: false });
+		return () => body.removeEventListener("wheel", onWheel);
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- stuckAt reads refs only.
+	}, [filesShown, ready]);
 
 	if (!pr) {
 		return (
@@ -395,7 +431,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
 			<div className="h-full overflow-y-auto" ref={scrollerRef}>
-				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
+				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
@@ -433,7 +469,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</div>
 					</header>
-					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />
+					{/* The files take the whole width, as a provider's Files tab does. */}
+					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -443,17 +480,29 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<TabsTrigger className={tabClass} value="comments">
 								<MessageSquare aria-hidden="true" className="size-icon-sm" />
 								{t("pr.tab.comments")}
-								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-caption font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
+								{comments > 0 ? <span className={countClass}>{comments}</span> : null}
 							</TabsTrigger>
+							{hasFiles ? (
+								<TabsTrigger className={tabClass} value="files">
+									<FileDiff aria-hidden="true" className="size-icon-sm" />
+									{t("pr.tab.files")}
+									{pr.changedFiles > 0 ? <span className={countClass}>{pr.changedFiles}</span> : null}
+								</TabsTrigger>
+							) : null}
 						</TabsList>
 					</div>
-					<div className={cn("min-w-0", sidebar ? "py-4" : "py-5")} ref={bodyRef}>
+					<div className={cn("min-w-0", filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
 							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
 						</TabsContent>
+						{hasFiles ? (
+							<TabsContent className="flex h-(--pr-files-height) min-h-0 min-w-0 flex-col data-[state=inactive]:hidden" forceMount value="files">
+								{filesOpened ? <PRFiles hostId={hostId} pr={pr} session={session} /> : null}
+							</TabsContent>
+						) : null}
 					</div>
 				</Tabs>
 			</div>
