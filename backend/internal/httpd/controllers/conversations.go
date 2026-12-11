@@ -1663,6 +1663,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		}
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_FAILED", message, nil)
 
+	case errors.Is(err, ports.ErrAgentAuthRequired):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_AUTH_REQUIRED", "the agent is installed but not authenticated", nil)
+
 	default:
 		if fallbackCode != "" {
 			envelope.WriteErrorWithCode(w, r, err, fallbackCode, fallbackMessage)
