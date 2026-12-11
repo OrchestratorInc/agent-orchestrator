@@ -167,7 +167,7 @@ import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerD
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, watchComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
@@ -2004,6 +2004,22 @@ export const ChatComposer = memo(function ChatComposer({
 		textRef.current = text;
 		if (handoff.send && !kept && !own.delivery) setHeldSubmit({ text, steer: false, own: true });
 	}, [draftScope, draftSessionId, handoffSessionId, setHeldSubmit]);
+	// A follow-up left after this composer mounted (its session opened before the create
+	// answered) joins the draft below what is typed, without taking focus or the tab.
+	useEffect(() => {
+		const sessionId = draftSessionId ?? handoffSessionId;
+		if (!sessionId || !draftScope) return;
+		return watchComposerHandoff(sessionId, () => {
+			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return;
+			const handoff = takeComposerHandoff(sessionId);
+			if (!handoff) return;
+			const current = textRef.current.replace(/\s+$/, "");
+			const next = current ? `${current}\n\n${handoff.text}` : handoff.text;
+			textRef.current = next;
+			editor.current?.setText(next, "end");
+			persistComposerText(next);
+		});
+	}, [draftScope, draftSessionId, handoffSessionId, persistComposerText]);
 	// Quoted text from outside the chat (a PR comment's "Add to chat") joins the
 	// draft below what is already typed, ready for the person's own words.
 	useEffect(() => {

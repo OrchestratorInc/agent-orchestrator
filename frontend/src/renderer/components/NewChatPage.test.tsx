@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
-import { subscribeChatComposerText, takeComposerHandoff } from "../lib/chat-context-bus";
+import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
@@ -695,13 +695,13 @@ describe("NewChatPage", () => {
 		await act(async () => { await sent; });
 
 		// The session was opened from the sidebar before its create answered.
-		const received: string[] = [];
-		const unsubscribe = subscribeChatComposerText("sess-1", (text) => { received.push(text); return true; });
+		const received: ({ text: string; send: boolean } | undefined)[] = [];
+		const unsubscribe = watchComposerHandoff("sess-1", () => received.push(takeComposerHandoff("sess-1")));
 		await act(async () => {
 			resolve("sess-1");
 			await new Promise((done) => setTimeout(done, 0));
 		});
-		await waitFor(() => expect(received).toEqual(["Also add tests"]));
+		await waitFor(() => expect(received).toEqual([{ text: "Also add tests", send: false }]));
 		expect(takeComposerHandoff("sess-1")).toBeUndefined();
 		unsubscribe();
 	});
