@@ -370,7 +370,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		forward: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.next !== undefined) selectProjectSection(projectHistory.next, projectHistory.forward);
-			else if (!isProjectSettings) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
 	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing" && activeProjectSection !== "sandbox" &&
@@ -394,7 +394,6 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		projectSaveState,
 		activeProjectSection,
 		activeSection: isProjectSettings ? activeProjectSection : activeSection,
-		scope: isProjectSettings ? ("project" as const) : ("global" as const),
 		remoteHostId,
 		close: closeSettingsDialog,
 		title: activeLabel,
@@ -678,7 +677,6 @@ export function SettingsPane() {
 				>
 					<div
 						className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6"
-						data-settings-scope={entry.scope}
 						data-settings-section={entry.activeSection}
 						data-telemetry-surface={entry.telemetrySurface}
 					>
@@ -826,7 +824,6 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div
 							aria-busy={!layer.isBodyReady}
 							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
-							data-settings-scope={layer.scope}
 							data-settings-section={layer.activeSection}
 						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />

@@ -228,13 +228,18 @@ describe("useSessionLinkNavigation", () => {
 			expect(notices()).toEqual([]);
 		});
 
-		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
-			vi.useFakeTimers();
+		const mountSettingsBody = (section: string) => {
 			const body = document.createElement("div");
 			body.className = "settings-dialog-body";
-			body.dataset.settingsScope = "global";
-			body.dataset.settingsSection = "general";
+			body.dataset.settingsSection = section;
+			body.getClientRects = () => [{ width: 100, height: 100 }] as unknown as DOMRectList;
 			document.body.appendChild(body);
+			return body;
+		};
+
+		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
 			try {
 				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 				act(() => { result.current("ao://settings/general#demo-missing-heading"); });
@@ -249,15 +254,11 @@ describe("useSessionLinkNavigation", () => {
 
 		it("never highlights or focuses a matching heading on another Settings section after switching", async () => {
 			vi.useFakeTimers();
-			const body = document.createElement("div");
-			body.className = "settings-dialog-body";
-			body.dataset.settingsScope = "global";
-			body.dataset.settingsSection = "shortcuts";
+			const body = mountSettingsBody("shortcuts");
 			const heading = document.createElement("h2");
 			heading.textContent = "Appearance";
 			heading.scrollIntoView = vi.fn();
 			body.appendChild(heading);
-			document.body.appendChild(body);
 			try {
 				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 				act(() => { result.current("ao://settings/shortcuts#appearance"); });
@@ -274,11 +275,7 @@ describe("useSessionLinkNavigation", () => {
 
 		it("stays invalidated if the user leaves before the first poll and later returns", async () => {
 			vi.useFakeTimers();
-			const body = document.createElement("div");
-			body.className = "settings-dialog-body";
-			body.dataset.settingsScope = "global";
-			body.dataset.settingsSection = "general";
-			document.body.appendChild(body);
+			const body = mountSettingsBody("general");
 			try {
 				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 				act(() => { result.current("ao://settings/shortcuts#demo-missing-heading"); });
@@ -295,11 +292,7 @@ describe("useSessionLinkNavigation", () => {
 
 		it("preserves the retry window while the requested Settings section is still loading", async () => {
 			vi.useFakeTimers();
-			const body = document.createElement("div");
-			body.className = "settings-dialog-body";
-			body.dataset.settingsScope = "global";
-			body.dataset.settingsSection = "general";
-			document.body.appendChild(body);
+			const body = mountSettingsBody("general");
 			try {
 				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 				act(() => { result.current("ao://settings/shortcuts#appearance"); });
