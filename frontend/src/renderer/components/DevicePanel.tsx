@@ -610,7 +610,7 @@ function DevicePicker({
 					<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm text-foreground">{device.name}</p>
-							<p className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
+							<p aria-live="polite" className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
 								{[device.version, device.wireless ? t("device.wifi") : undefined, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted && !device.physical ? t("device.running") : undefined]
 									.filter(Boolean)
 									.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
