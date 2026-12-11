@@ -202,6 +202,7 @@ export function WorkspaceReviewPane({
 	onAllCollapsedChange,
 	scrollRequest,
 	session,
+	prUrl,
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
@@ -235,6 +236,8 @@ export function WorkspaceReviewPane({
 	scrollRequest?: { path: string; key: number };
 	/** The session under review, for its PRs' comments; without it the diff shows none. */
 	session?: WorkspaceSession;
+	/** A review of one PR: only its comments show. Without it, every session PR's comments do. */
+	prUrl?: string;
 	/** "View in diff": bring this review thread into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -259,7 +262,7 @@ export function WorkspaceReviewPane({
 	const [pendingThread, setPendingThread] = useState<DiffThread | null>(null);
 	const [highlightedThread, setHighlightedThread] = useState<string | null>(null);
 	const [fileListOpen, setFileListOpen] = useState(false);
-	const threads = useDiffThreads({ enabled: prView, hostId, session, showResolved: viewOptions.resolvedComments, target });
+	const threads = useDiffThreads({ enabled: prView, hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
 	// Set when a file row's overflow menu hands off to another surface (an editor,
 	// a preview, the feedback composer) so closing the menu doesn't pull focus

@@ -7727,7 +7727,7 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	browserSection += "Before previewing or starting an app, read `commands/preview.md`. For a static file, run `ao preview <path from the workspace root>`: no server, `file://` URL, `package.json` change, or install. " +
 		"Never open an artifact with `ao preview` unless the user asks."
 	pointer := "## Using the ao CLI\n\n" +
-		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read `" + dir + "/SKILL.md` and only the relevant guide. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
+		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
 		browserSection
 	// Device tools are described only while devices are on (the desktop's
 	// Developer mode) and the user turned device support on: describing tools

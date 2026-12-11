@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -463,6 +464,11 @@ func discoverClaudeCatalog(
 		return base, errors.New("claude-code model discovery is unavailable")
 	}
 	models, err := list(ctx, request)
+	if errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) {
+		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
+			return configured, nil
+		}
+	}
 	if err != nil {
 		return base, errors.Errorf("claude-code model discovery: %w", err)
 	}
@@ -477,6 +483,47 @@ func discoverClaudeCatalog(
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
 	return base, nil
+}
+
+// claudeConfiguredOnlyCatalog is the catalog of a provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or ANTHROPIC_MODEL
+// in Claude settings) and the model IDs the user added to the endpoint are
+// the models it is known to serve, so they are offered, the configured one as
+// the default, instead of an error and an empty picker. Other model IDs can
+// still be typed. With none configured there is nothing to offer.
+func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, bool) {
+	settings := agentcreds.ResolveClaudeSettings(ctx, request.WorkingDir, request.Env, agentcreds.ResolveOptions{})
+	models := endpointModelInfos(request.AgentID, strings.TrimSpace(settings.Model), request.Env)
+	if len(models) == 0 {
+		return ports.AgentModelCatalog{}, false
+	}
+	base := Manual(request.AgentID)
+	base.Models = models
+	base.Source = "configured"
+	return base, true
+}
+
+// endpointModelInfos lists the default model, then the model IDs the user
+// added to agentID's custom endpoint, marking the default.
+func endpointModelInfos(agentID, defaultModel string, env map[string]string) []ports.AgentModelInfo {
+	spec, ok := harnessendpoint.Lookup(agentID)
+	if !ok {
+		if defaultModel == "" {
+			return nil
+		}
+		return []ports.AgentModelInfo{{ID: defaultModel, Label: defaultModel, IsDefault: true}}
+	}
+	listed := map[string]string{spec.ModelListEnv: env[spec.ModelListEnv]}
+	if spec.ModelEnv != "" {
+		listed[spec.ModelEnv] = defaultModel
+	}
+	ids := spec.ModelList(listed)
+	models := make([]ports.AgentModelInfo, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == defaultModel})
+	}
+	return models
 }
 
 func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
@@ -1124,6 +1171,9 @@ func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env 
 	settings := agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{})
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("model\x00" + settings.Model + "\x00"))
+	if added := strings.TrimSpace(env[harnessendpoint.ClaudeModelListEnv]); added != "" {
+		_, _ = hash.Write([]byte("endpoint-models\x00" + added + "\x00"))
+	}
 	keys := make([]string, 0, len(settings.Env))
 	for key := range settings.Env {
 		keys = append(keys, key)

@@ -296,6 +296,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					claimWebDownload: async () => null,
 					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -568,6 +569,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+					onSignInState: unsubscribe,
+					completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+					setSignInLinkPromptOpen: () => undefined,
 				},
 				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
 				systemLoad: {
@@ -1390,6 +1394,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					claimWebDownload: async () => null,
 					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
@@ -1650,6 +1655,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+					onSignInState: unsubscribe,
+					completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+					setSignInLinkPromptOpen: () => undefined,
 				},
 				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
 				systemLoad: {

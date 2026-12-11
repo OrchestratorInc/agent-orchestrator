@@ -1256,9 +1256,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
 		[openProjectSettings],
 	);
-	const retryRemoteHosts = useCallback(() => {
-		void retryRemoteHostsNow();
+	const retryRemoteHosts = useCallback(async () => {
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
+		await retryRemoteHostsNow();
 	}, [queryClient, retryRemoteHostsNow]);
 	// Read the current visibility from the store inside the handler so toggling
 	// the sidebar never invalidates this callback or re-renders AppShell.

@@ -44,7 +44,6 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	GitPullRequest,
 	Folder,
 	FolderOpen,
 	FolderPlus,
@@ -426,7 +425,7 @@ function sidebarMinWidth(): number {
 }
 
 /** The sidebar width the footer's bottom row needs to show every control: its
- *  buttons grow with Threads, Pull requests and Devices, and the footer clips
+ *  buttons grow with Threads and Devices, and the footer clips
  *  what does not fit. 0 when the row is not on screen. */
 function footerStripFit(): number {
 	const strip = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-nav-strip]")).find(
@@ -561,7 +560,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -594,7 +593,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -623,7 +621,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -634,7 +631,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -644,7 +640,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1413,15 +1409,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={isCollapsed ? t("pullRequests.title") : undefined}
-						/>
-					</SidebarMenuItem>
 					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
@@ -1688,8 +1675,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
-							onOpenPullRequests={selection.goPullRequests}
-							pullRequestsActive={selection.isPullRequests}
 projects={workspaceError ? null : (
 								<ProjectsNavMenu
 									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
@@ -2345,7 +2330,7 @@ const ProjectItem = memo(function ProjectItem({
 						"group/menu-item relative group-data-[collapsible=icon]:mb-0",
 						// An open group ends with room below it, so the next project's
 						// label reads as the start of a new group, not one more row.
-						expanded && sessions.length > 0 && "pb-4 group-data-[collapsible=icon]:pb-0",
+						expanded && sessions.length > 0 && "pb-2 group-data-[collapsible=icon]:pb-0",
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
@@ -2732,9 +2717,9 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 }
 
 /**
- * The Orchestrators list's only row while it is empty: an orchestrator row
- * whose avatar is a dashed empty tile with a plus, so it reads as the slot the
- * new orchestrator fills. The project it starts for is in the tooltip and the
+ * The Orchestrators list's only row while it is empty: a plain row with a plus
+ * where an orchestrator's avatar sits, so its label lines up with the names
+ * that follow. The project it starts for is in the tooltip and the
  * accessible name, and on the second line when Detailed.
  */
 function OrchestratorStarterRow({
@@ -2765,15 +2750,9 @@ function OrchestratorStarterRow({
 						type="button"
 					>
 						<NavRowHighlight active={false} />
-						{/* The avatar's size and corner, dashed and empty. */}
-						<span
-							aria-hidden="true"
-							className={cn(
-								"relative z-[1] grid shrink-0 place-items-center rounded-xs border border-dashed border-muted-foreground/50 group-hover/orch-starter:border-foreground/70",
-								detailed ? "size-7" : "size-5.5",
-							)}
-						>
-							<Plus className="size-icon-sm" />
+						{/* A plain plus in the avatar's slot. */}
+						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+							<Plus className="size-icon-md" />
 						</span>
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
 							<span className="truncate">{t("shell.newOrchestrator")}</span>
@@ -3027,7 +3006,7 @@ function SidebarGroupHeader({
 						// Label-sized buttons: 20px, 14px icons.
 						"[&_button]:size-5! [&_svg]:size-icon-sm!",
 						// Shown only while the row is hovered, focused or has its menu open.
-						"*:opacity-0 group-hover/group-header:*:opacity-100 focus-within:*:opacity-100 has-[[data-state=open]]:*:opacity-100",
+						"opacity-0 group-hover/group-header:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100",
 						actionsDisabled && "pointer-events-none",
 					)}
 					data-project-actions=""
@@ -3451,7 +3430,7 @@ function ScratchpadSection({
 			className={cn(
 				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
 				// Open, it ends with the same room as an open project group.
-				!collapsed && listedSessions.length > 0 ? "mb-5" : "mb-1",
+				!collapsed && listedSessions.length > 0 ? "mb-2.5" : "mb-1",
 			)}
 			data-scratchpad-section=""
 		>
@@ -3649,8 +3628,6 @@ function SidebarNavStrip({
 	threadsActive,
 	threadsUnread,
 	onOpenThreads,
-	pullRequestsActive,
-	onOpenPullRequests,
 	projects,
 	devices,
 	leading,
@@ -3665,8 +3642,6 @@ function SidebarNavStrip({
 	threadsUnread: number;
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
-	pullRequestsActive: boolean;
-	onOpenPullRequests: () => void;
 	/** The Projects menu, absent while the projects failed to load. */
 	projects: ReactNode;
 	/** The Devices menu (paired phones, pairing, Stay Awake), just before Projects. */
@@ -3707,9 +3682,6 @@ function SidebarNavStrip({
 					<MessagesSquare aria-hidden="true" />
 				</SidebarStripButton>
 			) : null}
-			<SidebarStripButton active={pullRequestsActive} label={t("pullRequests.title")} onClick={onOpenPullRequests}>
-				<GitPullRequest aria-hidden="true" />
-			</SidebarStripButton>
 			{devices}
 			{projects}
 		</div>
@@ -4255,7 +4227,14 @@ function ProjectlessMark({ className }: { className?: string }) {
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
+function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
+	session: WorkspaceSession;
+	project?: SessionRowProject;
+	cloud: boolean;
+	/** Listed under its project's (or No project's) label, which already says where it belongs. */
+	grouped: boolean;
+	hostLabel?: string;
+}) {
 	const { t } = useTranslation();
 	const prLine = sessionPRLine(session.prs ?? []);
 	let label: string;
@@ -4263,15 +4242,19 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? t("shell.noProject");
+	} else label = project?.name ?? session.branch ?? session.latestMessage ?? (grouped ? "" : t("shell.noProject"));
+	// Only the bare "No project" fallback takes the dashed mark; a transcript line reads on its own.
+	const projectless = !project && !prLine && !session.branch && !session.latestMessage && !grouped;
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || prLine ? null : (
+			) : projectless ? (
 				<ProjectlessMark className="size-icon-sm" />
-			)}
-			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
+			) : null}
+			<span className="min-w-0 shrink truncate" data-session-detail-text="" title={label === session.latestMessage ? label : undefined}>
+				{label}
+			</span>
 			{cloud ? (
 				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
 					<CloudMark className="opacity-70" />
@@ -4899,7 +4882,7 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} grouped={!display.projectOf} hostLabel={hostLabel} project={project} session={session} />
 								</span>
 							) : (
 								<>

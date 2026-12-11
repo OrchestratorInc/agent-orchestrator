@@ -23186,6 +23186,10 @@ components:
           type: boolean
         model:
           type: string
+        models:
+          items:
+            type: string
+          type: array
         supportsModel:
           type: boolean
       required:
@@ -28557,6 +28561,11 @@ components:
           type:
           - "null"
           - string
+        latestMessage:
+          description: 'One plain line of the session''s newest transcript text: the
+            agent''s latest reply, or the latest prompt before a reply.'
+          maxLength: 160
+          type: string
         mode:
           enum:
           - chat
@@ -35553,6 +35562,13 @@ components:
           description: Default model. Omit it to keep the saved model or use the first
             model the endpoint lists.
           type: string
+        models:
+          description: Model IDs to offer for an endpoint that does not list its own.
+            Omit it to keep the saved list while the base URL stays the same; an empty
+            list clears it.
+          items:
+            type: string
+          type: array
       required:
       - baseUrl
       type: object

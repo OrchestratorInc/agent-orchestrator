@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -688,12 +688,39 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
 	});
 
+	it("leaves No project off a session's second line when the list is grouped by project", () => {
+		useSidebarViewStore.setState({ groupBy: "projects", density: "detailed" });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		// Its group's label already says No project.
+		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
+		expect(detail).not.toHaveTextContent("No project");
+		expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+	});
+
+	it("shows a chat's latest reply on its second line when nothing else would fill it", () => {
+		const replied: WorkspaceSummary = {
+			...adhoc,
+			sessions: adhoc.sessions.map((s) => ({ ...s, latestMessage: "The build is green now." })),
+		};
+		for (const groupBy of ["projects", "none"] as const) {
+			useSidebarViewStore.setState({ groupBy, density: "detailed" });
+			renderSidebar({ workspaces: [project, replied] });
+
+			const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
+			expect(detail).toHaveTextContent("The build is green now.");
+			expect(detail).not.toHaveTextContent("No project");
+			expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+			cleanup();
+		}
+	});
+
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).toHaveTextContent("Projectless");
+		expect(detail).toHaveTextContent("No project");
 		expect(detail?.querySelector("[data-projectless-mark]")).toBeInTheDocument();
 		// A session on this computer says nothing about where it runs.
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();
