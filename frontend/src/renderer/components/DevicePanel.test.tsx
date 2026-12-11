@@ -387,6 +387,32 @@ describe("DevicePanel", () => {
 		});
 	});
 
+	it("opens a connected phone when only adb is installed, and keeps the emulator setup a step away", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: false, reason: "iOS Simulators need macOS with Xcode." },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [
+					{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: true, physical: true },
+					{ id: "0123ABCDEF", name: "Android phone", platform: "android", booted: false, physical: true, problem: "no_permission" },
+				],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: /^Android,/ }));
+		expect(screen.getByText("Linux can't open it. Add a udev rule, then plug it in again.")).toBeInTheDocument();
+		await userEvent.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "69101XEA33V537", platform: "android" },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Set up emulators" }));
+		expect(await screen.findByText(/missing platform-tools or the emulator|Android Emulator/)).toBeInTheDocument();
+	});
+
 	it("connects to a held phone the daemon has no word on yet instead of calling it unplugged", async () => {
 		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true } } });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

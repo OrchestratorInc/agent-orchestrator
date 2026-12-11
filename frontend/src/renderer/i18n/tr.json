@@ -1436,6 +1436,8 @@
 	"device.phoneUnauthorized": "Telefonda USB hata ayıklamasına izin verin",
 	"device.phoneOffline": "Yanıt vermiyor. Çıkarıp yeniden takın.",
 	"device.phoneDisconnected": "Bağlı değil. Devam etmek için takın.",
+	"device.phoneNoPermission": "Linux onu açamıyor. Bir udev kuralı ekleyin, sonra yeniden takın.",
+	"device.setupEmulators": "Emülatörleri kur",
 	"inspector.computerUse": "Bilgisayar kullanımı",
 	"computerUse.runsOn": "Çalıştığı yer",
 	"computerUse.runsOnAllChats": "Bilgisayar kullanımının tüm sohbetlerde nerede çalıştığını değiştirir. Başka bir bilgisayarda başlamış çalışan sohbetler, onları da taşıyana kadar reddedilir.",

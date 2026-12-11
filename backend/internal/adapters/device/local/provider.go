@@ -62,6 +62,11 @@ type Provider struct {
 
 	lookPath func(string) (string, error)
 	run      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// emulatorsMissing reports adb without the emulator tools (see
+	// emulatorsMissing); adbListTimeout bounds `adb devices`, so a wedged adb
+	// server (flaky USB) does not hold up every listing and open.
+	emulatorsMissing func() bool
+	adbListTimeout   time.Duration
 
 	// startMu serialises the slow part of EnsureReady (installing the tools,
 	// starting the hub) without holding mu, which Close and Hub need.
@@ -120,6 +125,7 @@ var (
 	_ ports.DeviceProvider       = (*Provider)(nil)
 	_ ports.DeviceAgentActivity  = (*Provider)(nil)
 	_ ports.DeviceStreamRestorer = (*Provider)(nil)
+	_ ports.DeviceListReporter   = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -130,12 +136,14 @@ func New(cfg Config) *Provider {
 	}
 	life, stopLife := context.WithCancel(context.Background())
 	p := &Provider{
-		cfg:      cfg,
-		log:      log,
-		life:     life,
-		stopLife: stopLife,
-		http:     &http.Client{Timeout: bootTimeout},
-		lookPath: exec.LookPath,
+		cfg:              cfg,
+		log:              log,
+		life:             life,
+		stopLife:         stopLife,
+		http:             &http.Client{Timeout: bootTimeout},
+		lookPath:         exec.LookPath,
+		emulatorsMissing: emulatorsMissing,
+		adbListTimeout:   5 * time.Second,
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return process.CommandContext(ctx, name, args...).CombinedOutput()
 		},
@@ -189,7 +197,29 @@ func (p *Provider) Platforms(ctx context.Context) []ports.DevicePlatformAvailabi
 	} else {
 		android.Available = true
 	}
+	// Connected phones need only adb: the emulator tools are for emulators.
+	android.Phones = !android.Available && adbFound()
 	return []ports.DevicePlatformAvailability{ios, android}
+}
+
+// adbFound reports whether adb is installed, in the Android SDK or on PATH.
+func adbFound() bool {
+	if executable(adbPath()) {
+		return true
+	}
+	_, err := exec.LookPath("adb")
+	return err == nil
+}
+
+// emulatorsMissing reports whether this machine has adb but not the emulator
+// tools, so the hub's Android listing (avdmanager first) fails every time:
+// expected then, and no sign that a phone adb lists is missing.
+func emulatorsMissing() bool {
+	sdk := androidSDK()
+	if sdk == "" {
+		return adbFound()
+	}
+	return !executable(filepath.Join(sdk, "emulator", "emulator")) || !executable(avdmanagerPath(sdk))
 }
 
 // avdmanagerPath is where the hub runs avdmanager from.
@@ -661,9 +691,9 @@ func tabletModel(model string) bool {
 
 // List returns every simulator and emulator the hub sees, and the Android
 // phones connected over adb (USB or Wi-Fi debugging), including ones not
-// ready yet (see unreadyPhones).
+// ready yet (see adbPhones).
 func (p *Provider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
-	devices, _, err := p.listReport(ctx)
+	devices, _, err := p.ListReport(ctx)
 	return devices, err
 }
 
@@ -671,7 +701,7 @@ func (p *Provider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
 // listing reported an error, so a device it lacks is really gone rather than
 // missed (List still succeeds then, with whatever else listed).
 func (p *Provider) ListPlatform(ctx context.Context, platform ports.DevicePlatform) ([]ports.DeviceInfo, error) {
-	devices, failed, err := p.listReport(ctx)
+	devices, failed, err := p.ListReport(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -687,9 +717,9 @@ func (p *Provider) ListPlatform(ctx context.Context, platform ports.DevicePlatfo
 	return out, nil
 }
 
-// listReport lists every device and, for each platform whose listing failed
+// ListReport lists every device and, for each platform whose listing failed
 // (and so may be missing devices), why.
-func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[ports.DevicePlatform]string, error) {
+func (p *Provider) ListReport(ctx context.Context) ([]ports.DeviceInfo, map[ports.DevicePlatform]string, error) {
 	var body struct {
 		Simulators []hubDevice `json:"simulators"`
 		Emulators  []hubDevice `json:"emulators"`
@@ -706,8 +736,12 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 			failed[platform] += "; " + why
 		}
 	}
+	phonesOnly := p.emulatorsMissing()
 	for _, e := range body.Errors {
 		for _, platform := range e.platforms() {
+			if platform == ports.DevicePlatformAndroid && phonesOnly {
+				continue // adb's own list below has every phone
+			}
 			fail(platform, hubErrors{e}.String())
 		}
 	}
@@ -734,7 +768,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		fail(ports.DevicePlatformAndroid, emuErr.Error())
 	}
 	out = append(append(out, sims...), emus...)
-	phones, phonesErr := p.unreadyPhones(ctx, out)
+	phones, phonesErr := p.adbPhones(ctx, out)
 	if phonesErr != nil {
 		// Without adb's own list, phones not ready yet are missing from this one.
 		fail(ports.DevicePlatformAndroid, phonesErr.Error())
@@ -838,18 +872,25 @@ func (p *Provider) unlistedEmulators(ctx context.Context, listed []ports.DeviceI
 	return extra, nil
 }
 
-// unreadyPhones returns the Android phones adb sees but cannot use yet, which
-// the hub leaves out (it lists only ready ones): one waiting for its user to
-// allow USB debugging from this machine, or one adb cannot reach. Listed so a
-// picker can say what to do on the phone rather than show nothing. A machine
-// without adb has no phones; adb failing is an error, as the list it would
-// have given is missing.
-func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo) ([]ports.DeviceInfo, error) {
+// adbPhones returns the Android phones adb sees that the hub did not list.
+// The hub lists only ready ones, so these are mostly phones not ready yet: one
+// waiting for its user to allow USB debugging from this machine, one adb
+// cannot reach, or (Linux) one this user may not open. Listed so a picker can
+// say what to do rather than show nothing. A ready phone is here only when the
+// hub could not list Android (no emulator tools): phones need only adb. A
+// machine without adb has no phones; adb failing or hanging is an error, as
+// the list it would have given is missing.
+func (p *Provider) adbPhones(ctx context.Context, listed []ports.DeviceInfo) ([]ports.DeviceInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.adbListTimeout)
+	defer cancel()
 	out, err := p.run(ctx, adbPath(), "devices", "-l")
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("adb devices did not answer within %s", p.adbListTimeout)
+		}
 		return nil, fmt.Errorf("adb devices: %w", err)
 	}
 	known := make(map[string]bool, len(listed))
@@ -863,13 +904,20 @@ func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo)
 			continue
 		}
 		var problem ports.DeviceProblem
-		switch fields[1] {
-		case "unauthorized", "authorizing":
+		ready := false
+		switch {
+		case fields[1] == "device":
+			ready = true
+		case fields[1] == "unauthorized", fields[1] == "authorizing":
 			problem = ports.DeviceProblemUnauthorized
-		case "offline":
+		case fields[1] == "offline":
 			problem = ports.DeviceProblemOffline
+		case fields[1] == "no" && len(fields) > 2 && fields[2] == "permissions":
+			// Linux without a udev rule for the phone: "no permissions
+			// (missing udev rules? ...)".
+			problem = ports.DeviceProblemNoPermission
 		default:
-			continue // "device" is the hub's; others (bootloader, recovery) are not phones to use
+			continue // bootloader, recovery, sideload: not phones to use
 		}
 		name := "Android phone"
 		for _, f := range fields[2:] {
@@ -878,7 +926,7 @@ func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo)
 			}
 		}
 		known[fields[0]] = true
-		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Physical: true, Problem: problem, Wireless: wirelessSerial(fields[0])})
+		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Booted: ready, Physical: true, Problem: problem, Wireless: wirelessSerial(fields[0])})
 	}
 	return phones, nil
 }

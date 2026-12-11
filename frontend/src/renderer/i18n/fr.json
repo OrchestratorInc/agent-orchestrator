@@ -1467,6 +1467,8 @@
 	"device.phoneUnauthorized": "Autorisez le débogage USB sur le téléphone",
 	"device.phoneOffline": "Ne répond pas. Débranchez-le puis rebranchez-le.",
 	"device.phoneDisconnected": "Non connecté. Branchez-le pour continuer.",
+	"device.phoneNoPermission": "Linux ne peut pas l’ouvrir. Ajoutez une règle udev, puis rebranchez-le.",
+	"device.setupEmulators": "Configurer les émulateurs",
 	"inspector.computerUse": "Utilisation de l'ordinateur",
 	"computerUse.runsOn": "S'exécute sur",
 	"computerUse.runsOnAllChats": "Change l'endroit où l'utilisation de l'ordinateur s'exécute pour toutes les discussions. Les discussions en cours démarrées sur un autre ordinateur sont refusées tant que vous ne les déplacez pas aussi.",
