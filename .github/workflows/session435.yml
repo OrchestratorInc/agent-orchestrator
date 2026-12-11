@@ -1,0 +1,195 @@
+name: Session 435 macOS comparisons
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/tab-throttle']
+    paths: ['.github/workflows/session435.yml']
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: macos-15
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Prepare identical workloads
+        run: |
+          uname -m
+          go version
+          git fetch --depth=1 origin 1c7cec798ee04f7ab68329cf78f14a78f1ba6322 c659e92fcbced7afcb422bd2ae3f5a792861be62
+          cat > backend/internal/storage/sqlite/store/hill_test.go <<'STORE'
+          package store_test
+          import (
+           "testing"
+           "time"
+           "fmt"
+           "context"
+           "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+           "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+          )
+          func BenchmarkHillPreview(b *testing.B) {
+           for _,n:=range []int{10,100}{
+            b.Run(fmt.Sprint(n),func(b *testing.B){
+             ctx:=context.Background()
+             s:=sqlitetest.MustOpen(b)
+             if err:=s.UpsertProject(ctx,domain.ProjectRecord{ID:"mer",Path:"/tmp/mer",RegisteredAt:time.Now().UTC()});err!=nil{b.Fatal(err)}
+             for i:=0;i<n;i++{
+              rec:=sampleRecord("mer")
+              rec.Metadata.WorkspacePath=fmt.Sprintf("/ws/%d",i)
+              rec.Metadata.Branch=fmt.Sprintf("feat/%d",i)
+              if i==0 {rec.Metadata.PreviewURL="http://127.0.0.1:3001/preview/index.html"}
+              if _,err:=s.CreateSession(ctx,rec);err!=nil{b.Fatal(err)}
+             }
+             b.ReportAllocs()
+             for b.Loop(){
+              rows,err:=s.ListPreviewSessions(ctx)
+              if err!=nil||len(rows)!=n||rows[0].Kind!=domain.KindWorker{b.Fatal(err,len(rows))}
+             }
+            })
+           }
+          }
+          STORE
+          cat > backend/internal/httpd/controllers/hill_test.go <<'CONTROLLER'
+          package controllers_test
+          import (
+           "testing"
+           "fmt"
+           "hash/fnv"
+           "strings"
+           "io"
+           "log/slog"
+           "net/http/httptest"
+           "github.com/aoagents/agent-orchestrator/backend/internal/config"
+           "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+           "github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+           chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+          )
+          func BenchmarkHillChat(b *testing.B) {
+           for _,n:=range []int{4,28}{
+            snap:=chatsvc.Snapshot{SessionID:"p1-1",Mode:domain.SessionModeChat,Conversation:domain.ConversationRecord{ID:"c1",LatestSequence:int64(n+3)},AfterSequence:1,OldestSequence:2,Turns:[]domain.ConversationTurn{{ID:"t",State:domain.TurnStateRunning}},Messages:[]domain.ConversationMessage{{ID:"new",TurnID:"t",Sequence:int64(n+2),Revision:2,Streaming:true,Text:"latest text",Role:domain.MessageRoleAssistant,Origin:domain.MessageOriginProvider}}}
+            hash:=fnv.New64a()
+            for i:=0;i<n;i++{
+             fmt.Fprintf(hash,"a%d:%d:1;",i,i+2)
+             snap.Activities=append(snap.Activities,domain.ConversationActivity{ID:fmt.Sprintf("a%d",i),TurnID:"t",Sequence:int64(i+2),Revision:1,Kind:domain.ActivityKindCommand,Status:domain.ActivityStatusCompleted,Detail:[]byte(fmt.Sprintf(`{"command":"git log","output":"%s"}`,strings.Repeat("x",4096)))})
+            }
+            handler:=httpd.NewRouterWithControl(config.Config{},slog.New(slog.NewTextHandler(io.Discard,nil)),nil,httpd.APIDeps{Sessions:newFakeSessionService(),Conversations:&fakeConversationService{snapshot:snap}},httpd.ControlDeps{})
+            for _,mode:=range []string{"hit","miss"}{
+             b.Run(fmt.Sprintf("%d/%s",n,mode),func(b *testing.B){
+              digest:=fmt.Sprintf("%d-%016x",n,hash.Sum64())
+              if mode=="miss"{digest="stale"}
+              path:=fmt.Sprintf("/api/v1/sessions/p1-1/conversation?afterSequence=1&settledThrough=%d&settledDigest=%s&outputLimit=512",n+1,digest)
+              read:=func()*httptest.ResponseRecorder{
+               w:=httptest.NewRecorder()
+               handler.ServeHTTP(w,httptest.NewRequest("GET",path,nil))
+               return w
+              }
+              w:=read()
+              body:=w.Body.String()
+              if w.Code!=200||!strings.Contains(body,"latest text")||strings.Contains(body,"git log")!=(mode=="miss"){b.Fatal(body)}
+              b.ReportAllocs()
+              for b.Loop(){if r:=read();r.Code!=200||r.Body.Len()==0{b.Fatal(r.Code)}}
+             })
+            }
+           }
+          }
+          CONTROLLER
+      - name: Measure SQLite and HTTP
+        working-directory: backend
+        run: |
+          for side in base candidate; do
+            if [ "$side" = candidate ]; then
+              git restore --source 1c7cec798ee04f7ab68329cf78f14a78f1ba6322 -- internal/domain/session.go internal/storage/sqlite/store/session_store.go internal/storage/sqlite/store/session_preview_store_test.go internal/preview
+              git restore --source c659e92fcbced7afcb422bd2ae3f5a792861be62 -- internal/httpd/controllers/conversations.go
+            fi
+            go test -c -o "$RUNNER_TEMP/$side-store" ./internal/storage/sqlite/store
+            go test -c -o "$RUNNER_TEMP/$side-http" ./internal/httpd/controllers
+          done
+          for pair in "base candidate" "candidate base" "base candidate" "candidate base" "base candidate" "candidate base" "base candidate"; do
+            for side in $pair; do
+              echo "HILL_SIDE $side"
+              for suite in store http; do
+                "$RUNNER_TEMP/$side-$suite" -test.run '^$' -test.bench Hill -test.benchmem -test.benchtime=250ms
+              done
+            done
+          done
+  renderer:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare identical workloads
+        run: |
+          uname -m
+          node -v
+          git fetch --depth=1 origin 41c820b0668eb9acb72c2822e6a1dbb652bc50fb 9c3d30d2ada7676c011acd4bf64e64ba34ba218b e1acd73f272f3b325ad8ea44f0c66c7c41dfc232
+          git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- frontend/src/main/browser-view-host.test.ts
+          cat >> frontend/src/main/browser-view-host.test.ts <<'TABS'
+
+          it("Hill tabs",async()=>{
+           const {emit,invoke,views}=setupTabHost();
+           const {viewId}=await invoke("browser:ensure","sess-1") as BrowserNavState;
+           for(let i=1;i<8;i++)await invoke("browser:openTab",{viewId});
+           emit("browser:setBounds",{viewId,revision:101,rect:{x:300,y:40,width:480,height:520},visible:true});
+           const counts=[];
+           for(let j=1;j<=8;j++){
+            await invoke("browser:selectTab",{viewId,tabId:"t"+j});
+            const states=views.map(v=>v.webContents.setBackgroundThrottling.mock.calls.at(-1)?.[0]===true);
+            expect(states[j-1]).toBe(false);
+            counts.push(states.filter(v=>!v).length);
+           }
+           console.log("HILL_TABS",process.env.SIDE,counts.join(","));
+          });
+          TABS
+          cat >> frontend/src/renderer/hooks/useConversation.local-tail.test.ts <<'HISTORY'
+
+          it("Hill history", async () => {
+            for (const n of [0, 300, 3000]) {
+              const c = new QueryClient();
+              const k = conversationQueryKey("s1");
+              const pages = [page(live.turns, live.items.map(item=>({...item,sequence:item.sequence+n})),{oldestSequence:n+1,hasMoreBefore:true})];
+              for(let j=0;j<n;j+=30) {
+                const rows=Array.from({length:30},(_,i)=>message("old"+(i-j),"past"+(i-j),n+i-j-29));
+                pages.push(page(rows.map(row=>turn(row.turnId!, "completed")),rows));
+              }
+              c.setQueryData(k,{pages,pageParams:pages.map((_,i)=>i||undefined)});
+              let i=0;
+              getMock.mockImplementation(()=>Promise.resolve(wire({latestSequence:n+6,afterSequence:n+3,oldestSequence:n+4,turns:[wireTurn("t2","running")],messages:[wireMessage("m2","t2",n+4),{...wireMessage("r2","t2",n+6,"partial "+(++i)),revision:i+1}]})));
+              const run=async()=>{
+                if(!await refreshLocalConversationTail(c,"s1")) throw Error("fallback");
+              };
+              for(let j=0;j<50;j++)await run();
+              getMock.mockClear();
+              const start=performance.now();
+              for(let j=0;j<500;j++)await run();
+              const elapsed=performance.now()-start;
+              expect(getMock).toHaveBeenCalledTimes(500);
+              const result=c.getQueryData<InfiniteData<ConversationSnapshot>>(k)!;
+              expect(result.pages[0].items.at(-1)).toMatchObject({text:"partial 550"});
+              expect(result.pages.length).toBe(pages.length);
+              console.log("HILL_HISTORY",process.env.SIDE,n,elapsed*1000/500);
+              c.clear();
+            }
+          },60000);
+          HISTORY
+          cd frontend
+          ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
+      - name: Measure query refresh and tab policy
+        working-directory: frontend
+        run: |
+          for pair in "base candidate" "candidate base" "base candidate" "candidate base" "base candidate" "candidate base" "base candidate"; do
+            for side in $pair; do
+              if [ "$side" = candidate ]; then
+                git restore --source 9c3d30d2ada7676c011acd4bf64e64ba34ba218b -- src/renderer/hooks/useConversation.ts
+                git restore --source e1acd73f272f3b325ad8ea44f0c66c7c41dfc232 -- src/main/browser-view-host.ts
+              else
+                git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- src/main/browser-view-host.ts src/renderer/hooks/useConversation.ts
+              fi
+              SIDE="$side" npx vitest run src/renderer/hooks/useConversation.local-tail.test.ts src/main/browser-view-host.test.ts -t "Hill " --no-file-parallelism
+            done
+          done
