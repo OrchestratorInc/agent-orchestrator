@@ -252,12 +252,8 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
 			if pause != nil {
 				// This message is the failed automation run's reason, so it says why.
-				reason := strings.TrimSpace(pause.Message)
-				if !strings.HasSuffix(reason, ".") {
-					reason += "."
-				}
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
-					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, reason),
+					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, pause.Message),
 					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
@@ -304,7 +300,10 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	message := fmt.Sprintf("The agent could not be started (%s).", code)
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) && autoSpawnReadableFailure(code) {
-		message = apiErr.Message
+		message = strings.TrimSpace(apiErr.Message)
+		if !strings.HasSuffix(message, ".") {
+			message += "."
+		}
 	}
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
