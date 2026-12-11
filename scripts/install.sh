@@ -616,25 +616,25 @@ if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
 fi
 
 # --- next steps -------------------------------------------------------------
-if [ "$link" != "$BIN_DIR/ao" ]; then
-	:
-elif ! "$on_path"; then
-	shell_name="$(basename "${SHELL:-sh}")"
-	case "$shell_name" in
-		zsh) rc="$HOME/.zshrc" ;;
-		bash) rc="$HOME/.bashrc" ;;
-		fish) rc="$HOME/.config/fish/config.fish" ;;
-		*) rc="$HOME/.profile" ;;
-	esac
-	warn "$BIN_DIR is not on your PATH. Add it for new shells:"
-	if [ "$shell_name" = fish ]; then
-		printf '    fish_add_path %s\n' "$(sh_quote "$BIN_DIR")" >&2
-	else
-		# shellcheck disable=SC2016 # $PATH is meant literally: it is expanded when the rc file runs.
-		printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
+if [ "$link" = "$BIN_DIR/ao" ]; then
+	if ! "$on_path"; then
+		shell_name="$(basename "${SHELL:-sh}")"
+		case "$shell_name" in
+			zsh) rc="$HOME/.zshrc" ;;
+			bash) rc="$HOME/.bashrc" ;;
+			fish) rc="$HOME/.config/fish/config.fish" ;;
+			*) rc="$HOME/.profile" ;;
+		esac
+		warn "$BIN_DIR is not on your PATH. Add it for new shells:"
+		if [ "$shell_name" = fish ]; then
+			printf '    fish_add_path %s\n' "$(sh_quote "$BIN_DIR")" >&2
+		else
+			# shellcheck disable=SC2016 # $PATH is meant literally: it is expanded when the rc file runs.
+			printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
+		fi
+	elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
+		warn "another ao comes first on your PATH: $found. Use $ao_cmd, or put $BIN_DIR earlier on PATH."
 	fi
-elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
-	warn "another ao comes first on your PATH: $found. Use $link, or put $BIN_DIR earlier on PATH."
 fi
 
 # Sessions run in git worktrees; the package brings its own Node and tmux, not git.
