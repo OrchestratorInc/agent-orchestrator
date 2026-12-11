@@ -24,6 +24,7 @@ vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
 	openLinkInSystemBrowser: vi.fn(async () => {}),
 }));
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
+import { REVIEW_BODY_WITH_LOOKALIKES, REVIEW_BODY_WITH_LOOKALIKES_READ, REVIEW_WITH_COMMENTS, REVIEW_WITH_COMMENTS_READ } from "../../../../../packages/shared/chat/pull-request-automation.fixtures";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -71,6 +72,22 @@ const changesRequested = [
 	"",
 	"Address the requested changes and push. You should not need to re-fetch the review unless you need additional context beyond what Orchestrator has provided here.",
 ].join("\n");
+
+// A changes-requested review sent with its comments, as lifecycle writes it: the
+// review between the first line and comment 1.
+const reviewWithComments = reviewComment.replace(
+	"need additional context.\n\n1. ",
+	[
+		"need additional context.",
+		"",
+		"Changes-requested review from @whoisasx, submitted at 2026-11-16T07:54:41Z:",
+		"> The migration IDs collide with shipped migrations.",
+		"   Review URL: https://github.com/o/r/pull/6974#pullrequestreview-1",
+		"   Review ID: PRR_1",
+		"",
+		"1. ",
+	].join("\n"),
+);
 
 const mergeConflict = `There are merge conflicts on ${PR}. Rebase onto the base branch and resolve them.\nPR: ${URL}`;
 
@@ -228,6 +245,24 @@ describe("reading AO's automation messages", () => {
 		});
 	});
 
+	it("reads a changes-requested review sent with its comments", () => {
+		expect(readAutomation(reviewWithComments)).toEqual({
+			kind: "reviewComments",
+			pr: { number: 6974, title: "feat: link this computer", url: URL },
+			comments: [{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." }],
+			reviews: [{ author: "whoisasx", body: "The migration IDs collide with shipped migrations.", at: "2026-11-16T07:54:41Z", url: "https://github.com/o/r/pull/6974#pullrequestreview-1" }],
+		});
+		// A review with no body, and none at all: comments alone carry no reviews.
+		const bare = reviewWithComments.replace("\n> The migration IDs collide with shipped migrations.", "");
+		expect(readAutomation(bare)).toMatchObject({ reviews: [{ author: "whoisasx", body: "" }] });
+		expect(readAutomation(reviewComment)).not.toHaveProperty("reviews");
+		// The fixtures the mobile parser test reads too, so both clients read them alike.
+		expect(readAutomation(REVIEW_WITH_COMMENTS)).toEqual(REVIEW_WITH_COMMENTS_READ);
+		// Body text shaped like a header or a numbered comment stays in the body,
+		// and the real comment after it is still read.
+		expect(readAutomation(REVIEW_BODY_WITH_LOOKALIKES)).toMatchObject({ reviews: REVIEW_BODY_WITH_LOOKALIKES_READ, comments: REVIEW_WITH_COMMENTS_READ.comments });
+	});
+
 	it("takes the time only from AO's own sentence, not from a PR title or a comment", () => {
 		const titled = changesRequested.replace('"feat: link this computer"', '"x Submitted at 2020-01-01T00:00:00Z."');
 		expect(readAutomation(titled)).toMatchObject({ kind: "changesRequested", at: undefined });
@@ -371,6 +406,28 @@ describe("drawing AO's automation messages", () => {
 		// Messages from before the daemon wrote the time keep the delivery time.
 		draw(reviewComment, { createdAt: "2026-11-16T08:26:00Z" });
 		expect(screen.getByTestId("pull-request-event").querySelector("time")).toHaveAttribute("datetime", "2026-11-16T08:26:00Z");
+	});
+
+	it("draws a review sent with its comments as the review, its body above the comments", async () => {
+		draw(reviewWithComments);
+
+		const event = screen.getByTestId("pull-request-event");
+		expect(event).toHaveTextContent("@whoisasx requested changes on #6974");
+		expect(event).toHaveTextContent("1 comment");
+		await userEvent.click(within(event).getByRole("button", { name: /requested changes on #6974/ }));
+		expect(event).toHaveTextContent("The migration IDs collide with shipped migrations.");
+		expect(event.textContent!.indexOf("The migration IDs collide")).toBeLessThan(event.textContent!.indexOf("A failed turn-on"));
+		// The heading names the review's author, so the comment names its own.
+		expect(event).toHaveTextContent("@illegalcall");
+		// The heading opens the PR; the review keeps its own link.
+		expect(within(event).getByRole("link", { name: "View review" })).toHaveAttribute("href", "https://github.com/o/r/pull/6974#pullrequestreview-1");
+	});
+
+	it("links a review with no body sent with its comments", async () => {
+		draw(reviewWithComments.replace("\n> The migration IDs collide with shipped migrations.", ""));
+		const event = screen.getByTestId("pull-request-event");
+		await userEvent.click(within(event).getByRole("button", { name: /requested changes on #6974/ }));
+		expect(within(event).getByRole("link", { name: "View review" })).toHaveAttribute("href", "https://github.com/o/r/pull/6974#pullrequestreview-1");
 	});
 
 	it("draws changes requested, merge conflicts and AO's notices", () => {
@@ -666,6 +723,17 @@ describe("drawing PR feedback in Developer Mode", () => {
 		await userEvent.click(within(line).getByRole("button", { name: /failing checks on #6974/ }));
 		expect(within(line).queryByRole("link")).toBeNull();
 		expect(line).toHaveTextContent("renderer-smoke");
+	});
+
+	it("lists a review sent with its comments first under the line", async () => {
+		draw(reviewWithComments);
+
+		const line = screen.getByTestId("pull-request-feedback");
+		await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+		expect(line).toHaveTextContent("whoisasx requested changes on #6974");
+		expect(line.textContent!.indexOf("The migration IDs collide")).toBeLessThan(line.textContent!.indexOf("A failed turn-on"));
+		// The line's PR link, then the review's own.
+		expect(within(line).getAllByRole("link", { name: "#6974" }).map((link) => link.getAttribute("href"))).toEqual([URL, "https://github.com/o/r/pull/6974#pullrequestreview-1"]);
 	});
 
 	it("opens a comment's changes from anywhere on its row, outside a chat that can open the file", async () => {

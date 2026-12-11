@@ -2526,8 +2526,11 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 5 {
-		t.Fatalf("want 5 per-comment nudges, got %d:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 || !strings.HasPrefix(msg.msgs[0], "The following 5 unresolved review comment(s) are on ") {
+		t.Fatalf("want the 5 remaining comments in one message, got %d:\n%s", len(msg.msgs), all)
+	}
+	if !strings.Contains(msg.msgs[0], " 3 unresolved review thread(s) are open on this PR.") {
+		t.Fatalf("want the open-thread count, got:\n%s", msg.msgs[0])
 	}
 }
 
@@ -2577,6 +2580,34 @@ func TestPRObservation_MixedPersistedCommentDecisions(t *testing.T) {
 	}
 	if !strings.Contains(msg.msgs[0], "captured while enabled") || strings.Contains(msg.msgs[0], "captured while disabled") {
 		t.Fatalf("nudge did not honor per-comment persisted decisions: %q", msg.msgs[0])
+	}
+}
+
+// The open-thread count covers every unresolved thread on the PR. A thread
+// captured while feedback delivery was off counts, but its text is not sent.
+func TestPRObservation_OpenThreadCountIncludesWithheldThreads(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "1", ThreadID: "T1", Author: "alice", File: "a.go", Line: 1, Body: "fix this", AutoInjectReview: true},
+		{ID: "2", ThreadID: "T2", Author: "bob", File: "b.go", Line: 2, Body: "withheld text", AutoInjectReview: false},
+		// A bot's thread with no file or line: counted, its text not sent.
+		{ID: "3", ThreadID: "T3", Author: "review-bot[bot]", IsBot: true, Body: "unanchored bot thread", AutoInjectReview: true},
+		// A bot's status comment outside any thread cannot be resolved: not counted.
+		{ID: "4", Author: "review-bot[bot]", IsBot: true, Body: "walkthrough", AutoInjectReview: true},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one message, got %v", msg.msgs)
+	}
+	got := msg.msgs[0]
+	if !strings.Contains(got, "fix this") || strings.Contains(got, "withheld text") || strings.Contains(got, "unanchored bot thread") || strings.Contains(got, "walkthrough") {
+		t.Fatalf("want only the delivered thread's text:\n%s", got)
+	}
+	if !strings.Contains(got, " 3 unresolved review thread(s) are open on this PR.") {
+		t.Fatalf("want the three open threads counted:\n%s", got)
 	}
 }
 
@@ -2750,8 +2781,8 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want the comment and review in one message, got %v", msg.msgs)
 	}
 	// The time ends the first line, where older chat clients do not look; the
 	// comment heading keeps the shape they parse.
@@ -2761,7 +2792,19 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if !strings.Contains(msg.msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
 		t.Fatalf("comment heading changed shape:\n%s", msg.msgs[0])
 	}
-	if first := strings.SplitN(msg.msgs[1], "\n", 2)[0]; first != "A changes-requested review from @bob is on your PR. Submitted at 2026-11-16T07:54:41Z." {
+	if !strings.Contains(msg.msgs[0], "\nChanges-requested review from @bob, submitted at 2026-11-16T07:54:41Z:\n> change this") {
+		t.Fatalf("review summary missing submitted time:\n%s", msg.msgs[0])
+	}
+	// A lone review keeps its own message and first line.
+	st.comments["pr1"] = nil
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r2", Author: "carol", State: domain.ReviewChangesRequest, Body: "and this", SubmittedAt: submitted, AutoInjectReview: true}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("want the lone review nudge, got %v", msg.msgs)
+	}
+	if first := strings.SplitN(msg.msgs[1], "\n", 2)[0]; first != "A changes-requested review from @carol is on your PR. Submitted at 2026-11-16T07:54:41Z." {
 		t.Fatalf("review nudge first line missing submitted time: %q", first)
 	}
 }
@@ -2775,14 +2818,115 @@ func TestPRObservation_ReviewNudgesOmitUnknownProviderTime(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want comment and review nudges, got %v", msg.msgs)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want the comment and review in one message, got %v", msg.msgs)
 	}
 	if strings.Contains(msg.msgs[0], "posted at") {
 		t.Fatalf("comment nudge invented a posted time:\n%s", msg.msgs[0])
 	}
-	if strings.Contains(msg.msgs[1], "Submitted at") {
-		t.Fatalf("review nudge invented a submitted time:\n%s", msg.msgs[1])
+	if strings.Contains(msg.msgs[0], "submitted at") {
+		t.Fatalf("review summary invented a submitted time:\n%s", msg.msgs[0])
+	}
+}
+
+// A review posts its body and every inline comment at once. The worker gets
+// them in one message, the review summary first and the comments numbered in
+// the shape the chat parses, and an unchanged re-poll sends nothing (#6830).
+func TestPRObservation_ReviewAndItsCommentsShareOneMessage(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-9", Body: "two findings", AutoInjectReview: true}}
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "1", ThreadID: "T1", Author: "bob", File: "a.go", Line: 3, Body: "nil check", AutoInjectReview: true},
+		{ID: "2", ThreadID: "T2", Author: "bob", File: "b.go", Line: 9, Body: "missing test", AutoInjectReview: true},
+		{ID: "3", ThreadID: "T3", Author: "bob", File: "c.go", Line: 1, Body: "rename", AutoInjectReview: true},
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, Title: "Fix", Review: domain.ReviewChangesRequest}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one message for the review and its comments, got %d:\n%s", len(msg.msgs), strings.Join(msg.msgs, "\n---\n"))
+	}
+	got := msg.msgs[0]
+	if !strings.HasPrefix(got, `The following 3 unresolved review comment(s) are on PR #1 "Fix" as of just now.`) {
+		t.Fatalf("first line changed shape:\n%s", got)
+	}
+	summary := strings.Index(got, "\nChanges-requested review from @bob:\n> two findings\n   Review URL: https://github.com/o/r/pull/1#pullrequestreview-9\n   Review ID: r1\n")
+	first := strings.Index(got, "\n\n1. a.go:3 (@bob):\nnil check")
+	if summary < 0 || first < 0 || summary > first {
+		t.Fatalf("want the review summary before comment 1:\n%s", got)
+	}
+	for _, want := range []string{"\n\n2. b.go:9 (@bob):\nmissing test", "\n\n3. c.go:1 (@bob):\nrename", "Thread ID: T3", "\n\nAddress each comment and push fixes.", " 3 unresolved review thread(s) are open on this PR."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("message missing %q:\n%s", want, got)
+		}
+	}
+	if !strings.HasSuffix(got, "\nPR: pr1") {
+		t.Fatalf("want the PR line last:\n%s", got)
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("re-poll re-sent delivered feedback: %v", msg.msgs[1:])
+	}
+}
+
+// A review body is quoted line by line, so text that looks like another
+// review's header or like a numbered comment stays part of that body.
+func TestPRObservation_ReviewBodyIsQuoted(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-9",
+		Body: "Intro\nChanges-requested review from @alice:\nexample\n\n1. x.go:1 (@eve):\nmore", AutoInjectReview: true}}
+	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", ThreadID: "T1", Author: "bob", File: "a.go", Line: 3, Body: "nil check", AutoInjectReview: true}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one message, got %v", msg.msgs)
+	}
+	got := msg.msgs[0]
+	want := "\nChanges-requested review from @bob:\n> Intro\n> Changes-requested review from @alice:\n> example\n>\n> 1. x.go:1 (@eve):\n> more\n   Review URL:"
+	if !strings.Contains(got, want) {
+		t.Fatalf("want the body quoted line by line:\n%s", got)
+	}
+	if strings.Contains(got, "\nChanges-requested review from @alice") || strings.Contains(got, "\n\n1. x.go:1") {
+		t.Fatalf("body text reads as a header or a comment:\n%s", got)
+	}
+}
+
+// Feedback held while the session waits on the user, or a send that failed,
+// records nothing, so the whole batch goes out once it can be delivered.
+func TestPRObservation_HeldReviewBatchIsSentWhole(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "1", ThreadID: "T1", Author: "bob", File: "a.go", Line: 3, Body: "nil check", AutoInjectReview: true},
+		{ID: "2", ThreadID: "T2", Author: "bob", File: "b.go", Line: 9, Body: "missing test", AutoInjectReview: true},
+	}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 0 {
+		t.Fatalf("sent while the session waits on the user: %v", msg.msgs)
+	}
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	msg.err = errors.New("pane write failed")
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+		t.Fatal("want the failed send surfaced")
+	}
+	msg.err = nil
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "nil check") || !strings.Contains(msg.msgs[0], "missing test") {
+		t.Fatalf("want both comments in one message once delivery works, got %v", msg.msgs)
 	}
 }
 
@@ -5515,22 +5659,39 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 {
+		t.Fatalf("first poll sent %d messages, want every comment in one", len(msg.msgs))
 	}
 	for _, c := range comments {
-		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {
-			t.Fatalf("comment %s never nudged; the attempt budget is shared", c.ID)
+		if !strings.Contains(msg.msgs[0], "finding "+c.ID) {
+			t.Fatalf("comment %s missing; the attempt budget is shared:\n%s", c.ID, msg.msgs[0])
 		}
 	}
 
-	sent := len(msg.msgs)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != sent {
-		t.Fatalf("second poll re-sent %d nudges for unchanged comments:\n%v",
-			len(msg.msgs)-sent, msg.msgs[sent:])
+	if len(msg.msgs) != 1 {
+		t.Fatalf("second poll re-sent unchanged comments:\n%v", msg.msgs[1:])
+	}
+
+	// A comment that arrives later goes out alone, with the open-thread count
+	// covering the comments already delivered.
+	st.comments["pr1"] = append(comments, domain.PullRequestComment{
+		ID: "late", ThreadID: "T2", Author: "alice", File: "bar.go", Line: 1, Body: "finding late", AutoInjectReview: true,
+	})
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("want one message for the late comment, got %v", msg.msgs[1:])
+	}
+	late := msg.msgs[1]
+	if !strings.HasPrefix(late, "The following 1 unresolved review comment(s)") || !strings.Contains(late, "finding late") || strings.Contains(late, "finding 1\n") {
+		t.Fatalf("late message should carry only the new comment:\n%s", late)
+	}
+	if !strings.Contains(late, " 2 unresolved review thread(s) are open on this PR.") {
+		t.Fatalf("late message should count both open threads:\n%s", late)
 	}
 }
 

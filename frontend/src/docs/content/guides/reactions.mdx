@@ -32,6 +32,8 @@ To take the PR over later, claim it again with `--review=false`, which turns bot
 
 Orchestrator remembers the feedback it has already sent. It sends another message when the content changes, not on every poll. This prevents the same CI failure or review comment from being repeated to a long-running session.
 
+Review feedback that is due on a PR at the same time arrives in one message: any changes-requested review summary, then every inline comment with its file, line and thread ID, and the number of review threads still open on the PR. A comment posted later arrives in its own message.
+
 ## Know what requires a human
 
 The notification center provides durable read/unread history for:

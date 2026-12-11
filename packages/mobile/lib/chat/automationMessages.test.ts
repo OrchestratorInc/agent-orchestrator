@@ -25,6 +25,7 @@ import {
 	workerUpdatesOf,
 } from "./automationMessages";
 import type { ConversationItem, ConversationMessage } from "./types";
+import { REVIEW_BODY_WITH_LOOKALIKES, REVIEW_BODY_WITH_LOOKALIKES_READ, REVIEW_WITH_COMMENTS, REVIEW_WITH_COMMENTS_READ } from "../../../shared/chat/pull-request-automation.fixtures";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -337,6 +338,20 @@ describe("a PR's review comments and failing CI as one line", () => {
 		expect(pullRequestFeedbackOf(message(ciFailing))).toMatchObject({ number: 6974 });
 		expect(pullRequestFeedbackOf(message(reviewComment, { origin: "human" }))).toBeUndefined();
 		expect(pullRequestFeedbackOf(message(changesRequested))).toBeUndefined();
+	});
+
+	// The same fixture the desktop parser test reads, so both clients read it alike.
+	it("reads a changes-requested review sent with its comments, and lists it on the line", () => {
+		expect(readAutomation(REVIEW_WITH_COMMENTS)).toEqual(REVIEW_WITH_COMMENTS_READ);
+		// Body text shaped like a header or a numbered comment stays in the body,
+		// and the real comment after it is still read.
+		expect(readAutomation(REVIEW_BODY_WITH_LOOKALIKES)).toMatchObject({ reviews: REVIEW_BODY_WITH_LOOKALIKES_READ, comments: REVIEW_WITH_COMMENTS_READ.comments });
+		const summary = pullRequestFeedbackSummary([message(REVIEW_WITH_COMMENTS)]);
+		expect(summary!.reviews).toEqual(REVIEW_WITH_COMMENTS_READ.reviews);
+		expect(summary!.comments.map((entry) => entry.author)).toEqual(["illegalcall"]);
+		// Comments alone carry no reviews.
+		expect(readAutomation(reviewComment)).not.toHaveProperty("reviews");
+		expect(pullRequestFeedbackSummary([message(reviewComment)])!.reviews).toEqual([]);
 	});
 
 	it("gathers every comment file by file, people before bots, at the newest forge time", () => {

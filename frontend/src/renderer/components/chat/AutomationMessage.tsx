@@ -62,9 +62,9 @@ import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
-import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
+import { readCloudFeedbackText, readReviewSummaries, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment, type ReviewSummary } from "../../../../../packages/shared/chat/pull-request-automation";
 
-export type { FailedCheck, PullRequestRef, ReviewComment };
+export type { FailedCheck, PullRequestRef, ReviewComment, ReviewSummary };
 
 export type FileFeedback = {
 	path: string;
@@ -208,7 +208,9 @@ function readPullRequestNudge(text: string): Automation | null {
 	if (announced) {
 		const pr = pullRequest(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
-		return pr && comments ? { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at") } : null;
+		if (!pr || !comments) return null;
+		const reviews = readReviewSummaries(text);
+		return { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at"), ...(reviews.length > 0 ? { reviews } : {}) };
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
 	if (reviewer) {
@@ -549,7 +551,8 @@ function mergedReviewComments(burst: readonly ConversationMessage[]): Extract<Au
 	const last = each.at(-1);
 	if (!last) return null;
 	const times = each.flatMap((automation) => (automation.at ? [automation.at] : [])).sort();
-	return { kind: "reviewComments", pr: last.pr, comments: each.flatMap((automation) => automation.comments), at: times.at(-1) };
+	const reviews = each.flatMap((automation) => automation.reviews ?? []);
+	return { kind: "reviewComments", pr: last.pr, comments: each.flatMap((automation) => automation.comments), at: times.at(-1), ...(reviews.length > 0 ? { reviews } : {}) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -910,6 +913,33 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 	);
 }
 
+/** A changes-requested review sent with its comments, first under the feedback line. */
+function FeedbackReview({ review, pr }: { review: ReviewSummary; pr: PullRequestRef }) {
+	const { t } = useTranslation();
+	return (
+		<div className="min-w-0 p-2">
+			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+				<PRAvatar name={review.author} bot={isBot(review.author)} size="sm" />
+				<span className="min-w-0 truncate">
+					<Trans
+						t={t}
+						i18nKey="chat.automation.changesRequested"
+						values={{ number: pr.number, author: loginName(review.author) }}
+						components={{ strong: <span className="font-medium text-foreground" />, pr: <ForgeLink url={review.url ?? pr.url} className="font-medium text-foreground" /> }}
+					/>
+				</span>
+			</div>
+			{review.body ? (
+				<div className="mt-0.5 min-w-0 pl-[22px]">
+					<Folded watch={review.body}>
+						<ChatMarkdown text={review.body} safeOrigin rehypePlugins={GITHUB_HTML} />
+					</Folded>
+				</div>
+			) : null}
+		</div>
+	);
+}
+
 /**
  * One comment under the feedback line. The whole row opens where it points: the
  * file at its line when this chat can open it, else the PR's changed files on the
@@ -1025,6 +1055,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 	// The newest instant: a forge time and a delivery time differ in their fractional seconds, so strings do not sort.
 	const at = each.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
 	const comments = each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	const reviews = each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.reviews ?? [] : []));
 	// Each CI report lists every check failing when it was sent, so the newest one is the PR's state: an older report's check may pass since.
 	const report = each.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const checks = report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [];
@@ -1088,6 +1119,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 					{opened ? (
 						// One shared surface under the line, right-aligned with it: a comment per row, the failing checks last.
 						<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
+							{reviews.map((review, index) => <FeedbackReview key={`review-${index}`} review={review} pr={pr} />)}
 							{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={pr.url} />)}
 							{checks.length > 0 ? (
 								<ul className="flex flex-col gap-0.5 p-2">
@@ -1148,24 +1180,55 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 			break;
 		}
 		case "reviewComments": {
-			const { comments } = automation;
+			const { comments, reviews = [] } = automation;
+			const list = (names: readonly string[]) => new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(names);
 			const authors = [...new Set(comments.map((comment) => `@${comment.author}`))];
 			const files = new Set(comments.flatMap((comment) => (comment.path ? [comment.path] : [])));
-			heading = comments.length === 1
-				? lead("chat.automation.reviewComment", new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(authors))
-				: <Trans t={t} i18nKey="chat.automation.reviewComments" values={{ number: pr.number, count: comments.length }} components={components} />;
-			// The plural heading names no one, so a lone reviewer's name leads the counts.
-			counts = [
-				...(authors.length > 1 ? [t("chat.automation.reviewers", { count: authors.length })] : comments.length > 1 ? authors : []),
-				...(files.size > 0 ? [t("chat.automation.commentFiles", { count: files.size })] : []),
-			].join(", ") || undefined;
+			if (reviews.length > 0) {
+				// A review sent with its comments reads as the review: changes were requested.
+				heading = lead("chat.automation.changesRequested", list([...new Set(reviews.map((review) => `@${review.author}`))]));
+				counts = [
+					t("chat.automation.commentCount", { count: comments.length }),
+					...(files.size > 0 ? [t("chat.automation.commentFiles", { count: files.size })] : []),
+				].join(", ");
+			} else {
+				heading = comments.length === 1
+					? lead("chat.automation.reviewComment", list(authors))
+					: <Trans t={t} i18nKey="chat.automation.reviewComments" values={{ number: pr.number, count: comments.length }} components={components} />;
+				// The plural heading names no one, so a lone reviewer's name leads the counts.
+				counts = [
+					...(authors.length > 1 ? [t("chat.automation.reviewers", { count: authors.length })] : comments.length > 1 ? authors : []),
+					...(files.size > 0 ? [t("chat.automation.commentFiles", { count: files.size })] : []),
+				].join(", ") || undefined;
+			}
 			collapsible = true;
-			detail = byFile(comments).map((comment, index) => (
+			// Each review keeps a way to its page on the forge, body or not: the heading opens only the PR.
+			const summaries = reviews.flatMap((review, index) => {
+				const link = forgeURL(review.url);
+				if (!review.body && !link) return [];
+				return [
+					<div key={`review-${index}`} className="min-w-0">
+						{reviews.length > 1 || link ? (
+							<div className="mb-1 flex min-w-0 items-center gap-2 text-xs">
+								{reviews.length > 1 ? <span className="shrink-0 font-medium text-foreground">{`@${review.author}`}</span> : null}
+								{link ? <ForgeLink url={link} className="relative z-[1] text-muted-foreground">{t("chat.automation.viewReview")}</ForgeLink> : null}
+							</div>
+						) : null}
+						{review.body ? (
+							<Folded watch={review.body}>
+								<ChatMarkdown text={review.body} safeOrigin rehypePlugins={GITHUB_HTML} />
+							</Folded>
+						) : null}
+					</div>,
+				];
+			});
+			// Several reviewers, or a heading that names the review's author: each comment says whose it is.
+			const namedComments = authors.length > 1 || reviews.length > 0;
+			detail = [...summaries, ...byFile(comments).map((comment, index) => (
 				<div key={index} className="min-w-0">
-					{comment.path || authors.length > 1 ? (
+					{comment.path || namedComments ? (
 						<div className="mb-1 flex min-w-0 items-center gap-2">
-							{/* Several reviewers: each comment says whose it is. */}
-							{authors.length > 1 ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
+							{namedComments ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
 							{comment.path ? <FileRefChip path={comment.path} line={comment.line} /> : null}
 						</div>
 					) : null}
@@ -1173,7 +1236,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 						<ChatMarkdown text={comment.body} safeOrigin rehypePlugins={GITHUB_HTML} />
 					</Folded>
 				</div>
-			));
+			))];
 			break;
 		}
 		case "changesRequested":

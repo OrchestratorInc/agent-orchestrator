@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,10 @@ type reactionState struct {
 	mu       sync.Mutex
 	seen     map[string]string
 	attempts map[string]int
+	// relays holds, per review-feedback key and signature (relayKey), the
+	// client message id of the Chat relay that last carried it. Feedback sent
+	// together shares one relay, so each item settles on that relay's turn.
+	relays map[string]string
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -52,7 +57,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, relays: map[string]string{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -68,12 +73,29 @@ func (r *reactionState) lockKey(key string) func() {
 	return l.Unlock
 }
 
+// lockKeys takes every key's send lock, in sorted order so two callers never
+// take the same locks in opposite orders, and returns one unlock for all.
+func (r *reactionState) lockKeys(keys []string) func() {
+	sorted := slices.Clone(keys)
+	sort.Strings(sorted)
+	unlocks := make([]func(), 0, len(sorted))
+	for _, key := range slices.Compact(sorted) {
+		unlocks = append(unlocks, r.lockKey(key))
+	}
+	return func() {
+		for _, unlock := range slices.Backward(unlocks) {
+			unlock()
+		}
+	}
+}
+
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
 type reactionPayload struct {
 	Seen     map[string]string `json:"seen,omitempty"`
 	Attempts map[string]int    `json:"attempts,omitempty"`
+	Relays   map[string]string `json:"relays,omitempty"`
 }
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
@@ -94,7 +116,15 @@ type pendingNudge struct {
 	// threadID is the review thread a review-comment nudge relays; it is
 	// re-checked against the provider right before sending.
 	threadID string
+	// comment or review is the review feedback the nudge carries. A PR's review
+	// feedback is sent as one message (sendReviewFeedback) rendered from these,
+	// while each keeps its own dedup key and attempt budget.
+	comment *ports.PRCommentObservation
+	review  *domain.PullRequestReview
 }
+
+// isReviewFeedback reports whether n is sent in the PR's review-feedback batch.
+func (n pendingNudge) isReviewFeedback() bool { return n.comment != nil || n.review != nil }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
 // persisted it. It does not write PR rows; it owns PR-driven lifecycle effects
@@ -210,6 +240,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	ident := prIdentity(o)
 	var nudges []pendingNudge
 	var ciPolicyErr error
+	// Every comment but the PR author's replies, before the actionable filter:
+	// the open-thread count covers threads whose text is never sent.
+	var threadComments []domain.PullRequestComment
 
 	if !needsInput {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
@@ -227,7 +260,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
 			prAuthor = pr.Author
 		}
-		o.Comments = prCommentObservations(withoutPRAuthorReplies(comments, prAuthor))
+		threadComments = withoutPRAuthorReplies(comments, prAuthor)
+		o.Comments = prCommentObservations(threadComments)
 
 		if o.CI == domain.CIFailing {
 			pr, ok, err := m.store.GetPR(ctx, o.URL)
@@ -257,21 +291,14 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				if !comment.AutoInjectReview {
 					continue
 				}
-				commentSlice := []ports.PRCommentObservation{comment}
-				msg := formatReviewCommentsMessage(commentSlice)
-				if ident != "your PR" {
-					msg = strings.Replace(msg, "your PR", ident, 1)
-				}
-				if o.URL != "" {
-					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-				}
-				sig := reviewCommentsSignature(commentSlice)
+				sig := reviewCommentsSignature([]ports.PRCommentObservation{comment})
 				if sig == "" {
 					sig = string(o.Review)
 				}
-				// Per comment, like the review loop below: a shared key is a
-				// shared signature slot and a shared attempt budget.
-				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID})
+				// Keyed per comment, like the review loop below: a shared key is a
+				// shared signature slot and a shared attempt budget. The message is
+				// rendered later, together with the PR's other due feedback.
+				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID, comment: &comment})
 			}
 		}
 
@@ -287,7 +314,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				if o.URL != "" && review.URL == "" {
 					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				}
-				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge})
+				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge, review: &review})
 			}
 		}
 	}
@@ -344,7 +371,31 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil {
 		return err
 	}
+	// Every inline comment and changes-requested review due for this PR goes
+	// out as one message, where the first of them sat in the queue: a review
+	// posts its body and all its comments at once, and one message per comment
+	// had a worker fix and re-review the first before it saw the rest (#6830).
+	var feedback []pendingNudge
 	for _, n := range nudges {
+		if n.isReviewFeedback() {
+			feedback = append(feedback, n)
+		}
+	}
+	openThreads := m.openReviewThreads(o.URL, threadComments)
+	feedbackSent := false
+	for _, n := range nudges {
+		if n.isReviewFeedback() {
+			if !feedbackSent {
+				feedbackSent = true
+				render := func(due []pendingNudge) string {
+					return reviewFeedbackMessage(o, ident, due, openThreads)
+				}
+				if err := m.sendReviewFeedback(ctx, id, o.URL, feedback, render); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent); err != nil {
 			return err
 		}
@@ -1057,19 +1108,89 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string
 	return msg.String()
 }
 
-func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
-	if len(comments) == 0 {
+// reviewFeedbackMessage renders the due part of a PR's review feedback as one
+// message. A changes-requested review due on its own keeps its own message,
+// which the chat shows as a review card.
+func reviewFeedbackMessage(o ports.PRObservation, ident string, due []pendingNudge, openThreads int) string {
+	var comments []ports.PRCommentObservation
+	var reviews []domain.PullRequestReview
+	var lone string
+	for _, n := range due {
+		switch {
+		case n.comment != nil:
+			comments = append(comments, *n.comment)
+		case n.review != nil:
+			reviews = append(reviews, *n.review)
+			lone = n.msg
+		}
+	}
+	if len(comments) == 0 && len(reviews) == 1 {
+		return lone
+	}
+	msg := formatReviewFeedbackMessage(reviews, comments, openThreads)
+	if ident != "your PR" {
+		msg = strings.Replace(msg, "your PR", ident, 1)
+	}
+	if o.URL != "" {
+		msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
+	}
+	return msg
+}
+
+// openReviewThreads counts the PR's unresolved review threads, delivered
+// before or not and whether or not their feedback is sent to the worker, minus
+// those a send-time re-read reported resolved. It includes a bot's thread with
+// no file or line, whose text is never sent. A comment outside any thread
+// counts as its own only when it is actionable: a bot's status comment cannot
+// be resolved, so counting it would leave the count above zero for good.
+func (m *Manager) openReviewThreads(prURL string, comments []domain.PullRequestComment) int {
+	m.react.mu.Lock()
+	resolved := m.react.resolvedThreads[prURL]
+	threads := make(map[string]bool, len(comments))
+	for _, c := range comments {
+		if c.Resolved {
+			continue
+		}
+		thread := strings.TrimSpace(c.ThreadID)
+		switch {
+		case thread != "" && resolved[thread]:
+			continue
+		case thread == "" && !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line):
+			continue
+		case thread == "":
+			thread = "\x00" + strings.TrimSpace(c.ID)
+		}
+		threads[thread] = true
+	}
+	m.react.mu.Unlock()
+	return len(threads)
+}
+
+// formatReviewFeedbackMessage keeps the shape the chat parses for review
+// comments: the announced count on the first line, comments numbered 1..N, and
+// the "Address each comment" closing. Review summaries come before comment 1
+// and the open-thread count after the closing, so neither reads as part of a
+// comment.
+func formatReviewFeedbackMessage(reviews []domain.PullRequestReview, comments []ports.PRCommentObservation, openThreads int) string {
+	if len(comments) == 0 && len(reviews) == 0 {
 		return "A reviewer left feedback on your PR. Address it and push. Fetch the review details only if you need additional context beyond what Orchestrator has provided here."
 	}
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "The following %d unresolved review comment(s) are on your PR as of just now. You should not need to re-fetch this data unless you need additional context.", len(comments))
-	// When the newest comment was written, not when AO delivered it; the chat
-	// shows this time on the event row. Like the changes-requested nudge, it
-	// ends the first line so older chat clients still parse the message.
-	if newest := newestCommentTime(comments); !newest.IsZero() {
-		fmt.Fprintf(&msg, " Newest comment posted at %s.", providerEventTime(newest))
+	if len(comments) > 0 {
+		fmt.Fprintf(&msg, "The following %d unresolved review comment(s) are on your PR as of just now. You should not need to re-fetch this data unless you need additional context.", len(comments))
+		// When the newest comment was written, not when AO delivered it; the chat
+		// shows this time on the event row. Like the changes-requested nudge, it
+		// ends the first line so older chat clients still parse the message.
+		if newest := newestCommentTime(comments); !newest.IsZero() {
+			fmt.Fprintf(&msg, " Newest comment posted at %s.", providerEventTime(newest))
+		}
+	} else {
+		fmt.Fprintf(&msg, "The following %d changes-requested review(s) are on your PR. You should not need to re-fetch this data unless you need additional context.", len(reviews))
 	}
 	msg.WriteString("\n")
+	for _, r := range reviews {
+		writeReviewSummary(&msg, r)
+	}
 	for i, c := range comments {
 		location := "(general)"
 		if c.File != "" {
@@ -1095,8 +1216,47 @@ func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 		}
 		msg.WriteString("\n")
 	}
-	msg.WriteString("\nAddress each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
+	if len(comments) > 0 {
+		msg.WriteString("\nAddress each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
+	} else {
+		msg.WriteString("\nAddress the requested changes and push. You should not need to re-fetch the reviews unless you need additional context beyond what Orchestrator has provided here.")
+	}
+	if openThreads > 0 {
+		fmt.Fprintf(&msg, " %d unresolved review thread(s) are open on this PR. Address all of them, push once, and if you request a re-review, request it once, after every thread is handled.", openThreads)
+	}
 	return msg.String()
+}
+
+// writeReviewSummary writes a changes-requested review's header and body into
+// a batched review-feedback message. Every body line is quoted with "> ", so
+// no text a reviewer writes can read as another review's header or as the
+// comment list that follows; readReviewSummaries in
+// packages/shared/chat/pull-request-automation.ts reads this framing.
+func writeReviewSummary(msg *strings.Builder, review domain.PullRequestReview) {
+	author := domain.SanitizeControlChars(review.Author)
+	if strings.TrimSpace(author) == "" {
+		author = "unknown reviewer"
+	}
+	fmt.Fprintf(msg, "\nChanges-requested review from @%s", author)
+	if !review.SubmittedAt.IsZero() {
+		fmt.Fprintf(msg, ", submitted at %s", providerEventTime(review.SubmittedAt))
+	}
+	msg.WriteString(":")
+	if body := strings.TrimSpace(domain.SanitizeControlChars(review.Body)); body != "" {
+		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+			msg.WriteString("\n>")
+			if line != "" {
+				msg.WriteString(" " + line)
+			}
+		}
+	}
+	if review.URL != "" {
+		fmt.Fprintf(msg, "\n   Review URL: %s", domain.SanitizeControlChars(review.URL))
+	}
+	if review.ID != "" {
+		fmt.Fprintf(msg, "\n   Review ID: %s", domain.SanitizeControlChars(review.ID))
+	}
+	msg.WriteString("\n")
 }
 
 func newestCommentTime(comments []ports.PRCommentObservation) time.Time {
@@ -1160,18 +1320,6 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {
 		return sendOnceAccounted, err
-	}
-	if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") {
-		rec, found, err := m.store.GetSession(ctx, id)
-		if err != nil {
-			return sendOnceSuppressed, err
-		}
-		if found && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-			// A Chat relay queues a turn rather than pasting into a pane, and
-			// it settles a queued attempt before deciding to send. The key
-			// lock held above serializes that span; mu guards only the maps.
-			return m.sendChatReviewFeedback(ctx, chat, id, prURL, key, sig, msg, maxAttempts)
-		}
 	}
 	if !due {
 		return sendOnceAccounted, nil
@@ -1265,6 +1413,11 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.attempts[k] = v
 		}
 	}
+	for k, v := range p.Relays {
+		if _, ok := m.react.relays[k]; !ok {
+			m.react.relays[k] = v
+		}
+	}
 	return nil
 }
 
@@ -1273,7 +1426,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, Relays: map[string]string{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1282,6 +1435,11 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	for k, v := range m.react.attempts {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Attempts[k] = v
+		}
+	}
+	for k, v := range m.react.relays {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Relays[k] = v
 		}
 	}
 	raw, err := json.Marshal(payload)

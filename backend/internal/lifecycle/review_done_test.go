@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -425,11 +426,20 @@ type chatRelay struct {
 	store *chatNoticeStore
 	state domain.TurnState
 	ids   []string
+	msgs  []string
+	// failBefore fails that many sends before Chat records a turn, as a queue
+	// write that fails during an interface transition does.
+	failBefore int
 }
 
-func (r *chatRelay) Send(ctx context.Context, _ domain.SessionID, _ string) error {
+func (r *chatRelay) Send(ctx context.Context, _ domain.SessionID, msg string) error {
+	if r.failBefore > 0 {
+		r.failBefore--
+		return errors.New("chat queue write failed")
+	}
 	id := ports.ClientMessageIDFromContext(ctx)
 	r.ids = append(r.ids, id)
+	r.msgs = append(r.msgs, msg)
 	r.store.turns[id] = r.state
 	return nil
 }
@@ -507,6 +517,188 @@ func TestQueuedReviewFeedbackIsDeliveredOnce(t *testing.T) {
 				t.Fatalf("confirmed feedback repeated after restart: %v", relay.ids)
 			}
 		})
+	}
+}
+
+// A Chat worker gets a review's comments in one relay. While it is queued,
+// nothing is sent again, across a restart too; once it started, a comment that
+// arrives later goes out in a relay of its own (#6830).
+// The relay is recorded before Chat queues it. A record that cannot be
+// written queues nothing, so a restart never finds a queued relay it has no
+// record of, and a comment arriving after the restart goes out alone instead
+// of carrying the queued ones again.
+func TestChatReviewFeedbackIsRecordedBeforeItIsQueued(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+
+	st.signatureWriteErr = errors.New("database is locked")
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err == nil {
+		t.Fatal("want the failed record surfaced")
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("queued %v without a record of it", relay.ids)
+	}
+
+	st.signatureWriteErr = nil
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want both comments in one", relay.ids)
+	}
+
+	// Restart while that relay is still queued, then a new comment arrives.
+	st.comments[donePR] = append(changesRequestedComments(), domain.PullRequestComment{
+		ID: "c3", ThreadID: "T3", ReviewID: "778", Author: "me", File: "c.go", Line: 1, Body: "late finding", AutoInjectReview: true,
+	})
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("relays = %v, want one more for the new comment", relay.ids)
+	}
+	assertContains(t, relay.msgs[1], "The following 1 unresolved review comment(s)", "late finding")
+	if strings.Contains(relay.msgs[1], "nil check") || strings.Contains(relay.msgs[1], "missing test") {
+		t.Fatalf("queued comments sent again after the restart:\n%s", relay.msgs[1])
+	}
+}
+
+// A send that fails before Chat records a turn spends no attempt, however many
+// times it fails: once Chat takes it, the feedback still goes out.
+func TestChatReviewFeedbackFailedBeforeChatSpendsNoAttempt(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	relay.failBefore = reviewMaxNudge + 1
+	for range reviewMaxNudge + 1 {
+		if err := m.ApplyPRObservation(ctx, "w-1", observation); err == nil {
+			t.Fatal("want the failed send surfaced")
+		}
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want none while every send fails", relay.ids)
+	}
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want the feedback sent once Chat takes it", relay.ids)
+	}
+	assertContains(t, relay.msgs[0], "nil check", "missing test")
+}
+
+// The daemon records a relay before sending it. If it stops in between, the
+// last retry is recorded with no Chat turn behind it; after a restart that
+// retry still goes out, exactly once, instead of meeting the attempt cap.
+func TestChatReviewFeedbackUnsentLastRetryGoesOutAfterRestart(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateFailed)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()[:1]
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	// Two relays that Chat queued and then failed before they started.
+	for range reviewMaxNudge - 1 {
+		if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(relay.ids) != reviewMaxNudge-1 {
+		t.Fatalf("relays = %v, want %d failed ones", relay.ids, reviewMaxNudge-1)
+	}
+
+	// The daemon reserves the last attempt and stops before the send.
+	var p reactionPayload
+	if err := json.Unmarshal([]byte(st.signatures[donePR]), &p); err != nil {
+		t.Fatal(err)
+	}
+	key := "comment:" + donePR + ":c1"
+	sig := reviewCommentsSignature([]ports.PRCommentObservation{{ID: "c1", ThreadID: "T1"}})
+	p.Attempts[key] = reviewMaxNudge
+	p.Relays[relayKey(key, sig)] = "review-feedback:never-sent"
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.signatures[donePR] = string(raw)
+
+	relay.state = domain.TurnStateRunning
+	restarted := New(st, relay)
+	for range 2 {
+		if err := restarted.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(relay.ids) != reviewMaxNudge {
+		t.Fatalf("relays = %v, want the last retry sent exactly once", relay.ids)
+	}
+	assertContains(t, relay.msgs[len(relay.msgs)-1], "nil check")
+}
+
+// A daemon from before batching queued a comment's first relay under its
+// per-comment id and stopped before recording it. After the upgrade, that
+// queued turn is this comment's delivery: nothing is queued beside it, and
+// once it runs, nothing is sent again.
+func TestChatReviewFeedbackAdoptsUnrecordedLegacyRelay(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()[:1]
+	key := "comment:" + donePR + ":c1"
+	sig := reviewCommentsSignature([]ports.PRCommentObservation{{ID: "c1", ThreadID: "T1"}})
+	legacy := reviewFeedbackClientID(key, sig, 0)
+	st.turns[legacy] = domain.TurnStateQueued
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want none beside the queued legacy turn", relay.ids)
+	}
+	st.turns[legacy] = domain.TurnStateCompleted
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want the delivered legacy turn left as the only one", relay.ids)
+	}
+}
+
+func TestChatReviewFeedbackIsOneRelay(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.reviews[donePR] = []domain.PullRequestReview{observedReview("777")}
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want both comments in one", relay.ids)
+	}
+	assertContains(t, relay.msgs[0], "The following 2 unresolved review comment(s)", "nil check", "missing test")
+	m = New(st, relay)
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("queued relay repeated after restart: %v", relay.ids)
+	}
+	st.turns[relay.ids[0]] = domain.TurnStateCompleted
+	st.started[relay.ids[0]] = true
+	st.comments[donePR] = append(changesRequestedComments(), domain.PullRequestComment{
+		ID: "c3", ThreadID: "T3", ReviewID: "778", Author: "me", File: "c.go", Line: 1, Body: "late finding", AutoInjectReview: true,
+	})
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 || relay.ids[1] == relay.ids[0] {
+		t.Fatalf("relays = %v, want one new relay for the late comment", relay.ids)
+	}
+	assertContains(t, relay.msgs[1], "The following 1 unresolved review comment(s)", "late finding", " 3 unresolved review thread(s) are open")
+	if strings.Contains(relay.msgs[1], "nil check") {
+		t.Fatalf("late relay repeated delivered feedback:\n%s", relay.msgs[1])
 	}
 }
 

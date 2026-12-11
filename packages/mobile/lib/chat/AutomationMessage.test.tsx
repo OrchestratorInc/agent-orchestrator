@@ -27,6 +27,7 @@ import { useState } from "react";
 import { ConversationHarness, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
 import type { ConversationMessage } from "./types";
+import { REVIEW_WITH_COMMENTS } from "../../../shared/chat/pull-request-automation.fixtures";
 
 const update = (key: string, sessionId: string): WorkerUpdate => ({ key, state: "done", name: sessionId, sessionId, projectId: "p", body: "Done.", createdAt: "2026-10-27T10:00:00Z" });
 
@@ -205,6 +206,19 @@ it("opens onto every comment, file by file, then the failing checks", async () =
 	const where = line().findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Open a.ts")[0]!;
 	await act(async () => where.props.onPress());
 	expect(fixtures.openGitHub).toHaveBeenCalledWith(`${PR_URL}/files`);
+});
+
+it("lists a review sent with its comments first, with a link to the review", async () => {
+	await drawLine([{ ...nudge("r", "illegalcall", "a.ts:1", "2026-11-16T07:54:42Z"), text: REVIEW_WITH_COMMENTS }]);
+	await act(async () => line().findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
+	const review = renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-review" && (node.type as unknown) === "View")[0]!;
+	expect(textOf(review)).toContain("whoisasx requested changes");
+	// The opened rows in tree order: the review, then its comment.
+	const rows = line().findAll((node) => (node.type as unknown) === "View" && (node.props.testID === "pull-request-feedback-review" || node.props.testID === "pull-request-feedback-comment"));
+	expect(rows.map((node) => node.props.testID)).toEqual(["pull-request-feedback-review", "pull-request-feedback-comment"]);
+	const link = review.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "View review")[0]!;
+	await act(async () => link.props.onPress());
+	expect(fixtures.openGitHub).toHaveBeenCalledWith("https://github.com/o/r/pull/6974#pullrequestreview-1");
 });
 
 it("keeps an expanded comment expanded when a new comment sorts in above it", async () => {

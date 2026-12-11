@@ -62,6 +62,7 @@ import {
 	type GitAction,
 	type PullRequestRef,
 	type ReviewComment,
+	type ReviewSummary,
 	type WorkerUpdate,
 } from "./automationMessages";
 import type { ConversationItem } from "./types";
@@ -389,19 +390,41 @@ export function PullRequestEvent({ automation, createdAt }: { automation: PullRe
 			detail = automation.checks.map((check, index) => <FailedCheckLine key={index} check={check} />);
 			break;
 		case "reviewComments": {
+			const reviews = automation.reviews ?? [];
 			const authors = [...new Set(automation.comments.map((comment) => `@${comment.author}`))];
-			heading = <><Text style={styles.strong}>{authors.join(", ")}</Text> commented on {prLink}</>;
-			detail = automation.comments.map((comment, index) => (
+			// A review sent with its comments reads as the review: changes were requested.
+			heading = reviews.length > 0
+				? <><Text style={styles.strong}>{[...new Set(reviews.map((review) => `@${review.author}`))].join(", ")}</Text> requested changes on {prLink}</>
+				: <><Text style={styles.strong}>{authors.join(", ")}</Text> commented on {prLink}</>;
+			// Several reviewers, or a heading that names the review's author: each comment says whose it is.
+			const namedComments = authors.length > 1 || reviews.length > 0;
+			// Each review keeps a way to its page on the forge, body or not: the heading opens only the PR.
+			const summaries = reviews.flatMap((review, index) => {
+				const openReview = openForge(review.url);
+				if (!review.body && !openReview) return [];
+				return [
+					<View key={`review-${index}`} style={styles.detailBlock}>
+						{reviews.length > 1 || openReview ? (
+							<View style={styles.chipRow}>
+								{reviews.length > 1 ? <Text style={[styles.headingText, styles.strong]}>@{review.author}</Text> : null}
+								{openReview ? <ReviewLink onPress={openReview} /> : null}
+							</View>
+						) : null}
+						{review.body ? <Folded><GitHubComment body={review.body} /></Folded> : null}
+					</View>,
+				];
+			});
+			detail = [...summaries, ...automation.comments.map((comment, index) => (
 				<View key={index} style={styles.detailBlock}>
-					{comment.path || authors.length > 1 ? (
+					{comment.path || namedComments ? (
 						<View style={styles.chipRow}>
-							{authors.length > 1 ? <Text style={[styles.headingText, styles.strong]}>@{comment.author}</Text> : null}
+							{namedComments ? <Text style={[styles.headingText, styles.strong]}>@{comment.author}</Text> : null}
 							{comment.path ? <FileChip path={comment.path} line={comment.line} /> : null}
 						</View>
 					) : null}
 					<Folded><GitHubComment body={comment.body} /></Folded>
 				</View>
-			));
+			))];
 			break;
 		}
 		case "changesRequested":
@@ -476,7 +499,7 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 	const wrapped = rows.pr !== undefined && rows.state !== undefined && rows.state > rows.pr;
 	const summary = pullRequestFeedbackSummary(messages);
 	if (!summary) return null;
-	const { pr, at, comments, checks, authors } = summary;
+	const { pr, at, comments, checks, authors, reviews } = summary;
 	const commentCount = `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`;
 	const checkCount = `${checks.length} failing ${checks.length === 1 ? "check" : "checks"}`;
 	const names = authors.length > 2 ? `${authors.length} reviewers` : authors.map(loginName).join(" and ");
@@ -533,12 +556,50 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 			{open ? (
 				// One surface under the line: a comment per row, the failing checks last.
 				<View style={styles.feedbackSurface}>
-					{comments.map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0} />)}
+					{reviews.map((review, index) => <FeedbackReview key={`review-${index}`} review={review} prUrl={pr.url} first={index === 0} />)}
+					{comments.map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0 && reviews.length === 0} />)}
 					{checks.length > 0 ? (
-						<View style={[styles.feedbackChecks, comments.length > 0 && styles.feedbackDivider]}>
+						<View style={[styles.feedbackChecks, (comments.length > 0 || reviews.length > 0) && styles.feedbackDivider]}>
 							{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
 						</View>
 					) : null}
+				</View>
+			) : null}
+		</View>
+	);
+}
+
+/** Opens a review on its forge page; only drawn for a URL `forgeURL` allows. */
+function ReviewLink({ onPress }: { onPress: () => void }) {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<Pressable accessibilityRole="link" accessibilityLabel="View review" hitSlop={8} onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
+			<Text style={styles.feedbackWhere}>View review</Text>
+		</Pressable>
+	);
+}
+
+/** A changes-requested review sent with its comments, first under the feedback line. */
+function FeedbackReview({ review, prUrl, first }: { review: ReviewSummary; prUrl?: string; first: boolean }) {
+	const styles = useThemedStyles(makeStyles);
+	const openReview = openForge(review.url);
+	return (
+		<View testID="pull-request-feedback-review" style={[styles.feedbackComment, !first && styles.feedbackDivider]}>
+			<View style={styles.chipRow}>
+				<ReviewerAvatar author={review.author} prUrl={prUrl} size={AVATAR} />
+				<Text numberOfLines={1} style={[styles.feedbackText, styles.shrink]}>
+					<Text style={styles.strong}>{loginName(review.author)}</Text> requested changes
+				</Text>
+				{openReview ? (
+					<>
+						<Text style={styles.feedbackFaint}>·</Text>
+						<ReviewLink onPress={openReview} />
+					</>
+				) : null}
+			</View>
+			{review.body ? (
+				<View style={styles.feedbackBody}>
+					<Folded><GitHubComment body={review.body} /></Folded>
 				</View>
 			) : null}
 		</View>
