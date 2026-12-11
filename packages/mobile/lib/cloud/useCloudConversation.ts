@@ -11,7 +11,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
-import { ALREADY_DELIVERED, couldNotSteer, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal } from "./queuedMessages";
+import { ALREADY_DELIVERED, couldNotSteer, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -631,14 +631,23 @@ export function useCloudConversation(input: {
 		};
 	}, [active, catalogKey, client, connected, harness, orgId, sessionId, terminated]);
 
+	const [steerClock, setSteerClock] = useState(() => Date.now());
+	useEffect(() => {
+		const deadline = nextQueuedSteerDeadline(events, steerClock);
+		if (deadline === undefined) return;
+		const timer = setTimeout(() => setSteerClock(Date.now()), Math.max(0, deadline - Date.now()));
+		return () => clearTimeout(timer);
+	}, [events, steerClock]);
+
 	const conversation = useMemo(() => {
 		if (!session || !eventsLoaded) return null;
 		return cloudConversationSnapshot(session, events, {
 			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
+			now: steerClock,
 		});
-	}, [events, eventsLoaded, history?.hasOlder, session, settings, viewerUserId]);
+	}, [events, eventsLoaded, history?.hasOlder, session, settings, steerClock, viewerUserId]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
