@@ -2897,7 +2897,8 @@ SELECT conversation_activities.id, conversation_activities.sequence,
 FROM conversation_activities
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
 WHERE conversation_activities.conversation_id = ?2
-  AND conversation_activities.sequence < ?3
+  AND conversation_activities.sequence > ?3
+  AND conversation_activities.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
   -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
   AND (conversation_activities.turn_id IS NULL OR conversation_activities.kind = 'ao_action' OR conversation_activities.turn_id NOT IN (
@@ -2909,7 +2910,7 @@ WHERE conversation_activities.conversation_id = ?2
         )
   ))
 ORDER BY conversation_activities.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -2925,6 +2926,7 @@ ORDER BY budget.sequence DESC
 type SelectConversationActivitiesPageParams struct {
 	PageBytes      int64
 	ConversationID string
+	AfterSequence  int64
 	BeforeSequence int64
 	PageLimit      int64
 }
@@ -2935,6 +2937,7 @@ func (q *Queries) SelectConversationActivitiesPage(ctx context.Context, arg Sele
 	rows, err := q.db.QueryContext(ctx, selectConversationActivitiesPage,
 		arg.PageBytes,
 		arg.ConversationID,
+		arg.AfterSequence,
 		arg.BeforeSequence,
 		arg.PageLimit,
 	)
@@ -3894,7 +3897,8 @@ SELECT conversation_messages.id, conversation_messages.sequence,
 FROM conversation_messages
 JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
 WHERE conversation_messages.conversation_id = ?2
-  AND conversation_messages.sequence < ?3
+  AND conversation_messages.sequence > ?3
+  AND conversation_messages.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
   AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
       SELECT discarded.id FROM conversation_turns AS discarded
@@ -3906,7 +3910,7 @@ WHERE conversation_messages.conversation_id = ?2
         )
   ))
 ORDER BY conversation_messages.sequence DESC
-LIMIT ?4
+LIMIT ?5
 ), page_budget(id, sequence, total_bytes, row_position) AS (
     SELECT id, sequence,
            SUM(row_bytes) OVER (ORDER BY sequence DESC ROWS UNBOUNDED PRECEDING) AS total_bytes,
@@ -3922,6 +3926,7 @@ ORDER BY budget.sequence DESC
 type SelectConversationMessagesPageParams struct {
 	PageBytes      int64
 	ConversationID string
+	AfterSequence  int64
 	BeforeSequence int64
 	PageLimit      int64
 }
@@ -3932,6 +3937,7 @@ func (q *Queries) SelectConversationMessagesPage(ctx context.Context, arg Select
 	rows, err := q.db.QueryContext(ctx, selectConversationMessagesPage,
 		arg.PageBytes,
 		arg.ConversationID,
+		arg.AfterSequence,
 		arg.BeforeSequence,
 		arg.PageLimit,
 	)
