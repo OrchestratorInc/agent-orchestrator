@@ -1,0 +1,280 @@
+name: Session 435 combined Mac benchmarks
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/history-index']
+    paths: ['.github/workflows/session435-combined.yml']
+permissions:
+  contents: read
+jobs:
+  tabs:
+    runs-on: macos-15
+    timeout-minutes: 14
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned Electron and prepare loopback fixture
+        run: |
+          uname -m
+          git fetch --depth=1 origin e1acd73f272f3b325ad8ea44f0c66c7c41dfc232 41c820b0668eb9acb72c2822e6a1dbb652bc50fb
+          npm ci --no-audit --no-fund
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("src/main/browser-action-postconditions.integration.ts")
+          code=p.read_text().replace('await testCancelledTrustedClick();','')
+          code=code.replace('agentBrowserRuntime: runtime,','agentBrowserRuntime: undefined,')
+          code=code.replace('const server = createServer((request, response) => {','''const server = createServer((request, response) => {
+              if (request.url?.startsWith("/busy")) {
+                response.writeHead(200, {"content-type":"text/html"});
+                response.end('<!doctype html><title>timer</title><script>window.ticks=0;setInterval(()=>{const end=performance.now()+1;while(performance.now()<end){};window.ticks++},50)</script>');
+                return;
+              }''')
+          a=code.index('// Exercise Chromium',code.index('const host = createBrowserViewHost'))
+          b=code.index('} finally {\n\t\tnativeHost?.destroyAll()',a)
+          code=code[:a]+'''const event={sender:shellWebContents};
+              const target = fixtureURL.replace("/fixture","/busy");
+
+              const {viewId}=await ipcHandlers.get("browser:ensure")!(event,"integration-session");
+              await activeWebContents().loadURL(target+"?i=0");
+              forceInitialPresentation=false;
+              ipcEvents.get("browser:setBounds")!(event,{viewId,revision:1,rect:{x:0,y:0,width:800,height:600},visible:true});
+              for(let j=1;j<6;j++){
+                await ipcHandlers.get("browser:openTab")!(event,{viewId});
+                await activeWebContents().loadURL(target+"?i="+j);
+              }
+              const state=await ipcHandlers.get("browser:getTabs")!(event,viewId);
+              const views=[...browserViews.values()].filter(v=>!v.webContents.isDestroyed()&&v.webContents.getURL().startsWith(target));
+              assert.equal(views.length,6);
+              const selected=Number(process.env.PICK);
+              await ipcHandlers.get("browser:selectTab")!(event,{viewId,tabId:state.tabs[selected].id});
+              const wait=(ms:number)=>new Promise(done=>setTimeout(done,ms));
+              await wait(2500);
+              const ids=[...new Set(views.map(v=>v.webContents.getOSProcessId()))];
+              const {execFileSync}=await import("node:child_process");
+              const cpu=()=>execFileSync("/bin/ps",["-p",ids.join(","),"-o","time="],{encoding:"utf8"}).trim().split(/\\s+/).reduce((sum,t)=>sum+t.split(":").reduce((a,n)=>60*a+Number(n),0),0);
+              const read=async()=>Promise.all(views.map(v=>v.webContents.executeJavaScript("window.ticks")));
+              const start=await read();
+              const c0=cpu();
+              const t0=performance.now();
+              await wait(4000);
+              const c1=cpu();
+              const t1=performance.now();
+              const ends=await read();
+              const counts=ends.map((end,j)=>end-start[j]);
+              assert.ok(counts.every(Number.isFinite));
+              process.stdout.write("HILL_ELECTRON "+JSON.stringify({side:process.env.SIDE,version:process.versions.electron,selected,counts,cpuMs:Math.round(1000*(c1-c0)),timeMs:Math.round(t1-t0),processes:ids.length})+"\\n");
+            '''+code[b:]
+          p.write_text(code)
+          PY
+      - name: Compare timer counts and tab renderer CPU seconds across seven pairs
+        run: |
+          export PICK=0
+          for pair in "base candidate" "candidate base" "base candidate" "candidate base" "base candidate" "candidate base" "base candidate"; do
+            for side in $pair; do
+              ref=e1acd73f272f3b325ad8ea44f0c66c7c41dfc232
+              if [ "$side" = base ]; then ref=41c820b0668eb9acb72c2822e6a1dbb652bc50fb; fi
+              git restore --source "$ref" -- src/main/browser-view-host.ts
+              SIDE="$side" npm run test:browser-postcondition-integration
+            done
+            PICK=$(((PICK + 1) % 6))
+          done
+  hook:
+    runs-on: macos-15
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Measure mounted React hook
+        working-directory: frontend
+        run: |
+          uname -m
+          git fetch --depth=1 origin 41c820b0668eb9acb72c2822e6a1dbb652bc50fb 04077a93be69a61da614cff618b09c42e24a8151
+          ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
+          cat >> src/renderer/hooks/useConversation.local-tail.test.ts <<'HOOK'
+
+          import { QueryClientProvider } from "@tanstack/react-query";
+          import { renderHook } from "@testing-library/react";
+          import { createElement } from "react";
+          import { useConversation } from "./useConversation";
+          import { appendFileSync } from "node:fs";
+          it("Hill mounted", async () => {
+           for(const n of [0,300,3000]){
+            const c=new QueryClient();
+            const k=conversationQueryKey("s1");
+            const pages=[page(live.turns,live.items.map(item=>({...item,sequence:item.sequence+n})),{oldestSequence:n+1,hasMoreBefore:true})];
+            for(let j=0;j<n;j+=30){
+              const turns=Array.from({length:5},(_,i)=>({...turn("past"+(n-j+6*i),"completed"),requestedAt:new Date(1600000000000+1000*(n-j+6*i)).toISOString()}));
+              const rows=Array.from({length:30},(_,i)=>{
+                const seq=n-j+i-29,id=turns[Math.floor(i/6)].id;
+                return i%6===0 || i%6===5 ? message("old"+seq,id,seq) : tool("cmd"+seq,id,seq);
+              });
+              pages.push(page(turns,rows));
+            }
+            c.setQueryData(k,{pages,pageParams:pages.map((_,i)=>i||undefined)});
+            let i=0;
+            getMock.mockImplementation(()=>Promise.resolve(wire({latestSequence:n+6,afterSequence:n+3,oldestSequence:n+4,turns:[wireTurn("t2","running")],messages:[wireMessage("m2","t2",n+4),{...wireMessage("r2","t2",n+6,"partial "+(++i)),revision:i+1}]})));
+            const view=renderHook(()=>useConversation("s1"),{wrapper:({children})=>createElement(QueryClientProvider,{client:c},children)});
+            const run=async()=>{
+              if(!await refreshLocalConversationTail(c,"s1"))throw Error("full read");
+              view.rerender();
+              if(view.result.current.snapshot?.items.at(-1)?.text!=="partial "+i)throw Error("stale reply");
+            };
+            for(let j=0;j<50;j++)await run();
+            getMock.mockClear();
+            const start=performance.now();
+            for(let j=0;j<500;j++)await run();
+            const elapsed=performance.now()-start;
+            expect(getMock).toHaveBeenCalledTimes(500);
+            expect(view.result.current.snapshot.items.length).toBe(n+5);
+            appendFileSync(process.env.HILL_OUT,["HILL_TIME",process.env.SIDE,"true",n,elapsed*1000/500].join(" ")+"\n");
+            view.unmount();
+            c.clear();
+           }
+          },60000);
+          HOOK
+          export HILL_OUT="$RUNNER_TEMP/hook"
+          for triplet in "base candidate merged" "candidate merged base" "merged base candidate" "base merged candidate" "candidate base merged" "merged candidate base" "base candidate merged"; do
+            for side in $triplet; do
+              ref=$GITHUB_SHA
+              if [ "$side" = base ]; then ref=41c820b0668eb9acb72c2822e6a1dbb652bc50fb; fi
+              if [ "$side" = candidate ]; then ref=04077a93be69a61da614cff618b09c42e24a8151; fi
+              git restore --source "$ref" -- src/renderer/hooks/useConversation.ts
+              SIDE="$side" npx vitest run src/renderer/hooks/useConversation.local-tail.test.ts -t "Hill mounted"
+              cat "$HILL_OUT"
+              : > "$HILL_OUT"
+            done
+          done
+      - name: Exercise final chat hooks and selectors
+        if: success() || failure()
+        working-directory: frontend
+        run: |
+          git restore --source "$GITHUB_SHA" -- src/renderer/hooks
+          npx vitest run src/renderer/hooks/useConversation src/renderer/hooks/mergeConversationPages.test.ts
+      - name: Typecheck final hook
+        if: success() || failure()
+        working-directory: frontend
+        run: |
+          (cd ../packages/product-ui && npm ci)
+          npm run typecheck
+  route:
+    runs-on: macos-15
+    timeout-minutes: 16
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Compile baseline and candidates
+        run: |
+          uname -m
+          go version
+          git fetch --depth=1 origin b0f755311ba7f5b1a5f5e376eaac481d6bede279 310a4c9ee5720cb0bd9c631e1b3eaa6b3919f463 c659e92fcbced7afcb422bd2ae3f5a792861be62
+          cat > internal/storage/sqlite/store/hill_full_test.go <<'GO'
+          package store_test
+          import (
+           "testing"
+           "context"
+           "os"
+           "fmt"
+           "time"
+           "path/filepath"
+           "hash/fnv"
+           "encoding/json"
+           "net/http/httptest"
+           "github.com/go-chi/chi/v5"
+           "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+           "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+           "github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+           chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+          )
+          func dbDir(n int)string{return filepath.Join(os.Getenv("RUNNER_TEMP"),fmt.Sprintf("page-%d",n))}
+          func TestHillSeed(t *testing.T){
+           for _,n:=range []int{10,1000}{
+            db:=sqlitetest.MustOpenAt(t,dbDir(n))
+            s,id,c:=conversationFixtureIn(t,db)
+            for j:=0;j<n;j++{
+             tools:=2
+             if j==n-1{tools=28}
+             seedToolTurn(t,s,c,id,fmt.Sprintf("turn-%04d",j),tools,histClock.Add(time.Duration(j)*time.Second))
+            }
+           }
+          }
+          func BenchmarkHillRoute(b *testing.B){
+           for _,n:=range []int{10,1000}{
+            db,err:=sqlite.OpenPreMigrated(dbDir(n))
+            if err!=nil{b.Fatal(err)}
+            ctx:=context.Background()
+            full,err:=db.LoadConversationSnapshot(ctx,"conv-1")
+            if err!=nil||len(full.Messages)!=2*n{b.Fatal(err,len(full.Messages))}
+            svc:=chatsvc.New(chatsvc.Options{Store:db,Sessions:db,
+             PageReader:chatsvc.SnapshotPageReaderFunc(func(ctx context.Context,id string,before,after,limit int64)(chatsvc.ConversationRows,error){
+              r,e:=db.LoadConversationSnapshotRange(ctx,id,before,after,limit)
+              return chatsvc.ConversationRows{Conversation:r.Conversation,ActiveBranch:r.ActiveBranch,EditFloorSequence:r.EditFloorSequence,NativeForkAvailableAfterSequence:r.NativeForkAvailableAfterSequence,Turns:r.Turns,Messages:r.Messages,Activities:r.Activities,BranchPoints:r.BranchPoints,BranchedFromEarlierMessage:r.BranchedFromEarlierMessage,BatchedDeliveries:r.BatchedDeliveries,OldestSequence:r.OldestSequence,HasMoreBefore:r.HasMoreBefore,AfterSequence:r.AfterSequence},e
+             }),
+            })
+            router:=chi.NewRouter()
+            ctrl:=controllers.ConversationsController{Svc:svc}
+            ctrl.Register(router)
+            prompt:=full.Messages[len(full.Messages)-2]
+            reply:=full.Messages[len(full.Messages)-1]
+            for _,mode:=range []string{"hit","stale","open"}{
+             b.Run(fmt.Sprintf("%d/%s",n,mode),func(b *testing.B){
+              path:=fmt.Sprintf("/sessions/%s/conversation?limit=30&outputLimit=512",full.Conversation.SessionID)
+              if mode!="open"{
+               h:=fnv.New64a()
+               rev:=prompt.Revision
+               if mode=="stale"{rev++}
+               fmt.Fprintf(h,"%s:%d:%d;",prompt.ID,prompt.Sequence,rev)
+               for _,a:=range full.Activities[len(full.Activities)-28:]{fmt.Fprintf(h,"%s:%d:%d;",a.ID,a.Sequence,a.Revision)}
+               path+=fmt.Sprintf("&afterSequence=%d&settledThrough=%d&settledDigest=29-%016x",prompt.Sequence-1,reply.Sequence-1,h.Sum64())
+              }
+              read:=func()*httptest.ResponseRecorder{
+               w:=httptest.NewRecorder()
+               router.ServeHTTP(w,httptest.NewRequest("GET",path,nil))
+               return w
+              }
+              w:=read()
+              var out controllers.ConversationSnapshotResponse
+              err:=json.Unmarshal(w.Body.Bytes(),&out)
+              if w.Code!=200||err!=nil||len(out.Messages)==0||out.Messages[len(out.Messages)-1].ID!=reply.ID||mode=="hit"&&(len(out.Messages)!=1||out.SettledThrough!=reply.Sequence-1||len(out.Activities)!=0)||mode=="stale"&&(out.SettledThrough!=0||len(out.Activities)!=28){b.Fatalf("%s %d %v %d %d %d %.250s",path,w.Code,err,out.SettledThrough,len(out.Activities),len(out.Messages),w.Body.String())}
+              b.ReportAllocs()
+              for b.Loop(){if response:=read();response.Code!=200||response.Body.Len()!=w.Body.Len(){b.Fatal(response.Code,response.Body.Len(),w.Body.Len())}}
+             })
+            }
+            if err:=db.Close();err!=nil{b.Fatal(err)}
+           }
+          }
+          GO
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/storage/sqlite/store/conversation_history_store_test.go")
+          s=p.read_text()
+          a=s.index('func seedToolTurn(')
+          s=s[:a]+s[a:].replace('Summary: "go test",','Summary: "go test", Detail: []byte(`{"command":"go test","output":"` + strings.Repeat("x",4096) + `"}`),',1)
+          p.write_text(s)
+          PY
+          go test -c -o "$RUNNER_TEMP/base" ./internal/storage/sqlite/store
+          git restore --source b0f755311ba7f5b1a5f5e376eaac481d6bede279 -- internal/storage/sqlite/{gen/conversations.sql.go,queries/conversations.sql,store/conversation_store.go,store/conversation_range_store_test.go}
+          git restore --source c659e92fcbced7afcb422bd2ae3f5a792861be62 -- internal/httpd/controllers/conversations.go
+          go test -c -o "$RUNNER_TEMP/first" ./internal/storage/sqlite/store
+          git restore --source 310a4c9ee5720cb0bd9c631e1b3eaa6b3919f463 -- internal/httpd/controllers/conversations.go
+          go test -c -o "$RUNNER_TEMP/buffer" ./internal/storage/sqlite/store
+      - name: Seed and measure complete HTTP handler against SQLite
+        run: |
+          "$RUNNER_TEMP/base" -test.run '^TestHillSeed$'
+          for triplet in "base first buffer" "first buffer base" "buffer base first" "buffer first base" "base buffer first" "first base buffer" "base first buffer"; do
+            for side in $triplet; do
+              echo "HILL_SIDE $side"
+              "$RUNNER_TEMP/$side" -test.run '^$' -test.bench HillRoute -test.benchmem -test.benchtime=200ms
+            done
+          done
