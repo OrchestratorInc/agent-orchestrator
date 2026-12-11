@@ -356,6 +356,14 @@ func TestACallIsCountedForASessionTheDaemonHasNotSeenStart(t *testing.T) {
 	if err != nil || len(used) != 1 || used[0].Key != "open" || used[0].Calls != 1 || used[0].LastTool != "echo" {
 		t.Fatalf("after a call = %+v, %v", used, err)
 	}
+	if _, err := svc.Update(ctx, "open", Input{Name: "open", Transport: TransportHTTP, URL: fake.URL + "/mcp", ExcludedProjectIDs: []string{"private"}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetSessionLookup(func(context.Context, string) (string, bool) { return AnyProject, true })
+	_, body = proxyPost(t, daemon.URL+proxyPrefix+"ao-9/connectors/open", "Bearer "+token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if !strings.Contains(body, "has no connector named open") {
+		t.Fatalf("unknown project after a call = %s", body)
+	}
 }
 
 func TestARefusedHeaderTellsTheAgentToHaveItEditedNotSignedIn(t *testing.T) {

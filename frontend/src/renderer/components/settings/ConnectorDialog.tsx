@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { connectorImportQueryKey, connectorKeyFrom, connectorsApi, joinCommandLine, splitCommandLine, type Connector, type ConnectorInput } from "../../hooks/useConnectors";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 
@@ -56,7 +57,8 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 }) {
 	const { t } = useTranslation();
 	const ids = useId();
-	const workspaces = (useWorkspaceQuery().data ?? []).filter((workspace) => !workspace.hostId);
+	const workspaceQuery = useWorkspaceQuery({ includeCloud: false });
+	const workspaces = (workspaceQuery.data ?? []).filter((workspace) => !workspace.hostId && workspace.id !== STANDALONE_WORKSPACE_ID);
 	const [mode, setMode] = useState<Mode>(connector?.transport === "stdio" ? "command" : "url");
 	const [presetId, setPresetId] = useState(connector?.presetId ?? preset?.id ?? "");
 	const [name, setName] = useState(connector?.name ?? preset?.name ?? "");
@@ -285,6 +287,7 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 										<label className="flex items-center gap-2 px-3 py-2">
 											<Checkbox
 												checked={includeFuture}
+												disabled={!workspaceQuery.data || workspaceQuery.isError}
 												onCheckedChange={(checked) => {
 													setExceptions(new Set([...projects.keys()].filter((id) => !exceptions.has(id))));
 													setIncludeFuture(checked === true);

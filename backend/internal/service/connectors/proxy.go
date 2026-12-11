@@ -302,7 +302,7 @@ func (s *Service) admit(r *http.Request, sessionID, key string, transport Transp
 	}
 	if lookup == nil || projectID == AnyProject || projectID == "" && s.starting(sessionID) {
 		s.mu.Lock()
-		if use := s.sessions[sessionID]; use != nil && slices.Contains(use.keys, key) {
+		if use := s.sessions[sessionID]; use != nil && !use.issued.IsZero() && slices.Contains(use.keys, key) {
 			projectID = use.projectID
 		} else {
 			projectID = AnyProject
