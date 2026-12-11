@@ -627,6 +627,7 @@ if (typeof window !== "undefined") {
 			computerName: async () => "Test computer",
 			setComputerUseTarget: async () => ({}),
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,

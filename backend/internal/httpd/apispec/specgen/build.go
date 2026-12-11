@@ -4501,6 +4501,7 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},

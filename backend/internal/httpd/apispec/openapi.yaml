@@ -11087,6 +11087,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListSessionsResponse'
           description: OK
+        "304":
+          description: Not Modified
         "400":
           content:
             application/json:

@@ -420,16 +420,22 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	const sessions = await Promise.all((data?.sessions ?? []).map(async (session) => ({
+	const listed = data?.sessions ?? [];
+	const raw = listed.flatMap((session) =>
+		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
+	);
+	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	let next = 0;
+	const sessions = listed.map((session) => ({
 		...session,
-		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
+		artifactFiles: (session.artifactFiles ?? []).map((artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			rawUrl: artifact.rawUrl ? proxied[next++] : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
-		}))),
-	})));
+		})),
+	}));
 	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
 }
 

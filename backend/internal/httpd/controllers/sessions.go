@@ -352,7 +352,8 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
+	// Every client polls this list; one that has not changed costs a 304.
+	writeJSONWithETag(w, r, ListSessionsResponse{
 		Sessions:   sessionViews(r, c.HostID, page.Sessions),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
