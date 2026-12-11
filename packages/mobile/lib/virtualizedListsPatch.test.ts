@@ -63,7 +63,19 @@ type Aggregator = {
 type PendingScrollUpdate = { contentLengths: number[]; offset: number; at: number; shift?: number; laidOut?: boolean };
 
 const ListMetricsAggregator = loadListModule("ListMetricsAggregator").default as new () => Aggregator;
+type ContentHold = { since: number | null; first: number | null; at: number; for: number };
+type HoldStep = { hold: ContentHold; started: boolean; consumed: boolean };
 const landing = loadListModule("ScrollLanding") as {
+	NO_CONTENT_HOLD: ContentHold;
+	nextContentHold(
+		hold: ContentHold,
+		contentLength: number,
+		eventContentLength: number,
+		resizedAboveAt: number | null,
+		offset: number,
+		now: number,
+	): HoldStep;
+	holdsWindow(hold: ContentHold, now: number): boolean;
 	isFromBeforeLanding(waiting: PendingScrollUpdate, contentLength: number, offset: number, visibleLength: number, now: number): boolean;
 	isStaleForLanding(
 		waiting: PendingScrollUpdate | null,
@@ -451,5 +463,122 @@ describe("ScrollLanding", () => {
 		expect(landing.isFromBeforeLanding(waiting, 5000, 1200, screen, 10_500)).toBe(false);
 		expect(landing.isFromBeforeLanding(waiting, 5000, 1800, screen, 10_400)).toBe(false);
 		expect(landing.isFromBeforeLanding(waiting, 9000, 1200, screen, 10_400)).toBe(false);
+	});
+});
+
+describe("ScrollLanding content hold", () => {
+	// Feeds content lengths, the last event's content length and resizes
+	// above through the hold as the list would, keeping the resize mark.
+	function holdDriver() {
+		let hold = landing.NO_CONTENT_HOLD;
+		let mark: number | null = null;
+		let eventLength = 5000;
+		let contentLength = 5000;
+		const note = (now: number, offset = 1000) => {
+			const step = landing.nextContentHold(hold, contentLength, eventLength, mark, offset, now);
+			hold = step.hold;
+			if (step.consumed) mark = null;
+			return step;
+		};
+		return {
+			content: (length: number, now: number) => {
+				contentLength = length;
+				return note(now);
+			},
+			event: (length: number, now: number) => {
+				eventLength = length;
+				return note(now);
+			},
+			resizedAbove: (now: number, offset?: number) => {
+				mark = now;
+				return note(now, offset);
+			},
+			holds: (now: number) => landing.holdsWindow(hold, now),
+			hold: () => hold,
+		};
+	}
+
+	it("never holds for content growing below the screen", () => {
+		const list = holdDriver();
+		for (let now = 0; now < 5000; now += 50) {
+			expect(list.content(5000 + now, now).started).toBe(false);
+			expect(list.holds(now)).toBe(false);
+		}
+	});
+
+	it("holds for half a second after a resize above, told before or after the content size", () => {
+		const first = holdDriver();
+		first.resizedAbove(100, 1200);
+		expect(first.holds(100)).toBe(false);
+		expect(first.content(5300, 105).started).toBe(true);
+		expect(first.hold()).toMatchObject({ at: 1000, for: 5300 });
+		expect(first.holds(604)).toBe(true);
+		expect(first.holds(605)).toBe(false);
+
+		const second = holdDriver();
+		second.content(5300, 100);
+		expect(second.holds(100)).toBe(false);
+		expect(second.resizedAbove(105, 1200).started).toBe(true);
+		expect(second.hold()).toMatchObject({ at: 1200, for: 5300 });
+		expect(second.holds(604)).toBe(true);
+	});
+
+	it("ends the hold once an event reports the new content size", () => {
+		const list = holdDriver();
+		list.resizedAbove(100);
+		list.content(5300, 100);
+		expect(list.holds(150)).toBe(true);
+		list.event(5300, 150);
+		expect(list.holds(150)).toBe(false);
+		expect(list.hold().since).toBe(null);
+	});
+
+	it("does not restart the hold for growth below after a resize above", () => {
+		const list = holdDriver();
+		list.resizedAbove(100);
+		list.content(5300, 100);
+		// A row streaming in below, a moment later.
+		expect(list.content(5340, 150).started).toBe(false);
+		expect(list.holds(599)).toBe(true);
+		expect(list.holds(600)).toBe(false);
+	});
+
+	it("restarts the hold for a resize above told before its content size", () => {
+		const list = holdDriver();
+		list.resizedAbove(0);
+		list.content(5300, 0);
+		expect(list.resizedAbove(300, 1500).started).toBe(false);
+		expect(list.content(5600, 301).started).toBe(true);
+		expect(list.hold()).toMatchObject({ since: 301, first: 0, for: 5600 });
+		expect(list.holds(800)).toBe(true);
+	});
+
+	it("does not take a resize above told too long before the content size", () => {
+		const list = holdDriver();
+		list.resizedAbove(100);
+		expect(list.content(5300, 350).started).toBe(false);
+	});
+
+	it("caps restarts at a second from the first start", () => {
+		const list = holdDriver();
+		let length = 5000;
+		for (let now = 0; now <= 1200; now += 100) {
+			length += 50;
+			list.resizedAbove(now);
+			list.content(length, now);
+		}
+		expect(list.holds(999)).toBe(true);
+		expect(list.holds(1000)).toBe(false);
+		expect(list.holds(1200)).toBe(false);
+	});
+
+	it("gives a hold that starts after the last one lapsed its own second", () => {
+		const list = holdDriver();
+		list.resizedAbove(0);
+		list.content(5300, 0);
+		// No event comes (the list at rest); much later rows above resize again.
+		list.resizedAbove(5000);
+		expect(list.content(5600, 5000).started).toBe(true);
+		expect(list.holds(5400)).toBe(true);
 	});
 });
