@@ -4583,6 +4583,17 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: var(--color-raised);
 }
 
+/* In a chat drawn as bubbles each side's bubble is rounder, with one tight
+   corner at the top on its own side: left for the agent, right for the user. */
+.chat-reply-bubble {
+	border-radius: 4px 16px 16px 16px;
+}
+
+[data-bubble-turn] .cursor-chat-human-message,
+[data-orchestrator-v2-intro] .cursor-chat-human-message {
+	border-radius: 16px 4px 16px 16px;
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does
