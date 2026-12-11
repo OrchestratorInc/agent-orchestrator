@@ -64,6 +64,11 @@ func TestParseGLabTokenLine(t *testing.T) {
 				"✓ Token found: glpat-zzz\n",
 			want: "glpat-zzz",
 		},
+		{
+			name:   "diagnostic error line mentioning Token is ignored",
+			output: `{"message":"Token refresh failed: unauthorized"}` + "\n",
+			want:   "",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -192,11 +197,16 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 	})
 
 	t.Run("explicit unauthenticated output returns ErrNoToken", func(t *testing.T) {
-		_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
-			return []byte("You are not logged into any GitLab hosts\n"), errors.New("exit status 1")
-		}, func() string { return "glpat-should-not-use" })
-		if !errors.Is(err, ErrNoToken) {
-			t.Fatalf("err = %v, want ErrNoToken", err)
+		for _, msg := range []string{
+			"You are not logged into any GitLab hosts\n",
+			"No GitLab instances have been authenticated with glab.\n",
+		} {
+			_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+				return []byte(msg), errors.New("exit status 1")
+			}, func() string { return "glpat-should-not-use" })
+			if !errors.Is(err, ErrNoToken) {
+				t.Fatalf("msg=%q err = %v, want ErrNoToken", msg, err)
+			}
 		}
 	})
 
@@ -255,6 +265,8 @@ func TestReadGLabConfigToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Setenv("GITLAB_HOST", "")
+	t.Setenv("GLAB_HOST", "")
 	if got := readGLabConfigToken(cfgPath); got != "glpat-public-token" {
 		t.Fatalf("default host token = %q, want glpat-public-token", got)
 	}
@@ -262,5 +274,34 @@ func TestReadGLabConfigToken(t *testing.T) {
 	t.Setenv("GITLAB_HOST", "gitlab.internal")
 	if got := readGLabConfigToken(cfgPath); got != "glpat-internal-oauth" {
 		t.Fatalf("GITLAB_HOST token = %q, want glpat-internal-oauth", got)
+	}
+
+	// Unmatched destination host must not fall back to another host's token.
+	otherOnly := filepath.Join(dir, "other-only.yml")
+	if err := os.WriteFile(otherOnly, []byte("hosts:\n  gitlab.internal:\n    token: glpat-internal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITLAB_HOST", "")
+	t.Setenv("GLAB_HOST", "")
+	if got := readGLabConfigToken(otherOnly); got != "" {
+		t.Fatalf("unmatched host token = %q, want empty", got)
+	}
+
+	// Oversized config files must be rejected rather than parsed from prefix.
+	oversized := filepath.Join(dir, "oversized.yml")
+	pad := strings.Repeat("a", maxGLabConfigBytes)
+	if err := os.WriteFile(oversized, []byte("hosts:\n  gitlab.com:\n    token: "+pad+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readGLabConfigToken(oversized); got != "" {
+		t.Fatalf("oversized config token = %q, want empty", got)
+	}
+
+	// GLAB_CONFIG_DIR acts as an exclusive override.
+	overrideDir := filepath.Join(dir, "override")
+	t.Setenv("GLAB_CONFIG_DIR", overrideDir)
+	paths := glabConfigPaths()
+	if len(paths) != 1 || paths[0] != filepath.Join(overrideDir, "config.yml") {
+		t.Fatalf("glabConfigPaths with GLAB_CONFIG_DIR = %v", paths)
 	}
 }
