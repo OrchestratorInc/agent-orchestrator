@@ -1499,7 +1499,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// Session panes a layout change would unmount, while one of them holds a
 	// draft that is not safely saved: the change waits for the person's answer.
-	const [paneDraftClose, setPaneDraftClose] = useState<{ keys: string[]; boundaries: readonly ChatDraftBoundaryKind[]; proceed: () => void } | null>(null);
+	const [paneDraftClose, setPaneDraftClose] = useState<{
+		keys: string[];
+		boundaries: readonly ChatDraftBoundaryKind[];
+		/** The layout the change leads to, from whatever layout is current. */
+		next: (current: TabGroup[]) => TabGroup[];
+		proceed: () => void;
+	} | null>(null);
 	/** The unsafe draft state of the session a pane key shows, live or held while hidden. */
 	const paneDraftRisks = (key: string): readonly ChatDraftBoundaryKind[] => {
 		const id = sessionPaneId(key);
@@ -1515,14 +1521,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const staying = new Set(next.flatMap((group) => leafKeys(group.root)));
 		return groups.flatMap((group) => leafKeys(group.root)).filter((key) => !staying.has(key) && paneDraftRisks(key).length > 0);
 	};
-	/** Runs `proceed` now, or once the person agrees to drop the unsafe drafts of `departing`. */
-	const askBeforeDropping = (departing: string[], proceed: () => void) => {
+	/** Runs `proceed` now, or once the person agrees to drop the unsafe drafts the change to `next` takes away. */
+	const askBeforeDropping = (next: (current: TabGroup[]) => TabGroup[], proceed: () => void) => {
+		const departing = departingUnsafePanes(next(groups));
 		if (departing.length === 0) return proceed();
-		setPaneDraftClose({ keys: departing, boundaries: parseChatDraftBoundaryKinds(departing.flatMap(paneDraftRisks)) ?? [], proceed });
+		setPaneDraftClose({ keys: departing, boundaries: parseChatDraftBoundaryKinds(departing.flatMap(paneDraftRisks)) ?? [], next, proceed });
 	};
 	/** `updateGroups` for the person's own layout changes: one that unmounts an unsafe pane asks first. */
-	const changeLayout = (update: (current: TabGroup[]) => TabGroup[]) =>
-		askBeforeDropping(departingUnsafePanes(update(groups)), () => updateGroups(update));
+	const changeLayout = (update: (current: TabGroup[]) => TabGroup[]) => askBeforeDropping(update, () => updateGroups(update));
 	const changeLayoutRef = useRef(changeLayout);
 	changeLayoutRef.current = changeLayout;
 	const paneDraftSignature = useMemo(() => {
@@ -1910,6 +1916,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				// work can be invalidated now. Interface switches defer this until the
 				// exact durable transition reports completed.
 				discardCapturedPendingFileAttachments(decision.pendingAttachments);
+				// The split's panes leave with this view, and the dialog spoke for them too.
+				for (const key of groupedKeySet) {
+					const id = sessionPaneId(key);
+					if (id && paneDraftRisks(key).length > 0) discardCapturedPendingFileAttachments(capturePendingFileAttachmentsForSession(id));
+				}
 			}
 			return false;
 		},
@@ -2642,9 +2653,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// save failed lives only there: ask first, as leaving the chat would.
 		// Closing one pane can dissolve the split and take the others with it.
 		if (!discardDraft) {
-			const departing = departingUnsafePanes(withoutTab(groups, key));
-			if (departing.length > 0) {
-				askBeforeDropping(departing, () => void closePaneRef.current(key, true).catch(() => undefined));
+			const next = (current: TabGroup[]) => withoutTab(current, key);
+			if (departingUnsafePanes(next(groups)).length > 0) {
+				askBeforeDropping(next, () => void closePaneRef.current(key, true).catch(() => undefined));
 				return;
 			}
 		}
@@ -4643,8 +4654,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					const request = paneDraftClose;
 					setPaneDraftClose(null);
 					if (!request) return;
+					// The layout may have changed while the dialog was open (an agent
+					// moving a pane): a change that now takes another unsafe pane asks again.
+					const departing = departingUnsafePanes(request.next(groups));
+					if (departing.some((key) => !request.keys.includes(key))) {
+						askBeforeDropping(request.next, request.proceed);
+						return;
+					}
 					// The warning promises unfinished files are dropped, so their writes stop here.
-					for (const key of request.keys) {
+					for (const key of departing) {
 						const id = sessionPaneId(key);
 						if (id) discardCapturedPendingFileAttachments(capturePendingFileAttachmentsForSession(id));
 					}
