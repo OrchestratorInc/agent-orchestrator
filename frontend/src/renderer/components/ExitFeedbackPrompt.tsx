@@ -136,7 +136,7 @@ export function ExitFeedbackDialog({ version, onDone }: { version: ExitFeedbackV
 						placeholder={t("exitFeedback.textPlaceholder")}
 						aria-label={t("exitFeedback.textPlaceholder")}
 						onChange={(event) => onTextChange(event.target.value)}
-						className="min-h-16 w-full resize-none rounded-md border border-transparent bg-input/50 px-3 py-2 text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+						className="min-h-16 w-full resize-none rounded-md border border-transparent bg-input/50 px-3 py-2 text-control leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 					/>
 					<DialogDescription className="text-caption leading-5 text-settings-muted">
 						{t("exitFeedback.disclosure")}{" "}

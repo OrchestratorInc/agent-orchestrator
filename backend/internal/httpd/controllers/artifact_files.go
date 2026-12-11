@@ -2,10 +2,10 @@ package controllers
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +24,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -50,12 +51,10 @@ const (
 // directory are served: os.Root refuses ".." and symlinks that leave it.
 func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, http.MethodGet, artifactFilePath)
+		apispec.NotImplemented(w, r, r.Method, artifactFilePath)
 		return
 	}
-	// The session read fills in the default artifact directory for a row
-	// stored without one.
-	sess, _, err := c.artifactSession(r.Context(), sessionID(r))
+	rec, _, err := c.artifactRecord(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -65,7 +64,7 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	serveArtifactFile(w, r, renderContentSecurityPolicy, sess.Metadata.ArtifactDir, asset)
+	serveArtifactFile(w, r, renderContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
 }
 
 // wildcardPath returns the route's "*" tail unescaped. chi matches the escaped
@@ -92,45 +91,70 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, csp, root, asset 
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	if info.Size() > attachmentstore.MaxFileBytes {
-		_ = file.Close()
-		writeArtifactFileNotFound(w, r)
-		return
-	}
+	defer func() { _ = file.Close() }()
 	// An artifact can change, so its tag is its size and modification time
 	// (and, for a page, the bootstrap version), known before any read.
 	ext := strings.ToLower(path.Ext(clean))
 	isPage := ext == ".html" || ext == ".htm"
+	if isPage && info.Size() > attachmentstore.MaxFileBytes {
+		writeArtifactFileNotFound(w, r)
+		return
+	}
 	tag := fmt.Sprintf("%d-%d", info.Size(), info.ModTime().UnixNano())
 	etag := tag
 	if isPage {
 		tag = renderpage.Version + "-" + tag
 		etag = pageTag(r, tag)
 	}
-	if notModified(w, r, csp, etag) {
-		_ = file.Close()
+	w.Header().Set("Access-Control-Expose-Headers", fileExposedHeaders)
+	if r.Header.Get("Range") == "" && notModified(w, r, csp, etag) {
+		return
+	}
+	if !isPage {
+		contentType := fileContentType(ext)
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		setSandboxHeaders(w.Header(), csp, etag)
+		w.Header().Set("Content-Type", contentType)
+		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 		return
 	}
 	// Capped again in the read: the file can grow after the stat.
 	data, err := io.ReadAll(io.LimitReader(file, attachmentstore.MaxFileBytes+1))
-	_ = file.Close()
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("read artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("read artifact file: %w", err))
 		return
 	}
 	if len(data) > attachmentstore.MaxFileBytes {
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	if isPage {
-		serveSandboxedPage(w, r, csp, data, tag)
-		return
-	}
-	contentType := mime.TypeByExtension(ext)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	serveSandboxed(w, r, csp, data, contentType, tag)
+	serveSandboxedPage(w, r, csp, data, tag)
+}
+
+const fileExposedHeaders = "ETag, Content-Length, Content-Range, Accept-Ranges"
+
+// The operating system's MIME table lacks or misnames some of these.
+var mediaContentTypes = map[string]string{
+	".aac":  "audio/aac",
+	".flac": "audio/flac",
+	".m4a":  "audio/mp4",
+	".m4v":  "video/mp4",
+	".mkv":  "video/x-matroska",
+	".mov":  "video/quicktime",
+	".mp3":  "audio/mpeg",
+	".mp4":  "video/mp4",
+	".ogg":  "audio/ogg",
+	".ogv":  "video/ogg",
+	".opus": "audio/ogg",
+	".wav":  "audio/wav",
+	".webm": "video/webm",
+}
+
+// fileContentType is the Content-Type of a file named with ext, or "".
+func fileContentType(ext string) string {
+	return cmp.Or(mediaContentTypes[strings.ToLower(ext)], mime.TypeByExtension(ext))
 }
 
 // streamArtifactChanges tells a client viewing a session's artifacts that a
@@ -159,7 +183,7 @@ func (c *SessionsController) streamArtifactChanges(w http.ResponseWriter, r *htt
 	}
 	changes, err := workspacewatch.WatchSkipping(r.Context(), dir, sessionartifacts.Skips)
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("watch artifact directory: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("watch artifact directory: %w", err))
 		return
 	}
 
@@ -225,7 +249,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 			writeArtifactFileNotFound(w, r)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("delete artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("delete artifact file: %w", err))
 		return
 	}
 	if kept {
@@ -234,12 +258,12 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 	}
 	if c.ArtifactVersions != nil {
 		if err := c.ArtifactVersions.DeleteVersions(r.Context(), sess.SessionRecord, clean); err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("delete artifact versions: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("delete artifact versions: %w", err))
 			return
 		}
 	}
 	if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("unregister artifact: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
 		return
 	}
 	updated, err := c.Svc.Get(r.Context(), sessionID(r))
@@ -247,7 +271,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
 // registerArtifacts registers files in the session's artifact directory as its
@@ -394,7 +418,7 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	current, err := readArtifactFile(root, name)
 	if err != nil {
-		return fmt.Errorf("read artifact file: %w", err)
+		return errors.Errorf("read artifact file: %w", err)
 	}
 	if artifactFingerprint(current) != expected {
 		return apierr.Conflict("ARTIFACT_FILE_STALE", "File changed while it was being edited", map[string]any{"fileFingerprint": artifactFingerprint(current)})
@@ -404,11 +428,11 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	temp, err := writeArtifactTemp(root, name, info.Mode().Perm(), content)
 	if err != nil {
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	if err := root.Rename(temp, name); err != nil {
 		_ = root.Remove(temp)
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	return nil
 }
@@ -455,7 +479,7 @@ func (c *SessionsController) forgetKeptArtifact(w http.ResponseWriter, r *http.R
 	svc, ok := c.Svc.(keptArtifactsService)
 	if ok {
 		if err := svc.ForgetKeptArtifact(r.Context(), sess.ID, clean); err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("forget kept artifact: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("forget kept artifact: %w", err))
 			return
 		}
 	}
@@ -464,5 +488,5 @@ func (c *SessionsController) forgetKeptArtifact(w http.ResponseWriter, r *http.R
 		updated = sess
 		updated.ArtifactFiles = nil
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }

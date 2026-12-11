@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 const syntheticID = "33333333-3333-4333-8333-333333333333"
@@ -281,4 +283,9 @@ func TestCopyPublicationSizeBound(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := ReadImport(context.Background(), t.TempDir(), filepath.Join(t.TempDir(), "outside.json"))
+	errorstest.RequireOriginStack(t, err, "adapters/agent/codewhalestore")
 }

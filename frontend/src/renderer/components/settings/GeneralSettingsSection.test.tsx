@@ -21,6 +21,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
+	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
@@ -110,6 +111,26 @@ describe("Orchestrator attribution beta switch", () => {
 		expect(toggle).not.toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateCommitAttributionMock).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("Project instructions Developer Mode switch", () => {
+	it("only appears in Developer Mode", () => {
+		settingsMock.mockReturnValue(settings({}));
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		renderSection();
+		expect(screen.queryByRole("switch", { name: "Project instructions" })).not.toBeInTheDocument();
+	});
+
+	it("toggles the ui-store flag in Developer Mode", async () => {
+		settingsMock.mockReturnValue(settings({}));
+		useUiStore.setState({ developerMode: true, projectInstructions: false });
+		renderSection();
+		const toggle = screen.getByRole("switch", { name: "Project instructions" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(useUiStore.getState().projectInstructions).toBe(true);
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 });
 

@@ -1,7 +1,7 @@
 import { ChevronDown, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { prCanMerge, prHasNoChecks, prRepositoryFromUrl, prRepositoryLabels } from "../lib/pr-display";
+import { prCanMerge, prHasNoChecks, prMergeRoute, prRepositoryFromUrl, prRepositoryLabels } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { cn } from "../lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -27,14 +27,19 @@ export function sortSessionPRs(prs: SessionPRSummary[]): SessionPRSummary[] {
 }
 
 /** The one fact a folded PR shows as its dot: what stands in its way, or that it is ready or done. */
-export function prStatusDot(pr: SessionPRSummary): { className: string; labelKey: "pr.card.mergeConflict" | "pr.card.checksFailing" | "pr.review.changesRequested" | "pr.card.readyToMerge" | "pr.card.checksPending" | "pr.card.reviewRequired" | "pr.state.merged" | "pr.state.closed" | "pr.state.draft" | "pr.state.open"; breathe?: boolean } {
+export function prStatusDot(pr: SessionPRSummary): { className: string; labelKey: "pr.card.mergeConflict" | "pr.card.checksFailing" | "pr.review.changesRequested" | "pr.card.readyToMerge" | "pr.card.readyForMaintainer" | "pr.card.checksPending" | "pr.card.reviewRequired" | "pr.state.merged" | "pr.state.closed" | "pr.state.draft" | "pr.state.open"; breathe?: boolean } {
 	if (pr.state === "merged") return { className: "bg-status-merged", labelKey: "pr.state.merged" };
 	if (pr.state === "closed") return { className: "bg-error", labelKey: "pr.state.closed" };
 	if (pr.state === "draft") return { className: "bg-passive", labelKey: "pr.state.draft" };
 	if (pr.mergeability.state === "conflicting") return { className: "bg-error", labelKey: "pr.card.mergeConflict" };
 	if (pr.ci.state === "failing") return { className: "bg-error", labelKey: "pr.card.checksFailing" };
 	if (pr.review.decision === "changes_requested") return { className: "bg-warning", labelKey: "pr.review.changesRequested" };
-	if (prCanMerge(pr, { noChecks: prHasNoChecks(pr) })) return { className: "bg-success", labelKey: "pr.card.readyToMerge" };
+	if (prCanMerge(pr, { noChecks: prHasNoChecks(pr) })) {
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		return prMergeRoute(pr) === "maintainer"
+			? { className: "bg-passive", labelKey: "pr.card.readyForMaintainer" }
+			: { className: "bg-success", labelKey: "pr.card.readyToMerge" };
+	}
 	if (pr.ci.state === "pending") return { className: "bg-muted-foreground", labelKey: "pr.card.checksPending", breathe: true };
 	if (pr.review.decision === "review_required") return { className: "bg-passive", labelKey: "pr.card.reviewRequired" };
 	return { className: "bg-passive", labelKey: "pr.state.open" };
@@ -96,7 +101,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 						{/* A long repository name gives way; the number always shows. */}
 						{repository ? <span className="min-w-0 shrink truncate font-medium">{repository}</span> : null}
 						<span className="shrink-0 font-medium">{t("pr.others.short", { number: pr.number })}</span>
-						{branch ? <GitBranch aria-hidden="true" className="size-icon-2xs shrink-0 text-passive" /> : null}
+						{branch ? <GitBranch aria-hidden="true" className="size-icon-xs shrink-0 text-passive" /> : null}
 						<span className="sr-only">{pr.title ? `, ${pr.title}` : ""}, {status}{branch ? `, ${t("pr.others.checkedOut")}` : ""}</span>
 					</button>
 				);
@@ -110,7 +115,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 							type="button"
 						>
 							{t("pr.others.earlier", { count: folded.length })}
-							<ChevronDown aria-hidden="true" className="size-icon-2xs shrink-0" />
+							<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0" />
 						</button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
@@ -120,7 +125,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 								<DropdownMenuItem className="min-w-0 gap-2" key={prFocusKey(pr)} onSelect={() => onFocus(pr)}>
 									<state.icon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
 									<span className="min-w-0 flex-1 truncate"><span className="font-medium">{t("pr.others.short", { number: pr.number })}</span> <span className="text-muted-foreground">{pr.title}</span></span>
-									<span className="shrink-0 text-micro text-passive">{t(prStatusDot(pr).labelKey)}</span>
+									<span className="shrink-0 text-caption text-passive">{t(prStatusDot(pr).labelKey)}</span>
 								</DropdownMenuItem>
 							);
 						})}

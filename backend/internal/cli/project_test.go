@@ -51,7 +51,7 @@ func TestProjectSetConfig_TrackerIntakeFlags(t *testing.T) {
 
 	_, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "project", "set-config", "demo", "--tracker-intake", "--tracker-repo", "acme/demo", "--tracker-assignee", "alice")
+	}, "project", "set-config", "demo", "--tracker-intake", "--tracker-repo", "acme/demo", "--tracker-assignee", "alice", "--tracker-label", "self-merge-candidate")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
@@ -63,7 +63,7 @@ func TestProjectSetConfig_TrackerIntakeFlags(t *testing.T) {
 		t.Fatalf("decode request: %v\nbody=%s", err, capture.body)
 	}
 	// Provider is omitted: the daemon infers it from the project's git origin.
-	if !got.Config.TrackerIntake.Enabled || got.Config.TrackerIntake.Provider != "" || got.Config.TrackerIntake.Repo != "acme/demo" || got.Config.TrackerIntake.Assignee != "alice" {
+	if !got.Config.TrackerIntake.Enabled || got.Config.TrackerIntake.Provider != "" || got.Config.TrackerIntake.Repo != "acme/demo" || got.Config.TrackerIntake.Assignee != "alice" || got.Config.TrackerIntake.Label != "self-merge-candidate" {
 		t.Fatalf("tracker intake request = %#v", got.Config.TrackerIntake)
 	}
 }
@@ -222,10 +222,10 @@ func TestProjectConfigFlagsListsEveryFieldFlag(t *testing.T) {
 }
 
 // storedProjectConfig carries fields set in the desktop app that no
-// set-config flag manages (effort, preRemove, workersRequestReview).
+// set-config flag manages (effort, preRemove, workersRequestReview, browserTemporary).
 const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
 	`"agentConfig":{"model":"m1","effort":"high"},"worker":{"agent":"codex","agentConfig":{"effort":"medium"}},` +
-	`"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
+	`"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true,"browserTemporary":true}`
 
 type projectConfigCapture struct {
 	requests []string

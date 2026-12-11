@@ -31,8 +31,8 @@ const SETTLE_MS = 140;
 const MAX_SETTLE_MS = 700;
 /** The share of the gap between bursts a burst is spread over: text stays close behind the stream. */
 const SETTLE_GAP_SHARE = 0.6;
-/** A pause longer than this (a tool running) is not a burst rhythm. */
-const MAX_GAP_MS = 1500;
+/** A pause longer than this (a tool running) is not a burst rhythm. Live reads are never spaced further (refreshPacing). */
+export const MAX_GAP_MS = 1500;
 const MAX_FRAME_DELTA_MS = 100;
 /** Once the reply is done, what is left plays out at this settle time. */
 const FINISH_SETTLE_MS = 90;

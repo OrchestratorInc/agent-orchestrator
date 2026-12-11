@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -2434,6 +2435,18 @@ func TestGetStyledOutputPreservesCaptureMode(t *testing.T) {
 	}
 }
 
+func TestGetStyledViewportDoesNotCaptureScrollback(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{[]byte("old row\n\x1b[2mcurrent row\x1b[0m\n")}
+	out, err := r.GetStyledViewport(context.Background(), ports.RuntimeHandle{ID: "sess-1"}, 1)
+	if err != nil || !strings.Contains(out, "\x1b[2mcurrent row") || strings.Contains(out, "old row") {
+		t.Fatalf("bounded rendered viewport = %q, %v", out, err)
+	}
+	if got, want := fr.calls[0].args, []string{"capture-pane", "-e", "-t", "sess-1", "-p"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("capture-pane args = %#v, want %#v", got, want)
+	}
+}
+
 // -- AttachCommand tests --
 
 func TestAttachCommandReturnsExpectedArgv(t *testing.T) {
@@ -2704,4 +2717,9 @@ func TestRuntime_ServerPID(t *testing.T) {
 			t.Fatalf("display-message calls = %d, want 0", n)
 		}
 	})
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{}).Create(context.Background(), ports.RuntimeConfig{SessionID: "stack-test"})
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/tmux")
 }

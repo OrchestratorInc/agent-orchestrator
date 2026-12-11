@@ -78,6 +78,28 @@ describe("GlobalToast", () => {
 		expect(screen.getByText("Broken")).toBeInTheDocument();
 	});
 
+	it("holds auto-dismiss while the window is hidden", () => {
+		vi.useFakeTimers();
+		const setVisibility = (state: DocumentVisibilityState) => {
+			Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+			act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		};
+		useUiStore.getState().showGlobalToast("Plain");
+		render(<GlobalToast />);
+
+		try {
+			setVisibility("hidden");
+			act(() => { vi.advanceTimersByTime(10_000); });
+			expect(screen.getByText("Plain")).toBeInTheDocument();
+
+			setVisibility("visible");
+			act(() => { vi.advanceTimersByTime(10_000); });
+			expect(screen.queryByText("Plain")).not.toBeInTheDocument();
+		} finally {
+			setVisibility("visible");
+		}
+	});
+
 	it("keeps toast keys unique after dismissing the newest toast", () => {
 		const store = useUiStore.getState();
 		store.showGlobalToast("First");

@@ -3,13 +3,14 @@ package chat
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
 	"io"
 	"path"
 	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -82,10 +83,10 @@ func validateFileReferenceContent(msg ports.ChatUserMessage, sessionID string) e
 		}
 		count++
 		if block.FileReference == nil || block.FileReference.SessionID != sessionID {
-			return fmt.Errorf("%w: file reference belongs to another session", ErrFileReferenceInvalid)
+			return errors.Errorf("%w: file reference belongs to another session", ErrFileReferenceInvalid)
 		}
 		if err := ValidateFileReference(*block.FileReference); err != nil {
-			return fmt.Errorf("%w: %w", ErrFileReferenceInvalid, err)
+			return errors.Errorf("%w: %w", ErrFileReferenceInvalid, err)
 		}
 	}
 	if count > 8 {

@@ -22,7 +22,11 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 )
+
+// OfficialBuild is set from the CLI release stamp before any exporter starts.
+var OfficialBuild bool
 
 const postHogBufferSize = 128
 const maxCommandShapeLength = 48
@@ -56,51 +60,138 @@ var legacyEventNames = map[string][]string{
 }
 
 var remoteCommandTokens = map[string]struct{}{
+	"accept":           {},
+	"act":              {},
+	"actions":          {},
 	"add":              {},
+	"advise":           {},
 	"agent":            {},
 	"agent-process":    {},
+	"artifact":         {},
+	"automation":       {},
+	"batch":            {},
+	"browser":          {},
+	"browser-host":     {},
+	"call":             {},
 	"cancel":           {},
+	"check":            {},
+	"chrome":           {},
 	"claim-pr":         {},
 	"cleanup":          {},
 	"clear":            {},
+	"click":            {},
+	"close":            {},
+	"cloud":            {},
 	"completion":       {},
+	"connect":          {},
+	"connector":        {},
+	"console":          {},
+	"create":           {},
 	"daemon":           {},
+	"dblclick":         {},
 	"delete":           {},
 	"dev":              {},
+	"device":           {},
+	"devtools":         {},
+	"dialog":           {},
+	"disable":          {},
+	"disconnect":       {},
+	"dismiss":          {},
 	"doctor":           {},
+	"drag":             {},
+	"enable":           {},
+	"errors":           {},
+	"eval":             {},
 	"execute":          {},
+	"exit-agent":       {},
+	"fill":             {},
+	"fill-secret":      {},
+	"focus":            {},
+	"fork":             {},
+	"frame":            {},
 	"get":              {},
 	"help":             {},
+	"highlight":        {},
+	"history":          {},
 	"hooks":            {},
+	"hosts":            {},
+	"hover":            {},
 	"import":           {},
 	"import-projects":  {},
+	"install":          {},
+	"interrupt":        {},
 	"kill":             {},
 	"launch":           {},
 	"list":             {},
+	"login":            {},
+	"logout":           {},
 	"ls":               {},
+	"mcp":              {},
 	"merge":            {},
+	"network":          {},
+	"new":              {},
+	"off":              {},
+	"on":               {},
+	"open":             {},
 	"orchestrator":     {},
+	"pane":             {},
+	"post-github":      {},
+	"press":            {},
 	"preview":          {},
 	"pr":               {},
 	"project":          {},
+	"read":             {},
+	"record":           {},
+	"remote":           {},
 	"remove":           {},
 	"rename":           {},
+	"render":           {},
+	"report":           {},
 	"resolve-comments": {},
 	"restart":          {},
 	"restore":          {},
+	"resume-agent":     {},
 	"review":           {},
+	"revoke":           {},
 	"rm":               {},
+	"run":              {},
+	"runs":             {},
+	"screenshot":       {},
+	"scroll":           {},
+	"scrollintoview":   {},
+	"search":           {},
+	"select":           {},
 	"send":             {},
 	"session":          {},
 	"set-config":       {},
+	"setup":            {},
+	"show":             {},
+	"skills":           {},
+	"snapshot":         {},
 	"spawn":            {},
+	"split":            {},
 	"start":            {},
 	"status":           {},
 	"stop":             {},
 	"submit":           {},
+	"suggest":          {},
 	"supervise":        {},
+	"switch":           {},
+	"tab":              {},
+	"tabs":             {},
+	"target":           {},
+	"task":             {},
+	"test":             {},
+	"token":            {},
 	"trigger":          {},
+	"type":             {},
+	"uncheck":          {},
+	"ungroup":          {},
+	"unhighlight":      {},
+	"update":           {},
 	"version":          {},
+	"wait":             {},
+	"whoami":           {},
 }
 
 var remotePayloadAllowlist = map[string]map[string]struct{}{
@@ -126,6 +217,13 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cli_count":            {},
 		"kind":                 {},
 		"harness":              {},
+	},
+	// Browser tools an agent used besides Orchestrator's own browser, per
+	// session and family from a fixed list. Never a tool name, server,
+	// command or URL.
+	"ao.usage.browser_tool_switch": {
+		"project_telemetry_id": {}, "session_telemetry_id": {}, "kind": {}, "harness": {},
+		"family": {}, "count": {}, "after_ao_browser": {},
 	},
 	// Historical backfill is grouped; new outcomes are one per PR with detail.
 	"ao.usage.worker_pr_associated": {
@@ -178,8 +276,15 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.cli.invoked": {
 		"actor_type":   {},
+		"caller":       {},
 		"command":      {},
 		"command_path": {},
+	},
+	"ao.mcp_tools.called": {
+		"actor_type": {},
+		"caller":     {},
+		"outcome":    {},
+		"tool":       {},
 	},
 	"ao.usage.cli_usage_errors": {
 		"component":    {},
@@ -349,6 +454,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.sessions.spawned": {
 		"created_by":        {},
+		"requested_output":  {},
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"first_for_install": {},
@@ -403,6 +509,32 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"exited_to": {},
 		"state":     {},
 	},
+	// One per notification per channel (in_app, mobile_push; the desktop sends
+	// desktop_os). notification_id_hash is sha256 of the notification ID, so it
+	// joins the desktop and mobile opened events; held_out marks a holdout
+	// suppression. experiment_cohort rides every event as a common property.
+	"ao.notifications.sent": {
+		"type":                 {},
+		"channel":              {},
+		"notification_id_hash": {},
+		"held_out":             {},
+	},
+}
+
+// The session state keys come from the recorder's closed status vocabulary
+// (internal/sessionstates), so the allowlist cannot drift from what it sends.
+func init() {
+	allow := func(name string, keys []string) {
+		if remotePayloadAllowlist[name] == nil {
+			remotePayloadAllowlist[name] = map[string]struct{}{}
+		}
+		for _, k := range keys {
+			remotePayloadAllowlist[name][k] = struct{}{}
+		}
+	}
+	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
+	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
+	allow("ao.cli.active", sessionstates.CountKeys())
 }
 
 type postHogClient interface {
@@ -411,6 +543,7 @@ type postHogClient interface {
 
 // PostHogSink exports allowlisted telemetry events to PostHog.
 type PostHogSink struct {
+	officialBuild    bool
 	apiKey           string
 	host             string
 	defaultAgent     string
@@ -419,11 +552,15 @@ type PostHogSink struct {
 	// env and install carry the segmentation context (OS, arch, CI, install
 	// source, release channel) stamped on every event. See environment.go.
 	env     staticEnvironment
+	machine machineKey
 	install *installContext
 	// experimentCohort is this install's fixed 0-99 bucket (cohort.go). Unset
 	// when it could not be read or assigned, which omits the property.
 	experimentCohort    int
 	hasExperimentCohort bool
+	// firstAppVersion is the version this install first ran (firstversion.go),
+	// stamped as first_app_version. Empty for installs that predate it.
+	firstAppVersion string
 	// ident carries the opt-out switch and the signed-in user attributes. Nil
 	// (zero-value sinks in tests) behaves as anonymous and opted in.
 	ident *Identity
@@ -478,24 +615,33 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &PostHogSink{
-		apiKey:       apiKey,
-		host:         strings.TrimRight(host, "/"),
-		ident:        ident,
-		defaultAgent: safeAgentSlug(defaultAgent),
-		tenure:       newTenureTracker(dataDir, time.Now),
-		env:          detectStaticEnvironment(),
-		install:      newInstallContext("", time.Now),
-		client:       client,
-		log:          telemetryLogger(log),
-		appVersion:   strings.TrimSpace(appVersion),
-		ch:           make(chan queuedPostHogEvent, postHogBufferSize),
-		ctx:          ctx,
-		cancel:       cancel,
+		officialBuild: OfficialBuild,
+		apiKey:        apiKey,
+		host:          strings.TrimRight(host, "/"),
+		ident:         ident,
+		defaultAgent:  safeAgentSlug(defaultAgent),
+		tenure:        newTenureTracker(dataDir, time.Now),
+		env:           detectStaticEnvironment(),
+		install:       newInstallContext("", time.Now),
+		client:        client,
+		log:           telemetryLogger(log),
+		appVersion:    strings.TrimSpace(appVersion),
+		ch:            make(chan queuedPostHogEvent, postHogBufferSize),
+		ctx:           ctx,
+		cancel:        cancel,
 	}
+	s.machine.load(s.env.isContainer, readMachineID)
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
+	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
+}
+
+// SetExecutionEnvironment restores facts captured before daemon env scrubbing.
+// Call only during wiring, before any events are emitted.
+func (s *PostHogSink) SetExecutionEnvironment(isCI, isContainer bool) {
+	s.env.isCI, s.env.isContainer = isCI, isContainer
 }
 
 // SetInstallStateDir points the sink at the directory holding the desktop
@@ -731,6 +877,9 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	// Without this, every daemon event lands with no version at all, so a
 	// failure rate cannot be attributed to a release. Renderer events already
 	// carry app_version; these are the matching daemon-side values.
+	if s.officialBuild {
+		props["official_build"] = true
+	}
 	if s.appVersion != "" {
 		props["app_version"] = s.appVersion
 		props["ao_version"] = s.appVersion
@@ -738,6 +887,11 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		// nightly build carries "-nightly." (CI stamps 0.11.3-nightly.5); plain
 		// semver is stable. The renderer sends the same property.
 		props["version_channel"] = versionChannel(s.appVersion)
+	}
+	// The release this install started on. Unlike app_version it does not move
+	// when the install updates, so installs can be grouped by first release.
+	if s.firstAppVersion != "" {
+		props["first_app_version"] = s.firstAppVersion
 	}
 	// Which agent this install actually defaults to. Without it, "how many people
 	// use Claude versus Codex" is only answerable for sessions that were spawned,
@@ -753,6 +907,7 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		props["active_days"] = activeDays
 		props["tenure"] = string(bucket)
 	}
+	s.machine.stamp(props)
 	if s.env.platform != "" {
 		s.env.stamp(props)
 	}
@@ -830,6 +985,12 @@ func (s *PostHogSink) stampIdentity(props map[string]any) {
 		set["ao_cloud_user_id"] = uid
 	}
 	props["$set"] = set
+	if s.firstAppVersion != "" && uid != "" {
+		// Set once and never overwritten, so the person keeps the release the
+		// install started on. Only for AO Cloud sign-ins, like the desktop
+		// identify() that sends the same.
+		props["$set_once"] = map[string]any{"first_app_version": s.firstAppVersion}
+	}
 	props["$unset"] = stalePersonProperties
 	props["$process_person_profile"] = true
 }
@@ -1007,6 +1168,9 @@ func safeAgentSlug(agent string) string {
 // versionChannel derives stable/nightly from the version string, matching the
 // renderer's versionChannelFrom.
 func versionChannel(appVersion string) string {
+	if strings.Contains(strings.ToLower(appVersion), "-rc.") {
+		return "rc"
+	}
 	if strings.Contains(strings.ToLower(appVersion), "-nightly.") {
 		return "nightly"
 	}

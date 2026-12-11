@@ -7,15 +7,8 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { approvalTimeLeft, useNow } from "./ApprovalPrompt";
 import { offersSiteRule } from "../../lib/approval-site-rule";
+import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
 
-/** "shop.example" for "https://shop.example"; the value itself when it is not a URL. */
-function siteHost(site: string): string {
-	try {
-		return new URL(site).host || site;
-	} catch {
-		return site;
-	}
-}
 
 /**
  * A request from a session the user is not looking at, in the app's notice
@@ -95,9 +88,9 @@ export function ApprovalNoticeCard({
 			    option and the buttons under it all share the card's one left edge. */}
 			<p id={`${id}-help`} className="flex h-4 min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 				{provider ? (
-					<AgentAvatar className="size-3.5 shrink-0" decorative provider={provider} />
+					<AgentAvatar className="size-icon-sm shrink-0" decorative provider={provider} />
 				) : (
-					<CircleAlert className="size-3.5 shrink-0 text-status-needs-you" aria-hidden="true" />
+					<CircleAlert className="size-icon-sm shrink-0 text-status-needs-you" aria-hidden="true" />
 				)}
 				<span className="min-w-0 truncate">
 					<span className="font-medium text-status-needs-you">{what}</span>
@@ -139,7 +132,7 @@ export function ApprovalNoticeCard({
 			{offersSiteRule(request) ? (
 				<label className="mt-2.5 flex items-center gap-2 text-caption leading-4 text-muted-foreground">
 					<Checkbox checked={always} disabled={busy} onCheckedChange={(value) => setAlways(value === true)} />
-					{t("approvals.allowSite", { site: host })}
+					{allowSiteLabel(t, request.category, host)}
 				</label>
 			) : null}
 
@@ -159,16 +152,7 @@ export function ApprovalNoticeCard({
 						{t("approvals.preview")}
 					</Button>
 				) : null}
-				<Button
-					type="button"
-					size="sm"
-					className="min-w-20"
-					disabled={busy}
-					data-approval-allow=""
-					onClick={() => onDecide(always ? "allow-site" : "allow-once")}
-				>
-					{always ? t("approvals.allow") : t("approvals.allowOnce")}
-				</Button>
+				<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} className="min-w-20" />
 			</div>
 		</div>
 	);

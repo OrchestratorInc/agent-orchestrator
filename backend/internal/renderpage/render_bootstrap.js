@@ -9,6 +9,120 @@
 // The messages are the MCP Apps postMessage methods, so this host could later
 // show upstream MCP apps.
 (function () {
+  // Enabled only by the local artifact viewer, never by a page itself.
+  var findEngine, findBindings = [], findRequest, findAnchor, findAnchorQuery, findOpen = false;
+  var findStop, findUnobserve, findMatches, findMatchesGeneration, findStale = false;
+  function findPost(method, params) {
+    window.parent.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
+  }
+  function cancelFind() {
+    if (findStop) findStop.abort();
+    findStop = undefined; findMatches = undefined; findStale = false;
+    if (findEngine) findEngine.clear();
+  }
+  function watchFind() {
+    if (findUnobserve || !findOpen || !document.body) return;
+    // Content that keeps changing must not abort every search: let a running
+    // search finish and paint, then ask for one fresh search. Highlights stay
+    // up until the next result replaces them.
+    findUnobserve = findEngine.observe(document.body, function () {
+      if (!findRequest || !findRequest.query.trim() || !findOpen) return;
+      if (findStop) { findStale = true; return; }
+      findPost("ao/find-changed", { generation: findRequest.generation });
+    });
+  }
+  async function runFind(params) {
+    if (!findEngine || typeof params.query !== "string" || !Number.isSafeInteger(params.generation)) return;
+    if (findRequest && params.generation < findRequest.generation) return;
+    if (!params.query.trim()) { findRequest = params; cancelFind(); return; }
+    var cached = findMatchesGeneration === params.generation && findRequest?.query === params.query ? findMatches : undefined;
+    // Replace the previous search without clearing its highlights: paint swaps them.
+    if (findStop) findStop.abort();
+    findMatches = undefined; findStale = false;
+    if (findRequest?.query !== params.query && findEngine) findEngine.clear();
+    var stop = new AbortController(); findStop = stop;
+    var retain = findAnchorQuery === params.query && !params.reveal && findAnchor;
+    findRequest = params;
+    findPost("ao/find-started", { generation: params.generation });
+    try {
+    var ranges = cached || await findEngine.search(document.body, params.query, stop.signal);
+    if (stop.signal.aborted || findStop !== stop || findRequest !== params) return;
+    findMatches = ranges; findMatchesGeneration = params.generation;
+    var active = Math.max(0, Math.min(ranges.length - 1, Number.isSafeInteger(params.active) ? params.active : 0));
+    var retained = retain ? findEngine.retained(ranges, findAnchor) : -1;
+    if (retained >= 0) active = retained;
+    var range = ranges[active];
+    findAnchorQuery = params.query;
+    findAnchor = findEngine.anchor(range);
+    findEngine.paint(ranges, active, document);
+    if (params.reveal) findEngine.reveal(ranges[active]);
+    findPost("ao/find-result", { generation: params.generation, total: ranges.length, active: active });
+    findStop = undefined;
+    if (findStale) { findStale = false; findPost("ao/find-changed", { generation: params.generation }); }
+    } catch (error) {
+      if (!stop.signal.aborted && findStop === stop) { findStop = undefined; findStale = false; findPost("ao/find-error", { generation: params.generation }); }
+    }
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data, params = data && data.params;
+    if (event.source !== window.parent || !data || data.jsonrpc !== "2.0" || !params || window.parent === window) return;
+    if (data.method === "ao/find-configure" && params.exceptions && Array.isArray(params.bindings)) {
+      if (!findEngine) {
+        findEngine = createArtifactSearchEngine(params.exceptions);
+        findEditableSelector = createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
+        if (!document.body) document.addEventListener("DOMContentLoaded", watchFind, { once: true });
+      }
+      findBindings = params.bindings;
+      findOpen = params.open === true;
+      reportFindFocus();
+      if (findOpen) watchFind();
+      else { cancelFind(); if (findUnobserve) findUnobserve(); findUnobserve = undefined; }
+    } else if (data.method === "ao/find") void runFind(params);
+    else if (data.method === "ao/find-cancel" && Number.isSafeInteger(params.generation) && (!findRequest || params.generation >= findRequest.generation)) {
+      findRequest = { generation: params.generation, query: "" }; cancelFind();
+    }
+  });
+  // Set with the engine, on the host's first configure: before that nothing here
+  // reads it, and the bootstrap must also run where no engine is bundled.
+  var findEditableSelector;
+  var findEditable = false;
+  function editableNode(node) {
+    // Walks out of shadow roots too: an editor may sit inside a component.
+    for (; node; node = node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+      if (node.nodeType === 1 && node.matches(findEditableSelector)) return true;
+    }
+    return false;
+  }
+  // Tells the host whether focus is in the page's own text field or editor,
+  // so an Escape typed there stays the page's and does not close Find.
+  function reportFindFocus() {
+    if (!findEngine) return;
+    var active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    var editable = editableNode(active);
+    if (editable === findEditable) return;
+    findEditable = editable;
+    findPost("ao/find-focus", { editable: editable });
+  }
+  document.addEventListener("focusin", reportFindFocus, true);
+  document.addEventListener("focusout", function () { setTimeout(reportFindFocus, 0); }, true);
+  document.addEventListener("keydown", function (event) {
+    if (!findEngine || event.isComposing || event.repeat) return;
+    var inEditor = event.composedPath().some(function (node) { return node.nodeType === 1 && node.matches(findEditableSelector); });
+    if (event.key === "Escape") {
+      // While Find is open, a plain Escape outside the page's own fields is
+      // Find's: the page does not also act on it. Main reports the key to the
+      // host, which closes Find, so nothing is posted from here.
+      if (findOpen && !inEditor && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); }
+      return;
+    }
+    if (inEditor) return;
+    var matches = findBindings.some(function (binding) {
+      return (String(binding.key).toLowerCase() === String(event.key || "").toLowerCase() || binding.code && binding.code === event.code) &&
+        binding.ctrl === event.ctrlKey && binding.meta === event.metaKey && binding.shift === event.shiftKey && binding.alt === event.altKey;
+    });
+    if (matches) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-open", {}); }
+  }, true);
   var theme = document.getElementById("ao-theme");
   // Created now, so it precedes the page's own styles and they win over it.
   var display = document.createElement("style");
@@ -111,8 +225,150 @@
     window.clearTimeout(restoreTimer);
     scheduleScrollReport();
   }
+  var isParked = false;
+  var audioContexts = [];
+  var suspendedAudio = typeof WeakSet === "function" ? new WeakSet() : null;
+  var resumingAudio = typeof WeakMap === "function" ? new WeakMap() : null;
+  var resumeSeq = 0;
+  function suspendAudioContext(ctx) {
+    if (typeof ctx.suspend !== "function") return;
+    if (suspendedAudio) suspendedAudio.add(ctx);
+    var p = ctx.suspend();
+    if (p && typeof p.catch === "function") p.catch(function () {});
+  }
+  if (framed) {
+    document.addEventListener("play", function (e) {
+      if (!isParked) return;
+      var target = e.target;
+      if (target && typeof target.pause === "function") {
+        try { target.pause(); } catch (err) {}
+      }
+    }, true);
+  }
+  // Media the page never puts in the document (`new Audio(src).play()`) or keeps in
+  // a shadow root is invisible to querySelectorAll and the capture listener above.
+  // Every element play() is called on is watched directly; only elements that are
+  // playing are held, so the set can't grow past what is audible.
+  var playingMedia = typeof Set === "function" ? new Set() : null;
+  var watchedMedia = typeof WeakSet === "function" ? new WeakSet() : null;
+  function onMediaPlay(e) {
+    var el = e.target;
+    if (!isParked) {
+      playingMedia.add(el);
+      return;
+    }
+    try { el.pause(); } catch (err) {}
+  }
+  function onMediaStop(e) {
+    playingMedia.delete(e.target);
+  }
+  function watchMedia(el) {
+    if (!el || watchedMedia.has(el) || typeof el.addEventListener !== "function") return;
+    watchedMedia.add(el);
+    el.addEventListener("play", onMediaPlay);
+    el.addEventListener("pause", onMediaStop);
+    el.addEventListener("ended", onMediaStop);
+    el.addEventListener("emptied", onMediaStop);
+  }
+  var mediaProto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+  var nativePlay = mediaProto && mediaProto.play;
+  if (framed && playingMedia && watchedMedia && typeof nativePlay === "function") {
+    try {
+      mediaProto.play = function () {
+        watchMedia(this);
+        if (isParked) return Promise.resolve();
+        return nativePlay.apply(this, arguments);
+      };
+    } catch (e) {
+      playingMedia = null;
+    }
+  } else {
+    playingMedia = null;
+  }
+  if (framed && typeof window.WeakRef === "function") {
+    ["AudioContext", "webkitAudioContext"].forEach(function (ctorName) {
+      var Orig = window[ctorName];
+      if (typeof Orig !== "function") return;
+      try {
+        var Wrapped = function () {
+          var ctx = Reflect.construct(Orig, arguments, new.target || Orig);
+          audioContexts.push(new window.WeakRef(ctx));
+          var origResume = ctx.resume;
+          if (typeof origResume === "function") {
+            ctx.resume = function () {
+              if (isParked) {
+                suspendAudioContext(ctx);
+                return Promise.resolve();
+              }
+              return origResume.apply(this, arguments);
+            };
+          }
+          if (isParked) suspendAudioContext(ctx);
+          return ctx;
+        };
+        Wrapped.prototype = Orig.prototype;
+        Object.setPrototypeOf(Wrapped, Orig);
+        window[ctorName] = Wrapped;
+      } catch (e) {}
+    });
+  }
+  function setParked(parked) {
+    isParked = parked;
+    if (parked) {
+      try {
+        var media = document.querySelectorAll("audio, video");
+        for (var i = 0; i < media.length; i++) {
+          if (!media[i].paused) media[i].pause();
+        }
+      } catch (e) {}
+      if (playingMedia) {
+        playingMedia.forEach(function (el) {
+          try { if (!el.paused) el.pause(); } catch (e) {}
+        });
+      }
+    }
+    if (!audioContexts.length) return;
+    var alive = [];
+    for (var j = 0; j < audioContexts.length; j++) {
+      var ctx = audioContexts[j].deref();
+      if (!ctx) continue;
+      alive.push(audioContexts[j]);
+      try {
+        if (parked && (ctx.state === "running" || (resumingAudio && resumingAudio.has(ctx)))) {
+          suspendAudioContext(ctx);
+        } else if (!parked && suspendedAudio && suspendedAudio.has(ctx) && typeof ctx.resume === "function") {
+          suspendedAudio.delete(ctx);
+          var token = ++resumeSeq;
+          if (resumingAudio) resumingAudio.set(ctx, token);
+          var res = ctx.resume();
+          if (res && typeof res.then === "function") {
+            (function (targetCtx, targetToken) {
+              res.then(function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+                if (isParked) suspendAudioContext(targetCtx);
+              }, function () {
+                if (resumingAudio && resumingAudio.get(targetCtx) === targetToken) resumingAudio.delete(targetCtx);
+              });
+            })(ctx, token);
+          } else if (resumingAudio && resumingAudio.get(ctx) === token) {
+            resumingAudio.delete(ctx);
+          }
+        }
+      } catch (e) {}
+    }
+    audioContexts = alive;
+  }
+  var pendingCopies = Object.create(null);
   window.addEventListener("message", function (e) {
     var d = e.data;
+    if (e.source === window.parent && d && d.jsonrpc === "2.0" && d.method === undefined && typeof d.id === "string" && pendingCopies[d.id] && (d.error !== undefined || "result" in d)) {
+      var pending = pendingCopies[d.id];
+      delete pendingCopies[d.id];
+      window.clearTimeout(pending.timer);
+      if (d.error !== undefined) pending.reject(pending.error);
+      else pending.resolve();
+      return;
+    }
     var p = d && d.params;
     if (e.source !== window.parent || !d || d.jsonrpc !== "2.0" ||
         d.method !== "ui/notifications/host-context-changed" || !p) return;
@@ -124,8 +380,9 @@
     if (typeof p.zoomRevealPx === "number" && p.zoomRevealPx >= 0) revealPx = p.zoomRevealPx;
     if (p.zoom !== undefined) setZoom(p.zoom, p.zoomAnchor);
     if (p.scrollReport !== undefined) scrollReport = p.scrollReport === true;
-    // The artifact viewer's comments (see applyComments below); only a framed page has them.
-    if (p.comments && framed) applyComments(p.comments);
+    if (p.parked !== undefined) setParked(p.parked === true);
+    // The artifact viewer's comments (see commentMode below); only a framed page has them.
+    if (p.comments && framed) commentMode.apply(p.comments);
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
@@ -144,6 +401,48 @@
     if (id !== undefined) message.id = id;
     window.parent.postMessage(message, "*");
   }
+  function hostCopyText(text, fallbackError) {
+    return new Promise(function (resolve, reject) {
+      var id = "ao-copy-" + (++seq);
+      var err = fallbackError || new Error("Clipboard write failed");
+      var timer = window.setTimeout(function () {
+        if (!pendingCopies[id]) return;
+        delete pendingCopies[id];
+        reject(err);
+      }, 2000);
+      pendingCopies[id] = { resolve: resolve, reject: reject, timer: timer, error: err };
+      notify("ao/clipboard-write", { text: String(text) }, id);
+    });
+  }
+  try {
+    var nav = window.navigator;
+    if (nav) {
+      var clip = nav.clipboard;
+      if (clip && typeof clip.writeText === "function") {
+        var nativeWriteText = clip.writeText.bind(clip);
+        var wrappedWriteText = function (text) {
+          try {
+            return Promise.resolve(nativeWriteText(text)).catch(function (err) {
+              return hostCopyText(text, err);
+            });
+          } catch (err) {
+            return hostCopyText(text, err);
+          }
+        };
+        try {
+          Object.defineProperty(clip, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        } catch (e) {
+          var proto = Object.getPrototypeOf(clip);
+          if (proto) Object.defineProperty(proto, "writeText", { configurable: true, writable: true, value: wrappedWriteText });
+        }
+      } else {
+        Object.defineProperty(nav, "clipboard", {
+          configurable: true,
+          value: { writeText: function (text) { return hostCopyText(text); } },
+        });
+      }
+    }
+  } catch (e) {}
   function zoomRequest(params) {
     notify("ao/zoom", params);
   }
@@ -189,7 +488,7 @@
   }, true);
   document.addEventListener("click", function (event) {
     // In comment mode a click picks an element (below), and no link opens.
-    if (!event.isTrusted || picking) return;
+    if (!event.isTrusted || commentMode.picking()) return;
     for (var node of event.composedPath()) {
       if (!node || node.nodeType !== 1 || node.localName !== "a" || !node.hasAttribute("href")) continue;
       try {
@@ -255,229 +554,10 @@
     if (selectionShown) reportSelection(false);
   }, { capture: true, passive: true });
   var reportedHeight, scheduled = false;
-  // Comments on a local artifact page, for the artifact viewer only (it asks
-  // through host-context-changed). In comment mode the element under the
-  // pointer is outlined and a click on it is reported (ao/commentPick)
-  // instead of acting on the page. Unsent comments' text is tinted with a
-  // numbered pin beside it; a pin click is reported (ao/commentMark). The
-  // host can ask to bring one comment's text into view; its place is then
-  // reported (ao/commentRect) until the host lets it go. Escape is reported
-  // (ao/commentEscape) while the host has comments on, as the page has focus.
-  var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
-  var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
-  function commentUi(node) {
-    return node && node.closest && node.closest("[data-ao-comment-ui]");
-  }
-  function ensureCommentUi() {
-    if (commentStyle) return;
-    commentStyle = document.createElement("style");
-    (document.head || document.documentElement).appendChild(commentStyle);
-    markLayer = document.createElement("div");
-    markLayer.setAttribute("data-ao-comment-ui", "");
-    markLayer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:2147483646";
-    pickBox = document.createElement("div");
-    pickBox.setAttribute("data-ao-comment-ui", "");
-    pickBox.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:3px;display:none";
-    // On the root, not the body: the pins are placed in the root's space, which a positioned body would offset.
-    document.documentElement.appendChild(markLayer);
-    document.documentElement.appendChild(pickBox);
-  }
-  function paintCommentStyle() {
-    if (!commentStyle) return;
-    commentStyle.textContent = "::highlight(ao-comment){background-color:" + tint + "}" +
-      (picking ? "html,html *{cursor:crosshair!important}" : "");
-    pickBox.style.outline = "2px solid " + accent;
-    pickBox.style.outlineOffset = "2px";
-    pickBox.style.background = tint;
-  }
-  // The smallest visible element under the pointer, at least 8x8, not the page itself.
-  function pickable(node) {
-    for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el; el = el.parentElement) {
-      if (el === document.documentElement || el === document.body) return null;
-      if (commentUi(el)) return null;
-      var r = el.getBoundingClientRect();
-      if (r.width >= 8 && r.height >= 8) return el;
-    }
-    return null;
-  }
-  function boxOf(r) {
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
-  }
-  // The outline and pins sit inside the root, which a zoom transforms: a
-  // viewport rectangle (already scaled and scrolled) in the root's own,
-  // unscaled space, where they are placed.
-  function inRoot(r) {
-    var root = document.documentElement.getBoundingClientRect();
-    return { left: (r.left - root.left) / zoom, top: (r.top - root.top) / zoom, width: r.width / zoom, height: r.height / zoom };
-  }
-  function inRootless(r) {
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
-  }
-  function showPickBox(el) {
-    hovered = el;
-    if (!el) { pickBox.style.display = "none"; return; }
-    // Fixed, the box is placed in the viewport, or in the transformed root while zoomed.
-    var r = zoom === 1 ? inRootless(el.getBoundingClientRect()) : inRoot(el.getBoundingClientRect());
-    pickBox.style.display = "block";
-    pickBox.style.left = r.left + "px";
-    pickBox.style.top = r.top + "px";
-    pickBox.style.width = r.width + "px";
-    pickBox.style.height = r.height + "px";
-  }
-  // The page's text without whitespace, each character with its place: built
-  // once per redraw and shared by every mark's search.
-  function textIndex() {
-    var text = "", at = [];
-    if (!document.body) return { text: text, at: at };
-    var walker = document.createTreeWalker(document.body, 4); // NodeFilter.SHOW_TEXT
-    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (commentUi(node.parentElement)) continue;
-      var tag = node.parentElement && node.parentElement.localName;
-      if (tag === "script" || tag === "style") continue;
-      for (var i = 0; i < node.data.length; i++) {
-        if (/\s/.test(node.data[i])) continue;
-        text += node.data[i];
-        at.push([node, i]);
-      }
-    }
-    return { text: text, at: at };
-  }
-  // The first range whose text reads as quote, ignoring whitespace.
-  function findQuote(quote, index) {
-    var wanted = String(quote || "").replace(/\s+/g, "");
-    if (!wanted || !document.body) return null;
-    index = index || textIndex();
-    var text = index.text, at = index.at;
-    var start = text.indexOf(wanted);
-    if (start < 0) return null;
-    var range = document.createRange();
-    range.setStart(at[start][0], at[start][1]);
-    range.setEnd(at[start + wanted.length - 1][0], at[start + wanted.length - 1][1] + 1);
-    return range;
-  }
-  var marksScheduled = false;
-  function scheduleMarks() {
-    if (marksScheduled || !commentOn) return;
-    marksScheduled = true;
-    window.requestAnimationFrame(function () {
-      marksScheduled = false;
-      drawMarks();
-    });
-  }
-  function drawMarks() {
-    if (!markLayer) return;
-    markLayer.textContent = "";
-    var ranges = [], revealed = null;
-    var index = marks.length ? textIndex() : null;
-    marks.forEach(function (mark) {
-      var range = findQuote(mark.quote, index);
-      if (!range) return;
-      ranges.push(range);
-      if (mark.id === revealId) revealed = range;
-      var r = inRoot(range.getBoundingClientRect());
-      var right = inRoot({ left: document.documentElement.clientWidth - 28, top: 0, width: 0, height: 0 }).left;
-      var pin = document.createElement("button");
-      pin.type = "button";
-      pin.setAttribute("data-ao-comment-ui", "");
-      pin.textContent = String(mark.n);
-      pin.style.cssText = "position:absolute;width:20px;height:20px;border-radius:10px 10px 10px 3px;border:0;padding:0;" +
-        "font:600 10px/20px system-ui,sans-serif;text-align:center;cursor:pointer;color:#fff;background:" + accent +
-        ";left:" + right + "px;top:" + r.top + "px";
-      pin.addEventListener("click", function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        notify("ao/commentMark", { id: mark.id });
-      });
-      markLayer.appendChild(pin);
-    });
-    var highlights = window.CSS && window.CSS.highlights;
-    if (highlights && window.Highlight) {
-      if (ranges.length) highlights.set("ao-comment", new window.Highlight(...ranges));
-      else highlights.delete("ao-comment");
-    }
-    if (revealId) notify("ao/commentRect", { id: revealId, rect: revealed ? boxOf(revealed.getBoundingClientRect()) : null });
-  }
-  function applyComments(c) {
-    commentOn = c.on === true;
-    if (!commentOn && !commentStyle) return;
-    ensureCommentUi();
-    picking = commentOn && c.picking === true;
-    if (!commentOn) picked = null;
-    if (typeof c.accent === "string") accent = c.accent;
-    if (typeof c.tint === "string") tint = c.tint;
-    marks = commentOn && Array.isArray(c.marks) ? c.marks.filter(function (m) {
-      return m && typeof m.id === "string" && typeof m.quote === "string" && typeof m.n === "number";
-    }) : [];
-    var nextReveal = commentOn && typeof c.reveal === "string" ? c.reveal : null;
-    var newlyRevealed = nextReveal && nextReveal !== revealId;
-    revealId = nextReveal;
-    if (!picking) showPickBox(null);
-    paintCommentStyle();
-    drawMarks();
-    if (newlyRevealed) {
-      var range = findQuote((marks.filter(function (m) { return m.id === revealId; })[0] || {}).quote);
-      var target = range && range.startContainer.parentElement;
-      if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }
-  document.addEventListener("mousemove", function (e) {
-    if (picking) showPickBox(pickable(e.target));
-  }, true);
-  document.addEventListener("mouseleave", function () {
-    if (picking) showPickBox(null);
-  });
-  // Ahead of the page's own handlers (the bootstrap runs first), so nothing on
-  // the page acts in comment mode: no press opens a menu, no form submits, and
-  // a click on nothing pickable does nothing either.
-  function block(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    e.stopImmediatePropagation();
-  }
-  ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "submit"].forEach(function (type) {
-    document.addEventListener(type, function (e) {
-      if (picking && e.isTrusted && !commentUi(e.target)) block(e);
-    }, true);
-  });
-  document.addEventListener("click", function (e) {
-    if (!picking || !e.isTrusted || commentUi(e.target)) return;
-    block(e);
-    var el = pickable(e.target);
-    if (!el) return;
-    picked = el;
-    // Its text as the page holds it, so findQuote finds it again for the pin; an element
-    // with no text (an image, a chart) sends its name instead, and is told by that.
-    var text = (el.textContent || "").replace(/\s+/g, " ").trim();
-    var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
-    notify("ao/commentPick", { text: text.slice(0, 600), name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
-  }, true);
-  document.addEventListener("keydown", function (e) {
-    if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});
-  }, true);
-  document.addEventListener("scroll", function () {
-    if (picking && hovered) showPickBox(hovered);
-    // Any scroller may move the commented text, the page's or one inside it.
-    if (revealId || marks.length) scheduleMarks();
-    // The new comment's box follows the element it was opened on.
-    if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
-  }, { passive: true, capture: true });
-  window.addEventListener("resize", scheduleMarks);
-  // A page that changes all the time (a counter, an animation) redraws the
-  // pins at most a few times a second, and not at all with none to draw.
-  var mutationTimer = null;
-  if (window.MutationObserver) {
-    new window.MutationObserver(function (list) {
-      if (mutationTimer !== null || !commentOn || (!marks.length && !revealId)) return;
-      for (var i = 0; i < list.length; i++) {
-        if (commentUi(list[i].target)) continue;
-        mutationTimer = window.setTimeout(function () {
-          mutationTimer = null;
-          scheduleMarks();
-        }, 200);
-        return;
-      }
-    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  }
+  // Comments on a local artifact page, for the artifact viewer only (see
+  // pkg/pagecomments/comment_mode.js). Created after the link handler above,
+  // so in comment mode a click on a link picks it instead of opening it.
+  var commentMode = createCommentMode(notify, function () { return zoom; });
   function scheduleHeight() {
     if (scheduled) return;
     scheduled = true;

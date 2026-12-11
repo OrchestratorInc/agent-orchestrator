@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -109,4 +110,9 @@ func TestReplayFailureTerminatesFreshHost(t *testing.T) {
 	default:
 		t.Fatal("replay failure left the fresh host running")
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateStart("relative", ports.PermissionModeBypassPermissions, false, nil)
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/unrealagent")
 }

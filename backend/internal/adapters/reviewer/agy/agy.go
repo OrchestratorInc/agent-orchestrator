@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -23,17 +24,26 @@ import (
 // HarnessID identifies the Agy reviewer adapter.
 const HarnessID domain.ReviewerHarness = "agy"
 
-const minimumVersion = "1.1.6"
+var minimumVersion = minimumVersionFor(runtime.GOOS)
+
+// minimumVersionFor returns the first Agy release with auto mode on goos.
+func minimumVersionFor(goos string) string {
+	if goos == "windows" {
+		return "1.4.4"
+	}
+	return "1.3.5"
+}
 
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
 
-var requiredFlags = []string{"--agent", "--conversation", "--prompt-interactive", "--sandbox"}
+var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox"}
 
 // Reviewer describes Agy's host-trusted interactive lifecycle.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
 	run           func(context.Context, map[string]string, string, ...string) ([]byte, error)
+	hostHome      func() (string, error)
 }
 
 // New returns the experimental host-trusted adapter.
@@ -45,6 +55,7 @@ func New() *Reviewer {
 			cmd.Env = appendEnvironment(os.Environ(), env)
 			return cmd.CombinedOutput()
 		},
+		hostHome: os.UserHomeDir,
 	}
 }
 
@@ -80,6 +91,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := seedTrustedWorkspace(env.ConfigRoot, inv.WorkspacePath); err != nil {
 		return ports.ReviewCommandSpec{}, fmt.Errorf("agy reviewer: seed workspace trust: %w", err)
 	}
+	r.seedHostAuth(env.ConfigRoot)
 	if err := r.verifyCompatibility(ctx, binary, envVars); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
@@ -151,7 +163,23 @@ func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot string
 		return nil
 	}
 	home := shellQuote(configRoot)
-	return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf("Agy is not signed in for reviews. Sign in in this worker session's reviewer home by running `HOME=%s XDG_CONFIG_HOME=%s %s` and choosing a login method, then retry the review. The sign-in applies to this worker session's reviewer only.", home, home, shellQuote(binary))}
+	bin := shellQuote(binary)
+	if localPaths := localCredentialPaths(configRoot); len(localPaths) > 0 {
+		quoted := make([]string, len(localPaths))
+		for i, p := range localPaths {
+			quoted[i] = shellQuote(p)
+		}
+		return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf(
+			"Agy is not signed in for reviews. A reviewer-local credential (%s) is overriding your host sign-in; remove it with `rm %s` to reuse your host Agy login, or sign in inside this reviewer home by running `HOME=%s XDG_CONFIG_HOME=%s %s`, then retry the review.",
+			strings.Join(quoted, ", "),
+			strings.Join(quoted, " "),
+			home, home, bin,
+		)}
+	}
+	return &ports.ReviewerAuthRequiredError{Guidance: fmt.Sprintf(
+		"Agy is not signed in for reviews. Sign in once by running `%s` and choosing a login method, then retry the review. Reviewer sessions reuse your Agy sign-in; if you are already signed in and reuse did not work, sign in inside this reviewer home with `HOME=%s XDG_CONFIG_HOME=%s %s`.",
+		bin, home, home, bin,
+	)}
 }
 
 // shellQuote single-quotes a value for a POSIX shell, so paths with spaces or
@@ -271,6 +299,104 @@ func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	return writePrivateJSON(path, settings)
 }
 
+// oauthTokenFile is the file where Agy stores its OAuth token on Linux and
+// other file-backed installs.
+const oauthTokenFile = "antigravity-oauth-token" //nolint:gosec // filename only, not a credential
+
+var (
+	oauthTokenRelPath = filepath.Join(".gemini", agentagy.CLIStorageDir, oauthTokenFile)
+	keychainRelPaths  = []string{
+		filepath.Join("Library", "Keychains", "login.keychain-db"),
+		filepath.Join("Library", "Keychains", "login.keychain"),
+	}
+)
+
+// localCredentialPaths returns any non-symlink credential files already present
+// inside configRoot (for example from an earlier per-worker sign-in) that
+// shadow the host Agy login.
+func localCredentialPaths(configRoot string) []string {
+	var paths []string
+	candidates := append([]string{oauthTokenRelPath}, keychainRelPaths...)
+	for _, rel := range candidates {
+		p := filepath.Join(configRoot, rel)
+		info, err := os.Lstat(p)
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && !info.IsDir() {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// seedHostAuth best-effort links the host user's existing Agy sign-in into the
+// isolated reviewer home so unattended reviews do not prompt for sign-in on
+// every new worker session (#8962). Link failures never block launch (matching
+// commandcode.linkRealDotfiles): gateway-backed or Windows Credential Manager
+// reviews keep working, and signed-out launches still surface a clear sign-in
+// error from verifySignedIn.
+func (r *Reviewer) seedHostAuth(configRoot string) {
+	homeFn := r.hostHome
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	hostHome, err := homeFn()
+	if err != nil || strings.TrimSpace(hostHome) == "" {
+		return
+	}
+	seedHostAuthFrom(configRoot, hostHome)
+}
+
+func seedHostAuthFrom(configRoot, hostHome string) {
+	hostHome = strings.TrimSpace(hostHome)
+	if hostHome == "" || filepath.Clean(hostHome) == filepath.Clean(configRoot) {
+		return
+	}
+	// File-backed OAuth token (Linux and any install that writes it).
+	_ = linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath))
+	// On macOS, Agy stores its OAuth token in the user's Login Keychain under
+	// ~/Library/Keychains/login.keychain-db. Link only the login keychain file
+	// rather than the whole Keychains directory so Local Items / iCloud
+	// Keychain directories stay outside the reviewer home.
+	for _, rel := range keychainRelPaths {
+		if linkFileIfPresent(filepath.Join(hostHome, rel), filepath.Join(configRoot, rel)) {
+			break
+		}
+	}
+}
+
+// linkFileIfPresent best-effort symlinks dst to src when src exists as a
+// non-directory file. Existing regular files and valid symlinks at dst are
+// preserved; dangling symlinks are replaced. Returns true when src was found
+// (and either linked or already satisfied at dst).
+func linkFileIfPresent(src, dst string) bool {
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if dstInfo, err := os.Lstat(dst); err == nil {
+		if dstInfo.Mode()&os.ModeSymlink == 0 {
+			return true
+		}
+		if _, statErr := os.Stat(dst); statErr == nil {
+			return true
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return false
+		}
+		// Broken/dangling symlink: replace it so the live host credential is used.
+		if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return false
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return false
+	}
+	if err := os.Symlink(src, dst); err != nil && !errors.Is(err, os.ErrExist) {
+		return false
+	}
+	return true
+}
+
 // writePrivateJSON writes value through a private temp file renamed into
 // place, so an existing file with an unusable mode is replaced rather than
 // reused. Directory and storage failures surface as errors.
@@ -300,7 +426,9 @@ func writePrivateJSON(path string, value any) error {
 }
 
 func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
-	argv := []string{binary, "--sandbox"}
+	// Agy's default and accept-edits modes ask before every shell command, which
+	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
+	argv := []string{binary, "--sandbox", "--mode", "auto"}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
 	if model = strings.TrimSpace(model); model != "" {
