@@ -384,7 +384,7 @@ func TestACPToolDetailExtractsWebSearchActionQueryAndURLs(t *testing.T) {
 				"query": "Go slices",
 				"sources": []any{
 					map[string]any{"url": "https://go.dev/blog/slices-intro"},
-					map[string]any{"url": "https://go.dev/blog/slices-intro"},
+					map[string]any{"url": "HTTPS://go.dev/blog/slices-intro"},
 					map[string]any{"url": "HTTPS://pkg.go.dev/slices"},
 					map[string]any{"url": "javascript:alert(1)"},
 				},

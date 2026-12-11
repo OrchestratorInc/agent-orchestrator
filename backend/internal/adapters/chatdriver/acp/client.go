@@ -1843,13 +1843,19 @@ func webSearchActionDetail(raw any) (string, []string) {
 			return
 		}
 		lower := strings.ToLower(u)
-		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		var dedupeKey string
+		switch {
+		case strings.HasPrefix(lower, "http://"):
+			dedupeKey = "http://" + u[len("http://"):]
+		case strings.HasPrefix(lower, "https://"):
+			dedupeKey = "https://" + u[len("https://"):]
+		default:
 			return
 		}
-		if _, dup := seen[u]; dup {
+		if _, dup := seen[dedupeKey]; dup {
 			return
 		}
-		seen[u] = struct{}{}
+		seen[dedupeKey] = struct{}{}
 		urls = append(urls, u)
 	}
 	for _, listKey := range []string{"sources", "results", "urls"} {
