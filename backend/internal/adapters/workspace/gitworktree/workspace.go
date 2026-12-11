@@ -2,7 +2,6 @@ package gitworktree
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -103,7 +103,7 @@ type StaticRepoResolver map[domain.ProjectID]string
 func (r StaticRepoResolver) RepoPath(projectID domain.ProjectID) (string, error) {
 	path := r[projectID]
 	if path == "" {
-		return "", fmt.Errorf("gitworktree: no repo configured for project %q", projectID)
+		return "", errors.Errorf("gitworktree: no repo configured for project %q", projectID)
 	}
 	return path, nil
 }
@@ -166,7 +166,7 @@ func New(opts Options) (*Workspace, error) {
 	}
 	root, err := physicalAbs(opts.ManagedRoot)
 	if err != nil {
-		return nil, fmt.Errorf("gitworktree: managed root: %w", err)
+		return nil, errors.Errorf("gitworktree: managed root: %w", err)
 	}
 	w := &Workspace{
 		binary:      binary,
@@ -200,13 +200,13 @@ func (w *Workspace) ResolveDefaultBranch(ctx context.Context, repoPath, configur
 func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
-		return ports.WorkspaceDefaultBranch{}, fmt.Errorf("gitworktree: repo path: %w", err)
+		return ports.WorkspaceDefaultBranch{}, errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	branch := strings.TrimSpace(configuredBranch)
 	if branch == "" {
 		resolution, fetched, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, true)
 		if err != nil {
-			return ports.WorkspaceDefaultBranch{}, fmt.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
+			return ports.WorkspaceDefaultBranch{}, errors.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 		}
 		return ports.WorkspaceDefaultBranch{
 			Remote:  resolution.Remote,
@@ -265,7 +265,7 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, target ports.WorkspaceDefaultBranch) error {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
-		return fmt.Errorf("gitworktree: repo path: %w", err)
+		return errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	if strings.TrimSpace(target.Remote) == "" {
 		return errors.New("gitworktree: remote is required")
@@ -279,13 +279,13 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 		return nil
 	}
 	if target.BaseRef != wantRef {
-		return fmt.Errorf("gitworktree: invalid default branch target %q (want %q)", target.BaseRef, wantRef)
+		return errors.Errorf("gitworktree: invalid default branch target %q (want %q)", target.BaseRef, wantRef)
 	}
 	if err := w.validateBranch(ctx, repo, target.Branch); err != nil {
 		return err
 	}
 	if _, err := w.run(ctx, w.binary, fetchBranchArgs(repo, target.Remote, target.Branch)...); err != nil {
-		return fmt.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
+		return errors.Errorf("gitworktree: fetch %s %s: %w", target.Remote, target.Branch, err)
 	}
 	return nil
 }
@@ -293,7 +293,7 @@ func (w *Workspace) FetchDefaultBranch(ctx context.Context, repoPath string, tar
 func (w *Workspace) remoteExists(ctx context.Context, repo, remote string) (bool, error) {
 	out, err := w.run(ctx, w.binary, remoteListArgs(repo)...)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: list remotes: %w", err)
+		return false, errors.Errorf("gitworktree: list remotes: %w", err)
 	}
 	for _, candidate := range strings.Fields(string(out)) {
 		if candidate == remote {
@@ -325,7 +325,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 			return ports.WorkspaceInfo{}, err
 		}
 		if exists {
-			return ports.WorkspaceInfo{}, fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, cfg.Branch)
+			return ports.WorkspaceInfo{}, errors.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, cfg.Branch)
 		}
 	}
 	if cfg.FreshBranch && !cfg.RequireNewBranch {
@@ -339,7 +339,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 				break
 			}
 			if suffix > 100 {
-				return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
+				return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
 			}
 			cfg.Branch = fmt.Sprintf("%s-%d", requested, suffix)
 		}
@@ -352,7 +352,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		return ports.WorkspaceInfo{}, err
 	} else if ok {
 		if cfg.FreshBranch {
-			return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: prepared workspace path %q already exists", path)
+			return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: prepared workspace path %q already exists", path)
 		}
 		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
@@ -418,7 +418,7 @@ func (w *Workspace) rollbackPreparedAdd(ctx context.Context, info ports.Workspac
 	if record, ok := findWorktree(records, info.Path); ok {
 		if record.Branch != info.Branch {
 			info.Path = ""
-			return info, fmt.Errorf("gitworktree: prepared path is registered on another branch %q", record.Branch)
+			return info, errors.Errorf("gitworktree: prepared path is registered on another branch %q", record.Branch)
 		}
 		if err := w.Destroy(ctx, info); err != nil {
 			return info, err
@@ -429,7 +429,7 @@ func (w *Workspace) rollbackPreparedAdd(ctx context.Context, info ports.Workspac
 			return info, err
 		}
 		if nonEmpty {
-			return info, fmt.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", info.Path, ports.ErrWorkspaceDirty)
+			return info, errors.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", info.Path, ports.ErrWorkspaceDirty)
 		}
 		if err := os.Remove(info.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return info, err
@@ -453,7 +453,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	}
 	rootRepo, err := physicalAbs(cfg.RootRepoPath)
 	if err != nil {
-		return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: root repo path: %w", err)
+		return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: root repo path: %w", err)
 	}
 	if err := w.enableWorktreeConfig(ctx, rootRepo); err != nil {
 		return ports.WorkspaceProjectInfo{}, err
@@ -478,18 +478,18 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	for _, child := range cfg.Repos {
 		repoPath, err := physicalAbs(child.RepoPath)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
 		}
 		if err := w.enableWorktreeConfig(ctx, repoPath); err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q: %w", child.Name, err)
 		}
 		rel, err := cleanRelativePath(child.RelativePath)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q: %w", child.Name, err)
 		}
 		outPath, err := w.validateManagedPath(filepath.Join(rootPath, filepath.FromSlash(rel)))
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
 		}
 		repos = append(repos, workspaceProjectRepo{
 			name:         child.Name,
@@ -513,7 +513,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			continue
 		}
 		if record.Branch != requestedBranch {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf(
+			return ports.WorkspaceProjectInfo{}, errors.Errorf(
 				"gitworktree: managed path %q already contains branch %q, want %q",
 				repo.outputPath, record.Branch, requestedBranch,
 			)
@@ -547,7 +547,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if i == 0 {
 			refs, err := w.resolveWorkspaceRootRefs(ctx, repos[i].repoPath, repos[i].baseBranch)
 			if err != nil {
-				return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
+				return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
 			}
 			repos[i].seedRef = refs.seedRef
 			repos[i].baseRef = refs.baseRef
@@ -557,7 +557,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			repos[i].seedRef = repos[i].baseRef
 			requestedRef := "origin/" + branch
 			if exists, err := w.refExists(ctx, repos[i].repoPath, requestedRef); err != nil {
-				return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repos[i].name, err)
+				return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repos[i].name, err)
 			} else if exists {
 				repos[i].seedRef = requestedRef
 			}
@@ -565,7 +565,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repos[i].repoPath, branch, repos[i].baseBranch)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
+			return ports.WorkspaceProjectInfo{}, errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
 		}
 		repos[i].seedRef = refs.seedRef
 		repos[i].baseRef = refs.baseRef
@@ -700,7 +700,7 @@ func (w *Workspace) repairWorkspaceRootDefault(ctx context.Context, repo string)
 		return worktreeRefs{}, err
 	}
 	if !exists {
-		return worktreeRefs{}, fmt.Errorf("workspace root local branch %q has no commit", branch)
+		return worktreeRefs{}, errors.Errorf("workspace root local branch %q has no commit", branch)
 	}
 	if _, err := w.run(ctx, w.binary, "-C", repo, "config", "--local", gitdefault.ManagedDefaultConfigKey, branch); err != nil {
 		return worktreeRefs{}, err
@@ -720,7 +720,7 @@ func (w *Workspace) DestroyWorkspaceProject(ctx context.Context, info ports.Work
 		repoPath := wt.RepoPath
 		if repoPath == "" {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("gitworktree: missing repo path for worktree %q", wt.Path)
+				firstErr = errors.Errorf("gitworktree: missing repo path for worktree %q", wt.Path)
 			}
 			continue
 		}
@@ -828,7 +828,7 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 		return err
 	}
 	if _, checkedOut := findWorktreeByBranch(records, info.Branch); checkedOut {
-		return fmt.Errorf("gitworktree: prepared branch %q is still checked out", info.Branch)
+		return errors.Errorf("gitworktree: prepared branch %q is still checked out", info.Branch)
 	}
 	tip, err := w.revParse(ctx, repo, branchRef)
 	if err != nil {
@@ -838,14 +838,14 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 		return nil
 	}
 	if _, err := w.run(ctx, w.binary, "-C", repo, "update-ref", "-d", branchRef, tip); err != nil {
-		return fmt.Errorf("gitworktree: delete unmodified prepared branch %q: %w", info.Branch, err)
+		return errors.Errorf("gitworktree: delete unmodified prepared branch %q: %w", info.Branch, err)
 	}
 	return nil
 }
 
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
 	if info.Path == "" {
-		return ports.WorkspaceReclaimAlreadyAbsent, fmt.Errorf("%w: empty path", ErrUnsafePath)
+		return ports.WorkspaceReclaimAlreadyAbsent, errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
 	repo, err := w.repoPathForInfo(info)
 	if err != nil {
@@ -859,7 +859,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	// being killed concurrently; git worktree metadata is shared per repo.
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
-		return ports.WorkspaceReclaimAlreadyAbsent, fmt.Errorf("gitworktree: repo path: %w", err)
+		return ports.WorkspaceReclaimAlreadyAbsent, errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	defer unlock()
 	// Sampled before any teardown step runs, so it reflects the state this call
@@ -887,7 +887,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 				return reclaim, err
 			}
 			if nonEmpty {
-				return reclaim, fmt.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", path, ports.ErrWorkspaceDirty)
+				return reclaim, errors.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", path, ports.ErrWorkspaceDirty)
 			}
 		}
 	}
@@ -904,7 +904,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 		_, removeErr = w.run(ctx, w.binary, worktreeRemoveArgs(repo, path)...)
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-		return reclaim, fmt.Errorf("gitworktree: worktree prune: %w", err)
+		return reclaim, errors.Errorf("gitworktree: worktree prune: %w", err)
 	}
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
@@ -913,29 +913,29 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 	if rec, ok := findWorktree(records, path); ok {
 		if removeErr != nil {
 			if rec.Locked || isLockedWorktreeRemoveError(removeErr) {
-				return reclaim, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree remove: %w)", path, ports.ErrWorkspaceLocked, removeErr)
+				return reclaim, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree remove: %w)", path, ports.ErrWorkspaceLocked, removeErr)
 			}
 			// Distinguish the dirty-worktree refusal (uncommitted agent work)
 			// from other registration leftovers (e.g. a locked worktree) so the
 			// Session Manager can preserve the workspace without erroring.
 			dirty, statusErr := w.isDirty(ctx, path)
 			if statusErr == nil && dirty {
-				return reclaim, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree remove: %w)", path, ports.ErrWorkspaceDirty, removeErr)
+				return reclaim, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree remove: %w)", path, ports.ErrWorkspaceDirty, removeErr)
 			}
 			if statusErr != nil {
 				// A failed probe must stay visible: without it the caller can't
 				// tell "not dirty" from "couldn't check".
-				return reclaim, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune (worktree remove: %w; dirty probe: %w)", path, removeErr, statusErr)
+				return reclaim, errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune (worktree remove: %w; dirty probe: %w)", path, removeErr, statusErr)
 			}
-			return reclaim, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune (worktree remove: %w)", path, removeErr)
+			return reclaim, errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune (worktree remove: %w)", path, removeErr)
 		}
-		return reclaim, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
+		return reclaim, errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
 	}
 	if err := removeAllWithRetry(ctx, path); err != nil {
 		if errors.Is(err, errRemoveRetryExhausted) {
-			return reclaim, fmt.Errorf("gitworktree: remove unregistered path %q: %w (cause: %w)", path, ports.ErrWorkspaceDeferred, err)
+			return reclaim, errors.Errorf("gitworktree: remove unregistered path %q: %w (cause: %w)", path, ports.ErrWorkspaceDeferred, err)
 		}
-		return reclaim, fmt.Errorf("gitworktree: remove unregistered path %q: %w", path, err)
+		return reclaim, errors.Errorf("gitworktree: remove unregistered path %q: %w", path, err)
 	}
 	return reclaim, nil
 }
@@ -950,7 +950,7 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 // use Destroy, which refuses dirty worktrees via ErrWorkspaceDirty.
 func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
 	if info.Path == "" {
-		return fmt.Errorf("%w: empty path", ErrUnsafePath)
+		return errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
 	repo, err := w.repoPathForInfo(info)
 	if err != nil {
@@ -962,7 +962,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	}
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
-		return fmt.Errorf("gitworktree: repo path: %w", err)
+		return errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	defer unlock()
 	if err := w.requireReachableRepo(repo); err != nil {
@@ -980,7 +980,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 		// started from.
 		if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
 			w.undiscard(discarded, path)
-			return fmt.Errorf("gitworktree: worktree prune: %w", err)
+			return errors.Errorf("gitworktree: worktree prune: %w", err)
 		}
 		w.removeInBackground(discarded)
 		return nil
@@ -989,13 +989,13 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 	// already be gone). We proceed to prune regardless.
 	_, _ = w.run(ctx, w.binary, worktreeForceRemoveArgs(repo, path)...)
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-		return fmt.Errorf("gitworktree: worktree prune: %w", err)
+		return errors.Errorf("gitworktree: worktree prune: %w", err)
 	}
 	// os.RemoveAll as a backstop: cleans up filesystem residue left behind if
 	// git worktree remove --force still left the directory (e.g. files outside
 	// git tracking).
 	if err := removeAllWithRetry(ctx, path); err != nil {
-		return fmt.Errorf("gitworktree: force remove path %q: %w", path, err)
+		return errors.Errorf("gitworktree: force remove path %q: %w", path, err)
 	}
 	return nil
 }
@@ -1012,7 +1012,7 @@ func (w *Workspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) 
 // empty string (and no error) if the worktree is clean.
 func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
 	if info.Path == "" {
-		return "", fmt.Errorf("%w: empty path", ErrUnsafePath)
+		return "", errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
 	if info.SessionID == "" {
 		return "", errors.New("gitworktree: session id is required for StashUncommitted")
@@ -1027,25 +1027,25 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
+			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
 		}
-		return "", fmt.Errorf("gitworktree: stat worktree %q: %w", path, err)
+		return "", errors.Errorf("gitworktree: stat worktree %q: %w", path, err)
 	}
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
 		return "", err
 	}
 	if _, ok := findWorktree(records, path); !ok {
-		return "", fmt.Errorf("gitworktree: worktree %q is not registered: %w", path, ports.ErrWorkspaceStale)
+		return "", errors.Errorf("gitworktree: worktree %q is not registered: %w", path, ports.ErrWorkspaceStale)
 	}
 
 	// Early exit for clean worktrees: nothing to preserve.
 	dirty, err := w.isDirty(ctx, path)
 	if err != nil {
 		if isNotGitRepositoryError(err) {
-			return "", fmt.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
+			return "", errors.Errorf("gitworktree: stale worktree %q: %w", path, ports.ErrWorkspaceStale)
 		}
-		return "", fmt.Errorf("gitworktree: StashUncommitted dirty check: %w", err)
+		return "", errors.Errorf("gitworktree: StashUncommitted dirty check: %w", err)
 	}
 	if !dirty {
 		return "", nil
@@ -1065,7 +1065,7 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// unique name; we close and remove it immediately so git gets an absent path.
 	tmpIdx, err := os.CreateTemp("", "ao-preserve-idx-*")
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: reserve temp index path: %w", err)
+		return "", errors.Errorf("gitworktree: reserve temp index path: %w", err)
 	}
 	tmpIdxPath := tmpIdx.Name()
 	_ = tmpIdx.Close()
@@ -1117,14 +1117,14 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	msg := "ao preserved " + string(info.SessionID)
 	commitOut, err := w.run(ctx, w.binary, commitTreeArgs(path, treeSHA, headSHA, msg)...)
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: commit-tree: %w", err)
+		return "", errors.Errorf("gitworktree: commit-tree: %w", err)
 	}
 	commitSHA := strings.TrimSpace(string(commitOut))
 
 	// Point the preserve ref at the commit.
 	ref := "refs/ao/preserved/" + string(info.SessionID)
 	if _, err := w.run(ctx, w.binary, updateRefArgs(path, ref, commitSHA)...); err != nil {
-		return "", fmt.Errorf("gitworktree: update-ref %q: %w", ref, err)
+		return "", errors.Errorf("gitworktree: update-ref %q: %w", ref, err)
 	}
 	return ref, nil
 }
@@ -1138,7 +1138,7 @@ func isNotGitRepositoryError(err error) bool {
 func (w *Workspace) countIgnoredPaths(ctx context.Context, worktree string) (int, error) {
 	out, err := w.run(ctx, w.binary, ignoredCountArgs(worktree)...)
 	if err != nil {
-		return 0, fmt.Errorf("gitworktree: count ignored: %w", err)
+		return 0, errors.Errorf("gitworktree: count ignored: %w", err)
 	}
 	count := 0
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1158,7 +1158,7 @@ func (w *Workspace) countIgnoredPaths(ctx context.Context, worktree string) (int
 // NEVER deletes the preserve ref on a failed or conflicted apply.
 func (w *Workspace) ApplyPreserved(ctx context.Context, info ports.WorkspaceInfo, ref string) error {
 	if info.Path == "" {
-		return fmt.Errorf("%w: empty path", ErrUnsafePath)
+		return errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
 	if ref == "" {
 		return errors.New("gitworktree: ApplyPreserved: ref must not be empty")
@@ -1167,7 +1167,7 @@ func (w *Workspace) ApplyPreserved(ctx context.Context, info ports.WorkspaceInfo
 	// Resolve the ref to its commit SHA.
 	resolveOut, err := w.run(ctx, w.binary, revParseVerifyArgs(info.Path, ref)...)
 	if err != nil {
-		return fmt.Errorf("gitworktree: ApplyPreserved resolve ref %q: %w", ref, err)
+		return errors.Errorf("gitworktree: ApplyPreserved resolve ref %q: %w", ref, err)
 	}
 	commitSHA := strings.TrimSpace(string(resolveOut))
 
@@ -1181,7 +1181,7 @@ func (w *Workspace) ApplyPreserved(ctx context.Context, info ports.WorkspaceInfo
 	if applyErr != nil {
 		// Any non-zero exit from the merge step is a conflict: keep the ref,
 		// leave conflict markers in place, and surface the sentinel.
-		return fmt.Errorf("%w: %w", ErrPreservedConflict, applyErr)
+		return errors.Errorf("%w: %w", ErrPreservedConflict, applyErr)
 	}
 
 	// Clean apply: remove the preserve ref so it is never replayed twice.
@@ -1214,7 +1214,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 	}
 	out, err := w.run(ctx, w.binary, "-C", path, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return fmt.Errorf("gitworktree: AddExclude resolve git common dir: %w", err)
+		return errors.Errorf("gitworktree: AddExclude resolve git common dir: %w", err)
 	}
 	gitDir := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(gitDir) {
@@ -1222,7 +1222,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 	}
 	infoDir := filepath.Join(gitDir, "info")
 	if err := os.MkdirAll(infoDir, 0o750); err != nil {
-		return fmt.Errorf("gitworktree: AddExclude create info dir: %w", err)
+		return errors.Errorf("gitworktree: AddExclude create info dir: %w", err)
 	}
 	excludePath := filepath.Join(infoDir, "exclude")
 	existing, _ := os.ReadFile(excludePath)
@@ -1237,7 +1237,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 	}
 	f, err := os.OpenFile(excludePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("gitworktree: AddExclude open exclude: %w", err)
+		return errors.Errorf("gitworktree: AddExclude open exclude: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	prefix := ""
@@ -1245,7 +1245,7 @@ func (w *Workspace) AddExclude(ctx context.Context, info ports.WorkspaceInfo, pa
 		prefix = "\n"
 	}
 	if _, err := f.WriteString(prefix + strings.Join(toAdd, "\n") + "\n"); err != nil {
-		return fmt.Errorf("gitworktree: AddExclude write exclude: %w", err)
+		return errors.Errorf("gitworktree: AddExclude write exclude: %w", err)
 	}
 	return nil
 }
@@ -1271,7 +1271,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 
 	head, err := w.run(ctx, w.binary, "-C", path, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe HEAD: %w", err)
+		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe HEAD: %w", err)
 	}
 	branch := strings.TrimSpace(info.Branch)
 	if out, branchErr := w.run(ctx, w.binary, "-C", path, "branch", "--show-current"); branchErr == nil {
@@ -1281,7 +1281,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	}
 	statusOut, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain=v1", "--untracked-files=all")
 	if err != nil {
-		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe status: %w", err)
+		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe status: %w", err)
 	}
 	changes, staged, untracked := parseObservedWorkspaceChanges(string(statusOut), maxObservedWorkspaceChanges)
 
@@ -1290,7 +1290,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	logFormat := "%H%x1f%s%x1f%aI%x1e"
 	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
 	if err != nil {
-		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe log: %w", err)
+		return ports.WorkspaceObservation{}, errors.Errorf("gitworktree: observe log: %w", err)
 	}
 	return ports.WorkspaceObservation{
 		Path:      path,
@@ -1427,7 +1427,7 @@ func (w *Workspace) Restore(ctx context.Context, cfg ports.WorkspaceConfig) (por
 		return ports.WorkspaceInfo{}, err
 	} else if nonEmpty {
 		if cfg.Path == "" {
-			return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: refusing to restore %q: path exists and is not a registered worktree", path)
+			return ports.WorkspaceInfo{}, errors.Errorf("gitworktree: refusing to restore %q: path exists and is not a registered worktree", path)
 		}
 		if _, err := moveStrayPathAside(path); err != nil {
 			return ports.WorkspaceInfo{}, err
@@ -1513,10 +1513,10 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 	info, err := os.Stat(rec.Path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return false, fmt.Errorf("gitworktree: stat registered worktree %q: %w", rec.Path, err)
+			return false, errors.Errorf("gitworktree: stat registered worktree %q: %w", rec.Path, err)
 		}
 		if rec.Locked {
-			return false, fmt.Errorf(
+			return false, errors.Errorf(
 				"%w: %q (branch %q) is registered but its directory is missing; unlock it (`git worktree unlock %s`) and retry, or remove the registration manually",
 				ErrWorktreeLocked, rec.Path, rec.Branch, rec.Path,
 			)
@@ -1524,7 +1524,7 @@ func registeredWorktreeDirMissing(rec worktreeRecord) (bool, error) {
 		return true, nil
 	}
 	if !info.IsDir() {
-		return false, fmt.Errorf("gitworktree: registered worktree %q is not a directory", rec.Path)
+		return false, errors.Errorf("gitworktree: registered worktree %q is not a directory", rec.Path)
 	}
 	return false, nil
 }
@@ -1538,7 +1538,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		return "", err
 	}
 	if conflict, ok := findWorktreeByBranch(records, branch); ok && filepath.Clean(conflict.Path) != filepath.Clean(path) {
-		return "", fmt.Errorf("%w: %q is checked out at %q", ErrBranchCheckedOutElsewhere, branch, conflict.Path)
+		return "", errors.Errorf("%w: %q is checked out at %q", ErrBranchCheckedOutElsewhere, branch, conflict.Path)
 	}
 	// A registration at path whose directory is gone makes a plain add fail
 	// ("is a missing but already registered worktree; use 'add -f' to
@@ -1563,7 +1563,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 	}
 	if localBranch {
 		if requireNewBranch {
-			return "", fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, branch)
+			return "", errors.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, branch)
 		}
 		// Create needs a freshly resolved base for accurate initial diffs even
 		// when the requested branch already exists. Restore already has durable
@@ -1573,14 +1573,14 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 			refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
 			if err != nil {
 				if errors.Is(err, errNoBaseRef) {
-					return "", fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
+					return "", errors.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
 				}
 				return "", err
 			}
 			baseRef = refs.baseRef
 		}
 		if _, err := w.run(ctx, w.binary, worktreeAddBranchArgs(repo, path, branch, force)...); err != nil {
-			return "", fmt.Errorf("gitworktree: worktree add existing branch %q: %w", branch, err)
+			return "", errors.Errorf("gitworktree: worktree add existing branch %q: %w", branch, err)
 		}
 		return baseRef, nil
 	}
@@ -1589,13 +1589,13 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		err = resolveErr
 		if err != nil {
 			if errors.Is(err, errNoBaseRef) {
-				return "", fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
+				return "", errors.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
 			}
 			return "", err
 		}
 		baseRef = refs.baseRef
 		if err := w.addNewBranchWorktree(ctx, repo, branch, path, refs.seedRef, force); err != nil {
-			return "", fmt.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, refs.seedRef, err)
+			return "", errors.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, refs.seedRef, err)
 		}
 		return baseRef, nil
 	}
@@ -1613,7 +1613,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 	// comparison ref remains. Fresh creation returns above after resolving its
 	// seed and comparison refs independently.
 	if err := w.addNewBranchWorktree(ctx, repo, branch, path, seedRef, force); err != nil {
-		return "", fmt.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, seedRef, err)
+		return "", errors.Errorf("gitworktree: worktree add branch %q from %q: %w", branch, seedRef, err)
 	}
 	return baseRef, nil
 }
@@ -1655,10 +1655,10 @@ func (w *Workspace) clearOrphanedWorktreePath(ctx context.Context, repo, path st
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("gitworktree: inspect worktree path %q: %w", path, err)
+		return errors.Errorf("gitworktree: inspect worktree path %q: %w", path, err)
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("%w: %q exists and is not a directory; move or delete it and retry", ErrPathOccupied, path)
+		return errors.Errorf("%w: %q exists and is not a directory; move or delete it and retry", ErrPathOccupied, path)
 	}
 	nonEmpty, err := pathExistsNonEmpty(path)
 	if err != nil || !nonEmpty {
@@ -1669,7 +1669,7 @@ func (w *Workspace) clearOrphanedWorktreePath(ctx context.Context, repo, path st
 		return err
 	}
 	if !orphaned {
-		return fmt.Errorf("%w: %q already exists and is not a git worktree of %q; move or delete it and retry", ErrPathOccupied, path, repo)
+		return errors.Errorf("%w: %q already exists and is not a git worktree of %q; move or delete it and retry", ErrPathOccupied, path, repo)
 	}
 	aside, err := movePathAside(path, ".orphaned-"+time.Now().UTC().Format("20060102T150405Z"))
 	if err != nil {
@@ -1691,7 +1691,7 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: inspect %q: %w", gitFile, err)
+		return false, errors.Errorf("gitworktree: inspect %q: %w", gitFile, err)
 	}
 	if !fi.Mode().IsRegular() {
 		// A directory (a full clone) or a symlink: not a linked worktree.
@@ -1699,7 +1699,7 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 	}
 	data, err := os.ReadFile(gitFile)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: read %q: %w", gitFile, err)
+		return false, errors.Errorf("gitworktree: read %q: %w", gitFile, err)
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
 	gitdir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
@@ -1715,11 +1715,11 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 		// whatever made it unlisted here is not ours to repair.
 		return false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, fmt.Errorf("gitworktree: inspect worktree admin dir %q: %w", gitdir, err)
+		return false, errors.Errorf("gitworktree: inspect worktree admin dir %q: %w", gitdir, err)
 	}
 	out, err := w.run(ctx, w.binary, "-C", repo, "rev-parse", "--git-common-dir")
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: resolve git common dir: %w", err)
+		return false, errors.Errorf("gitworktree: resolve git common dir: %w", err)
 	}
 	commonDir := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(commonDir) {
@@ -1727,11 +1727,11 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 	}
 	adminRoot, err := physicalAbs(filepath.Join(commonDir, "worktrees"))
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: resolve worktree admin root: %w", err)
+		return false, errors.Errorf("gitworktree: resolve worktree admin root: %w", err)
 	}
 	adminDir, err := physicalAbs(gitdir)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: resolve worktree admin dir %q: %w", gitdir, err)
+		return false, errors.Errorf("gitworktree: resolve worktree admin dir %q: %w", gitdir, err)
 	}
 	return filepath.Dir(adminDir) == adminRoot, nil
 }
@@ -1825,10 +1825,10 @@ func (w *Workspace) workspaceProjectBranch(ctx context.Context, repos []workspac
 			return candidate, nil
 		}
 		if requireNewBranch {
-			return "", fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, requested)
+			return "", errors.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, requested)
 		}
 	}
-	return "", fmt.Errorf("gitworktree: could not find free workspace branch for %q", branch)
+	return "", errors.Errorf("gitworktree: could not find free workspace branch for %q", branch)
 }
 
 func (w *Workspace) workspaceProjectBranchFree(ctx context.Context, repos []workspaceProjectRepo, branch string, fresh bool) (bool, error) {
@@ -1861,7 +1861,7 @@ func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, in
 	}
 	out, err := w.run(ctx, w.binary, "-C", repo, "for-each-ref", "--format=%(refname)", "refs/remotes")
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: list remote branches: %w", err)
+		return false, errors.Errorf("gitworktree: list remote branches: %w", err)
 	}
 	for _, ref := range strings.Fields(string(out)) {
 		if strings.HasSuffix(ref, "/"+branch) {
@@ -1884,7 +1884,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 	// addWorktree handles both the ordinary new-branch path and a preparation
 	// recovered after a daemon crash left this branch or registration behind.
 	if _, err := w.addWorktree(ctx, repo.repoPath, repo.outputPath, branch, repo.baseBranch, baseRef, seedRef, false, requireNewBranch); err != nil {
-		return "", fmt.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
+		return "", errors.Errorf("gitworktree: workspace repo %q worktree add branch %q from %q: %w", repo.name, branch, seedRef, err)
 	}
 	return baseSHA, nil
 }
@@ -1892,7 +1892,7 @@ func (w *Workspace) createWorkspaceProjectRepo(ctx context.Context, repo workspa
 func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) error {
 	unlock, err := repoTeardownLock(repo)
 	if err != nil {
-		return fmt.Errorf("gitworktree: repo path: %w", err)
+		return errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	defer unlock()
 	if err := w.requireReachableRepo(repo); err != nil {
@@ -1914,14 +1914,14 @@ func (w *Workspace) forceDestroyPath(ctx context.Context, repo, path string) err
 		return err
 	}
 	if err := removeAllWithRetry(ctx, path); err != nil {
-		return fmt.Errorf("gitworktree: force remove path %q: %w", path, err)
+		return errors.Errorf("gitworktree: force remove path %q: %w", path, err)
 	}
 	return nil
 }
 
 func (w *Workspace) pruneWorktrees(ctx context.Context, repo string) error {
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
-		return fmt.Errorf("gitworktree: worktree prune: %w", err)
+		return errors.Errorf("gitworktree: worktree prune: %w", err)
 	}
 	return nil
 }
@@ -1962,7 +1962,7 @@ func isLockedWorktreeRemoveError(err error) bool {
 func (w *Workspace) revParse(ctx context.Context, repo, ref string) (string, error) {
 	out, err := w.run(ctx, w.binary, "-C", repo, "rev-parse", "--verify", ref)
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: rev-parse %q: %w", ref, err)
+		return "", errors.Errorf("gitworktree: rev-parse %q: %w", ref, err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -1976,9 +1976,9 @@ func (w *Workspace) validateBranch(ctx context.Context, repo, branch string) err
 	// caller's context) says nothing about the name (#5043).
 	var exitErr *exec.ExitError
 	if ctx.Err() != nil || (errors.As(err, &exitErr) && exitErr.ExitCode() == -1) {
-		return fmt.Errorf("gitworktree: branch name check for %q did not finish: %w", branch, errors.Join(err, ctx.Err()))
+		return errors.Errorf("gitworktree: branch name check for %q did not finish: %w", branch, errors.Join(err, ctx.Err()))
 	}
-	return fmt.Errorf("%w: %q (%w)", ErrBranchInvalid, branch, err)
+	return errors.Errorf("%w: %q (%w)", ErrBranchInvalid, branch, err)
 }
 
 // errNoBaseRef is an internal sentinel: every candidate base ref is missing.
@@ -2000,7 +2000,7 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 	resolver := gitdefault.New(w.binary, gitdefault.Runner(w.run))
 	remote, requestedRef, requestedExists, requestedErr := resolver.FindCachedRemoteBranch(ctx, repo, branch)
 	if requestedErr != nil && !errors.Is(requestedErr, gitdefault.ErrUnresolved) {
-		return worktreeRefs{}, fmt.Errorf("gitworktree: inspect requested branch for %q: %w", repo, requestedErr)
+		return worktreeRefs{}, errors.Errorf("gitworktree: inspect requested branch for %q: %w", repo, requestedErr)
 	}
 	resolution, _, err := w.resolveAutomaticDefault(ctx, remoteCtx, repo, false)
 	if err != nil {
@@ -2011,13 +2011,13 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 			if requestedExists {
 				return worktreeRefs{seedRef: requestedRef, baseRef: requestedRef}, nil
 			}
-			return worktreeRefs{}, fmt.Errorf(
+			return worktreeRefs{}, errors.Errorf(
 				"%w: %s; %s and retry",
 				ErrDefaultBranchUnresolved, strings.TrimPrefix(err.Error(), gitdefault.ErrUnresolved.Error()+": "),
 				w.defaultBranchRemedy(ctx, repo),
 			)
 		}
-		return worktreeRefs{}, fmt.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
+		return worktreeRefs{}, errors.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 	}
 	slog.Debug("gitworktree: resolved automatic default branch",
 		"repo", repo,
@@ -2040,7 +2040,7 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 		}
 		return worktreeRefs{seedRef: seedRef, baseRef: resolution.Ref}, nil
 	}
-	return worktreeRefs{}, fmt.Errorf("%w: resolved default branch %q from %q, but ref %q is unavailable", errNoBaseRef, resolution.Branch, resolution.Source, resolution.Ref)
+	return worktreeRefs{}, errors.Errorf("%w: resolved default branch %q from %q, but ref %q is unavailable", errNoBaseRef, resolution.Branch, resolution.Source, resolution.Ref)
 }
 
 // resolveAutomaticDefault resolves a repository's automatic default branch.
@@ -2200,7 +2200,7 @@ func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, br
 	}
 	allCandidates := append([]string{requestedRef}, baseCandidates...)
 	allCandidates = append(allCandidates, fallbackCandidates...)
-	return worktreeRefs{}, fmt.Errorf("%w for branch %q (tried %s)", errNoBaseRef, branch, strings.Join(allCandidates, ", "))
+	return worktreeRefs{}, errors.Errorf("%w for branch %q (tried %s)", errNoBaseRef, branch, strings.Join(allCandidates, ", "))
 }
 
 func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, error) {
@@ -2212,7 +2212,7 @@ func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, erro
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return false, nil
 	}
-	return false, fmt.Errorf("gitworktree: verify ref %q: %w", ref, err)
+	return false, errors.Errorf("gitworktree: verify ref %q: %w", ref, err)
 }
 
 // isDirty reports whether the worktree at path has uncommitted changes or
@@ -2221,7 +2221,7 @@ func (w *Workspace) refExists(ctx context.Context, repo, ref string) (bool, erro
 func (w *Workspace) isDirty(ctx context.Context, path string) (bool, error) {
 	out, err := w.run(ctx, w.binary, statusPorcelainArgs(path)...)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: status %q: %w", path, err)
+		return false, errors.Errorf("gitworktree: status %q: %w", path, err)
 	}
 	return strings.TrimSpace(string(out)) != "", nil
 }
@@ -2231,11 +2231,11 @@ func (w *Workspace) listRecords(ctx context.Context, repo string) ([]worktreeRec
 	if err != nil {
 		// repo is always a registered project repository, so a missing .git
 		// here is the project's, not a session worktree's (#8905).
-		return nil, fmt.Errorf("gitworktree: worktree list: %w", notARepoAt(repo, err))
+		return nil, errors.Errorf("gitworktree: worktree list: %w", notARepoAt(repo, err))
 	}
 	records, err := parseWorktreePorcelain(string(out))
 	if err != nil {
-		return nil, fmt.Errorf("gitworktree: parse worktree list: %w", err)
+		return nil, errors.Errorf("gitworktree: parse worktree list: %w", err)
 	}
 	return records, nil
 }
@@ -2246,11 +2246,11 @@ func (w *Workspace) repoPath(project domain.ProjectID) (string, error) {
 		return "", err
 	}
 	if repo == "" {
-		return "", fmt.Errorf("gitworktree: no repo configured for project %q", project)
+		return "", errors.Errorf("gitworktree: no repo configured for project %q", project)
 	}
 	abs, err := physicalAbs(repo)
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: repo path: %w", err)
+		return "", errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	return abs, nil
 }
@@ -2259,7 +2259,7 @@ func (w *Workspace) repoPathForInfo(info ports.WorkspaceInfo) (string, error) {
 	if info.RepoPath != "" {
 		repo, err := physicalAbs(info.RepoPath)
 		if err != nil {
-			return "", fmt.Errorf("gitworktree: repo path: %w", err)
+			return "", errors.Errorf("gitworktree: repo path: %w", err)
 		}
 		return repo, nil
 	}
@@ -2278,14 +2278,14 @@ func (w *Workspace) requireReachableRepo(repo string) error {
 	if info, err := os.Stat(repo); err == nil && info.IsDir() {
 		return nil
 	}
-	return fmt.Errorf("gitworktree: repository %q is no longer on disk: %w", repo, ports.ErrWorkspaceRepoUnavailable)
+	return errors.Errorf("gitworktree: repository %q is no longer on disk: %w", repo, ports.ErrWorkspaceRepoUnavailable)
 }
 
 func (w *Workspace) repoPathForConfig(cfg ports.WorkspaceConfig) (string, error) {
 	if cfg.RepoPath != "" {
 		repo, err := physicalAbs(cfg.RepoPath)
 		if err != nil {
-			return "", fmt.Errorf("gitworktree: repo path: %w", err)
+			return "", errors.Errorf("gitworktree: repo path: %w", err)
 		}
 		return repo, nil
 	}
@@ -2308,12 +2308,12 @@ func (w *Workspace) enableWorktreeConfig(ctx context.Context, repo string) error
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("gitworktree: inspect repository metadata: %w", err)
+		return errors.Errorf("gitworktree: inspect repository metadata: %w", err)
 	}
 	args := []string{"-C", repo, "config", "extensions.worktreeConfig", "true"}
 	cmd := aoprocess.CommandContext(ctx, w.binary, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gitworktree: enable per-worktree config: %w", commandError{
+		return errors.Errorf("gitworktree: enable per-worktree config: %w", commandError{
 			args: append([]string{w.binary}, args...), output: string(out), err: err,
 		})
 	}
@@ -2392,10 +2392,10 @@ func validateWorkspaceProjectConfig(cfg ports.WorkspaceProjectConfig) error {
 			return err
 		}
 		if strings.TrimSpace(repo.RepoPath) == "" {
-			return fmt.Errorf("gitworktree: child repo %q path is required", repo.Name)
+			return errors.Errorf("gitworktree: child repo %q path is required", repo.Name)
 		}
 		if _, err := cleanRelativePath(repo.RelativePath); err != nil {
-			return fmt.Errorf("gitworktree: child repo %q: %w", repo.Name, err)
+			return errors.Errorf("gitworktree: child repo %q: %w", repo.Name, err)
 		}
 	}
 	return nil
@@ -2408,10 +2408,10 @@ func validateWorkspaceProjectConfig(cfg ports.WorkspaceProjectConfig) error {
 // or the special `.`/`..` components at the source.
 func validatePathComponent(name, value string) error {
 	if strings.ContainsAny(value, `/\`) {
-		return fmt.Errorf("%w: %s %q must not contain path separators", ErrUnsafePath, name, value)
+		return errors.Errorf("%w: %s %q must not contain path separators", ErrUnsafePath, name, value)
 	}
 	if value == "." || value == ".." {
-		return fmt.Errorf("%w: %s %q must not be a path-traversal component", ErrUnsafePath, name, value)
+		return errors.Errorf("%w: %s %q must not be a path-traversal component", ErrUnsafePath, name, value)
 	}
 	return nil
 }
@@ -2466,29 +2466,29 @@ func cleanRelativePath(path string) (string, error) {
 		return "", errors.New("relative path is required")
 	}
 	if strings.HasPrefix(rel, "/") {
-		return "", fmt.Errorf("%w: relative path %q must not be absolute", ErrUnsafePath, path)
+		return "", errors.Errorf("%w: relative path %q must not be absolute", ErrUnsafePath, path)
 	}
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", fmt.Errorf("%w: relative path %q escapes the workspace root", ErrUnsafePath, path)
+		return "", errors.Errorf("%w: relative path %q escapes the workspace root", ErrUnsafePath, path)
 	}
 	return clean, nil
 }
 
 func (w *Workspace) validateManagedPath(path string) (string, error) {
 	if path == "" {
-		return "", fmt.Errorf("%w: empty path", ErrUnsafePath)
+		return "", errors.Errorf("%w: empty path", ErrUnsafePath)
 	}
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("%w: %q is not absolute", ErrUnsafePath, path)
+		return "", errors.Errorf("%w: %q is not absolute", ErrUnsafePath, path)
 	}
 	clean := filepath.Clean(path)
 	if clean != path {
-		return "", fmt.Errorf("%w: %q is not clean", ErrUnsafePath, path)
+		return "", errors.Errorf("%w: %q is not clean", ErrUnsafePath, path)
 	}
 	physical, err := physicalAbs(clean)
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: resolve path %q: %w", path, err)
+		return "", errors.Errorf("gitworktree: resolve path %q: %w", path, err)
 	}
 	clean = physical
 	inside, err := pathWithin(w.managedRoot, clean)
@@ -2496,7 +2496,7 @@ func (w *Workspace) validateManagedPath(path string) (string, error) {
 		return "", err
 	}
 	if !inside || clean == w.managedRoot {
-		return "", fmt.Errorf("%w: %q is outside managed root %q", ErrUnsafePath, clean, w.managedRoot)
+		return "", errors.Errorf("%w: %q is outside managed root %q", ErrUnsafePath, clean, w.managedRoot)
 	}
 	return clean, nil
 }
@@ -2504,7 +2504,7 @@ func (w *Workspace) validateManagedPath(path string) (string, error) {
 func pathWithin(root, path string) (bool, error) {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: compare paths: %w", err)
+		return false, errors.Errorf("gitworktree: compare paths: %w", err)
 	}
 	return rel == "." || (rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))), nil
 }
@@ -2536,7 +2536,7 @@ func pathExistsNonEmpty(path string) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	return false, fmt.Errorf("gitworktree: inspect path %q: %w", path, err)
+	return false, errors.Errorf("gitworktree: inspect path %q: %w", path, err)
 }
 
 func moveStrayPathAside(path string) (string, error) {
@@ -2554,14 +2554,14 @@ func movePathAside(path, suffix string) (string, error) {
 		if _, err := os.Lstat(candidate); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("gitworktree: inspect move-aside destination %q: %w", candidate, err)
+			return "", errors.Errorf("gitworktree: inspect move-aside destination %q: %w", candidate, err)
 		}
 		if err := os.Rename(path, candidate); err != nil {
-			return "", fmt.Errorf("gitworktree: move path %q aside to %q: %w", path, candidate, err)
+			return "", errors.Errorf("gitworktree: move path %q aside to %q: %w", path, candidate, err)
 		}
 		return candidate, nil
 	}
-	return "", fmt.Errorf("gitworktree: move path %q aside: no available destination", path)
+	return "", errors.Errorf("gitworktree: move path %q aside: no available destination", path)
 }
 
 func runCommand(ctx context.Context, binary string, args ...string) ([]byte, error) {

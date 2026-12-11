@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionid"
 )
@@ -203,7 +203,7 @@ func (*Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookConf
 	}
 	path := filepath.Join(cfg.DataDir, "agent-launches", "memcode", cfg.SessionID)
 	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("memcode cleanup: %w", err)
+		return errors.Errorf("memcode cleanup: %w", err)
 	}
 	return nil
 }
