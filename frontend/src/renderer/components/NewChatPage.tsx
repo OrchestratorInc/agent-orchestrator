@@ -250,12 +250,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// A send whose response was lost is retried with the same request id. It is saved
 	// with its project and request, so the retry repeats exactly that request, even
 	// after a reload; the page returns to that project until it is resolved.
-	// A New Task request made while a send starts its session lets that send finish
-	// in the background: the page becomes a fresh new chat at once, and a send from
-	// an earlier generation of the page neither navigates nor touches what it shows.
+	// Bumped when a New Task request leaves a starting send to finish in the background.
 	const pageGeneration = useRef(0);
-	// Sends let go that way, until they settle. One the composer then still holds
-	// (its answer was lost) is this page's pending launch again.
 	const detachedSends = useRef(new Set<string>());
 	const savedLaunch = readPendingLaunch(hostKey, draftScope);
 	const pendingLaunch = savedLaunch && !detachedSends.current.has(savedLaunch.clientMessageId) ? savedLaunch : undefined;
@@ -346,7 +342,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			// A page that has since become a fresh new chat already let this send go.
 			if (!mounted.current || pageGeneration.current !== generation) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
@@ -405,7 +400,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			// A send held while an earlier one started also waits for that start to finish.
 			if (!(await until(() => !mounted.current || (taskRef.current.canSubmit && !taskRef.current.isSubmitting) || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
@@ -442,7 +436,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			setReportedSendError(refused.message);
 			throw refused;
 		} finally {
-			// Settled: one the composer still holds is the page's pending launch again.
 			if (detachedSends.current.delete(clientMessageId)) setLaunchRevision((revision) => revision + 1);
 		}
 	};
@@ -502,13 +495,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	};
 
 	const pending = Boolean(echo);
-	// ⌘N or any other New Task request while the session starts: a fresh new chat now.
 	const resetNonce = useUiStore((state) => state.newChatResetNonce);
 	const seenResetNonce = useRef(resetNonce);
 	useEffect(() => {
 		if (seenResetNonce.current === resetNonce) return;
 		seenResetNonce.current = resetNonce;
-		if (!echo) return;
+		// A fallback start still shows its brief in the box, so it keeps the page until it settles.
+		if (!echo || fallbackInFlight.current) return;
 		pageGeneration.current += 1;
 		detachedSends.current.add(echo.clientMessageId);
 		setEcho(undefined);

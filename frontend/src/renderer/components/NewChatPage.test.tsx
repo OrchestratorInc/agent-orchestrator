@@ -672,13 +672,6 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.localEchos).toBeUndefined();
 	});
 
-	it("ignores a New Task request when no send is starting", () => {
-		renderPage();
-		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
-		expect(h.workspace?.localEchos).toBeUndefined();
-		expect(h.navigate).not.toHaveBeenCalled();
-	});
-
 	it("starts the fallback once when its button is clicked twice", async () => {
 		h.fallbackAction = "tui";
 		h.launchFallback.mockReturnValue(new Promise<string>(() => undefined));

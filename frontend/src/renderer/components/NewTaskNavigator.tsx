@@ -88,7 +88,6 @@ export function NewTaskNavigator() {
 			setDialog((current) => current.open ? current : { open: true, projectId, hostId });
 			return;
 		}
-		// A page still starting a session opens a fresh chat now rather than once the session exists.
 		useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 }));
 		void navigate({
 			to: "/new",
