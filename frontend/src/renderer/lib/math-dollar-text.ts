@@ -1,5 +1,6 @@
 // Pandoc's `$…$` rule, as @pierre/words streams it, so a price like "$5 and $10" is never a formula.
-import type { Code, Construct, State, TokenizeContext, Tokenizer } from "micromark-util-types";
+import { math } from "micromark-extension-llm-math";
+import type { Code, Construct, Extension, State, TokenizeContext, Tokenizer } from "micromark-util-types";
 
 // micromark codes: EOF is null, line endings and tabs are negative.
 const DOLLAR = 36;
@@ -11,7 +12,7 @@ function isLineEnding(code: Code): boolean {
 }
 
 function isSpaceOrLineEnding(code: Code): boolean {
-	return code === null || code < 0 || code === SPACE;
+	return code === null || code < 0 || /\s/u.test(String.fromCodePoint(code));
 }
 
 function isIndent(code: Code): boolean {
@@ -100,11 +101,27 @@ const tokenizeDollarText: Tokenizer = function (this: TokenizeContext, effects, 
 };
 
 function previousAllowsOpen(this: TokenizeContext, code: Code): boolean {
-	return code !== DOLLAR || this.events.at(-1)?.[1].type === "characterEscape";
+	const last = this.events.at(-1)?.[1].type;
+	return code !== DOLLAR || last === "characterEscape" || last === "mathText";
 }
 
-export const dollarMathText: Construct = {
+const dollarMathText: Construct = {
 	name: "dollarMathText",
 	tokenize: tokenizeDollarText,
 	previous: previousAllowsOpen,
 };
+
+export function dollarMath(): Extension {
+	const extension = math({ singleDollarTextMath: false });
+	const doubleDollar = extension.text![DOLLAR] as Construct;
+	// micromark tries every `$` construct where any one may start; the package asserts its own rule.
+	const guardedDoubleDollar: Construct = {
+		...doubleDollar,
+		tokenize(effects, ok, nok) {
+			const after = this.previous === DOLLAR && this.events.at(-1)?.[1].type !== "characterEscape";
+			return after ? nok : doubleDollar.tokenize.call(this, effects, ok, nok);
+		},
+	};
+	extension.text![DOLLAR] = [dollarMathText, guardedDoubleDollar];
+	return extension;
+}

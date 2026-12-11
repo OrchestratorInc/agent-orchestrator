@@ -21,17 +21,13 @@
 
 import type { Nodes } from "mdast";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-llm-math";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
-import { dollarMathText } from "./math-dollar-text";
-
-const DOLLAR = 36;
+import { dollarMath } from "./math-dollar-text";
 
 export function remarkMath(this: Processor) {
 	const data = this.data();
-	// The package keeps `$$…$$`, `\(…\)` and `\[…\]`; single `$…$` is ours.
-	(data.micromarkExtensions ??= []).push(math({ singleDollarTextMath: false }), { text: { [DOLLAR]: dollarMathText } });
+	(data.micromarkExtensions ??= []).push(dollarMath());
 	(data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
 }
 
