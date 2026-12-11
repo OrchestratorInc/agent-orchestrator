@@ -105,6 +105,7 @@ export function unresolvedPayloads(payloads: readonly SharePayload[]): ResolvedS
 			mimeType: payload.mimeType,
 			contentUri: payload.value,
 			contentMimeType: payload.mimeType,
+			originalName: fileName(payload.value),
 		} as ResolvedSharePayload];
 	});
 }
@@ -179,6 +180,16 @@ function holdsFiles(payloads: readonly SharePayload[]): boolean {
 	return payloads.some((payload) => (payload.shareType !== "text" && payload.shareType !== "url") || /^(?:content|file):/i.test(payload.value));
 }
 
+// The iOS extension stores each file as <uuid>/<original name>.
+function fileName(uri: string): string | null {
+	if (!/^file:/i.test(uri)) return null;
+	try {
+		return decodeURIComponent(uri.split(/[?#]/)[0].split("/").pop() ?? "") || null;
+	} catch {
+		return null;
+	}
+}
+
 let taking = false;
 
 function joinShares(held: IncomingShare | null, share: IncomingShare): IncomingShare {
@@ -238,8 +249,8 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	const read = JSON.stringify(raw);
 	try {
 		const allowed = raw.filter(allowedPayload);
-		// Resolving fetches every link, so text and links are taken as written.
-		const payloads = holdsFiles(allowed)
+		// Resolving fetches links: Android only without a file, iOS always.
+		const payloads = Platform.OS === "android" && holdsFiles(allowed)
 			? (await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(allowed))).filter(allowedPayload)
 			: unresolvedPayloads(allowed);
 		let folder: Directory | undefined;

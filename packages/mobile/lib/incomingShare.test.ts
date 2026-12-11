@@ -83,6 +83,7 @@ describe("takeIncomingShare", () => {
 		sharing.payloads = [];
 		sharing.clear.mockClear();
 		sharing.resolve.mockReset();
+		platform.OS = "ios";
 	});
 
 	it("reads nothing when nothing was shared", async () => {
@@ -120,6 +121,17 @@ describe("takeIncomingShare", () => {
 		await expect(share?.files[0]?.readData()).resolves.toBe("AAAA");
 	});
 
+	it("never fetches a link shared with a file on iOS, and names the file from its stored path", async () => {
+		sharing.payloads = [
+			{ value: "https://example.com/magic?token=1", shareType: "url", mimeType: "text/plain" } as ResolvedSharePayload,
+			{ value: "file:///group/Library/Caches/expo-sharing/0A1B/My%20Screenshot.png", shareType: "image", mimeType: "image/png" } as ResolvedSharePayload,
+		];
+		const share = await takeIncomingShare();
+		expect(sharing.resolve).not.toHaveBeenCalled();
+		expect(share?.text).toBe("https://example.com/magic?token=1");
+		expect(share?.files.map((file) => file.name)).toEqual(["My Screenshot.png"]);
+	});
+
 	it("drops what points back into the app on Android, and reads nothing if that was all", async () => {
 		platform.OS = "android";
 		try {
@@ -140,9 +152,10 @@ describe("takeIncomingShare", () => {
 	});
 
 	it("leaves a share that arrived during the read for the next one, and says one is waiting", async () => {
+		platform.OS = "android";
 		const waiting = vi.fn();
 		const stop = onShareWaiting(waiting);
-		sharing.payloads = [image("first.png")];
+		sharing.payloads = [image("first.png", "content://media/1")];
 		sharing.resolve.mockImplementation(async () => {
 			const first = sharing.payloads;
 			sharing.payloads = [image("second.png")];
@@ -153,6 +166,7 @@ describe("takeIncomingShare", () => {
 		expect(sharing.clear).not.toHaveBeenCalled();
 		expect(waiting).toHaveBeenCalledTimes(1);
 		stop();
+		platform.OS = "ios";
 	});
 });
 
