@@ -11,6 +11,7 @@ const cloud = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
+	updateAgentAccount: vi.fn(),
 	listUserProviderConnections: vi.fn(),
 	listAgentAccountLimits: vi.fn(),
 }));
@@ -145,6 +146,35 @@ describe("CloudAgentAccountsPanel", () => {
 		await user.click(within(dialog).getByRole("button", { name: "Remove account" }));
 		expect(cloud.removeAgentAccount).toHaveBeenCalledWith("a-3");
 		expect(await within(dialog).findByText("A live session runs on this account.")).toBeInTheDocument();
+	});
+
+	it("edits an account's name and color, and only its name on a control plane without colors", async () => {
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+			account({ id: "a-1", email: "work@example.com", color: "blue", isDefault: true }),
+			account({ id: "a-2", name: "Personal", email: "me@example.com", color: "" }),
+			account({ id: "a-3", credentialType: "api_key" }),
+		] });
+		cloud.updateAgentAccount.mockResolvedValue({ agentAccount: account({ id: "a-2" }) });
+		const user = userEvent.setup();
+		renderPanel();
+		await screen.findByText("work@example.com");
+
+		await user.click(within(row("a-2")).getByRole("button", { name: "Edit" }));
+		let dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByRole("radio", { name: /Blue, used by/ })).toBeDisabled();
+		await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Home");
+		await user.click(within(dialog).getByRole("radio", { name: "Green" }));
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(cloud.updateAgentAccount).toHaveBeenCalledWith("a-2", { name: "Home", color: "green" });
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		await user.click(within(row("a-3")).getByRole("button", { name: "Edit" }));
+		dialog = await screen.findByRole("dialog");
+		expect(within(dialog).queryByRole("radiogroup")).toBeNull();
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Key");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		expect(cloud.updateAgentAccount).toHaveBeenLastCalledWith("a-3", { name: "Key" });
 	});
 
 	it("opens on adding an account while the agent has none", async () => {

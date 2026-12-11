@@ -12,7 +12,7 @@ import { useEffect, useRef } from "react";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
-import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
@@ -162,8 +162,8 @@ export function useCloudAgentAccountActions() {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();
 		},
-		rename: async (accountId: string, name: string) => {
-			await client.renameAgentAccount(accountId, name);
+		update: async (accountId: string, change: CloudCpUpdateAgentAccountRequest) => {
+			await client.updateAgentAccount(accountId, change);
 			await refresh();
 		},
 		remove: async (accountId: string) => {
