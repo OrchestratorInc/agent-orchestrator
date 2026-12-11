@@ -45,7 +45,6 @@ import {
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
-	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -616,7 +615,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -645,7 +643,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -656,7 +653,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -666,7 +662,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1414,15 +1410,6 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={t("pullRequests.title")}
-						/>
-					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}

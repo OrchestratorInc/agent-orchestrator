@@ -6,7 +6,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
-import { cancelMove } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import type { WorkspaceSession } from "../types/workspace";
 import { useMoveSession, useMoveTargets } from "./useMoveSession";
@@ -78,7 +77,6 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	// The banner already shows this session's move, with its own way to finish it.
 	const inBanner = useMoveStore((store) => Boolean(session && store.moves[moveKey(session.hostId, session.id)]));
 	if (!pending || !session || session.isTerminated || inBanner) return undefined;
-	const source = { client: clientForSessionHost(session.hostId), hostId: session.hostId ?? LOCAL_HOST, sessionId: session.id, label: "" };
 	const target = targets.find((each) => (each.hostId === LOCAL_HOST ? machineId : each.hostId) === pending.hostId && each.projectId === pending.projectId);
 	return {
 		label: pending.label,
@@ -87,7 +85,7 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 		keepHere: async () => {
 			setKeeping(true);
 			try {
-				await cancelMove(source, pending.transferId);
+				await move?.keepHere(pending.transferId);
 			} finally {
 				setKeeping(false);
 				void queryClient.invalidateQueries({ queryKey: ["session-moved-to"] });

@@ -107,12 +107,7 @@ func writeTransferTar(dir, archive string, names []string) (int64, error) {
 
 // unpackTransfer writes the bundle and the conversation an archive holds into
 // dir. Any other entry fails it.
-func unpackTransfer(archive, dir string) error {
-	f, err := os.Open(archive)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
+func unpackTransfer(f io.Reader, dir string) error {
 	tr := tar.NewReader(f)
 	seen := map[string]bool{}
 	for {

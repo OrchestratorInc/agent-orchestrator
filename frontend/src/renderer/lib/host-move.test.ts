@@ -288,15 +288,15 @@ describe("moveSession", () => {
 		expect(refused.message).toBe("MacBook B is not reachable");
 		expect(before.source.calls).toEqual([]);
 
-		const during = hosts();
+		const during = hosts(undefined, () => offline);
 		(during.target.client as unknown as { PUT: () => Promise<unknown> }).PUT = async () => offline;
 		const cut = (await moveSession(during.input).catch((e: unknown) => e)) as MoveError;
-		expect([cut.step, cut.message]).toEqual(["copy", "MacBook B is not reachable"]);
-		expect(during.source.calls).toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
+		expect([cut.code, cut.message]).toEqual(["RECEIVE_UNCONFIRMED", "MacBook B is not reachable"]);
+		expect(during.source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
 	});
 
-	it("names the computer a copy cannot reach and resumes the source", async () => {
-		const { source, target, input } = hosts();
+	it("resumes the source when the destination confirms the copy did not arrive", async () => {
+		const { source, target, input } = hosts(undefined, () => ({ error: { code: "TRANSFER_ARCHIVE_INVALID", message: "not uploaded" } }));
 		const targetClient = target.client as unknown as { PUT: () => Promise<unknown> };
 		targetClient.PUT = () => Promise.reject(new TypeError("Failed to fetch"));
 		const error = (await moveSession(input).catch((e: unknown) => e)) as MoveError;
@@ -313,6 +313,11 @@ describe("moveSession", () => {
 		const result = await moveSession(delivered.input);
 		expect([result.sessionId, result.committed]).toEqual(["web-9", true]);
 		expect(delivered.source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/transfer/cancel");
+
+		const uncertain = hosts(undefined, () => ({ error: { code: "TRANSFER_UNCONFIRMED", message: "try again" } }));
+		(uncertain.target.client as unknown as { PUT: () => Promise<unknown> }).PUT = async () => failedCopy;
+		await expect(moveSession(uncertain.input)).rejects.toMatchObject({ code: "RECEIVE_UNCONFIRMED" });
+		expect(uncertain.source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/transfer/cancel");
 
 		const missing = hosts(undefined, () => ({ error: { code: "TRANSFER_ARCHIVE_INVALID", message: "not uploaded" } }));
 		(missing.target.client as unknown as { PUT: () => Promise<unknown> }).PUT = async () => failedCopy;

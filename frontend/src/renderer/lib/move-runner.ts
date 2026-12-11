@@ -39,7 +39,6 @@ export function showMove(key: string): () => void {
 
 export const moveShown = (key: string) => (useMoveStore.getState().shown[key] ?? 0) > 0;
 
-const cancelled = new Set<string>();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function update(key: string, next: Partial<MoveState>) {
@@ -65,7 +64,6 @@ export function askMove(key: string, target: MoveTarget, title?: string) {
 /** Stops a move that is still waiting for its turn to end. */
 export function cancelWaitingMove(key: string) {
 	if (useMoveStore.getState().moves[key]?.phase !== "waiting") return;
-	cancelled.add(key);
 	clearMove(key);
 }
 
@@ -90,7 +88,6 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 	// A second start while one runs, such as a double click, is ignored.
 	const phase = useMoveStore.getState().moves[key]?.phase;
 	if (phase === "waiting" || phase === "moving") return;
-	cancelled.delete(key);
 	useMoveStore.setState((state) => ({
 		moves: {
 			...state.moves,
@@ -100,11 +97,12 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 	for (;;) {
 		if (options.afterTurn) {
 			update(key, { phase: "waiting" });
+			const waiting = useMoveStore.getState().moves[key];
 			while (await turnRunning(input.source).catch(() => true)) {
 				await sleep(2000);
-				if (cancelled.delete(key)) return;
+				if (useMoveStore.getState().moves[key] !== waiting) return;
 			}
-			if (cancelled.delete(key)) return;
+			if (useMoveStore.getState().moves[key] !== waiting) return;
 		}
 		update(key, { phase: "moving", step: "prepare", error: undefined });
 		try {

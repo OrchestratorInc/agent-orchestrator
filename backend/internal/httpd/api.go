@@ -428,6 +428,10 @@ func (a *API) Register(root chi.Router) {
 					}
 					// Moving a session pushes, fetches, copies its conversation and
 					// starts the agent inside one request.
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/transfer/receive" {
+						serveWithSetupBudget(next, w, req, max(timeout, 10*time.Minute))
+						return
+					}
 					if transferRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
@@ -674,7 +678,6 @@ func transferRoute(req *http.Request) bool {
 	case "/api/v1/sessions/{sessionId}/transfer/prepare",
 		"/api/v1/sessions/{sessionId}/transfer/{transferId}/archive",
 		"/api/v1/sessions/transfer/{transferId}/archive",
-		"/api/v1/sessions/transfer/receive",
 		"/api/v1/sessions/{sessionId}/transfer/commit":
 		return true
 	}

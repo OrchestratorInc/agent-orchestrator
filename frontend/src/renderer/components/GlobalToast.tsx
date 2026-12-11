@@ -61,7 +61,7 @@ function MoveToast({ moveKey: key, move }: { moveKey: string; move: MoveState })
 			className="toast-enter pointer-events-auto flex items-start gap-3 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3.5 py-3 text-xs shadow-[var(--shadow-import-modal)]"
 			data-move-toast=""
 		>
-			<LoaderCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin text-[var(--color-status-working)]" />
+			<LoaderCircle aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />
 			<div className="min-w-0 flex-1">
 				<p className="truncate font-medium text-(--color-text-import-title)">{move.title ?? moving}</p>
 				<p className="mt-0.5 truncate text-[var(--color-text-import-muted)]">{move.title ? `${moving} · ${step}` : step}</p>

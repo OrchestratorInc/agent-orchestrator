@@ -168,7 +168,10 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		}
 	}
 	sess, err = s.Get(ctx, rec.ID)
-	return sess, resumed, warnings, err
+	if err != nil {
+		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
+	}
+	return sess, resumed, warnings, nil
 }
 
 // transferResumeNote is the first turn of a resumed moved conversation.

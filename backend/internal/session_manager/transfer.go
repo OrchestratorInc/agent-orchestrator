@@ -142,9 +142,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, err
 	}
 	defer unlock()
-	if t, ok, err := m.readTransferPayload(id, transferID); err != nil || ok {
-		return t, err
-	}
+	retrying := false
 	if state, ok, err := m.transferState(ctx, id); err != nil {
 		return domain.SessionTransfer{}, err
 	} else if ok && state.Pending() {
@@ -154,6 +152,17 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		if t, ok, err := m.readTransferPayload(id, state.TransferID); err != nil || ok {
 			return t, err
 		}
+		// An expired upload can already have a live session under the original ID.
+		retrying, transferID = true, state.TransferID
+		dir, err = m.transferDir(transferID)
+		if err != nil {
+			return domain.SessionTransfer{}, err
+		}
+	} else if _, exists, err := m.readTransferPayload(id, transferID); err != nil || exists {
+		if err != nil {
+			return domain.SessionTransfer{}, err
+		}
+		return domain.SessionTransfer{}, ErrTransferNotPending
 	}
 	m.sweepTransfers()
 	rec, err := m.getRecord(ctx, id)
@@ -197,12 +206,16 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
+		if retrying {
+			err = errors.Join(ErrTransferUnconfirmed, err)
+			return
+		}
 		m.removeSourceTransfer(transferID)
 		if _, cancelErr := store.CancelPendingTransfer(ctx, id, transferID); cancelErr != nil {
 			m.logger.Warn("transfer: could not release the session", "sessionID", id, "error", cancelErr)
 		}
 	}()
-	if _, err := m.ExitAgent(ctx, id); err != nil && !errors.Is(err, ErrAgentExited) {
+	if _, err := m.exitAgent(ctx, id, stopTurn); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
 	}
 
@@ -337,6 +350,9 @@ func (m *Manager) sweepTransfers() {
 		if _, err := os.Stat(filepath.Join(root, e.Name(), "payload.json")); errors.Is(err, os.ErrNotExist) {
 			staleAfter = time.Hour
 		}
+		if _, err := os.Stat(filepath.Join(root, e.Name(), "cleanup.json")); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if m.clock().Sub(info.ModTime()) >= staleAfter {
 			_ = os.RemoveAll(filepath.Join(root, e.Name()))
 		}
@@ -428,24 +444,28 @@ func (m *Manager) removeMovedConversation(ctx context.Context, rec domain.Sessio
 
 // archiveMovedWorktree removes a worktree Kill kept for its uncommitted work.
 // That work moved too; here it stays only in git, at the session's preserved ref.
-func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRecord) {
+func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRecord) error {
+	release, err := m.beginShellTerminalTeardown(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		defer release()
+	}
 	ws := workspaceInfo(rec)
-	if ws.Path == "" {
-		return
+	if _, err := os.Stat(ws.Path); err == nil {
+		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
+			return err
+		}
+		if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
+			return err
+		}
+		m.cleanupAgentWorkspace(ctx, rec, ws.Path)
+		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	if _, err := os.Stat(ws.Path); err != nil {
-		return
-	}
-	if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
-		m.logger.Warn("transfer: could not save the moved session's uncommitted work here", "sessionID", rec.ID, "error", err)
-		return
-	}
-	if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
-		m.logger.Warn("transfer: could not remove the moved session's folder", "sessionID", rec.ID, "error", err)
-		return
-	}
-	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
-	m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
+	return m.releaseTransferBranch(ctx, rec)
 }
 
 // TransferArchivePath is the file session id's prepared transfer carries.
@@ -500,17 +520,25 @@ func (m *Manager) openTransferArchive(transferID string, archive domain.SessionT
 		return err
 	}
 	path := filepath.Join(dir, transferArchiveName)
-	size, sum, err := fileDigest(path)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("%w: the work and conversation were not uploaded", ErrTransferArchive)
 	}
 	if err != nil {
 		return err
 	}
+	defer func() { _ = f.Close() }()
+	size, sum, err := transferDigest(f)
+	if err != nil {
+		return err
+	}
 	if size != archive.Size || sum != archive.SHA256 {
 		return errors.Errorf("%w: size or checksum does not match", ErrTransferArchive)
 	}
-	return unpackTransfer(path, dir)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return unpackTransfer(f, dir)
 }
 
 // ReceiveTransfer starts a session here that continues a transfer prepared
@@ -663,6 +691,12 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 			return domain.SessionRecord{}, requestID, nil
 		}
 		replay, err := replayClientRequest(rec, transferRequestHash(t))
+		if err == nil && replay.IsTerminated {
+			return domain.SessionRecord{}, "", errors.Errorf("%w: destination session %s has ended", ErrTransferUnconfirmed, replay.ID)
+		}
+		if errors.Is(err, ErrClientRequestConflict) {
+			return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
+		}
 		if !errors.Is(err, ErrClientRequestIncomplete) {
 			return replay, requestID, err
 		}
@@ -671,21 +705,20 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 				return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
 			}
 		}
-		m.releaseTransferBranch(ctx, rec)
+		if err := m.releaseTransferBranch(ctx, rec); err != nil {
+			return domain.SessionRecord{}, "", errors.Join(ErrTransferUnconfirmed, err)
+		}
 		requestID = fmt.Sprintf("transfer-%s-%d", t.TransferID, attempt)
 	}
 }
 
 // releaseTransferBranch frees the branch an ended session's worktree still
 // holds and records the commit it left at.
-func (m *Manager) releaseTransferBranch(ctx context.Context, rec domain.SessionRecord) {
-	git, ok := m.workspace.(ports.WorkspaceTransfer)
-	if !ok {
-		return
+func (m *Manager) releaseTransferBranch(ctx context.Context, rec domain.SessionRecord) error {
+	if git, ok := m.workspace.(ports.WorkspaceTransfer); ok {
+		return git.ReleaseTransferBranch(ctx, workspaceInfo(rec))
 	}
-	if err := git.ReleaseTransferBranch(ctx, workspaceInfo(rec)); err != nil {
-		m.logger.Warn("transfer: could not release the branch", "sessionID", rec.ID, "error", err)
-	}
+	return nil
 }
 
 // ProjectOrchestrator is the project's live orchestrator session, if it has one.
@@ -737,7 +770,8 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	if err != nil {
 		return domain.SessionMovedTo{}, err
 	}
-	if _, err := m.transferDir(transferID); err != nil {
+	dir, err := m.transferDir(transferID)
+	if err != nil {
 		return domain.SessionMovedTo{}, err
 	}
 	unlock, err := m.lockTransfer(ctx, "session "+string(id))
@@ -753,12 +787,31 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		return domain.SessionMovedTo{}, errors.Errorf("%w: the destination session is missing", ErrTransferUnsupported)
 	}
 	moved := domain.SessionMovedTo{TransferID: transferID, HostID: dest.HostID, Label: dest.Label, ProjectID: dest.ProjectID, SessionID: dest.SessionID}
+	current, ok, err := store.SessionMovedTo(ctx, id)
+	if err != nil {
+		return domain.SessionMovedTo{}, err
+	}
+	if !ok || current.TransferID != transferID || current.HostID != dest.HostID || current.ProjectID != dest.ProjectID || (!current.Pending() && current.SessionID != dest.SessionID) {
+		return domain.SessionMovedTo{}, ErrTransferNotPending
+	}
+	marker := filepath.Join(dir, "cleanup.json")
+	if current.Pending() {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return domain.SessionMovedTo{}, err
+		}
+		if err := writeFileAtomic(marker, transferCleanup{Source: id, Destination: dest}); err != nil {
+			return domain.SessionMovedTo{}, err
+		}
+	} else if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+		return current, nil
+	}
 	if ok, err := store.FinishPendingTransfer(ctx, id, moved, m.clock()); err != nil {
 		return domain.SessionMovedTo{}, err
 	} else if !ok {
 		return domain.SessionMovedTo{}, ErrTransferNotPending
 	}
-	m.removeSourceTransfer(transferID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	if dest.Resumed {
 		m.removeMovedConversation(ctx, rec)
 	}
@@ -779,11 +832,43 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		}
 	}
 	if rec.Kind != domain.KindOrchestrator {
-		m.archiveMovedWorktree(ctx, rec)
-		// The session can later move back to this computer.
-		m.releaseTransferBranch(ctx, rec)
+		if err := m.archiveMovedWorktree(ctx, rec); err != nil {
+			return moved, errors.Errorf("commit transfer %s: clean up worktree: %w", id, err)
+		}
 	}
+	m.removeSourceTransfer(transferID)
 	return moved, nil
+}
+
+type transferCleanup struct {
+	Source      domain.SessionID
+	Destination domain.SessionTransferDestination
+}
+
+// A restart can interrupt cleanup after the destination has been recorded.
+func (m *Manager) retryTransferCleanup(ctx context.Context) {
+	if m.dataDir == "" {
+		return
+	}
+	root := filepath.Join(m.dataDir, "transfers")
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if !entry.IsDir() || !transferIDPattern.MatchString(entry.Name()) || ctx.Err() != nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, entry.Name(), "cleanup.json"))
+		var cleanup transferCleanup
+		if err != nil || json.Unmarshal(data, &cleanup) != nil {
+			continue
+		}
+		moved, ok, err := m.sessionMovedTo(ctx, cleanup.Source)
+		if err != nil || !ok || moved.TransferID != entry.Name() {
+			continue
+		}
+		if _, err := m.CommitTransfer(ctx, cleanup.Source, entry.Name(), cleanup.Destination); err != nil {
+			m.logger.Warn("transfer: cleanup remains pending", "sessionID", cleanup.Source, "error", err)
+		}
+	}
 }
 
 // SessionMovedTo reports where a moved session continues.
@@ -833,6 +918,10 @@ func fileDigest(path string) (int64, string, error) {
 		return 0, "", err
 	}
 	defer func() { _ = f.Close() }()
+	return transferDigest(f)
+}
+
+func transferDigest(f io.Reader) (int64, string, error) {
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	return n, hex.EncodeToString(h.Sum(nil)), err

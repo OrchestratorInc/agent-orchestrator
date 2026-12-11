@@ -5,6 +5,8 @@ import "testing"
 func TestTransferRepoKey(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"git@github.com:Acme/Web.git", "github.com/acme/web"},
+		{"ssh://git@ssh.github.com:443/Acme/Web.git", "github.com/acme/web"},
+		{"ssh://git@git.example:2222/team/repo.git", "ssh://git@git.example:2222/team/repo.git"},
 		{"https://github.com/acme/web", "github.com/acme/web"},
 		{"https://github.com/acme/web/", "github.com/acme/web"},
 		{"https://gitlab.example.com/Group/Sub/Web.git", "gitlab.example.com/Group/Sub/Web"},

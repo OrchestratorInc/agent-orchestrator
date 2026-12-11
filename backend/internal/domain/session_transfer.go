@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // SessionTransfer is what one machine hands another to continue a session
 // there: its branch head, a file with the work and conversation origin may not
@@ -87,8 +90,18 @@ func (m SessionMovedTo) Pending() bool { return m.SessionID == "" }
 // provider repository, such as a local path or a git:// path on the network.
 func TransferRepoKey(origin string) string {
 	clone := CloneURL(origin)
-	if key := RepositoryKey(clone); key != "" {
-		return key
+	if id, err := ParseRepositoryIdentity(clone); err == nil {
+		// Only GitHub's public endpoints are known aliases across hosts and ports.
+		u, _ := url.Parse(clone)
+		if id.Host == "github.com" || id.Host == "www.github.com" ||
+			(u != nil && u.Scheme == "ssh" && (id.Host == "ssh.github.com:443" || id.Host == "github.com:22")) ||
+			(u != nil && u.Scheme == "https" && id.Host == "github.com:443") {
+			return RepositoryKey(clone)
+		}
+		if u != nil && u.Port() != "" {
+			return strings.TrimSuffix(clone, "/")
+		}
+		return id.Host + "/" + id.Namespace + "/" + id.Name
 	}
 	return strings.TrimSuffix(clone, "/")
 }
