@@ -273,8 +273,13 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			const step = listStep(folder);
 			return step.target && folder ? { ...step, ...fileTarget(folder) } : step;
 		}
-		case "WebSearch":
-			return webSearchStep(input("query"));
+		case "WebSearch": {
+			const query =
+				input("query") ??
+				(typeof detail.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
+				webSearchActionFromOutput(detail.output)?.query;
+			return webSearchStep(query);
+		}
 		case "WebFetch":
 			return urlStep(input("url"));
 		case "ToolSearch":
@@ -298,7 +303,7 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 	}
 	const label = activity.summary.trim();
 	// A call with a tool name this does not know keeps its own title.
-	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
+	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input, detail);
 	if (untitled) return untitled;
 	if (/^https?:\/\/\S+$/i.test(label)) return urlStep(label);
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
@@ -317,6 +322,7 @@ function untitledToolStep(
 	toolKind: string | undefined,
 	rawInput: unknown,
 	input: (key: string) => string | undefined,
+	detail?: ConversationActivity["detail"],
 ): CommandStep | undefined {
 	const web = /^"([\s\S]*)" on Web$/i.exec(title);
 	if (web) return webSearchStep(input("query") ?? web[1]!.replace(/\\(["\\])/g, "$1"));
@@ -327,6 +333,11 @@ function untitledToolStep(
 	if (toolKind === "fetch") {
 		const url = input("url") ?? input("Url") ?? (/^https?:\/\/\S+$/i.test(title) ? title : undefined);
 		if (url) return urlStep(url);
+		const query =
+			input("query") ??
+			(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
+			webSearchActionFromOutput(detail?.output)?.query;
+		if (query) return webSearchStep(query);
 	}
 	if (toolKind === "execute") {
 		const summary = input("toolSummary");
@@ -363,6 +374,66 @@ const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", searc
  * human-scannable query terms with raw search operators (`site:`, `OR`, `AND`,
  * `filetype:`, quotes, negative filters) stripped. The raw query stays in `targetTitle`.
  */
+const MAX_WEB_SEARCH_URLS = 20;
+const WEB_SEARCH_ACTION_TYPES = new Set([
+	"search",
+	"web_search",
+	"websearch",
+	"open_page",
+	"openpage",
+	"find_in_page",
+	"findinpage",
+]);
+
+/** Extracts query and bounded source URLs from rawOutput.action JSON when present. */
+export function webSearchActionFromOutput(output: unknown): { query?: string; urls: string[] } | undefined {
+	if (typeof output !== "string") return undefined;
+	const trimmed = output.trimStart();
+	if (!trimmed.startsWith("{")) return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(trimmed);
+	} catch {
+		return undefined;
+	}
+	if (!isRecord(parsed) || !isRecord(parsed.action)) return undefined;
+	const action = parsed.action;
+	if (typeof action.type === "string" && action.type && !WEB_SEARCH_ACTION_TYPES.has(action.type.toLowerCase())) {
+		return undefined;
+	}
+	let query = typeof action.query === "string" && action.query.trim() ? action.query.trim() : undefined;
+	if (!query && Array.isArray(action.queries)) {
+		for (const item of action.queries) {
+			if (typeof item === "string" && item.trim()) {
+				query = item.trim();
+				break;
+			}
+		}
+	}
+	if (!query && typeof action.url === "string" && action.url.trim()) {
+		query = action.url.trim();
+	}
+	const seen = new Set<string>();
+	const urls: string[] = [];
+	const addUrl = (raw: unknown) => {
+		if (typeof raw !== "string" || urls.length >= MAX_WEB_SEARCH_URLS) return;
+		const url = raw.trim();
+		if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
+		seen.add(url);
+		urls.push(url);
+	};
+	for (const key of ["sources", "results", "urls"] as const) {
+		const list = action[key];
+		if (!Array.isArray(list)) continue;
+		for (const item of list) {
+			if (typeof item === "string") addUrl(item);
+			else if (isRecord(item)) addUrl(item.url);
+		}
+	}
+	addUrl(action.url);
+	return query || urls.length > 0 ? { query, urls } : undefined;
+}
+
 function parseWebSearchQuery(raw: string): { site?: string; query?: string } {
 	const siteMatch = /(?:^|\s)site:([^\s"')]+)/i.exec(raw);
 	let site: string | undefined;
