@@ -1,5 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "./appStatePoll";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
@@ -17,7 +18,9 @@ const UNLISTED_POLL_MS = 10_000;
  * For a session the board does not list, the direct read runs again when the
  * screen comes back into focus (after a restore, say) and every few seconds
  * while it is up, so a rewrite shows. A deleted file leaves the list
- * immediately rather than at the next poll.
+ * immediately rather than at the next poll. A machine's links show only once
+ * verified against the person's Cloud list (backend.verifyLinks), whichever
+ * read the list came from; until then a file shows none.
  */
 export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend | null) {
 	const { sessions, refresh } = useApp();
@@ -28,6 +31,9 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	// Paths deleted from here, hidden until the list they were read from is
 	// replaced by a newer one (which no longer has them).
 	const [removed, setRemoved] = useState<{ base: SessionArtifact[] | undefined; paths: string[] } | null>(null);
+	const [verified, setVerified] = useState<{ base: SessionArtifact[]; files: SessionArtifact[] } | null>(null);
+	// Bumped on each return to the screen, so a link published meanwhile shows.
+	const [verifyTick, setVerifyTick] = useState(0);
 	const current = useRef({ backend, sessionId });
 	current.current = { backend, sessionId };
 
@@ -57,9 +63,12 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	useFocusEffect(useCallback(() => {
 		// The first focus is the mount, which already read the session; the
 		// board's poll keeps a listed session current.
-		if (focusedBefore.current && !isListed.current) void load();
+		if (focusedBefore.current) {
+			if (!isListed.current) void load();
+			setVerifyTick((tick) => tick + 1);
+		}
 		focusedBefore.current = true;
-		const timer = setInterval(() => { if (!isListed.current) void load(); }, UNLISTED_POLL_MS);
+		const timer = setInterval(() => { if (!isListed.current && isAppActive()) void load(); }, UNLISTED_POLL_MS);
 		return () => clearInterval(timer);
 	}, [load]));
 
@@ -68,12 +77,22 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [load, refresh]);
 
 	const base = listed ?? (fetched?.sessionId === sessionId ? fetched.artifacts : undefined);
+
+	useEffect(() => {
+		const verify = backend?.verifyLinks;
+		if (!base || !verify) return;
+		let live = true;
+		void verify(sessionId, base).then((files) => { if (live) setVerified({ base, files }); }).catch(() => undefined);
+		return () => { live = false; };
+	}, [backend, base, sessionId, verifyTick]);
+
 	// Kept while the list and the deleted paths are unchanged, so a screen's
 	// callbacks and memoized rows built on it keep their identity between renders.
 	const artifacts = useMemo(() => {
+		const shown = backend?.verifyLinks && verified && verified.base === base ? verified.files : base;
 		const hidden = removed && removed.base === base ? removed.paths : [];
-		return hidden.length > 0 ? base?.filter((artifact) => !hidden.includes(artifact.path)) : base;
-	}, [base, removed]);
+		return hidden.length > 0 ? shown?.filter((artifact) => !hidden.includes(artifact.path)) : shown;
+	}, [backend, base, removed, verified]);
 
 	const markDeleted = useCallback((path: string) => {
 		setRemoved((previous) => ({ base, paths: [...(previous && previous.base === base ? previous.paths : []), path] }));

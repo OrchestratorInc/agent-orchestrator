@@ -103,6 +103,37 @@ ID       NAME       GRANT    PROJECTS   EXPIRES           LAST USED
 tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
 ```
 
+### Orchestrator Cloud API keys
+
+`ao token create|ls|revoke --host cloud` makes, lists and revokes your API
+keys for Orchestrator Cloud, in the organization `--org` names (default: the
+desktop app's). A key lets a script, CI job or bot run `--host cloud` commands
+without `ao login`: set `AO_API_KEY` to it.
+
+```console
+$ ao token create ci-deploy --host cloud
+Made API key ci-deploy (...): operate on Orchestrator Cloud, expires 2027-01-05 02:30.
+
+  AO_API_KEY=aok_...
+
+This is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke <id> --host cloud --org <org>`.
+
+$ AO_API_KEY=aok_... ao session ls --host cloud
+```
+
+- `--level` defaults to `operate` on Cloud. The levels mean what they mean
+  locally, and the key never does more than you may.
+- `--expires` takes `1d` to `365d`, or `never`. It defaults to `30d`.
+- `--project` is refused: a key works in its whole organization.
+- A key stops working when it is revoked, when it expires, and when you leave
+  the organization.
+- An `AO_API_KEY` that is set but empty is refused (exit `2`); it never falls
+  back to your `ao login`.
+- A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
+  and `ao task` commands also print it as a failed task.
+- What a key sends is marked `[via <key name>]`.
+- With Developer mode on, Settings › API keys in the desktop app does the same.
+
 ### Pass the token
 
 Set `AO_TOKEN` in the caller's environment. The CLI sends it to the daemon on
@@ -258,20 +289,41 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
+A failed command prints its error on stderr. When the error is a mistyped
+command, subcommand or flag, `Did you mean this?` follows with the closest
+names, and when the next step is known a last `hint:` line names the command to
+run: `ao start` when the daemon is down, `ao login` when not signed in,
+`ao session ls` or `ao project ls` for an unknown id, `ao whoami` for a refused
+grant. A mistyped subcommand (`ao session lst`) is wrong usage and exits `2`,
+as `ao task strat` does, instead of printing help.
+
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
-failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID` or
-`AO_TOKEN is not an agent token` in `reason`, and exit `5`. When the output has
-a `taskId` (always for `status` and `wait`; for `start` when the refusal came
-after the task was submitted), the task was submitted and may still be running.
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
+`SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
+exit `5`. When the output has a `taskId` (always for `status` and `wait`; for
+`start` when the refusal came after the task was submitted), the task was
+submitted and may still be running.
 A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
 [`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
 
-These commands print JSON with `--json`: `ao task start|status|wait`,
-`ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
-`ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`,
-`ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
-`ao actions show` always prints JSON, and `ao call` prints it whenever the
-action answers with a body.
+Every command takes `--json`, a flag of `ao` itself. A command that succeeds
+prints one JSON value on stdout, except `ao serve --foreground`, which can run
+the daemon itself and then exits with no result (use `ao serve --json` for one); a command with no data of its own prints a
+small object that says what it did, such as `{"key": "github", "removed": true}`
+for `ao connector remove`. Text meant for a person, such as a sign-in link or a
+warning, goes to stderr. A command that fails prints one object on one line of
+stderr, and the exit code stays as in the table above. `code` and `requestId`
+come from the daemon's error and are left out when it sent none:
+
+```json
+{"error": {"message": "Unknown session (SESSION_NOT_FOUND) [request r-1]", "code": "SESSION_NOT_FOUND", "requestId": "r-1", "exitCode": 1, "hint": "list session ids with `ao session ls`", "suggestions": []}}
+```
+
+A few commands refuse `--json` with exit `2`: the command groups `ao task`,
+`ao artifact` and `ao service` (run one of their subcommands), `ao help`,
+`ao completion`, `ao mcp`, `ao update`, `ao triage`, and the internal processes
+Orchestrator starts itself. `ao actions show` always prints JSON, and `ao call`
+prints the action's JSON answer, or `{"action", "done"}` when it has none.
 
 - `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
   `ao task start` adds `agent`, `model` and `effort`, each `{value, source}`,
@@ -281,8 +333,11 @@ action answers with a body.
   `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
   When the agent's turn failed, `wait.state` is `turn_failed` and the error is
   on stderr.
-- `ao session delete` and `ao session cleanup` ask a question, so `--json`
+- `ao session delete`, `ao session cleanup`, `ao project rm`,
+  `ao automation delete` and `ao bot delete` ask a question, so `--json`
   needs `--yes` (or `--dry-run` for cleanup).
+- `--dry-run --json` prints the verdict as one object:
+  `{action, level, grant, target, allowed, message}`.
 
 ### How the person sees a token's messages
 
@@ -349,11 +404,13 @@ Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
 Orchestrator session acts as that session. The tools reach the Orchestrator on
 this machine, which must be running. They include `session_spawn`,
 `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
-and `call` for the catalog actions that have no tool of their own. Every tool goes through the same catalog and grant check as
+and `call` for the catalog actions that have no tool of their own. Tools that
+act on the calling session, such as `html_render`, `report` and
+`connector_propose`, are listed only inside a session. Every tool goes through the same catalog and grant check as
 `ao call`; a refusal comes back as a tool error:
 
 ```text
-project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED) [request ...]
+project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED)
 ```
 
 `ao skills install` gives the same agent the `using-ao` skill, the guide to the
@@ -496,6 +553,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
 | `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
 | `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
 | `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state, `git`, and (on Darwin/Linux) `tmux`; on Windows conpty is built in. |
@@ -535,7 +593,8 @@ its traffic.
 [Other machines](#other-machines).
 
 `--host cloud` runs a command on Orchestrator Cloud with the account `ao
-login` signed in to, in the organization the desktop app opens. It covers
+login` signed in to, in the organization the desktop app opens, or with the
+API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
 `ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
 `--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
 ls|get`; any other command says it is not available on Orchestrator Cloud yet.
@@ -586,6 +645,7 @@ the report. Re-running skips rows that already exist.
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
+| `ao bot objective <bot> [--set "<text>" \| --default]` | Prints the bot's objective (the default one when none is set); `--set`/`--default` call `PUT /api/v1/bots/{botId}/objective`. The home session reads it from `OBJECTIVE.md`, rewritten at once. A bot's own sessions may change it only when the user allows it in the bot's settings (else 403 `BOT_OBJECTIVE_LOCKED`) |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
@@ -631,7 +691,7 @@ the report. Re-running skips rows that already exist.
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
-| `ao dev import-projects`            | `POST /api/v1/dev/import-projects`             |
+| `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |
 | `ao browser chrome status\|setup\|remove` | `GET`, `POST`, `DELETE /api/v1/browser/chrome` |
 | `ao hooks <agent> <event>`          | `POST /api/v1/sessions/{id}/activity` (hidden) |
@@ -683,7 +743,7 @@ Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
 `branchChanged: false` renders as `checkout: not performed; workspace unchanged`
 without asserting that HEAD matches the provider PR. `ao session claim-pr --json`
-preserves that field; `spawn` has no JSON mode. Verify the branch and HEAD before
+keeps that field; `ao spawn --json` leaves it out when it is false. Verify the branch and HEAD before
 editing or pushing. Automatic checkout is deferred until exact-head verification,
 takeover, concurrent provider changes, and worktree preservation can be handled
 together.

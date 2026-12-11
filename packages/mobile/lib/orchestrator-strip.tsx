@@ -139,6 +139,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	busyProjects,
 	selectedProjectKey,
 	scope,
+	minRows = 2,
 	onOpen,
 }: {
 	rows: readonly HostedProjectRow[];
@@ -146,6 +147,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	selectedProjectKey?: string;
 	/** What the rows are filtered to (a machine's chip); a new one draws without animating. */
 	scope?: string;
+	/** How many squares make a strip: one when the board is filtered to a project. */
+	minRows?: number;
 	onOpen: (row: OrchestratorProjectRow) => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
@@ -309,7 +312,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			</SortableSquare>
 		);
 	});
-	const shown = loaded && rows.length >= 2;
+	const shown = loaded && rows.length >= minRows;
 	useEffect(() => {
 		drawn.current = shown;
 		shownScope.current = scope;

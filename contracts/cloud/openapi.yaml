@@ -34,11 +34,13 @@ tags:
   - name: Push Devices
   - name: Billing
   - name: Automations
+  - name: Service Keys
   - name: Compute
 paths:
   /api/cloud/v1/me:
     get:
       operationId: getCurrentAccount
+      x-ao-key-level: read
       tags: [Account]
       responses:
         "200":
@@ -133,6 +135,7 @@ paths:
   /api/cloud/v1/me/providers:
     get:
       operationId: listUserProviderConnections
+      x-ao-key-level: read
       tags: [Providers]
       responses:
         "200":
@@ -185,6 +188,56 @@ paths:
       responses:
         "204":
           description: The personal coding-agent credential was disconnected.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/providers/agy/google-sign-in:
+    post:
+      operationId: exchangeAgyGoogleSignIn
+      tags: [Providers]
+      description: >-
+        Completes the desktop app's Google sign-in for agy (Google Antigravity).
+        The app runs the PKCE authorization with a loopback redirect and sends
+        the code here; the control plane exchanges it as agy's OAuth client,
+        whose secret only it holds, and returns the sign-in to save as the
+        caller's google_oauth agy login. Nothing is stored by this call.
+        Errors: invalid_request (400), google_sign_in_refused (400, sign in
+        again), google_unavailable (502), agy_sign_in_unconfigured (503, the
+        control plane has no agy OAuth client secret).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, codeVerifier, redirectUri]
+              properties:
+                code:
+                  type: string
+                  description: Google's authorization code.
+                codeVerifier:
+                  type: string
+                  description: The PKCE verifier of the authorization request.
+                redirectUri:
+                  type: string
+                  description: >-
+                    The authorization request's loopback redirect,
+                    http://127.0.0.1:<port>/oauth-callback.
+      responses:
+        "200":
+          description: The agy sign-in, to save with PUT /me/providers/agy or an agent account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentialType, secret]
+                properties:
+                  credentialType:
+                    type: string
+                    enum: [google_oauth]
+                  secret:
+                    type: string
+                    description: The agy sign-in document (Google tokens and account email).
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts:
@@ -1393,16 +1446,19 @@ paths:
         base URL, protocol, auth style or key clears the listed models and
         lists them again, as a save does; manual models are kept, and a new
         base URL or protocol marks each one unchecked and sets
-        capabilities.responses to null, so codex leaves harnesses until a
-        verify call with probe responses succeeds on the new address. A
-        base URL on another origin (scheme, host or port) moves the key to
+        capabilities.responses to null, which leaves codex in harnesses for
+        an openai endpoint. A base URL on another origin (scheme, host or port) moves the key to
         a different recipient, so when the connection has a key the request
         must also send apiKey, a new key or null to remove it; without one
         it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing
-        changes. A new base URL on the same origin keeps the key. A harness
+        changes. A new base URL on the same origin keeps the key. A base URL
+        on another origin is another provider, so the manual models and
+        defaultModelId, which name the old provider's models, are cleared
+        unless the request also sends manualModels or defaultModelId. A harness
         default on the connection (harnessDefaults) stays saved when the
         change drops its agent from harnesses; new sessions skip it while
-        the agent is not in harnesses and use it again once it is
+        the agent is not in harnesses or the connection has no
+        defaultModelId, and use it again once both hold
         (setCustomModelHarnessDefault). Sessions running on the connection
         use the new key or address from their next model request.
       requestBody:
@@ -1494,13 +1550,13 @@ paths:
         records the outcome on the model (its check, checkedAt and
         checkError in models or manualModels, kept on later reads), and with
         probe responses whether the endpoint serves the Responses API
-        (capabilities.responses), which Codex needs. Responses support is
-        recorded for the endpoint, not the model: once it is true, Codex may
-        run any of the connection's models, and a client offers them all for
-        Codex. A model the endpoint then refuses over the Responses API fails
-        its session's turn with the control plane's message and its check
-        becomes failed. It costs the endpoint's owner a few tokens, so a
-        client sends it only when the user asks.
+        (capabilities.responses), recorded for the endpoint, not the model.
+        No check is needed to run a model: Codex runs on an openai endpoint
+        and a client offers it all the connection's models for Codex, and
+        only a check that found no Responses API (false) takes codex out of
+        harnesses. A model the endpoint refuses fails its session's turn
+        with the endpoint's message. It costs the endpoint's owner a few
+        tokens, so a client sends it only when the user asks.
       requestBody:
         required: true
         content:
@@ -1673,6 +1729,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listProjects
+      x-ao-key-level: read
       tags: [Projects]
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1724,6 +1781,7 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     get:
       operationId: getProject
+      x-ao-key-level: read
       tags: [Projects]
       responses:
         "200":
@@ -1775,6 +1833,7 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     patch:
       operationId: updateProjectSettings
+      x-ao-key-level: manage
       tags: [Projects]
       parameters:
         - name: X-AO-Client-Agents
@@ -1862,6 +1921,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectEnvironment"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getBrowserSignins
+      tags: [Projects]
+      description: >-
+        Whether the caller has browser sign-ins saved in the project, with their
+        counts. Never returns cookie values.
+      responses:
+        "200":
+          description: The caller's saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putBrowserSignins
+      tags: [Projects]
+      description: >-
+        Replace the caller's browser sign-ins in the project. They are stored
+        encrypted and loaded into the agent browser of every session the caller
+        starts in the project, except sessions issue intake starts. The coding
+        agent in those sessions can read every cookie. Localhost cookies are
+        refused with 422 validation_error. The response lists the caller's live
+        sessions in the project, which load the new sign-ins when told to
+        refresh.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutBrowserSigninsInput"
+      responses:
+        "200":
+          description: The saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteBrowserSignins
+      tags: [Projects]
+      description: >-
+        Delete the caller's browser sign-ins in the project. The response lists
+        the caller's live sessions in the project, whose agent browsers clear
+        their cookies when told to refresh.
+      responses:
+        "200":
+          description: The sign-ins are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake:
@@ -2352,6 +2472,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listAutomations
+      x-ao-key-level: read
       tags: [Automations]
       description: >-
         The organization's automations, newest first, each with its latest
@@ -2380,6 +2501,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createAutomation
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Schedule a prompt for a project's worker to run in AO Cloud. It runs
@@ -2431,6 +2553,7 @@ paths:
       - $ref: "#/components/parameters/AutomationId"
     get:
       operationId: getAutomation
+      x-ao-key-level: read
       tags: [Automations]
       description: One automation of the organization, with its latest run.
       responses:
@@ -2449,6 +2572,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateAutomation
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Change an automation; omitted fields keep their values. Only the
@@ -2486,6 +2610,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteAutomation
+      x-ao-key-level: manage
       tags: [Automations]
       description: >-
         Delete an automation and its run history. The session of a run in
@@ -2503,6 +2628,7 @@ paths:
       - $ref: "#/components/parameters/AutomationId"
     get:
       operationId: listAutomationRuns
+      x-ao-key-level: read
       tags: [Automations]
       description: The automation's runs, newest occurrence first.
       parameters:
@@ -2519,6 +2645,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: runAutomationNow
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Run the automation now, as the caller with their own credential for
@@ -2576,11 +2703,102 @@ paths:
                 $ref: "#/components/schemas/AutomationSubscription"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listServiceKeys
+      tags: [Service Keys]
+      description: >-
+        The caller's service keys in this organization, revoked ones
+        included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key.
+      responses:
+        "200":
+          description: The caller's service keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceKeyList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createServiceKey
+      tags: [Service Keys]
+      description: >-
+        Makes the caller a service key (aok_) for scripts, CI and bots. It
+        acts as the caller, only in this organization, held to its level
+        (see bearerAuth): it never does more than the caller may, and stops
+        working when the caller leaves the organization. The secret is in
+        this response only; the control plane keeps its SHA-256 and last 4
+        characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422
+        validation_error for a missing or too-long name, an unknown level or
+        expiresInDays out of range.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceKeyInput"
+      responses:
+        "201":
+          description: The new key and its secret, shown once.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedServiceKey"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    delete:
+      operationId: revokeServiceKey
+      tags: [Service Keys]
+      description: >-
+        Revokes one of the caller's service keys at once: calls with it
+        answer 401. Revoking a revoked key also answers 204; anyone else's
+        key is 404.
+      responses:
+        "204":
+          description: The key is revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    put:
+      operationId: setServiceKeyComputers
+      tags: [Service Keys]
+      description: >-
+        Replaces the caller-owned key's computer selection. Only computers
+        linked to the caller with an Orchestrator fixed address may be selected.
+        An empty array removes computer access. Service keys cannot call this route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetServiceKeyComputersInput"
+      responses:
+        "204":
+          description: The computer selection is saved.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
     parameters:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: searchChats
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         Returns, newest first, the chat messages of the organization's
@@ -2617,6 +2835,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listSessions
+      x-ao-key-level: read
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -2636,6 +2855,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createSession
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2696,6 +2916,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: getSession
+      x-ao-key-level: read
       tags: [Sessions]
       responses:
         "200":
@@ -2712,6 +2933,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteSession
+      x-ao-key-level: manage
       tags: [Sessions]
       parameters:
         - name: deleteArtifacts
@@ -2775,6 +2997,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: restoreSession
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Restores a deleted session under the same id: it is no longer
@@ -3370,6 +3593,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionChildren
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         Lists the sessions this orchestrator spawned, newest first, with each
@@ -3416,6 +3640,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionArtifacts
+      x-ao-key-level: read
       tags: [Artifacts]
       description: >-
         Lists the session's committed artifact files, sorted by path. Reads
@@ -3460,6 +3685,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: createSessionArtifactAccess
+      x-ao-key-level: read
       tags: [Artifacts]
       description: >-
         Returns a short-lived path prefix that serves this session's artifact
@@ -3716,6 +3942,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionPullRequests
+      x-ao-key-level: read
       tags: [Pull Requests]
       responses:
         "200":
@@ -3732,6 +3959,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: getSessionReviewState
+      x-ao-key-level: read
       tags: [Reviews]
       responses:
         "200":
@@ -3972,6 +4200,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: sendMessage
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4670,6 +4899,7 @@ paths:
       - $ref: "#/components/parameters/TurnId"
     post:
       operationId: cancelTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Stop a turn. Allowed for the person whose message started it, the
@@ -5016,6 +5246,7 @@ paths:
       - $ref: "#/components/parameters/TurnId"
     post:
       operationId: steerTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -5247,6 +5478,7 @@ paths:
           format: uuid
     post:
       operationId: decideChatApproval
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answer an approval prompt. Allowed for the same people who may stop its turn (see cancelTurn); anyone else gets 403.
       requestBody:
@@ -5270,6 +5502,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: replayClientEvents
+      x-ao-key-level: read
       tags: [Events]
       parameters:
         - $ref: "#/components/parameters/After"
@@ -5323,6 +5556,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: streamClientEvents
+      x-ao-key-level: read
       tags: [Events]
       parameters:
         - $ref: "#/components/parameters/After"
@@ -7866,6 +8100,45 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: keyId
+        in: path
+        required: true
+        description: The key the bot uses, the owner of its sessions on the machine.
+        schema:
+          type: string
+    get:
+      operationId: getRemoteHostBot
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        The machine asks whether a bot may still get its sessions' events,
+        before it sends one to the bot's webhook. A deployment that predates
+        this route answers 404 without an error envelope.
+      responses:
+        "200":
+          description: Whether the bot may.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostBot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/tunnel:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -7948,7 +8221,13 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: |
+        A signed-in person's access token (a JWT), or a service key (aok_,
+        createServiceKey). A key acts as its creator, only in its
+        organization, and only on operations marked x-ao-key-level whose
+        level its own level reaches. Any other call with a key answers 403
+        SERVICE_KEY_FORBIDDEN. Text a key sends to a session is prefixed
+        with "[via <key name>] ".
     workerAuth:
       type: apiKey
       in: header
@@ -7999,6 +8278,13 @@ components:
         format: uuid
     CustomModelConnectionId:
       name: connectionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ServiceKeyId:
+      name: keyId
       in: path
       required: true
       schema:
@@ -8852,6 +9138,14 @@ components:
         repair:
           type: boolean
           description: Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset.
+    RemoteHostBot:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          type: boolean
+          description: False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed.
     RemoteHostTunnel:
       type: object
       additionalProperties: false
@@ -9644,7 +9938,8 @@ components:
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
             turn (steerQueuedMessage), automations when cloud automations can
-            be scheduled (createAutomation), orchestrator-on-coder when a project
+            be scheduled (createAutomation), service-keys when members make
+            API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and freestyle, and the organization may run Coder as its own
@@ -10129,6 +10424,119 @@ components:
             type: string
         default:
           type: string
+    ServiceKeyLevel:
+      type: string
+      description: >-
+        What a service key may do, each level allowing everything the one
+        before it does. read looks. operate also starts, messages and stops
+        sessions and runs automations. manage also deletes them and changes
+        project settings. Each operation a key can call carries
+        x-ao-key-level, the level it needs.
+      enum: [read, operate, manage]
+    ServiceKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, level, last4, createdBy, createdAt, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        level:
+          $ref: "#/components/schemas/ServiceKeyLevel"
+        last4:
+          type: string
+          description: The secret's last 4 characters, to tell keys apart.
+        createdBy:
+          type: string
+          format: uuid
+          description: The user who made the key; it acts as them.
+        createdByName:
+          type: string
+          description: The creator's display name, when known.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null never expires.
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Updated at most every 5 minutes.
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        computerIds:
+          type: array
+          description: The selected computer IDs. Omission means no computers are selected.
+          items:
+            type: string
+    ServiceKeyList:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceKey"
+        computers:
+          type: array
+          description: The caller's linked computers. Omission means this server does not support key computer access.
+          items:
+            $ref: "#/components/schemas/ServiceKeyComputer"
+    ServiceKeyComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name, fixedAddress]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fixedAddress:
+          type: boolean
+          description: Whether the computer has an Orchestrator fixed address.
+    SetServiceKeyComputersInput:
+      type: object
+      additionalProperties: false
+      required: [computerIds]
+      properties:
+        computerIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+    CreateServiceKeyInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        level:
+          $ref: "#/components/schemas/ServiceKeyLevel"
+          description: Absent is operate.
+        expiresInDays:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 365
+          description: Absent is 30; null never expires.
+    CreatedServiceKey:
+      type: object
+      additionalProperties: false
+      required: [key, secret]
+      properties:
+        key:
+          $ref: "#/components/schemas/ServiceKey"
+        secret:
+          type: string
+          description: The aok_ secret, returned only here. Scripts send it as AO_API_KEY.
     CurrentAccount:
       type: object
       additionalProperties: false
@@ -10164,6 +10572,28 @@ components:
             The control plane keeps several accounts per coding agent
             (listAgentAccounts) and moves a session between them
             (switchSessionAgentAccount). Absent or false otherwise.
+        serviceKey:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [id, name, orgId, level, expiresAt]
+          description: >-
+            The service key the request authenticated with; absent or null
+            for a person. user is then the key's creator, and organizations
+            lists only the key's organization.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            orgId:
+              type: string
+              format: uuid
+            level:
+              $ref: "#/components/schemas/ServiceKeyLevel"
+            expiresAt:
+              type: [string, "null"]
+              format: date-time
     AgentCapability:
       type: string
       enum:
@@ -11043,11 +11473,13 @@ components:
       additionalProperties: false
       description: >-
         Issue intake: while enabled, every open GitHub issue of the project's
-        repository (or repo) that assignee matches gets one worker session,
-        started as the organization owner or admin who last saved the rule.
-        Only issues opened by the repository's owners, members and
-        collaborators are taken; an issue anyone else opens is skipped. The
-        sessions intake starts get none of the project's environment
+        repository (or repo) that assignee matches, and that carries label
+        when one is set, gets one worker session, started as the organization
+        owner or admin who last saved the rule. Issues the repository's
+        owners, members and collaborators open are taken. An issue an AO
+        agent opened is taken only when the rule has a label and the issue
+        carries it. An issue anyone else opens is skipped. The sessions
+        intake starts get none of the project's environment
         variables. An enabled rule needs an assignee. A patch merges into the
         stored rule. Setting it requires an organization owner or admin.
       properties:
@@ -11064,6 +11496,69 @@ components:
           type: string
           maxLength: 200
           description: A GitHub login, "*" for any assigned issue, or "none" for unassigned issues.
+        label:
+          type: string
+          maxLength: 200
+          pattern: '^[^,]*$'
+          description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
+    BrowserSignins:
+      type: object
+      additionalProperties: false
+      required: [saved, sites, cookies]
+      properties:
+        saved:
+          type: boolean
+        sites:
+          type: integer
+        cookies:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+        sessions:
+          type: array
+          description: The caller's live sessions in the project, returned by PUT and DELETE.
+          items:
+            type: string
+    BrowserSigninCookie:
+      type: object
+      additionalProperties: false
+      required: [name, value, domain, path, secure, httpOnly, expires]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+        domain:
+          type: string
+          description: A host, or a leading dot for the host and its subdomains. Never localhost.
+        path:
+          type: string
+        secure:
+          type: boolean
+        httpOnly:
+          type: boolean
+        sameSite:
+          type: string
+          enum: ["", Strict, Lax, None]
+        expires:
+          type: number
+          description: Unix seconds; 0 for a session cookie.
+    PutBrowserSigninsInput:
+      type: object
+      additionalProperties: false
+      required: [sites, cookies]
+      properties:
+        sites:
+          type: integer
+          minimum: 1
+          description: How many sites the cookies come from, for counts in logs and the UI.
+        cookies:
+          type: array
+          minItems: 1
+          maxItems: 20000
+          items:
+            $ref: "#/components/schemas/BrowserSigninCookie"
     ProjectEnvironment:
       type: object
       additionalProperties: false
@@ -11119,7 +11614,7 @@ components:
           description: Why the last poll failed; absent when it did not.
     AutomationHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
       description: >-
         Harnesses an automation can run: those with a Chat controller, whose
         opening turn tells the control plane the run finished.
@@ -14448,6 +14943,12 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -14570,6 +15071,9 @@ components:
               type: string
             name:
               type: string
+        ownerName:
+          type: string
+          description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -16284,6 +16788,13 @@ components:
             - $ref: "#/components/schemas/CloudReviewerHarness"
             - type: string
               maxLength: 0
+        reviewerModel:
+          type: string
+          maxLength: 500
+          description: The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -16294,7 +16805,7 @@ components:
           type: boolean
     CloudReviewerHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
     HarnessStatus:
       type: object
       additionalProperties: false
@@ -16772,6 +17283,18 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer.
+        reviewerEffort:
+          type: string
+          description: The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer.
+        inheritedReviewerModel:
+          type: string
+          description: The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default.
+        inheritedReviewerEffort:
+          type: string
+          description: The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default.
         availableReviewerHarnesses:
           type: array
           items:
@@ -18835,8 +19358,8 @@ components:
           type: array
           description: >-
             The harnesses that can run this connection's models: opencode for
-            either protocol, claude-code for anthropic, codex for openai while
-            capabilities.responses is true. Never cursor.
+            either protocol, claude-code for anthropic, codex for openai unless
+            capabilities.responses is false. Never cursor.
           items:
             $ref: "#/components/schemas/CloudAgentHarness"
         capabilities:
@@ -18856,8 +19379,8 @@ components:
             Whether the endpoint serves the Responses API, from a verify call
             with probe responses; null until one ran, and again after a new
             base URL or protocol (updateCustomModelConnection). It holds for
-            the whole endpoint: when true, Codex may run any of the
-            connection's models.
+            the whole endpoint: false takes codex out of harnesses, and null or
+            true leaves it in.
           oneOf:
             - type: boolean
             - type: "null"

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { isExpectedTimeout, markExpectedTimeout, reserveException } from "./reported-errors";
 
 // CI source guard: API display wrappers must retain transport ownership.
 function unsafeWrappers(source: string, filename = "source.ts"): number[] {
@@ -48,4 +49,14 @@ it("requires API error wrappers to preserve ownership throughout the renderer", 
 		for (const line of unsafeWrappers(await readFile(path.join(root, name), "utf8"), name)) violations.push(`${name}:${line}`);
 	}
 	expect(violations, "Use apiErrorException(error, fallback) instead of new Error(apiErrorMessage(...))").toEqual([]);
+});
+
+it("keeps a caller's own deadline out of reports, and only that one", () => {
+	const ours = new DOMException("The operation timed out.", "TimeoutError");
+	const other = new DOMException("The operation timed out.", "TimeoutError");
+	markExpectedTimeout(ours);
+	expect(isExpectedTimeout(ours)).toBe(true);
+	expect(reserveException(ours)).toBe(false);
+	expect(isExpectedTimeout(other)).toBe(false);
+	expect(reserveException(other)).toBe(true);
 });

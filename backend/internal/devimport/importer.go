@@ -5,9 +5,9 @@ package devimport
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sort"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -59,11 +59,11 @@ func Run(ctx context.Context, source, target Store, opts Options) (Report, error
 
 	sourceProjects, err := source.ListProjects(ctx)
 	if err != nil {
-		return rep, fmt.Errorf("list source projects: %w", err)
+		return rep, errors.Errorf("list source projects: %w", err)
 	}
 	targetProjects, err := target.ListProjects(ctx)
 	if err != nil {
-		return rep, fmt.Errorf("list target projects: %w", err)
+		return rep, errors.Errorf("list target projects: %w", err)
 	}
 
 	sort.Slice(sourceProjects, func(i, j int) bool {
@@ -84,7 +84,7 @@ func Run(ctx context.Context, source, target Store, opts Options) (Report, error
 		if !idExists {
 			existing, ok, err := target.GetProject(ctx, src.ID)
 			if err != nil {
-				return rep, fmt.Errorf("get target project %s: %w", src.ID, err)
+				return rep, errors.Errorf("get target project %s: %w", src.ID, err)
 			}
 			if ok {
 				if !existing.ArchivedAt.IsZero() {
@@ -125,7 +125,7 @@ func Run(ctx context.Context, source, target Store, opts Options) (Report, error
 
 		repos, err := source.ListWorkspaceRepos(ctx, src.ID)
 		if err != nil {
-			return rep, fmt.Errorf("list source workspace repos for %s: %w", src.ID, err)
+			return rep, errors.Errorf("list source workspace repos for %s: %w", src.ID, err)
 		}
 		repos = cloneWorkspaceRepos(repos)
 		for i := range repos {
@@ -139,7 +139,7 @@ func Run(ctx context.Context, source, target Store, opts Options) (Report, error
 						rep.addConflict(c)
 						continue
 					}
-					return rep, fmt.Errorf("update target project %s: %w", src.ID, err)
+					return rep, errors.Errorf("update target project %s: %w", src.ID, err)
 				}
 			}
 			rep.Updated++
@@ -152,7 +152,7 @@ func Run(ctx context.Context, source, target Store, opts Options) (Report, error
 					rep.addConflict(c)
 					continue
 				}
-				return rep, fmt.Errorf("insert target project %s: %w", src.ID, err)
+				return rep, errors.Errorf("insert target project %s: %w", src.ID, err)
 			}
 		}
 		targetByID[src.ID] = src

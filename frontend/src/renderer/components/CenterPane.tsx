@@ -443,10 +443,14 @@ export function CenterPane({
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
 	}, [activeWorkspaceTab, closeFocusedSplitPane, inspectorScoped, target.kind, onCloseShellTerminal]);
 
+	// A session switch brings its own tabs; only a tab added within the session scrolls to the end.
+	const lastCountSessionRef = useRef(sessionId);
 	useEffect(() => {
-		if (availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
+		const sessionChanged = lastCountSessionRef.current !== sessionId;
+		lastCountSessionRef.current = sessionId;
+		if (!sessionChanged && availableAuxiliaryKeys.length > previousTabCountRef.current) scrollTabsToEnd();
 		previousTabCountRef.current = availableAuxiliaryKeys.length;
-	}, [availableAuxiliaryKeys.length, scrollTabsToEnd]);
+	}, [availableAuxiliaryKeys.length, scrollTabsToEnd, sessionId]);
 
 	const activeAuxiliaryTabKey =
 		reviewerChatSelected && reviewerChat
@@ -478,10 +482,16 @@ export function CenterPane({
 		scrollRegion.scrollTo({ behavior, left: Math.max(0, nextScrollLeft) });
 	}, [activeAuxiliaryTabKey, tabsOverflowRef]);
 	revealActiveTabRef.current = revealActiveTab;
+	// Animate only a selection change within the same tab set. A session switch
+	// (new tab set) must land on the active tab instantly, not scroll the strip.
+	const lastRevealedTabSetRef = useRef<string | null>(null);
 	useEffect(() => {
-		revealActiveTab("smooth");
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection and tab set only (see above)
-	}, [activeAuxiliaryTabKey, auxiliaryTabSet]);
+		const tabSetId = `${sessionId ?? ""}|${auxiliaryTabSet}`;
+		const sameTabSet = lastRevealedTabSetRef.current === tabSetId;
+		lastRevealedTabSetRef.current = tabSetId;
+		revealActiveTab(sameTabSet ? "smooth" : "auto");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection, session and tab set only (see above)
+	}, [activeAuxiliaryTabKey, auxiliaryTabSet, sessionId]);
 
 	useEffect(() => {
 		const pane = paneRef.current;
@@ -535,7 +545,7 @@ export function CenterPane({
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
-			leading={<BotSessionCrumb botId={session?.botId} />}
+			leading={<BotSessionCrumb botId={session?.botId} ownerName={session?.ownerName} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
 			clearanceClassName={cn(
@@ -550,6 +560,7 @@ export function CenterPane({
 					<div
 							aria-label={t("terminal.tabsAria")}
 							className="flex h-full min-w-0 items-stretch"
+							data-tab-dock-strip="center"
 							onKeyDown={handleTerminalTabListKeyDown}
 							ref={tabListRef}
 							role="tablist"
@@ -584,6 +595,7 @@ export function CenterPane({
 										as="div"
 										axis="x"
 										className="flex items-stretch self-stretch"
+										data-tab-dock-items=""
 										onReorder={reorderAuxiliaryTabs}
 										values={orderedAuxiliaryTabs.map((tab) => tab.key)}
 									>
@@ -695,8 +707,8 @@ export function CenterPane({
 // (its ::before) loses its fill, and ::before stays as the hit area.
 const sessionTabActionClassName = cn(
 	"grid place-items-center [&_svg]:size-icon-sm [&_button]:before:bg-transparent!",
-	"[&_[data-interface-switch]]:relative [&_[data-interface-switch]]:size-icon-base [&_[data-interface-switch]]:rounded-sm [&_[data-interface-switch]]:after:absolute [&_[data-interface-switch]]:after:-inset-1.5 [&_[data-interface-switch]]:after:content-['']",
-	"[&_[role=status]]:size-icon-base [&_[role=status]_button]:rounded-sm [&_[role=status]_button]:before:absolute [&_[role=status]_button]:before:-inset-1.5 [&_[role=status]_button]:before:content-['']",
+	"[&_[data-interface-switch]]:relative [&_[data-interface-switch]]:size-icon-md [&_[data-interface-switch]]:rounded-sm [&_[data-interface-switch]]:after:absolute [&_[data-interface-switch]]:after:-inset-1.5 [&_[data-interface-switch]]:after:content-['']",
+	"[&_[role=status]]:size-icon-md [&_[role=status]_button]:rounded-sm [&_[role=status]_button]:before:absolute [&_[role=status]_button]:before:-inset-1.5 [&_[role=status]_button]:before:content-['']",
 );
 
 type SessionPaneTabProps = {

@@ -6,12 +6,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // kiloImportID mirrors v7.8.16 packages/opencode/src/id/id.ts:45-74 and
@@ -54,7 +54,7 @@ func remapKiloExport(data []byte, sourceID, cwd string, next func(string) (strin
 	decoder.UseNumber()
 	var export map[string]any
 	if err := decoder.Decode(&export); err != nil {
-		return nil, "", fmt.Errorf("decode kilo export: %w", err)
+		return nil, "", errors.Errorf("decode kilo export: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {

@@ -13,7 +13,7 @@ export function StatusPill({ label, tone, breathe, className, leading = "normal"
 	return (
 		<span
 			className={cn(
-				"inline-flex shrink-0 items-center gap-1.75 whitespace-nowrap rounded-md px-2.75 py-1.25 text-sm-md font-semibold",
+				"inline-flex shrink-0 items-center gap-1.75 whitespace-nowrap rounded-md px-2.75 py-1.25 text-label font-semibold",
 				leading === "none" && "leading-none",
 				className,
 			)}
