@@ -2358,15 +2358,32 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	focusPaneRef.current = (key) => {
 		if (shownLayout?.leaves.has(key) && key !== focusedPaneKey) selectTab(key);
 	};
+	// A press in a pane or the caret arriving in it (a Tab, a click on its
+	// composer) focuses it, so the underline and Cmd-W follow the caret.
 	useEffect(() => {
-		const onPointerDown = (event: PointerEvent) => {
+		const onFocusMove = (event: Event) => {
 			const screen = splitScreenRef.current;
 			const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]") : null;
 			if (screen && pane?.dataset.splitPane && screen.contains(pane)) focusPaneRef.current(pane.dataset.splitPane);
 		};
-		document.addEventListener("pointerdown", onPointerDown, true);
-		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+		document.addEventListener("pointerdown", onFocusMove, true);
+		document.addEventListener("focusin", onFocusMove, true);
+		return () => {
+			document.removeEventListener("pointerdown", onFocusMove, true);
+			document.removeEventListener("focusin", onFocusMove, true);
+		};
 	}, []);
+	// Puts the caret in a pane's composer or terminal once it is on screen.
+	const focusPaneInput = (key: string) => {
+		let frames = 0;
+		const attempt = () => {
+			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
+			const input = pane ? queryShown<HTMLElement>(".xterm-helper-textarea, [contenteditable='true'][role='combobox']", pane) : null;
+			if (input) input.focus({ preventScroll: true });
+			else if (++frames < 60) requestAnimationFrame(attempt);
+		};
+		requestAnimationFrame(attempt);
+	};
 	const centerColumnRef = useRef<HTMLDivElement | null>(null);
 	const splitDropStateRef = useRef<SplitDropState | null>(null);
 	splitDropStateRef.current = {
@@ -2553,9 +2570,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 			return;
 		} else {
-			updateGroups((current) => withoutTab(current, key));
+			updateGroups((current) => withoutTab(current, key, Boolean(sessionPaneId(key))));
 		}
-		if (sibling) selectTab(sibling);
+		if (sibling) {
+			selectTab(sibling);
+			focusPaneInput(sibling);
+		}
 	};
 	const focusedPaneKeyRef = useRef(focusedPaneKey);
 	focusedPaneKeyRef.current = focusedPaneKey;
@@ -2714,7 +2734,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const key = sessionPaneKey(id);
 		if (groupContaining(groups, key)) {
 			selectTab(key);
-			focusSessionPaneComposer(key);
+			focusPaneInput(key);
 			return;
 		}
 		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
@@ -2723,19 +2743,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (under !== selectedTabKey) selectTab(under);
 		updateGroups((current) => splitSessionPaneBeside(current, anchor, key, side));
 		setSessionPaneFocus({ key, under });
-		focusSessionPaneComposer(key);
-	};
-	// Someone opened the pane to talk to it, so the caret moves into its
-	// composer once it mounts; an agent's `ao pane split` leaves the caret alone.
-	const focusSessionPaneComposer = (key: string) => {
-		let frames = 0;
-		const attempt = () => {
-			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
-			const editor = pane?.querySelector<HTMLElement>("[contenteditable='true']");
-			if (editor) editor.focus();
-			else if (++frames < 60) requestAnimationFrame(attempt);
-		};
-		requestAnimationFrame(attempt);
+		// Someone opened the pane to talk to it, so the caret follows.
+		focusPaneInput(key);
 	};
 	const canShowSessionPaneRef = useRef(canShowSessionPane);
 	canShowSessionPaneRef.current = canShowSessionPane;
@@ -2864,10 +2873,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					);
 				}
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
+				// The pane comes on screen, but focus and the caret stay with the
+				// person, so their next Cmd-W or keystroke goes where it did.
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 				if (under !== selectedTabKey) selectTab(under);
 				updateGroups((current) => splitSessionPaneBeside(current, anchor, tab, side));
-				setSessionPaneFocus({ key: tab, under });
 			} else {
 				requireTab(tab);
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
@@ -2876,7 +2886,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		} else if (request.action === "remove") {
 			if (!groupContaining(groups, tab)) throw new PaneCommandError("NOT_IN_SPLIT", `"${tab}" is not in a split.`);
-			updateGroups((current) => withoutTab(current, tab));
+			updateGroups((current) => withoutTab(current, tab, Boolean(sessionPaneId(tab))));
 		} else if (request.action === "ungroup") {
 			const groupId = request.group?.trim() || shownGroup?.id;
 			if (!groupId || !groups.some((group) => group.id === groupId)) {

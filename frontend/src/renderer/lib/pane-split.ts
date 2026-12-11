@@ -149,16 +149,36 @@ export function newGroupId(): string {
 	return `${Date.now().toString(36)}-${groupSequence}`;
 }
 
-/** The groups with one tab taken out; a group left with one tab dissolves. */
-export function withoutTab(groups: TabGroup[], key: string): TabGroup[] {
+/**
+ * The groups with one tab taken out; a group left with one tab dissolves.
+ * `evenly` gives the row (or column) the tab leaves equal shares again, so
+ * closing one of three even panes leaves two halves.
+ */
+export function withoutTab(groups: TabGroup[], key: string, evenly = false): TabGroup[] {
 	let changed = false;
 	const next = groups.flatMap((group) => {
 		if (!leafKeys(group.root).includes(key)) return [group];
 		changed = true;
-		const root = removeLeaf(group.root, key);
+		const root = evenly ? removeLeafEvenly(group.root, key) : removeLeaf(group.root, key);
 		return root?.type === "split" ? [{ ...group, root }] : [];
 	});
 	return changed ? next : groups;
+}
+
+function removeLeafEvenly(root: SplitNode, key: string): SplitNode | null {
+	let parent: Extract<SplitNode, { type: "split" }> | undefined;
+	const find = (node: SplitNode): boolean => {
+		if (node.type === "leaf") return false;
+		if ([node.a, node.b].some((child) => child.type === "leaf" && child.key === key)) {
+			parent = node;
+			return true;
+		}
+		return find(node.a) || find(node.b);
+	};
+	const next = removeLeaf(root, key);
+	if (!next || !find(root) || !parent) return next;
+	const neighbour = parent.a.type === "leaf" && parent.a.key === key ? parent.b : parent.a;
+	return evenOutAround(next, leafKeys(neighbour)[0] ?? "", parent.dir);
 }
 
 /** Rebuilds one group's layout, taking the tab out of wherever it was before. */
@@ -196,7 +216,7 @@ export function splitBeside(groups: TabGroup[], anchor: string, key: string, sid
  * share, so a third pane splits the width in thirds rather than halving one
  * neighbour. Splits outside that run keep their ratios.
  */
-export function evenOutAround(root: SplitNode, key: string): SplitNode {
+export function evenOutAround(root: SplitNode, key: string, dir?: "row" | "column"): SplitNode {
 	type Split = Extract<SplitNode, { type: "split" }>;
 	const path: Split[] = [];
 	const find = (node: SplitNode): boolean => {
@@ -207,13 +227,16 @@ export function evenOutAround(root: SplitNode, key: string): SplitNode {
 		return false;
 	};
 	if (!find(root) || path.length === 0) return root;
-	const dir = path[path.length - 1].dir;
+	// The run is the innermost split around the pane, or the innermost one in `dir`.
+	const runDir = dir ?? path[path.length - 1].dir;
 	let top = path.length - 1;
-	while (top > 0 && path[top - 1].dir === dir) top--;
+	while (top >= 0 && path[top].dir !== runDir) top--;
+	if (top < 0) return root;
+	while (top > 0 && path[top - 1].dir === runDir) top--;
 	const run = path[top];
-	const count = (node: SplitNode): number => (node.type === "split" && node.dir === dir ? count(node.a) + count(node.b) : 1);
+	const count = (node: SplitNode): number => (node.type === "split" && node.dir === runDir ? count(node.a) + count(node.b) : 1);
 	const even = (node: SplitNode): SplitNode => {
-		if (node.type === "leaf" || node.dir !== dir) return node;
+		if (node.type === "leaf" || node.dir !== runDir) return node;
 		const a = even(node.a);
 		const b = even(node.b);
 		return { ...node, ratio: count(a) / (count(a) + count(b)), a, b };
