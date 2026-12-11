@@ -1445,6 +1445,7 @@
 	"device.guideSdkAt": "Android SDK encontrado en {{path}}.",
 	"device.noIosDevices": "No se encontraron simuladores de iOS. Añade uno en Xcode → Window → Devices and Simulators.",
 	"device.noAndroidDevices": "No se encontraron emuladores de Android. Crea uno en Android Studio → Device Manager.",
+	"device.noPhones": "No hay teléfonos conectados. Conecta uno con la depuración USB activada.",
 	"device.pickHint": "Abre un dispositivo para esta sesión o pide al agente que abra uno.",
 	"device.inUse": "En uso por {{session}}",
 	"device.running": "En ejecución",
