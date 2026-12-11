@@ -100,6 +100,7 @@ import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import type { WorkspaceSession } from "../types/workspace";
 import { parseChatDraftBoundaryKinds, type ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
@@ -202,6 +203,7 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	chatDraftDiscardWarning,
 	getChatDraftBoundaries,
 	subscribeChatDraftBoundaries,
 } from "../lib/chat-draft-boundary";
@@ -1490,6 +1492,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			.join(" "),
 	);
 	const heldPaneDraftRisksRef = useRef(new Map<string, string>());
+	const [paneDraftClose, setPaneDraftClose] = useState<{ key: string; boundaries: readonly ChatDraftBoundaryKind[] } | null>(null);
+	/** The unsafe draft state of the session a pane key shows, live or held while hidden. */
+	const paneDraftRisks = (key: string): readonly ChatDraftBoundaryKind[] => {
+		const id = sessionPaneId(key);
+		if (!id) return [];
+		const held = heldPaneDraftRisksRef.current.get(id);
+		return parseChatDraftBoundaryKinds([...getChatDraftBoundaries(id), ...(held ? held.split("+") : [])]) ?? [];
+	};
+	// An agent never discards a draft: closing that pane is left to the user.
+	const unsavedPaneDraft = (key: string) =>
+		new PaneCommandError("UNSAVED_DRAFT", `The chat in pane "${key}" has a draft that is not safely saved. Leave that pane for the user to close.`);
 	const paneDraftSignature = useMemo(() => {
 		const held = heldPaneDraftRisksRef.current;
 		const mounted = new Set(paneSessionIdsSignature ? paneSessionIdsSignature.split(" ") : []);
@@ -2598,10 +2611,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Closing a pane (⌘W, or the ✕ on its group tab) keeps the rest of the
 	// split on screen. The session's own pane and reviewers are not closable,
 	// so they return to the strip as tabs of their own.
-	const closePaneRef = useRef<(key: string) => Promise<void>>(async () => undefined);
-	closePaneRef.current = async (key) => {
+	const closePaneRef = useRef<(key: string, discardDraft?: boolean) => Promise<void>>(async () => undefined);
+	closePaneRef.current = async (key, discardDraft = false) => {
 		const group = groupContaining(groups, key);
 		if (!group) return;
+		// Closing another session's pane unmounts its composer, and a draft whose
+		// save failed lives only there: ask first, as leaving the chat would.
+		if (!discardDraft) {
+			const risks = paneDraftRisks(key);
+			if (risks.length > 0) {
+				setPaneDraftClose({ key, boundaries: risks });
+				return;
+			}
+		}
 		const members = leafKeys(group.root);
 		const index = members.indexOf(key);
 		// Closing the pane in use hands it to a neighbour, a session pane included.
@@ -3030,12 +3052,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		} else if (request.action === "remove") {
 			if (!groupContaining(groups, tab)) throw new PaneCommandError("NOT_IN_SPLIT", `"${tab}" is not in a split.`);
+			if (paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
 			updateGroups((current) => withoutTab(current, tab, Boolean(sessionPaneId(tab))));
 		} else if (request.action === "ungroup") {
 			const groupId = request.group?.trim() || shownGroup?.id;
 			if (!groupId || !groups.some((group) => group.id === groupId)) {
 				throw new PaneCommandError("NO_SPLIT", groupId ? `This session has no split "${groupId}".` : "No split is on screen.");
 			}
+			const group = groups.find((candidate) => candidate.id === groupId);
+			const unsafe = group ? leafKeys(group.root).find((key) => paneDraftRisks(key).length > 0) : undefined;
+			if (unsafe) throw unsavedPaneDraft(unsafe);
 			updateGroups((current) => ungroupById(current, groupId));
 		} else if (request.action === "close") {
 			// Close a terminal as its tab's ✕ does, so the strip, the split and
@@ -4582,6 +4608,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onArchive={session && !browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
 					/>
 					: null}
+			<ConfirmDialog
+				open={paneDraftClose !== null}
+				title={t("chat.draftDiscard.title")}
+				description={<p className="whitespace-pre-line">{chatDraftDiscardWarning(paneDraftClose?.boundaries ?? [])}</p>}
+				confirmLabel={t("chat.draftDiscard.leave")}
+				destructive
+				onConfirm={() => {
+					const key = paneDraftClose?.key;
+					setPaneDraftClose(null);
+					if (key) void closePaneRef.current(key, true).catch(() => undefined);
+				}}
+				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
+			/>
 			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
 				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
 				intent={pendingFileClose.kind}
