@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func setCWD(path string) RewriteLine {
@@ -177,4 +179,9 @@ func TestDeleteField(t *testing.T) {
 	if _, err := DeleteField([]byte(`null`), "lastCwd"); err == nil {
 		t.Fatal("null record accepted")
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := SetStringField([]byte("null"), "cwd", "/ao")
+	errorstest.RequireOriginStack(t, err, "adapters/agent/importcopy")
 }

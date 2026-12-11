@@ -162,15 +162,15 @@ function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRow }) {
 			pinned.repin();
 			void access.refetch();
 		};
-		if (artifact.kind === "html") return <CloudArtifactFrame onAccessRefused={accessRefused} title={artifact.name} url={pinned.url} />;
+		if (artifact.kind === "html") return <CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />;
 		return <ArtifactFileView artifactName={artifact.name} artifactRoot={pinned.root} cloud noFeedback={artifact.archived} onAccessRefused={accessRefused} path={artifact.path} rawUrl={pinned.url} readOnly sendMessage={async (message) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); }} sessionId={artifact.sessionId} />;
 	}
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {
-		return <CloudArtifactFrame key={`${artifact.rawUrl}:${artifact.updatedAt}`} source="host" title={artifact.name} url={artifact.rawUrl} />;
+		return <CloudArtifactFrame cacheGroup={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}`} cacheKey={`host:${artifact.hostId}:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} key={`${artifact.rawUrl}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path, hostId: artifact.hostId }} source="host" title={artifact.name} url={artifact.rawUrl} />;
 	}
 	if (page) {
-		return <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />;
+		return <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} owner={{ sessionId: artifact.sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />;
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
 	return <ArtifactFileView artifactName={artifact.name} hostId={artifact.hostId} path={artifact.path} rawUrl={artifact.rawUrl} noFeedback={artifact.archived} readOnly sessionId={artifact.sessionId} />;

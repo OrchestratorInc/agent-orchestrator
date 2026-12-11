@@ -108,6 +108,22 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		expect(await screen.findByText("Already settled")).toBeInTheDocument();
 	});
 
+	it("shows only its own PR's threads when it reviews one PR that shares its head with another", async () => {
+		const other = "https://github.com/o/r/pull/2";
+		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
+		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
+			? { data: { sessionId: "sess-1", prs: [pr(PR_URL, 1, THREADS), pr(other, 2, [{ id: "OTHER", path: "main.go", line: 15, resolved: false, comments: [comment("9", "From the other PR")] }])] } }
+			: { data: {} });
+		const view = show({ prUrl: PR_URL });
+		expect(within(await screen.findByTestId("line-additions-13")).getByText("Trim this first")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "3 open comments" })).toBeInTheDocument();
+		expect(screen.queryByText("From the other PR")).toBeNull();
+		// The Files panel's review still shows every session PR's threads.
+		view.again({ prUrl: undefined });
+		expect(await screen.findByRole("button", { name: "4 open comments" })).toBeInTheDocument();
+		expect(within(screen.getByTestId("line-additions-15")).getByText("From the other PR")).toBeInTheDocument();
+	});
+
 	it("draws none while the PR's head is another commit, but still lists them", async () => {
 		headSha = "older";
 		show();

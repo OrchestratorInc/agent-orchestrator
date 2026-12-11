@@ -454,6 +454,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.sessions.spawned": {
 		"created_by":        {},
+		"requested_output":  {},
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"first_for_install": {},
@@ -551,6 +552,7 @@ type PostHogSink struct {
 	// env and install carry the segmentation context (OS, arch, CI, install
 	// source, release channel) stamped on every event. See environment.go.
 	env     staticEnvironment
+	machine machineKey
 	install *installContext
 	// experimentCohort is this install's fixed 0-99 bucket (cohort.go). Unset
 	// when it could not be read or assigned, which omits the property.
@@ -628,6 +630,7 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 		ctx:           ctx,
 		cancel:        cancel,
 	}
+	s.machine.load(s.env.isContainer, readMachineID)
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
 	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
@@ -904,6 +907,7 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		props["active_days"] = activeDays
 		props["tenure"] = string(bucket)
 	}
+	s.machine.stamp(props)
 	if s.env.platform != "" {
 		s.env.stamp(props)
 	}

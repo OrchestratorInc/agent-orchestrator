@@ -49,4 +49,9 @@ describe("sessionsAtRiskFromInstall", () => {
 	it("spares terminated sessions", () => {
 		expect(sessionsAtRiskFromInstall([session({ isTerminated: true })])).toEqual([]);
 	});
+
+	it("spares Cloud and other-machine sessions, which a local restart does not touch", () => {
+		expect(sessionsAtRiskFromInstall([session({ cloud: { orgId: "org" } })])).toEqual([]);
+		expect(sessionsAtRiskFromInstall([session({ hostId: "host-2" })])).toEqual([]);
+	});
 });

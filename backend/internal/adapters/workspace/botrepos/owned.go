@@ -2,14 +2,13 @@ package botrepos
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ownedFile records, in a session folder, what Orchestrator put there, so a
@@ -35,6 +34,22 @@ const (
 // it that did not finish.
 func isReposFile(name string) bool {
 	return name == ReposFile || strings.HasPrefix(name, reposFileTemp)
+}
+
+// ObjectiveFile is the bot's objective Orchestrator writes into its home
+// session's folder, owned the same way as ReposFile: Orchestrator's where the
+// folder's record says it wrote it, and replaced on each write.
+// objectiveFileTemp starts the name of the temporary file it is written
+// through.
+const (
+	ObjectiveFile     = "OBJECTIVE.md"
+	objectiveFileTemp = ".OBJECTIVE.md.tmp-"
+)
+
+// isObjectiveFile reports the objective file, or a temporary file left by a
+// write of it that did not finish.
+func isObjectiveFile(name string) bool {
+	return name == ObjectiveFile || strings.HasPrefix(name, objectiveFileTemp)
 }
 
 // attachmentsDir is where Orchestrator stages a session's attachments. They
@@ -64,12 +79,15 @@ type owned struct {
 	// ReposFile is set once WriteReposFile has written the folder's REPOS.md:
 	// only then is a REPOS.md there Orchestrator's.
 	ReposFile bool `json:"reposFile,omitempty"`
+	// ObjectiveFile is set once WriteObjectiveFile has written the folder's
+	// OBJECTIVE.md, as ReposFile is for REPOS.md.
+	ObjectiveFile bool `json:"objectiveFile,omitempty"`
 }
 
 // isBookkeeping reports a top-level entry that is Orchestrator's own record
 // of the folder rather than something prepared for the agent: the folder's
-// record, setup markers, and REPOS.md with its temporary files where the
-// record says Orchestrator wrote it. Only a regular file qualifies:
+// record, setup markers, and REPOS.md and OBJECTIVE.md with their temporary
+// files where the record says Orchestrator wrote them. Only a regular file qualifies:
 // Orchestrator writes nothing else under these names, so a folder or symlink
 // that takes one is the agent's and is never removed as bookkeeping.
 func (o owned) isBookkeeping(entry os.DirEntry) bool {
@@ -79,6 +97,9 @@ func (o owned) isBookkeeping(entry os.DirEntry) bool {
 	name := entry.Name()
 	if isReposFile(name) {
 		return o.ReposFile
+	}
+	if isObjectiveFile(name) {
+		return o.ObjectiveFile
 	}
 	return name == ownedFile || strings.HasPrefix(name, SetupMarkerPrefix)
 }
@@ -112,15 +133,16 @@ func readOwned(folder string) (owned, error) {
 		return o, nil
 	}
 	if err != nil {
-		return o, fmt.Errorf("read %s: %w", ownedFile, err)
+		return o, errors.Errorf("read %s: %w", ownedFile, err)
 	}
 	var stored struct {
-		Repos     []string `json:"repos"`
-		Files     []string `json:"files"`
-		ReposFile bool     `json:"reposFile,omitempty"`
+		Repos         []string `json:"repos"`
+		Files         []string `json:"files"`
+		ReposFile     bool     `json:"reposFile,omitempty"`
+		ObjectiveFile bool     `json:"objectiveFile,omitempty"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return o, fmt.Errorf("read %s: %w", ownedFile, err)
+		return o, errors.Errorf("read %s: %w", ownedFile, err)
 	}
 	for _, name := range stored.Repos {
 		o.Repos[name] = true
@@ -129,6 +151,7 @@ func readOwned(folder string) (owned, error) {
 		o.Files[name] = true
 	}
 	o.ReposFile = stored.ReposFile
+	o.ObjectiveFile = stored.ObjectiveFile
 	return o, nil
 }
 
@@ -139,16 +162,17 @@ func updateOwned(folder string, change func(*owned)) error {
 	}
 	change(&o)
 	stored := struct {
-		Repos     []string `json:"repos"`
-		Files     []string `json:"files"`
-		ReposFile bool     `json:"reposFile,omitempty"`
-	}{Repos: sortedNames(o.Repos), Files: sortedNames(o.Files), ReposFile: o.ReposFile}
+		Repos         []string `json:"repos"`
+		Files         []string `json:"files"`
+		ReposFile     bool     `json:"reposFile,omitempty"`
+		ObjectiveFile bool     `json:"objectiveFile,omitempty"`
+	}{Repos: sortedNames(o.Repos), Files: sortedNames(o.Files), ReposFile: o.ReposFile, ObjectiveFile: o.ObjectiveFile}
 	data, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(folder, ownedFile), data, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", ownedFile, err)
+		return errors.Errorf("write %s: %w", ownedFile, err)
 	}
 	return nil
 }

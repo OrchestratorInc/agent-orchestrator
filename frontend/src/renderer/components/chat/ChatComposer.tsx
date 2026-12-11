@@ -60,14 +60,15 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
+import { ArrowUp, AtSign, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { isMacPlatform } from "../../lib/platform";
 import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
-import { ArtifactMenuEntry, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { ArtifactMenuEntry, ArtifactMenuLoading, type AddArtifacts, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -83,16 +84,30 @@ import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import {
 	ComposerEditor,
 	CONSUME_TRIGGER,
+	KEEP_TRIGGER,
 	type ComposerEditorHandle,
 	type ComposerImage,
 	type ComposerEditorSnapshot,
 	type ComposerPromptSuggestion,
+	type ComposerTokenValue,
 	type ComposerTrigger,
 } from "./ComposerEditor";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
-import { MAX_SUGGESTIONS, moveHighlight, rankFiles, rankSkills, type Suggestion } from "./composerSuggest";
+import { MAX_SUGGESTIONS, moveHighlight, rankFiles, withReferences, type ComposerReferenceSource, type MenuLevel, type Suggestion } from "./composerSuggest";
+import { composerFeatures } from "./composerFeatures";
+import {
+	FILES_GROUP,
+	isTreeMove,
+	matchArtifacts,
+	mentionTree,
+	peopleRows,
+	sameLevel,
+	slashMenu,
+	type ComposerArtifactCandidate as PickerArtifactCandidate,
+} from "./composerMenuTree";
+import type { ComposerArtifactSourceHandle } from "./ComposerArtifactPicker";
 import { useTranslation } from "react-i18next";
 import { MAX_MENTIONS, isPathQuery, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import type { CloudCpMentionPerson, CloudCpMentionTeam } from "../../lib/cloud-cp/types";
@@ -177,6 +192,13 @@ const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
 const loadArtifactPicker = () => import("./ComposerArtifactPicker");
 const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
 const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
+const ComposerArtifactSource = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ComposerArtifactSource })));
+const ROOT_LEVEL: MenuLevel = [];
+const NO_ARTIFACT_CANDIDATES: readonly PickerArtifactCandidate[] = [];
+/** Artifacts a typed `@` adds after its files, sessions and pull requests. */
+const TYPED_ARTIFACT_ROWS = 3;
+/** The Files row's line when the daemon capped the worktree's file list. */
+const PART_OF_WORKTREE = "Part of a large worktree";
 
 function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	const key = event.key.toLowerCase();
@@ -400,6 +422,7 @@ export const ChatComposer = memo(function ChatComposer({
 	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
 	mentions: mentionSource,
+	references,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 	/** This conversation's sent human messages, oldest first, recalled with Up and Down. */
@@ -425,6 +448,8 @@ export const ChatComposer = memo(function ChatComposer({
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
+	/** Sessions, pull requests and changed files in the `@` menu of a local session. */
+	references?: ComposerReferenceSource;
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
@@ -489,8 +514,9 @@ export const ChatComposer = memo(function ChatComposer({
 	/**
 	 * Told what follows "@" as it is typed, for a workspace whose files are searched
 	 * rather than listed up front (a Cloud session's): it answers through filePaths.
+	 * With nothing typed, `folder` is the folder the `@` menu has open, if any.
 	 */
-	onFileQuery?: (query: string) => void;
+	onFileQuery?: (query: string, folder?: string) => void;
 	/** The path list was capped, so the menu says so rather than implying it is all. */
 	filePathsTruncated?: boolean;
 	/**
@@ -673,6 +699,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const [isComposing, setIsComposing] = useState(false);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const enterSends = chatSendKeyMode === "enter";
+	const chatFollowUpMode = useUiStore((state) => state.chatFollowUpMode);
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
 	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
@@ -744,8 +771,20 @@ export const ChatComposer = memo(function ChatComposer({
 	const [artifactReads, setArtifactReads] = useState(0);
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
+	// The `@` menu attaches an artifact with the same handler as the + menu.
+	const attachArtifactsRef = useRef<AddArtifacts>(() => undefined);
+	// Whether an attachment can start now; the + menu's artifact entry is disabled when not.
+	const acceptsFilesRef = useRef<() => boolean>(() => false);
+	useLayoutEffect(() => {
+		attachArtifactsRef.current = attachArtifacts;
+		acceptsFilesRef.current = acceptsFiles;
+	});
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
-	const pendingArtifactReads = useRef(new Set<Promise<void>>());
+	// Each resolves true once its files are attached, false when one could not be read.
+	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	// Reads that landed while React Activity hid this composer (another session
+	// shown): attached when it shows again, never by a composer that is gone.
+	const deferredArtifactFiles = useRef<{ owner: string; files: File[]; error?: string }[]>([]);
 	const artifactOwnerKey = useRef("");
 	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
 	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
@@ -754,6 +793,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerMounted = useRef(true);
 	useEffect(() => {
 		composerMounted.current = true;
+		const deferred = deferredArtifactFiles.current.splice(0).filter((entry) => entry.owner === artifactOwnerKey.current);
+		for (const entry of deferred) {
+			if (entry.files.length > 0) void attachFilesRef.current(entry.files);
+		}
+		// After every replayed attach has started, since each one clears earlier errors.
+		const error = [...deferred].reverse().find((entry) => entry.error)?.error;
+		if (error) setArtifactReadError(error);
 		return () => {
 			composerMounted.current = false;
 		};
@@ -1030,6 +1076,8 @@ export const ChatComposer = memo(function ChatComposer({
 		if (own.length === 0) return skills;
 		return [...own, ...skills.filter((skill) => !own.some((command) => command.name === skill.name))];
 	}, [compactUnavailable, offersModelCommand, onCompact, skills]);
+	// The tree lists Orchestrator's own commands on its top level and the rest under Skills.
+	const ownCommandNames = useMemo(() => new Set(slashCommands.filter((skill) => skill.source === "AO").map((skill) => skill.name)), [slashCommands]);
 
 	// After the key or click that chose /model has finished, so it cannot also
 	// act on the menu that opens.
@@ -1052,6 +1100,44 @@ export const ChatComposer = memo(function ChatComposer({
 	// A queued message's edit carries its text and files only (the control plane's
 	// edit takes no mentions), so people and teams are not offered while editing one.
 	const mentionsOffered = Boolean(mentionSource) && !editingQueuedTurnId;
+	const changedPaths = references?.changedPaths;
+	const changedAtOpen = useRef<{ key: string; paths: ReadonlySet<string> | undefined } | undefined>(undefined);
+	// Orchestrator's features in the `/` menu, each offered only where it works.
+	// Read from the settings cache like the canvas above: an observer here would
+	// hand the shared settings query its own fetch function.
+	const featureSettings = useSyncExternalStore(
+		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
+		() => {
+			const cached = queryClient.getQueryData<{ canvas?: boolean; computerUse?: boolean }>(["settings"]);
+			return `${cached?.canvas === true}:${cached?.computerUse === true}`;
+		},
+	);
+	const developerModeOn = useUiStore((state) => state.developerMode);
+	// Canvas is this computer's Dev Mode setting: a session on another host never offers it.
+	const canvasEnabled = developerModeOn && !remoteHost && featureSettings.startsWith("true:");
+	const computerUseOn = featureSettings.endsWith(":true");
+	const features = useMemo(
+		() => composerFeatures(t, { canvas: canvasEnabled, computerUse: computerUseOn }),
+		[canvasEnabled, computerUseOn, t],
+	);
+	// The artifacts `@` offers, read only while `@` is open (see ComposerArtifactSource).
+	const [artifactCandidates, setArtifactCandidates] = useState<readonly PickerArtifactCandidate[]>(NO_ARTIFACT_CANDIDATES);
+	const artifactSource = useRef<ComposerArtifactSourceHandle | null>(null);
+	// Which level of the tree a bare `/` or `@` shows, for the trigger it was opened in.
+	const [menuLevel, setMenuLevel] = useState<{ key: string; level: MenuLevel }>();
+	const menuLevelRef = useRef(menuLevel);
+	// A level opened before its entries arrived, waiting to highlight the first of them.
+	const landingRef = useRef<{ key: string; level: MenuLevel }>(undefined);
+	const levelFor = useCallback(
+		(currentTrigger: ComposerTrigger) => (menuLevelRef.current?.key === currentTrigger.key ? menuLevelRef.current.level : ROOT_LEVEL),
+		[],
+	);
+	// A searched workspace lists a folder's subfolders as `name/` entries for the
+	// tree; a typed search ranks the files and finds folders from their paths.
+	const rankedFilePaths = useMemo(
+		() => (filePaths.some((path) => path.endsWith("/")) ? filePaths.filter((path) => !path.endsWith("/")) : filePaths),
+		[filePaths],
+	);
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
 		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
@@ -1060,11 +1146,73 @@ export const ChatComposer = memo(function ChatComposer({
 			const commands = offersModelCommand && !modelMenuUsable()
 				? slashCommands.filter((skill) => skill.name !== MODEL_COMMAND)
 				: slashCommands;
-			return rankSkills(commands, currentTrigger.query);
+			if (commands.length === 0) return [];
+			// A bare `/` is the tree; typing more searches every level at once.
+			return slashMenu(
+				{
+					skills: commands.filter((skill) => !ownCommandNames.has(skill.name)),
+					commands: commands.filter((skill) => ownCommandNames.has(skill.name)),
+					features,
+					provider: references?.provider,
+				},
+				levelFor(currentTrigger),
+				currentTrigger.query,
+				{ skills: t("composerMenu.skills"), skillCount: (count) => t("composerMenu.skillCount", { count }) },
+			);
 		}
-		const files = rankFiles(filePaths, currentTrigger.query);
-		// A path query (a slash or a dot) is about files: people and teams hide.
-		if (!mentionsOffered || isPathQuery(currentTrigger.query)) return files;
+		// A bare `@` is the tree; typing more searches files, sessions and the rest at once.
+		if (currentTrigger.query === "") {
+			return mentionTree(
+				{
+					filePaths,
+					sessions: references?.sessions ?? [],
+					pullRequests: references?.pullRequests ?? [],
+					artifacts: artifactCandidates,
+					people: mentionsOffered
+						? peopleRows(mentionSuggestions(mentionCandidates, "", mentionSelf, {
+							inSession: t("mention.section.inSession"),
+							teams: t("mention.section.teams"),
+							workspace: t("mention.section.workspaceUnnamed"),
+							hereNow: t("mention.hereNow"),
+						}))
+						: [],
+				},
+				levelFor(currentTrigger),
+				{
+					files: t("mention.section.files"),
+					filesDetail: filePathsTruncated ? PART_OF_WORKTREE : undefined,
+					sessions: t("mention.section.sessions"),
+					pullRequests: t("mention.section.pullRequests"),
+					artifacts: t("artifacts.title"),
+					people: t("composerMenu.people"),
+					sessionCount: (count) => t("composerMenu.sessionCount", { count }),
+					artifactCount: (count) => t("composerMenu.artifactCount", { count }),
+				},
+			);
+		}
+		// A menu keeps the changed files it opened with: a list that arrives while
+		// it is open must not reorder the rows under the highlight.
+		const opened = changedAtOpen.current?.key === currentTrigger.key
+			? changedAtOpen.current
+			: (changedAtOpen.current = { key: currentTrigger.key, paths: changedPaths });
+		const changed = opened.paths;
+		const files = rankFiles(rankedFilePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
+		const artifacts = matchArtifacts(artifactCandidates, currentTrigger.query, TYPED_ARTIFACT_ROWS);
+		// A path query (a slash or a dot) is about files and folders, and an
+		// artifact named with its extension: everything else hides.
+		if (isPathQuery(currentTrigger.query)) return [...files, ...artifacts];
+		if (!mentionsOffered) {
+			return [
+				...(references
+					? withReferences(files, references, currentTrigger.query, {
+						files: t("mention.section.files"),
+						sessions: t("mention.section.sessions"),
+						pullRequests: t("mention.section.pullRequests"),
+					})
+					: files),
+				...artifacts,
+			];
+		}
 		return [
 			...mentionSuggestions(mentionCandidates, currentTrigger.query, mentionSelf, {
 				inSession: t("mention.section.inSession"),
@@ -1073,17 +1221,62 @@ export const ChatComposer = memo(function ChatComposer({
 				hereNow: t("mention.hereNow"),
 			}),
 			...files.map((file) => ({ ...file, section: t("mention.section.files") })),
+			...artifacts,
 		].slice(0, MAX_SUGGESTIONS);
-	}, [slashCommands, filePaths, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, t]);
+	}, [slashCommands, ownCommandNames, features, levelFor, artifactCandidates, filePaths, rankedFilePaths, filePathsTruncated, offersModelCommand, modelMenuUsable, mentionsOffered, mentionCandidates, mentionSelf, mentionWorkspaceName, references, changedPaths, t]);
 
 	const suggestions: Suggestion[] = useMemo(
 		() => suggestionsFor(trigger),
-		[trigger, dismissedKey, suggestionsFor],
+		[trigger, dismissedKey, suggestionsFor, menuLevel],
 	);
-	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
+
+	/**
+	 * Shows another level of the tree. Going in highlights its first entry after
+	 * the back row; going back highlights the row the level was opened from.
+	 */
+	const goToLevel = useCallback((currentTrigger: ComposerTrigger, level: MenuLevel, from?: MenuLevel) => {
+		const next = { key: currentTrigger.key, level };
+		menuLevelRef.current = next;
+		setMenuLevel(next);
+		const rows = suggestionsFor(currentTrigger);
+		let index = from ? rows.findIndex((row) => !row.back && row.opens && sameLevel(row.opens, from)) : -1;
+		if (index < 0) index = rows[0]?.back && rows.length > 1 ? 1 : 0;
+		// A Cloud folder's entries arrive after it opens: land on the first once they do.
+		landingRef.current = !from && rows.length <= 1 ? next : undefined;
+		highlightedRef.current = index;
+		setHighlighted(index);
+	}, [suggestionsFor]);
 	useEffect(() => {
-		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
-	}, [fileQuery, onFileQuery]);
+		const landing = landingRef.current;
+		if (!landing) return;
+		const here = trigger?.key === landing.key && menuLevel?.key === landing.key && sameLevel(menuLevel.level, landing.level);
+		// Gone elsewhere, or the user moved the highlight while it loaded: leave it.
+		if (!here || highlightedRef.current !== 0) {
+			landingRef.current = undefined;
+			return;
+		}
+		if (suggestions.length > 1 && suggestions[0]?.back) {
+			landingRef.current = undefined;
+			highlightedRef.current = 1;
+			setHighlighted(1);
+		}
+	}, [menuLevel, suggestions, trigger]);
+	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
+	// The folder a bare `@` has open under Files, so a searched workspace can list it.
+	const openFolder = trigger?.kind === "file" && menuLevel?.key === trigger.key && menuLevel.level[0] === FILES_GROUP
+		? menuLevel.level[1]
+		: undefined;
+	useEffect(() => {
+		if (fileQuery === undefined) return;
+		if (fileQuery === "" && openFolder) onFileQuery?.(fileQuery, openFolder);
+		else onFileQuery?.(fileQuery);
+	}, [fileQuery, openFolder, onFileQuery]);
+	const atOpen = fileQuery !== undefined;
+	const onReferenceQuery = references?.onQuery;
+	useEffect(() => {
+		if (atOpen) onReferenceQuery?.();
+		else changedAtOpen.current = undefined;
+	}, [atOpen, onReferenceQuery]);
 	const mentionQuery = mentionsOffered && fileQuery !== undefined && !isPathQuery(fileQuery) ? fileQuery : undefined;
 	const onMentionQuery = mentionSource?.onQuery;
 	useEffect(() => {
@@ -1168,6 +1361,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const acceptedClearFailed = composerMutation.accepted?.result.ok === false;
 	const draftMutationPending =
 		submitting || composerMutation.pending || acceptedMutationWaiting || Boolean(durableDelivery);
+	const editorDisabled = Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
 	const attachBlocked = !takesNextFiles && (fileAttachments.preparing || draftMutationPending);
 	const canRecoverDelivery = Boolean(
 		durableDelivery &&
@@ -1218,7 +1412,8 @@ export const ChatComposer = memo(function ChatComposer({
 	// the accepted draft without reaching the agent. Queue those drafts instead.
 	const canSteerDraft =
 		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
-	const steersDraft = enterSends && modifierHeld && canSteerDraft;
+	const defaultSteers = chatFollowUpMode === "steer" && canSteerDraft;
+	const steersDraft = canSteerDraft && (enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
 	const sendActionLabel = translateDraft(durableDelivery && !submitting
 		? durableDelivery.state === "accepted"
@@ -1250,11 +1445,33 @@ export const ChatComposer = memo(function ChatComposer({
 		!hasDraft &&
 		!savingQueuedEdit &&
 		Boolean(queuedDock);
+	const modEnterHint = isMacPlatform() ? "⌘Enter" : "Ctrl+Enter";
 	const sendKeyHint = enterSends ? "Enter" : "Cmd/Ctrl+Enter";
 	const newlineHint = enterSends ? "Shift+Enter for newline" : "Enter for newline";
-	const sendHint = showsSteer && !menuOpen
+	const primaryActionHint = menuOpen
+		? "insert"
+		: savingQueuedEdit
+			? "save edit"
+			: showsSteer
+				? "steer"
+				: willQueue
+					? "queue"
+					: "send";
+	const alternateHint = !menuOpen && !savingQueuedEdit && canSteerDraft && enterSends
+		? `; ${modEnterHint} to ${defaultSteers ? "queue" : "steer"}`
+		: "";
+	const sendHint = showsSteer && !menuOpen && enterSends && modifierHeld
 		? "Steer into running turn"
-		: `${sendKeyHint} to ${menuOpen ? "insert" : savingQueuedEdit ? "save edit" : willQueue ? "queue" : "send"}; ${newlineHint}`;
+		: !showsSteer && !menuOpen && enterSends && modifierHeld && defaultSteers
+			? "Queue for next turn"
+			: `${sendKeyHint} to ${primaryActionHint}${alternateHint}; ${newlineHint}`;
+	const runningPlaceholder = queuePlaceholder ?? (
+		canSteerDraft
+			? defaultSteers
+				? (enterSends ? `Steer the agent, or ${modEnterHint} to queue` : "Next message you send will steer the agent")
+				: (enterSends ? `Queue a follow-up, or ${modEnterHint} to steer` : "Next message you send will be queued")
+			: "Next message you send will be queued"
+	);
 	const persistedText = persistedDraft?.composer.text;
 	const draftSeedId = draftSeed?.id ?? (draftScopeKey ? `session:${draftScopeKey}` : undefined);
 	const draftSeedText = draftSeed?.text ?? persistedText;
@@ -1900,17 +2117,39 @@ export const ChatComposer = memo(function ChatComposer({
 		[draftScope, focusEditor, hasDraft, onEditorChange, persistComposerText, setHeldSubmit],
 	);
 
+	const mentionFromAddMenu = useRef(false);
+	const startMention = useCallback(() => {
+		const handle = editor.current;
+		if (!handle) return;
+		handle.focus();
+		const { text, caret } = handle.getSnapshot();
+		const before = text.slice(0, caret ?? text.length);
+		// `@` opens its menu only at the start of a word.
+		handle.insertText(before === "" || /\s$/.test(before) ? "@" : " @");
+	}, []);
+
 	const pick = useCallback((value: string) => {
 		const currentTrigger = triggerRef.current;
 		if (!currentTrigger) return;
+		const chosen = suggestionsFor(currentTrigger).find((suggestion) => suggestion.value === value);
+		// Moving around the tree keeps the menu open. A click on a folder opens it;
+		// Enter on one attaches it.
+		if (chosen?.back) {
+			goToLevel(currentTrigger, chosen.back, levelFor(currentTrigger));
+			return;
+		}
+		if (chosen?.opens) {
+			goToLevel(currentTrigger, chosen.opens);
+			return;
+		}
+		// While another file stages, an artifact cannot attach yet: the `@` stays.
+		if (chosen?.artifact && !acceptsFilesRef.current()) return;
 		if (currentTrigger.kind === "skill") markSlashPick();
 		else markMentionPick();
 		const opensModelMenu = currentTrigger.kind === "skill" && value === MODEL_COMMAND && modelMenuUsable();
-		if (opensModelMenu) editor.current?.removeTrigger(currentTrigger);
-		else {
-			const mention = suggestionsFor(currentTrigger).find((suggestion) => suggestion.value === value)?.mention;
-			editor.current?.insertToken(currentTrigger, mention ?? value);
-		}
+		if (opensModelMenu || chosen?.artifact) editor.current?.removeTrigger(currentTrigger);
+		else editor.current?.insertToken(currentTrigger, chosen?.feature ?? chosen?.mention ?? chosen?.reference ?? value);
+		if (chosen?.artifact) artifactSource.current?.attach(chosen.artifact, attachArtifactsRef.current);
 		triggerRef.current = undefined;
 		previousTrigger.current = undefined;
 		setTrigger(undefined);
@@ -1919,7 +2158,7 @@ export const ChatComposer = memo(function ChatComposer({
 		dismissedKeyRef.current = null;
 		setDismissedKey(null);
 		if (opensModelMenu) openModelMenu();
-	}, [markMentionPick, markSlashPick, modelMenuUsable, openModelMenu, suggestionsFor]);
+	}, [goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, openModelMenu, suggestionsFor]);
 
 	useEffect(() => {
 		if (isComposing || !trigger || trigger.kind !== "skill" || trigger.key === dismissedKey) return;
@@ -1954,7 +2193,7 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [submitting]);
 
 	const completeFromEditor = useCallback(
-		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): string | ComposerMention | typeof CONSUME_TRIGGER | undefined => {
+		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined => {
 			const currentTrigger = snapshot.trigger;
 			if (!currentTrigger) return undefined;
 			if (key === "Enter" && snapshot.text.trim() === "/compact" && onCompact) {
@@ -1963,6 +2202,17 @@ export const ChatComposer = memo(function ChatComposer({
 			const matches = suggestionsFor(currentTrigger);
 			const chosen = matches[Math.min(highlightedRef.current, matches.length - 1)];
 			if (!chosen) return undefined;
+			// The back row, and a group or plugin, move around the tree; a folder
+			// still attaches on Enter (→ opens it).
+			if (chosen.back) {
+				goToLevel(currentTrigger, chosen.back, levelFor(currentTrigger));
+				return KEEP_TRIGGER;
+			}
+			if (chosen.opens && isTreeMove(chosen)) {
+				goToLevel(currentTrigger, chosen.opens);
+				return KEEP_TRIGGER;
+			}
+			if (chosen.artifact && !acceptsFilesRef.current()) return KEEP_TRIGGER;
 			if (currentTrigger.kind === "skill") markSlashPick();
 			else markMentionPick();
 			triggerRef.current = currentTrigger;
@@ -1976,9 +2226,18 @@ export const ChatComposer = memo(function ChatComposer({
 				openModelMenu();
 				return CONSUME_TRIGGER;
 			}
-			return chosen.mention ?? chosen.value;
+			if (chosen.artifact) {
+				// The typed `@` goes; the artifact attaches like one picked from the + menu.
+				const key = chosen.artifact;
+				triggerRef.current = undefined;
+				setTrigger(undefined);
+				setHighlighted(0);
+				artifactSource.current?.attach(key, attachArtifactsRef.current);
+				return CONSUME_TRIGGER;
+			}
+			return chosen.feature ?? chosen.mention ?? chosen.reference ?? chosen.value;
 		},
-		[markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
+		[goToLevel, levelFor, markMentionPick, markSlashPick, modelMenuUsable, onCompact, openModelMenu, skills, suggestionsFor],
 	);
 
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
@@ -2017,7 +2276,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (typingLocked) return Promise.resolve();
 		// `/model` typed out with the menu dismissed still opens the model menu. With no
 		// usable menu it stays in the box: sent, the agent would only print its usage.
-		if (offersModelCommand && !forceSteer && textRef.current.trim() === `/${MODEL_COMMAND}`) {
+		if (offersModelCommand && textRef.current.trim() === `/${MODEL_COMMAND}`) {
 			if (!modelMenuUsable()) return Promise.resolve();
 			// The editor's programmatic clear publishes no change, so the composer
 			// state and the saved draft are cleared here, or /model would come back.
@@ -2152,7 +2411,9 @@ export const ChatComposer = memo(function ChatComposer({
 
 		const textPastes = [...pendingTextPastes.current];
 		// Artifacts still being read attach first, then settle with the other files.
-		await Promise.all([...pendingArtifactReads.current]);
+		// One that could not be read stops the send and keeps the draft, as a file
+		// that fails to stage does; its error says which.
+		if ((await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -2640,11 +2901,11 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				return true;
 			}
-			const wantsSteer = enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft;
+			const wantsSteer = canSteerDraft && (enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
 			void submit(undefined, wantsSteer, "keyboard");
 			return true;
 		},
-		[canSteerDraft, canSteerNext, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, defaultSteers, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -2667,6 +2928,24 @@ export const ChatComposer = memo(function ChatComposer({
 		const liveTrigger = liveSnapshot?.trigger;
 		const liveSuggestions = suggestionsFor(liveTrigger);
 		if (liveSuggestions.length > 0) {
+			// In the tree (a bare `/` or `@`): → opens the highlighted group or folder,
+			// ← goes back a level instead of moving the caret. Backspace stays an edit:
+			// Lexical has deleted by the time this handler runs.
+			const plainKey = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+			if (liveTrigger && liveTrigger.query === "" && plainKey) {
+				const row = liveSuggestions[Math.min(highlightedRef.current, liveSuggestions.length - 1)];
+				if (event.key === "ArrowRight" && row?.opens && !row.back) {
+					event.preventDefault();
+					goToLevel(liveTrigger, row.opens);
+					return;
+				}
+				const level = levelFor(liveTrigger);
+				if (event.key === "ArrowLeft" && level.length > 0) {
+					event.preventDefault();
+					goToLevel(liveTrigger, liveSuggestions[0]?.back ?? ROOT_LEVEL, level);
+					return;
+				}
+			}
 			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 				event.preventDefault();
 				const next = moveHighlight(
@@ -2771,7 +3050,6 @@ export const ChatComposer = memo(function ChatComposer({
 		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
 	}
 
-	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
 	/**
 	 * Reads picked artifacts and attaches them as files; one that can't be read
 	 * says why and the rest still attach. A send waits for the reads
@@ -2786,17 +3064,30 @@ export const ChatComposer = memo(function ChatComposer({
 		setArtifactReads((count) => count + rows.length);
 		const owner = artifactOwnerKey.current;
 		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
-			if (!composerMounted.current) return;
+			// Settled whatever happens next, so "Adding artifacts" never stays up.
 			setArtifactReads((count) => Math.max(0, count - rows.length));
-			if (artifactOwnerKey.current !== owner) return;
+			if (artifactOwnerKey.current !== owner) return true;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
-			if (failed >= 0) {
-				const reason = (results[failed] as PromiseRejectedResult).reason;
-				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
+			const error = failed >= 0
+				? t("artifactPicker.readFailed", {
+					name: rows[failed]?.name ?? "",
+					error: (() => { const reason = (results[failed] as PromiseRejectedResult).reason; return reason instanceof Error ? reason.message : String(reason); })(),
+				})
+				: undefined;
+			if (!composerMounted.current) {
+				// Hidden by Activity, not gone: its files and error wait for it to show
+				// again. A send waiting on them stops and keeps the draft, so they never
+				// land in the message after it.
+				if (files.length > 0 || error) deferredArtifactFiles.current.push({ owner, files, ...(error ? { error } : {}) });
+				return false;
 			}
 			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			if (files.length > 0) await attachFilesRef.current(files);
+			const attaching = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
+			if (error) setArtifactReadError(error);
+			await attaching;
+			return failed < 0;
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
@@ -2916,16 +3207,23 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
-		const sync = () => {
-			const h = Math.ceil(stack.getBoundingClientRect().height);
+		let lastHeight = -1;
+		const applyHeight = (rawHeight: number) => {
+			const h = Math.ceil(rawHeight);
+			if (h === lastHeight) return;
+			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();
 		if (typeof ResizeObserver === "undefined") {
 			return () => { placement.style.removeProperty("--composer-float-height"); };
 		}
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver((entries) => {
+			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
+			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
+		});
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
@@ -2941,6 +3239,7 @@ export const ChatComposer = memo(function ChatComposer({
 							// The queue appears at once, like its rows: no entrance fade.
 							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
 							data-testid="queued-composer-dock"
+							data-composer-float-card=""
 						>
 							{queuedDockWithSteer}
 						</div>
@@ -2949,13 +3248,14 @@ export const ChatComposer = memo(function ChatComposer({
 						<div
 							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
 							data-testid="elicitation-composer-dock"
+							data-composer-float-card=""
 							data-dock-quiet={elicitationEnters ? undefined : ""}
 						>
 							{elicitation}
 						</div>
 					) : null}
 					{unsentStrip ? (
-						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")} data-composer-float-card="">
 							{unsentStrip}
 						</div>
 					) : null}
@@ -3028,9 +3328,20 @@ export const ChatComposer = memo(function ChatComposer({
 						items={suggestions}
 						highlighted={activeIndex}
 						onPick={pick}
-						truncated={trigger?.kind === "file" && filePathsTruncated}
 						loadingNote={skillsNote ? "Loading skills…" : filesNote ? "Loading files…" : undefined}
 					/>
+				) : null}
+				{artifactPicker && trigger?.kind === "file" && trigger.key !== dismissedKey ? (
+					<LazyChunkBoundary>
+						<Suspense fallback={null}>
+							<ComposerArtifactSource
+								ref={artifactSource}
+								sessionId={artifactSessionId}
+								projectId={artifactProjectId}
+								onCandidates={setArtifactCandidates}
+							/>
+						</Suspense>
+					</LazyChunkBoundary>
 				) : null}
 
 				{editingQueuedTurnId ? (
@@ -3169,7 +3480,7 @@ export const ChatComposer = memo(function ChatComposer({
 					dictating={dictating}
 					images={composerImages}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || staged ? undefined : promptSuggestion}
-					disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
+					disabled={editorDisabled}
 					readOnly={typingLocked}
 					enterSends={enterSends}
 					concealed={sendConcealed && !optimisticSend}
@@ -3179,7 +3490,7 @@ export const ChatComposer = memo(function ChatComposer({
 						disabledPlaceholder ?? (disabled
 							? "The controller is not connected"
 							: nextMessageQueues
-								? (queuePlaceholder ?? "Next message you send will be queued")
+								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
@@ -3253,6 +3564,7 @@ export const ChatComposer = memo(function ChatComposer({
 									}}
 								/>
 								{artifactPicker && artifactBrowseOpen ? (
+									<LazyChunkBoundary>
 									<Suspense fallback={null}>
 									<ArtifactBrowseDialog
 										open={artifactBrowseOpen}
@@ -3263,6 +3575,7 @@ export const ChatComposer = memo(function ChatComposer({
 										onAdd={attachArtifacts}
 									/>
 									</Suspense>
+									</LazyChunkBoundary>
 								) : null}
 								{addMenuItems || artifactPicker ? (
 									<OptionMenu
@@ -3286,7 +3599,7 @@ export const ChatComposer = memo(function ChatComposer({
 											title="Add files or change mode"
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className="size-3.5" />
+											<Plus aria-hidden="true" className="size-icon-sm" />
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
@@ -3296,9 +3609,16 @@ export const ChatComposer = memo(function ChatComposer({
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
 											className="chat-settings-menu max-w-none text-label!"
+											onCloseAutoFocus={(event) => {
+												if (!mentionFromAddMenu.current) return;
+												mentionFromAddMenu.current = false;
+												event.preventDefault();
+												startMention();
+											}}
 										>
 											{artifactPicker && addMenuView === "artifacts" ? (
-												<Suspense fallback={null}>
+												<LazyChunkBoundary>
+												<Suspense fallback={<ArtifactMenuLoading onBack={() => setAddMenuView("root")} />}>
 												<ArtifactMenuPanel
 													sessionId={artifactSessionId}
 													projectId={artifactProjectId}
@@ -3311,6 +3631,7 @@ export const ChatComposer = memo(function ChatComposer({
 													onBack={() => setAddMenuView("root")}
 												/>
 												</Suspense>
+												</LazyChunkBoundary>
 											) : (
 												<>
 													<OptionMenuLabel>Add</OptionMenuLabel>
@@ -3325,6 +3646,17 @@ export const ChatComposer = memo(function ChatComposer({
 														<ArtifactMenuEntry
 															disabled={queuedEditRecovery || attachBlocked}
 															onOpen={() => setAddMenuView("artifacts")}
+														/>
+													) : null}
+													{filePaths.length > 0 || references || mentionSource ? (
+														<ComposerMenuRow
+															icon={AtSign}
+															title="Mention"
+															description={references ? "Reference a file, session or pull request" : mentionSource ? "Reference a file, person or team" : "Reference a file"}
+															disabled={typingLocked || editorDisabled}
+															onSelect={() => {
+																mentionFromAddMenu.current = true;
+															}}
 														/>
 													) : null}
 													{addMenuItems}
@@ -3345,7 +3677,7 @@ export const ChatComposer = memo(function ChatComposer({
 										aria-label="Attach a file"
 										className="shrink-0"
 									>
-										<Plus aria-hidden="true" className="size-3.5" />
+										<Plus aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</span>
 								)}
@@ -3355,9 +3687,16 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) ? (
-							<Button type="button" variant="ghost" size="sm" disabled={!sendActionEnabled} onClick={() => void submit(undefined, true, "button")} aria-label="Steer into running turn">
-								Steer
+						{showSteerButton && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={!sendActionEnabled}
+								onClick={() => void submit(undefined, !defaultSteers, "button")}
+								aria-label={defaultSteers ? "Queue for next turn" : "Steer into running turn"}
+							>
+								{defaultSteers ? "Queue" : "Steer"}
 							</Button>
 						) : null}
 						{canDictate ? (
@@ -3378,22 +3717,28 @@ export const ChatComposer = memo(function ChatComposer({
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Finish dictation" : "Dictate"}
+											aria-label={dictating ? "Stop dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
 												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[76px]" : "w-7",
+												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
-												<DictationMeter listening={dictation.phase === "listening"} />
+												<>
+													<DictationMeter listening={dictation.phase === "listening"} />
+													{/* The whole pill stops dictation; the square shows where. */}
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
+														<span className="size-2 rounded-(--radius-swatch) bg-current" />
+													</span>
+												</>
 											) : (
-												<Mic aria-hidden="true" className="size-3.5" />
+												<Mic aria-hidden="true" className="size-icon-sm" />
 											)}
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>
@@ -3410,17 +3755,17 @@ export const ChatComposer = memo(function ChatComposer({
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>
 										{canStopTurn && stopping ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : canStopTurn ? (
-											<Square aria-hidden="true" className="size-2.5 fill-current" />
+											<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 										) : canContinueTurn && !continuing ? (
-											<Play aria-hidden="true" className="size-3 translate-x-px fill-current" />
+											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
 										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : showsSteer ? (
-											<CornerUpRight aria-hidden="true" className="size-3.5" />
+											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
 										) : (
-											<ArrowUp aria-hidden="true" className="size-3.5" />
+											<ArrowUp aria-hidden="true" className="size-icon-sm" />
 										)}
 									</Button>
 								</span>

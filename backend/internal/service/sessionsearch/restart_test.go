@@ -2,6 +2,7 @@ package sessionsearch_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // A restart must not re-index the world. The cursor rows are durable, so a new
@@ -19,7 +21,7 @@ func TestRestartResumesWithoutReindexing(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 
-	store, err := sqlite.Open(dir)
+	store, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -37,7 +39,7 @@ func TestRestartResumesWithoutReindexing(t *testing.T) {
 	}
 
 	// "Restart": a new store handle and a new service over the same data dir.
-	reopened, err := sqlite.Open(dir)
+	reopened, err := sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -77,7 +79,7 @@ func TestRestartResumesNativeTranscriptsFromTheirOffset(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
 
-	store, err := sqlite.Open(dir)
+	store, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -98,7 +100,7 @@ func TestRestartResumesNativeTranscriptsFromTheirOffset(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	reopened, err := sqlite.Open(dir)
+	reopened, err := sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
@@ -127,7 +129,15 @@ func TestRestoringAnOlderDatabaseDropsTheSessionsItDoesNotHave(t *testing.T) {
 	ctx := context.Background()
 	open := func() (*sqlite.Store, *sessionsearch.Service) {
 		t.Helper()
-		store, err := sqlite.Open(dir)
+		var (
+			store *sqlite.Store
+			err   error
+		)
+		if _, statErr := os.Stat(filepath.Join(dir, "ao.db")); errors.Is(statErr, os.ErrNotExist) {
+			store, err = sqlitetest.Open(dir)
+		} else {
+			store, err = sqlite.OpenPreMigrated(dir)
+		}
 		if err != nil {
 			t.Fatalf("open store: %v", err)
 		}
