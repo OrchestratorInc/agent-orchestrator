@@ -3860,6 +3860,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing/seats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's collaborator seats: how many it pays for, and who holds or asked for one. A seat lets someone a session or project was shared with (a guest, not a member of the organization) do what an editor share allows (send messages, take the composer, approve tool calls, wake the session, write in its terminal) without a plan of their own. A seat carries no usage credits: their work runs on this organization's plan, as it always did. The organization's owners and admins; 404 SEATS_DISABLED where the server does not sell seats. */
+        get: operations["listBillingSeats"];
+        put?: never;
+        /** @description Gives a guest of the organization a seat, by userId or by email (for someone added to a team by email who has no AO account yet). An unused paid seat is used first. Otherwise one more seat is bought on the organization's seat subscription: charged at once for the rest of the billing period, and the seat is given only once that charge succeeds. Without a seat subscription yet, the answer carries checkoutUrl, a Stripe Checkout page for the first seat, and the seat is pending_payment until it is paid. 402 PLAN_REQUIRED when the organization has no active plan (seats extend a plan), 409 SEAT_NOT_NEEDED for a member of the organization, 409 SEAT_ALREADY_ASSIGNED, 402 SEAT_PAYMENT_FAILED when the card was refused. The organization's owners and admins. */
+        post: operations["assignBillingSeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/seats/{seatId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Takes a seat back (or declines a request). The person can still watch what was shared with them, but no longer write there. The paid seat stays with the organization until the end of the billing period and can be given to someone else; reduce the seat count (setBillingSeatQuantity) to stop paying for it. The organization's owners and admins. */
+        delete: operations["releaseBillingSeat"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/seats/quantity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Sets how many seats the organization pays for. More seats are charged at once for the rest of the billing period. Fewer seats take effect from the next invoice, with no refund for the current period; 409 SEATS_IN_USE when fewer than the seats given out (release seats first). 0 cancels the seat subscription at the end of the period. The organization's owners and admins. */
+        put: operations["setBillingSeatQuantity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/seats/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A guest of the organization asks its owners and admins for a seat. It shows in their seat list as requested until they give one or decline it. Asking again is a no-op. 404 when nothing of the organization is shared with the caller, 409 SEAT_NOT_NEEDED when they need none. */
+        post: operations["requestBillingSeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -4326,6 +4395,100 @@ export interface components {
                 lastSessionAt?: string;
             };
             credits?: components["schemas"]["CreditSummary"];
+            seats?: components["schemas"]["SeatSummary"];
+        };
+        /** @description Collaborator seats: what lets a guest of the organization (someone a session or project was shared with who is not a member) use an editor share without a plan of their own. */
+        SeatSummary: {
+            /** @description The server sells seats and enforces them for this organization. */
+            enabled: boolean;
+            /** @description One seat's price per interval, in the currency's smallest unit. Absent when it could not be read. */
+            unitAmount?: number;
+            currency?: string;
+            /** @enum {string} */
+            interval?: "month" | "year";
+            /** @description Seats the organization pays for now. */
+            purchased: number;
+            /** @description Seats given to someone (active or pending payment). */
+            assigned: number;
+            /** @description Stripe's status for the seat subscription; absent before the first seat. */
+            subscriptionStatus?: string;
+            /**
+             * Format: date-time
+             * @description When the seat subscription next bills.
+             */
+            renewsAt?: string;
+            /**
+             * Format: date-time
+             * @description When a seat subscription set to cancel ends (it follows the plan's cancellation).
+             */
+            cancelAt?: string;
+            /** @description The organization may buy seats now (it has an active plan and the caller may manage billing). */
+            canBuy: boolean;
+            /**
+             * Format: date-time
+             * @description While in the future, guests keep editing without a seat until then; absent once seats apply.
+             */
+            enforcedFrom?: string;
+        };
+        SeatAssignment: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Absent for a seat given to an email without an AO account yet.
+             */
+            userId?: string;
+            email?: string;
+            name?: string;
+            /**
+             * @description requested is a guest's request no seat was given for yet.
+             * @enum {string}
+             */
+            status: "requested" | "pending_payment" | "active";
+            /** @description The person has their own plan now, so the seat does nothing until that plan ends. */
+            redundant: boolean;
+            /** @description Something of the organization is shared with the person to edit; false for a seat that covers nothing now. */
+            hasAccess?: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SeatList: {
+            seats: components["schemas"]["SeatSummary"];
+            items: components["schemas"]["SeatAssignment"][];
+        };
+        /** @description Who gets the seat; exactly one of userId and email. */
+        SeatAssignInput: {
+            /** Format: uuid */
+            userId?: string;
+            email?: string;
+        };
+        SeatAssignResult: {
+            seat: components["schemas"]["SeatAssignment"];
+            /** @description The Stripe Checkout page that pays for the first seat; the seat is pending_payment until it is paid. */
+            checkoutUrl?: string;
+        };
+        SeatQuantityInput: {
+            quantity: number;
+        };
+        /** @description ErrorEnvelope.details of 402 SEAT_REQUIRED: the session's organization needs the caller to have a seat, or a plan of their own, to do this. They can still watch. */
+        SeatRequiredDetails: {
+            /** Format: uuid */
+            orgId?: string;
+            orgName?: string;
+            /** @description The caller already asked this organization for a seat. */
+            requested?: boolean;
+        };
+        /** @description Whether the caller can use an editor share of this organization. */
+        SharedProjectSeat: {
+            /** @description The caller needs a seat or their own plan to edit here; they can still watch. */
+            required: boolean;
+            /**
+             * @description own_plan when the caller's own plan covers it, seat when the organization gave them one, not_needed when this organization needs no seats (or seats do not apply yet), none otherwise.
+             * @enum {string}
+             */
+            coveredBy: "own_plan" | "seat" | "not_needed" | "none";
+            /** @description The caller asked this organization for a seat and has not been given one yet. */
+            requested?: boolean;
         };
         /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
         CreditSummary: {
@@ -4871,7 +5034,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. seats when the control plane sells collaborator seats and enforces them (the seat operations under Billing, BillingSummary.seats, SharedProject.seat, SessionViewer.seatRequired and 402 SEAT_REQUIRED); without it those operations answer 404 SEATS_DISABLED and a client shows no seats. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -6050,6 +6213,7 @@ export interface components {
              * @enum {string}
              */
             source?: "link" | "direct" | "team";
+            seat?: components["schemas"]["SharedProjectSeat"];
         };
         SharedProjectEnvelope: {
             shared: components["schemas"]["SharedProject"];
@@ -8298,6 +8462,8 @@ export interface components {
              * @enum {string}
              */
             role: "member" | "editor" | "viewer";
+            /** @description The person's share lets them edit, but the organization needs them to have a seat (or their own plan) first, so role is viewer until they do. Absent or false otherwise. */
+            seatRequired?: boolean;
         };
         /** @description Ephemeral state of a shared session, sent as session.live frames on a live=1 event stream. Never part of the event log. */
         SessionLiveState: {
@@ -8313,6 +8479,8 @@ export interface components {
              * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
              */
             you: string;
+            /** @description The reader needs a seat (or their own plan) to write in this session; they can watch. Absent or false otherwise. */
+            youSeatRequired?: boolean;
             /** @description Whether the person reading this stream may take the composer lease from its holder (composerTakeOver). */
             canTakeOver: boolean;
             /** @description Everyone with the session open right now, once each, in the order they joined. */
@@ -13753,6 +13921,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description PLAN_REQUIRED, FREE_CLOUD_USED or CREDITS_REQUIRED when the session's organization cannot run it, or SEAT_REQUIRED when the caller is a guest whose editor share needs a seat from the organization, or a plan of their own (details: SeatRequiredDetails). SEAT_REQUIRED answers every write in the session the same way (steer, cancel, composer, approvals, resume, terminal with wake, startup retry); reading stays open. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. */
             409: {
                 headers: {
@@ -16880,6 +17057,126 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBillingSeats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The seats. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    assignBillingSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeatAssignInput"];
+            };
+        };
+        responses: {
+            /** @description The seat, and the Checkout page to open when the first seat must be paid there. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatAssignResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseBillingSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                seatId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Released. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setBillingSeatQuantity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeatQuantityInput"];
+            };
+        };
+        responses: {
+            /** @description The seats now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeatSummary"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestBillingSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
