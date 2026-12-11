@@ -1886,6 +1886,7 @@
 	"newTask.unableToStart": "タスクを開始できません",
 	"newTask.startingInBackground": "「{{name}}」をバックグラウンドで開始しています…",
 	"newTask.untitledBrief": "無題のセッション",
+	"newTask.startingManyInBackground_one": "{{count}} 件のセッションをバックグラウンドで開始しています…",
 	"newTask.startingManyInBackground_other": "{{count}} 件のセッションをバックグラウンドで開始しています…",
 	"newTask.backgroundStartFailed": "「{{name}}」を開始できませんでした",
 	"newTask.backgroundStartMaybe": "「{{name}}」の開始を確認できませんでした",

@@ -1886,6 +1886,7 @@
 	"newTask.unableToStart": "无法启动任务",
 	"newTask.startingInBackground": "正在后台启动“{{name}}”…",
 	"newTask.untitledBrief": "未命名会话",
+	"newTask.startingManyInBackground_one": "正在后台启动 {{count}} 个会话…",
 	"newTask.startingManyInBackground_other": "正在后台启动 {{count}} 个会话…",
 	"newTask.backgroundStartFailed": "“{{name}}”未能启动",
 	"newTask.backgroundStartMaybe": "无法确认“{{name}}”已启动",
