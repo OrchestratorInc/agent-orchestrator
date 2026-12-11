@@ -32,7 +32,7 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { spawnAttachmentPaths, stagedAttachmentParts, withSpawnAttachmentReferences } from "./chat/messageAttachments";
 import { decodeSentAttachment, rememberSentAttachments, type SentAttachmentSource } from "../lib/sent-attachment-previews";
 import { markQuickDetailsEntry } from "../lib/quick-details-entry";
-import { handOffComposerDraft } from "../lib/chat-context-bus";
+import { handOffComposerDraft, type ComposerHandoff } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
@@ -321,7 +321,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		settings: LaunchSettings,
 		interfaceMode: "chat" | "tui",
 		target: { projectId: string; hostId?: string },
-		detached?: () => boolean,
+		live?: LiveSend,
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
@@ -339,7 +339,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			if (!mounted.current || detached?.()) return;
+			// A send let go in the background passes on what was typed while it started.
+			if (live?.detached) {
+				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), live.followUp);
+				return;
+			}
+			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
 				// What was typed meanwhile, sent or not, waits in the session's composer.
@@ -396,16 +401,17 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const detach = (live: LiveSend) => {
 		if (live.detached) return;
 		live.detached = true;
+		// Taken before the release, so a follow-up held for this send is not sent from here.
+		live.followUp = composerRef.current?.takeDraft();
 		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
 		live.release();
-		setEcho(undefined);
-		setLaunched(undefined);
 		// Once the composer has settled the released send, a fresh page takes over.
 		setTimeout(() => useUiStore.setState((state) => ({ newChatPageKey: state.newChatPageKey + 1 })), 0);
 	};
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
+		live.projectId = target.projectId;
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
@@ -441,11 +447,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const sessionId = await launching;
 			opening.showInSession(sessionId);
 			resolveLaunch(clientMessageId);
-			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, () => live.detached);
+			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, live);
 		} catch (error) {
 			if (live.detached) {
 				clearPendingLaunch(hostKey, clientMessageId);
-				reportBackgroundStartFailure(t, hostId, live.name, text, error);
+				reportBackgroundStartFailure(t, live, hostId, live.followUp ? `${text}\n\n${live.followUp.text}` : text, error);
 				return;
 			}
 			setEcho(undefined);
@@ -527,11 +533,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		seenResetNonce.current = resetNonce;
 		const live = liveSend.current;
 		if (!live) return;
-		// Before its request is out the send still needs this page; it lets go once it is.
+		// Until its launch has begun the send still needs this page; it lets go once it has.
 		live.resetRequested = true;
 		if (live.inFlight) detach(live);
 	}, [resetNonce]);
 	const backgroundStart = useUiStore((state) => state.newChatBackgroundStarts.findLast((start) => start.hostKey === hostKey));
+	const backgroundStartCount = useUiStore((state) => state.newChatBackgroundStarts.filter((start) => start.hostKey === hostKey).length);
 	const frozen = pending || Boolean(pendingLaunch);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
 	// A saved send took a report page to its project; once settled, the report goes back.
@@ -570,8 +577,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		</div>
 	) : task.status ? (
 		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
-	) : backgroundStart ? (
-		<p role="status" className="truncate px-1 text-xs text-muted-foreground">{t("newTask.startingInBackground", { name: backgroundStart.name })}</p>
 	) : task.fallbackAction ? (
 		<div className="flex items-center justify-end">
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
@@ -592,7 +597,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				</Button>
 			) : null}
 		</div>
-	) : task.modelWarning;
+	) : task.modelWarning || (backgroundStart ? (
+		<p role="status" className="truncate px-1 text-xs text-muted-foreground">
+			{backgroundStartCount > 1 ? t("newTask.startingManyInBackground", { n: backgroundStartCount }) : t("newTask.startingInBackground", { name: backgroundStart.name })}
+		</p>
+	) : null);
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col" data-telemetry-surface="new_chat">
@@ -690,7 +699,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-8">
-				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report)} />
+				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report) || Boolean(backgroundStart)} />
 			</div>
 		</div>
 	);
@@ -769,29 +778,37 @@ function sendIsUncertain(error: unknown): boolean {
 	return error.name !== "TaskCreateError";
 }
 
-type LiveSend = { id: string; name: string; inFlight: boolean; resetRequested: boolean; detached: boolean; release: () => void };
+type LiveSend = {
+	id: string;
+	name: string;
+	projectId?: string;
+	inFlight: boolean;
+	resetRequested: boolean;
+	detached: boolean;
+	followUp?: ComposerHandoff;
+	release: () => void;
+};
 
 function briefName(text: string): string {
 	const name = sessionNameFromBrief(stagedAttachmentParts(text).body);
 	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
 }
 
-/** A send left to start in the background failed: say so, and put its brief back in the new chat box. */
-function reportBackgroundStartFailure(t: TFunction, hostId: string | undefined, name: string, text: string, error: unknown): void {
+/** A send left to start in the background failed: the toast stays until its brief is restored or dismissed. */
+function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown): void {
 	const scope = newChatDraftScope(hostId);
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
-		if (composer.delivery || getChatComposerMutation(scope).pending) return false;
+		if (composer.delivery || getChatComposerMutation(scope).pending) return;
 		const typed = composer.text.trim();
-		if (!writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) return false;
+		if (!writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) return;
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		return true;
+		useUiStore.getState().requestNewTask(live.projectId ?? STANDALONE_WORKSPACE_ID, hostId);
 	};
-	const restored = !readChatSessionDraft(scope).composer.text.trim() && restore();
 	useUiStore.getState().showGlobalToast(
-		t("newTask.backgroundStartFailed", { name }),
+		t("newTask.backgroundStartFailed", { name: live.name }),
 		sendIsUncertain(error) ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart")),
-		{ tone: "error", ...(restored ? {} : { action: { label: t("newTask.restoreBrief"), run: () => void restore() } }) },
+		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
 	);
 }
 
