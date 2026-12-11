@@ -717,15 +717,39 @@ describe("BillingSection yearly billing", () => {
 			openGlobalSettings.mockRestore();
 		});
 
-		it("shows Free and Enterprise with a sign-in when the control plane predates the public plans", async () => {
+		it("lists every plan with what it includes, unpriced, when the control plane predates the public plans", async () => {
 			mocks.client.getPublicPlans.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
 			renderSection();
 			await screen.findByText("Sign in to Orchestrator Cloud to manage billing.");
-			expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "enterprise"]);
+			expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "enterprise"]);
+			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
+			expect(within(card("pro")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("—")).toBeInTheDocument();
 			expect(screen.queryByText("Loading billing")).not.toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 			expect(mocks.signIn).toHaveBeenCalledTimes(1);
 			expect(mocks.client.getBilling).not.toHaveBeenCalled();
+		});
+
+		it("shows the same plan contents as the signed-in page, monthly usage credits included", async () => {
+			const withCredits = [{ ...plans[0], includedCredits: 10 }, { ...plans[1], includedCredits: 40 }];
+			// Free's free-hour line is the deployment's offer signed out and the org's minutes signed in.
+			const contents = () => screen.getAllByTestId("plan-card").filter((element) => element.dataset.plan !== "free").map((element) =>
+				[...element.querySelectorAll("li")].map((item) => item.textContent));
+			mocks.status = "authenticated";
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: withCredits });
+			const signedIn = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BillingSection /></QueryClientProvider>);
+			await findCard("starter");
+			const signedInContents = contents();
+			signedIn.unmount();
+			mocks.status = "unauthenticated";
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans: withCredits });
+			renderSection();
+			await findCard("starter");
+			expect(contents()).toEqual(signedInContents);
+			expect(within(card("starter")).getByText("10 usage credits a month")).toBeInTheDocument();
+			expect(within(card("pro")).getByText("40 usage credits a month")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
 		});
 	});
 });

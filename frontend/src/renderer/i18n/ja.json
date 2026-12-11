@@ -5142,6 +5142,8 @@
 	"settings.billing.cloudLimits": "クラウドエージェント",
 	"settings.billing.featureProjects_one": "{{count}} クラウドプロジェクト",
 	"settings.billing.featureProjects_other": "{{count}} クラウドプロジェクト",
+	"settings.billing.featureCredits_one": "毎月 {{count}} 利用クレジット",
+	"settings.billing.featureCredits_other": "毎月 {{count}} 利用クレジット",
 	"settings.billing.planEnterprise": "Enterprise",
 	"settings.billing.enterprisePrice": "個別見積もり",
 	"settings.billing.enterpriseAgents": "同時クラウドエージェント数無制限",

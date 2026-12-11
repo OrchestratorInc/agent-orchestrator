@@ -5142,6 +5142,8 @@
 	"settings.billing.cloudLimits": "클라우드 에이전트",
 	"settings.billing.featureProjects_one": "클라우드 프로젝트 {{count}}개",
 	"settings.billing.featureProjects_other": "클라우드 프로젝트 {{count}}개",
+	"settings.billing.featureCredits_one": "매월 사용 크레딧 {{count}}개",
+	"settings.billing.featureCredits_other": "매월 사용 크레딧 {{count}}개",
 	"settings.billing.planEnterprise": "Enterprise",
 	"settings.billing.enterprisePrice": "맞춤 가격",
 	"settings.billing.enterpriseAgents": "동시 클라우드 에이전트 무제한",

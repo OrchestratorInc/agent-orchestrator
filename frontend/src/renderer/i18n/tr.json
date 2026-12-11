@@ -5125,6 +5125,8 @@
 	"settings.billing.cloudLimits": "Cloud aracıları",
 	"settings.billing.featureProjects_one": "{{count}} bulut projesi",
 	"settings.billing.featureProjects_other": "{{count}} bulut projesi",
+	"settings.billing.featureCredits_one": "Ayda {{count}} kullanım kredisi",
+	"settings.billing.featureCredits_other": "Ayda {{count}} kullanım kredisi",
 	"settings.billing.planEnterprise": "Enterprise",
 	"settings.billing.enterprisePrice": "Özel fiyatlandırma",
 	"settings.billing.enterpriseAgents": "Aynı anda sınırsız bulut aracıyı",
