@@ -20,6 +20,7 @@ import {
 } from "../types/workspace";
 import { useWorkspaceScope, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { focusedPaneSessionId } from "../lib/session-pane-target";
 import {
 	clearTerminateSessionState,
 	useProjectTerminateSessionStates,
@@ -328,7 +329,9 @@ export function SessionArchiveShortcut({
 		onKilled(session.workspaceId, orchestratorId);
 	};
 	useSessionShortcut("archive-session", () => {
-		if (isPending) return;
+		// Another session's pane has focus: archiving this one would act on a
+		// session other than the one underlined.
+		if (isPending || focusedPaneSessionId(session.id)) return;
 		clearTerminateSessionState(queryClient, session.id, session.hostId);
 		setConfirmOpen(true);
 	});

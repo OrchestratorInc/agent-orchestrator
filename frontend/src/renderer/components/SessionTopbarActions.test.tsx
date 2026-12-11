@@ -14,6 +14,7 @@ import {
 import { SessionArchiveShortcut, SessionTopbarActions } from "./SessionTopbarActions";
 import { TooltipProvider } from "./ui/tooltip";
 import { appShortcutBus } from "../test/app-shortcut-bus";
+import { registerSessionPaneTarget } from "../lib/session-pane-target";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { editorHandoffQueryKey } from "../hooks/useEditorHandoff";
@@ -349,6 +350,22 @@ describe("SessionTopbarActions embedded actions", () => {
 		// The Cloud archive goes to the control plane, not the local daemon.
 		expect(postMock).not.toHaveBeenCalled();
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+	});
+
+	it("leaves ⌘⇧A inert while another session's split pane has focus", async () => {
+		const unregister = registerSessionPaneTarget({
+			sessionId: worker.id,
+			canOpen: () => true,
+			open: () => undefined,
+			showing: () => true,
+			focusedPaneSessionId: () => "other-worker",
+		});
+		renderKill();
+		openArchiveConfirm();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		unregister();
+		openArchiveConfirm();
+		expect(await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" })).toBeInTheDocument();
 	});
 
 	it("leaves ⌘⇧A inert on a Cloud session shared from another organization", () => {

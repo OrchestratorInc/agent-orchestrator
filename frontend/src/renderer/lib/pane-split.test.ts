@@ -248,8 +248,18 @@ describe("splitBeside", () => {
 		const [group] = withoutTab([{ id: "g", root }], "session:b", true);
 		const boxes = layoutBoxes(group!.root).leaves;
 		for (const key of ["session", "session:a", "session:c"]) expect(boxes.get(key)!.w).toBeCloseTo(1 / 3);
-		// Without `evenly` the neighbour takes the space, as before.
-		const [kept] = withoutTab([{ id: "g", root }], "session:b");
-		expect(layoutBoxes(kept!.root).leaves.get("session:a")!.w).not.toBeCloseTo(1 / 3);
+		// A split showing other sessions evens out whatever pane closes.
+		const withShell = evenOutAround(insertBeside(root, "session:c", "sh-1", "right"), "sh-1");
+		const [shellClosed] = withoutTab([{ id: "g", root: withShell }], "sh-1");
+		for (const key of ["session", "session:a", "session:b", "session:c"]) expect(layoutBoxes(shellClosed!.root).leaves.get(key)!.w).toBeCloseTo(1 / 4);
+		// A worker that ended goes the same way.
+		const [ended] = reconcileGroups([{ id: "g", root }], new Set(["session", "session:a", "session:c"]));
+		for (const key of ["session", "session:a", "session:c"]) expect(layoutBoxes(ended!.root).leaves.get(key)!.w).toBeCloseTo(1 / 3);
+	});
+
+	it("leaves a split of this session's own tabs as it was when one closes", () => {
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.25, a: leaf("chat"), b: { ...twoColumns, a: leaf("shell"), b: leaf("sh-2") } };
+		const [group] = withoutTab([{ id: "g", root }], "sh-2");
+		expect(layoutBoxes(group!.root).leaves.get("shell")!.w).toBeCloseTo(0.75);
 	});
 });

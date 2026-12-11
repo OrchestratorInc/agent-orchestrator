@@ -1581,10 +1581,14 @@ function FadingPlaceholder({ text, shortText }: { text: string; shortText?: stri
 	const [shownPair, setShown] = useState({ text, shortText });
 	const shown = shownPair.text;
 	useEffect(() => {
-		if (text === shown) return;
+		if (text === shown) {
+			// Only the short form changed: no fade, the words on screen are the same.
+			if (shortText !== shownPair.shortText) setShown({ text, shortText });
+			return;
+		}
 		const timer = setTimeout(() => setShown({ text, shortText }), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
-	}, [text, shortText, shown]);
+	}, [text, shortText, shown, shownPair.shortText]);
 	// The given short form, or the lead phrase before the hints.
 	const lead = shownPair.shortText ?? shown.split(", ")[0];
 	const short = lead && lead !== shown ? lead : undefined;

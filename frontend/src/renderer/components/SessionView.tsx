@@ -2754,14 +2754,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
-		// With no room that way it stacks the other way; with none either, the
-		// session opens on its own instead of as a sliver.
+		// With no room that way it stacks the other way. With none either, the
+		// view stays as it is and a toast offers to open the session on its own.
 		const fits = [side, side === "right" || side === "left" ? "bottom" : "right"].find((candidate) =>
 			sessionPaneFits(anchor, key, candidate as SplitSide),
 		) as SplitSide | undefined;
 		if (!fits) {
 			const shown = localSessionsById.get(id);
-			if (shown) navigateToSession(shown.workspaceId, shown.id);
+			showGlobalToast(t("splitPane.noRoom"), undefined, {
+				tone: "info",
+				dedupeKey: "session-pane-no-room",
+				action: shown ? { label: t("command.open"), run: () => navigateToSession(shown.workspaceId, shown.id) } : undefined,
+			});
 			return;
 		}
 		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
@@ -2778,7 +2782,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const rect = (splitScreenRef.current ?? centerColumnRef.current)?.getBoundingClientRect();
 		const group = groupContaining(splitSessionPaneBeside(groups, anchor, key, side), key);
 		if (!rect?.width || !group) return true;
-		return [...layoutBoxes(group.root).leaves.values()].every((box) => box.w * rect.width >= MIN_PANE_PX && box.h * rect.height >= MIN_PANE_PX);
+		// A pane's height counts below its header.
+		return [...layoutBoxes(group.root).leaves.values()].every((box) => box.w * rect.width >= MIN_PANE_PX && box.h * rect.height - PANE_HEADER_PX >= MIN_PANE_PX);
 	};
 	const shownPaneKeysRef = useRef<string[]>([]);
 	shownPaneKeysRef.current = shownGroup ? leafKeys(shownGroup.root) : [];
@@ -2795,11 +2800,31 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			canOpen: (id) => canShowSessionPaneRef.current(id),
 			open: (id, side) => openSessionPaneRef.current(id, side),
 			showing: (id) => shownPaneKeysRef.current.includes(sessionPaneKey(id)),
+			focusedPaneSessionId: () => sessionPaneId(focusedPaneKeyRef.current),
 		});
 	}, [sessionId, takesPanes]);
 	// A session watched in a pane is being read, like the routed one: its
 	// finished turns don't pile up as unread in the sidebar.
 	const markRead = useSessionReadStore((state) => state.markRead);
+	// A watched worker that ends (merged, archived) drops out of the split. Say
+	// so, with a way back to its last reply, instead of the pane just vanishing.
+	const paneSessionIds = groups.flatMap((group) => leafKeys(group.root).flatMap((key) => sessionPaneId(key) ?? [])).join(" ");
+	const previousPaneSessionIdsRef = useRef(paneSessionIds);
+	useEffect(() => {
+		const before = previousPaneSessionIdsRef.current;
+		previousPaneSessionIdsRef.current = paneSessionIds;
+		if (!takesPanes || !before) return;
+		const now = new Set(paneSessionIds.split(" "));
+		for (const id of before.split(" ")) {
+			const ended = now.has(id) ? undefined : localSessionsById.get(id);
+			if (!ended || !isArchivedSession(ended)) continue;
+			showGlobalToast(t("splitPane.sessionEnded", { name: sessionPaneTitle(ended) }), undefined, {
+				tone: "info",
+				dedupeKey: `session-pane-ended:${id}`,
+				action: { label: t("command.open"), run: () => navigateToSession(ended.workspaceId, ended.id) },
+			});
+		}
+	}, [paneSessionIds]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change in the panes should toast
 	const watchedReadMarks = takesPanes
 		? shownPaneKeysRef.current.flatMap((key) => {
 			const shown = localSessionsById.get(sessionPaneId(key) ?? "");
