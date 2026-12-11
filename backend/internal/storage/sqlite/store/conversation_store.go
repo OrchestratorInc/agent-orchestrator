@@ -4788,15 +4788,6 @@ func (s *Store) loadConversationSnapshotRange(
 	if err != nil {
 		return ConversationSnapshot{}, errors.Errorf("select turn page: %w", err)
 	}
-	retriedSources, err := s.conversationRetriedSources(ctx, conversationID)
-	if err != nil {
-		return ConversationSnapshot{}, err
-	}
-	promptOrigins, err := s.conversationPromptOrigins(ctx, conversationID)
-	if err != nil {
-		return ConversationSnapshot{}, err
-	}
-
 	// Only the batches this page's messages belong to, not the whole history.
 	batchedDeliveries := s.conversationBatchedDeliveriesInRange(ctx, conversationID, max(oldest, floor+1), beforeSequence)
 
@@ -4813,13 +4804,13 @@ func (s *Store) loadConversationSnapshotRange(
 		BatchedDeliveries:                batchedDeliveries,
 	}
 	for _, row := range turnRows {
-		if !conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) {
+		if !conversationTurnVisibleAfterSequence(row.ConversationTurn, conv, visibleAfterSequence) {
 			continue
 		}
-		turn := turnToDomain(row)
-		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = promptOrigins[turn.ID][domain.MessageOriginHuman]
-		turn.HasEventPrompt = promptOrigins[turn.ID][domain.MessageOriginAutomation]
+		turn := turnToDomain(row.ConversationTurn)
+		turn.HasRetryAttempt = row.HasRetryAttempt
+		turn.HasHumanPrompt = row.HasHumanPrompt
+		turn.HasEventPrompt = row.HasEventPrompt
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
