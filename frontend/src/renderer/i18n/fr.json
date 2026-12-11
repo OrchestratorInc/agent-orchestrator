@@ -7609,6 +7609,7 @@
 	"projectBots.intro.demo.reply1": "Je m'en occupe. J'ai lancé une session pour corriger la redirection.",
 	"projectBots.intro.demo.reply2": "Je vous écris quand sa PR est prête.",
 	"projectBots.intro.demo.objective": "Livrer les correctifs de web-app en petites PR.",
+	"projectBots.intro.demo.session": "Corriger la boucle de redirection de connexion",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Expérimental. Affiche chaque projet comme un orchestrateur. Revenez à V1 à tout moment ; rien n'est perdu.",
 	"settings.orchestratorModeSaveFailed": "Impossible de changer le mode d'Orchestrator. Réessayez."

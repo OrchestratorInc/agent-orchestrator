@@ -7370,6 +7370,7 @@
 	"projectBots.intro.demo.reply1": "対応します。リダイレクトを直すセッションを始めました。",
 	"projectBots.intro.demo.reply2": "PR ができたらお知らせします。",
 	"projectBots.intro.demo.objective": "web-app の修正を小さな PR で届ける。",
+	"projectBots.intro.demo.session": "ログインのリダイレクトループを修正",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "試験運用中。すべてのプロジェクトをオーケストレーターとして表示します。いつでも V1 に戻せ、何も失われません。",
 	"settings.orchestratorModeSaveFailed": "Orchestrator モードを切り替えられませんでした。もう一度お試しください。"

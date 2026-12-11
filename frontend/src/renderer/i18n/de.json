@@ -7370,6 +7370,7 @@
 	"projectBots.intro.demo.reply1": "Mache ich. Ich habe eine Sitzung gestartet, die die Weiterleitung behebt.",
 	"projectBots.intro.demo.reply2": "Ich melde mich, sobald ihr PR bereit ist.",
 	"projectBots.intro.demo.objective": "web-app-Fixes als kleine PRs ausliefern.",
+	"projectBots.intro.demo.session": "Login-Weiterleitungsschleife beheben",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimentell. Zeigt jedes Projekt als Orchestrator. Du kannst jederzeit zu V1 zurückwechseln; nichts geht verloren.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator-Modus konnte nicht gewechselt werden. Versuche es erneut."

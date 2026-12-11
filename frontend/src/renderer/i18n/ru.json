@@ -7840,6 +7840,7 @@
 	"projectBots.intro.demo.reply1": "Займусь. Я запустил сессию, чтобы исправить перенаправление.",
 	"projectBots.intro.demo.reply2": "Напишу, когда её PR будет готов.",
 	"projectBots.intro.demo.objective": "Выпускать исправления web-app небольшими PR.",
+	"projectBots.intro.demo.session": "Исправить цикл перенаправлений при входе",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Экспериментально. Показывает каждый проект как оркестратор. Вернуться к V1 можно в любой момент — ничего не потеряется.",
 	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз."

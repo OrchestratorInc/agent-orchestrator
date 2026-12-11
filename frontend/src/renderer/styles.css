@@ -9831,6 +9831,11 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"
 	width: min(700px, calc(100vw - 24px));
 }
 
+/* A confirm with a picture of the page beside its words (the Orchestrator V2 pop-up). */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="split"] {
+	width: min(940px, calc(100vw - 24px));
+}
+
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
 	gap: 4px;
 	padding: 18px 20px 0;

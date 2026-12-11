@@ -7352,6 +7352,7 @@
 	"projectBots.intro.demo.reply1": "好的。我启动了一个会话来修复跳转。",
 	"projectBots.intro.demo.reply2": "PR 准备好后我会告诉你。",
 	"projectBots.intro.demo.objective": "把 web-app 的修复做成小 PR 交付。",
+	"projectBots.intro.demo.session": "修复登录重定向循环",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "实验性功能。将每个项目显示为一个编排器。可随时切回 V1,不会丢失任何内容。",
 	"settings.orchestratorModeSaveFailed": "无法切换 Orchestrator 模式,请重试。"

@@ -7370,6 +7370,7 @@
 	"projectBots.intro.demo.reply1": "맡을게요. 리디렉션을 고치는 세션을 시작했어요.",
 	"projectBots.intro.demo.reply2": "PR이 준비되면 알려 드릴게요.",
 	"projectBots.intro.demo.objective": "web-app 수정을 작은 PR로 출시하기.",
+	"projectBots.intro.demo.session": "로그인 리디렉션 루프 수정",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "실험 기능. 모든 프로젝트를 오케스트레이터로 보여줍니다. 언제든 V1로 돌아갈 수 있으며 아무것도 사라지지 않습니다.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator 모드를 전환하지 못했습니다. 다시 시도하세요."

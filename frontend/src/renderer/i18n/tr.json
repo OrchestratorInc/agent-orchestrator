@@ -7350,6 +7350,7 @@
 	"projectBots.intro.demo.reply1": "Hallediyorum. Yönlendirmeyi düzeltmek için bir oturum başlattım.",
 	"projectBots.intro.demo.reply2": "PR'ı hazır olunca haber veririm.",
 	"projectBots.intro.demo.objective": "web-app düzeltmelerini küçük PR'larla yayınla.",
+	"projectBots.intro.demo.session": "Giriş yönlendirme döngüsünü düzelt",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir orkestratör olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin."

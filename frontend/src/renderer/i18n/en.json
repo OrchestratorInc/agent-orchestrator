@@ -7350,6 +7350,7 @@
 	"projectBots.intro.demo.reply1": "On it. I started a session to fix the redirect.",
 	"projectBots.intro.demo.reply2": "I'll message you when its PR is ready.",
 	"projectBots.intro.demo.objective": "Ship web-app fixes as small PRs.",
+	"projectBots.intro.demo.session": "Fix the login redirect loop",
 	"settings.orchestratorMode": "Orchestrator V2",
 	"settings.orchestratorModeHint": "Experimental. Shows every project as an orchestrator. Switch back to V1 at any time; nothing is lost.",
 	"settings.orchestratorModeSaveFailed": "Couldn't switch Orchestrator mode. Try again."
