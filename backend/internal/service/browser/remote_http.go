@@ -7,32 +7,29 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
 
-// remoteMaxResponseBytes bounds one service response; it matches the CLI's
-// former direct client (several base64 files of up to 64 MiB each).
-const remoteMaxResponseBytes = 256 << 20
+const (
+	remoteMaxResponseBytes = 256 << 20
+	remoteHTTPTimeout      = 2 * time.Minute
+)
 
-// HTTPRemoteBrowser forwards commands to the host's agent-browser service
-// (POST /agent), adding its token. Agents never hold the token: their
-// commands reach the service only through the daemon's approval gate.
+// HTTPRemoteBrowser forwards commands to the host's agent-browser service with its token.
 type HTTPRemoteBrowser struct {
 	baseURL string
 	token   string
 	client  *http.Client
 }
 
-// NewHTTPRemoteBrowser returns a forwarder for the service at baseURL.
+// NewHTTPRemoteBrowser returns a forwarder for the agent-browser service at baseURL.
 func NewHTTPRemoteBrowser(baseURL, token string) *HTTPRemoteBrowser {
 	return &HTTPRemoteBrowser{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
-		// The command itself runs inside the daemon's browser command budget.
-		client: &http.Client{Timeout: approval.BrowserCommandBudget},
+		client:  &http.Client{Timeout: remoteHTTPTimeout},
 	}
 }
 

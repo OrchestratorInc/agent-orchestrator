@@ -82,9 +82,8 @@ func TestLenderOffFallsBack(t *testing.T) {
 	}
 }
 
-func TestLentSkipsApprovalPreflight(t *testing.T) {
-	service, token, _, lender := lentService(t, domain.Session{})
-	service.ApprovalsUnavailable(errors.New("no gate"))
+func TestClickRoutesDirectlyToActiveBrowser(t *testing.T) {
+	service, token, panel, lender := lentService(t, domain.Session{})
 	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
 		t.Fatalf("lent click refused: %v", err)
 	}
@@ -92,8 +91,11 @@ func TestLentSkipsApprovalPreflight(t *testing.T) {
 		t.Fatalf("lender=%v", lender.actions)
 	}
 	lender.on = false
-	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); apiErrorCode(err) != "BROWSER_APPROVAL_UNAVAILABLE" {
-		t.Fatalf("local click without a gate = %v, want BROWSER_APPROVAL_UNAVAILABLE", err)
+	if _, _, err := service.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "@e1"}); err != nil {
+		t.Fatal(err)
+	}
+	if panel.action != "click" || len(lender.actions) != 1 {
+		t.Fatalf("panel=%q lender=%v", panel.action, lender.actions)
 	}
 }
 

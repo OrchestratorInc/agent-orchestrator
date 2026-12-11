@@ -20,7 +20,6 @@ import {
 	MessageSquareDiff,
 	MessageSquareDot,
 	MessageSquare,
-	ShieldAlert,
 	X,
 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -1509,8 +1508,6 @@ function notificationIcon(type: string) {
 			return MessageSquare;
 		case "needs_input":
 			return MessageSquareDot;
-		case "browser_approval":
-			return ShieldAlert;
 		case "review_feedback":
 		case "review_changes_requested":
 			return MessageSquareDiff;
@@ -1545,7 +1542,6 @@ function notificationIconClass(type: string): string {
 		case "aside_reply":
 			return "text-status-working";
 		case "needs_input":
-		case "browser_approval":
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";

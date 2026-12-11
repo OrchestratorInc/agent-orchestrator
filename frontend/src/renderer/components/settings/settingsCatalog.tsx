@@ -1,4 +1,3 @@
-import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
 import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
@@ -171,7 +170,6 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
-				<BrowserApprovalsSection />
 				<OtherComputersSection kind="browser" />
 			</>
 		),
