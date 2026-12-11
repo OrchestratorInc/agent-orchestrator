@@ -64,6 +64,7 @@ const drawables: Record<MaterialDrawableName, ImageSourcePropType> = {
 	notifications: require("../assets/icons/notifications.xml"),
 	open_in_new: require("../assets/icons/open_in_new.xml"),
 	palette: require("../assets/icons/palette.xml"),
+	person_add: require("../assets/icons/person_add.xml"),
 	photo: require("../assets/icons/photo.xml"),
 	play_arrow: require("../assets/icons/play_arrow.xml"),
 	power_settings_new: require("../assets/icons/power_settings_new.xml"),

@@ -106,11 +106,11 @@ function ImageDiffPane({
 		<figure className="min-w-0 overflow-hidden rounded-md border border-border/60">
 			<figcaption className="flex items-center justify-between gap-2 border-b border-border/60 bg-background/60 px-2 py-1">
 				<span
-					className={cn("text-2xs font-medium uppercase tracking-wide", side === "before" ? "text-error" : "text-success")}
+					className={cn("text-caption font-medium uppercase tracking-wide", side === "before" ? "text-error" : "text-success")}
 				>
 					{label}
 				</span>
-				<span className="truncate font-mono text-2xs text-passive">
+				<span className="truncate font-mono text-caption text-passive">
 					{size ? t("files.imageDimensions", { height: size.height, width: size.width }) : null}
 				</span>
 			</figcaption>

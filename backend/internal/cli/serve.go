@@ -684,9 +684,14 @@ func newServeResult(st daemonStatus, reused bool) serveResult {
 // telemetryOptedOut reports whether the user turned off "Share usage
 // analytics" in the desktop app, which leaves a marker in the data dir.
 func telemetryOptedOut(dataDir string) bool {
-	_, err := os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
-	// Only a marker known to be absent means "not opted out"; a permission or
-	// I/O error fails closed.
+	info, err := os.Stat(dataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil || !info.IsDir() {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(dataDir, telemetryadapter.OptOutFile))
 	return !errors.Is(err, fs.ErrNotExist)
 }
 

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // fakeOrigin fakes a clone of origin whose remote HEAD is main. cached is
@@ -281,4 +283,12 @@ func TestReadDefaultBranchFileUsesOnlyCommittedRules(t *testing.T) {
 	if body, err := ws.ReadDefaultBranchFile(ctx, repo, "origin/main", path); err == nil {
 		t.Errorf("ReadDefaultBranchFile(origin/main) without remote ref returned %q; want an error", body)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{})
+	for _, sentinel := range []error{ErrUnsafePath, ErrPreservedConflict, ErrBranchCheckedOutElsewhere, ErrBranchNotFetched, ErrBranchInvalid, ErrDefaultBranchUnresolved, ErrWorktreeLocked, ErrPathOccupied} {
+		errorstest.RequireStackless(t, sentinel)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/gitworktree")
 }

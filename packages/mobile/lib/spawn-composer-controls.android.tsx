@@ -12,7 +12,7 @@ import {
 import { fillMaxWidth, padding, semantics, testID } from "@expo/ui/jetpack-compose/modifiers";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack } from "./composeMenu.android";
+import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
 import { useEffortSliderSwitch } from "./useEffortSlider";
 import { haptics } from "./haptics";
@@ -88,6 +88,9 @@ export function SpawnComposerControls({
 	// Typing is a tap outside the slider that the keyboard, not the app, hears.
 	useEffect(() => { effortSlider.setOpen(false); }, [prompt, effortSlider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);
+	// Each menu's trigger opens it and closes it again.
+	const triggers = useMenuTriggers();
+	const toggle = (name: OpenMenu) => triggers.onTrigger(name, openMenu === name, () => setOpenMenu(name), close);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
@@ -117,7 +120,7 @@ export function SpawnComposerControls({
 		haptics.select();
 		apply(id);
 	};
-	const menu = (name: OpenMenu) => ({ expanded: openMenu === name, onExpand: () => setOpenMenu(name), onDismiss: close });
+	const menu = (name: OpenMenu) => ({ expanded: openMenu === name, onExpand: toggle(name), onDismiss: triggers.onDismiss(name, close) });
 
 	return (
 		<View style={styles.stack}>
@@ -174,10 +177,10 @@ export function SpawnComposerControls({
 							capsule={
 								<ModelCapsuleMenu
 									expanded={openMenu === "harness"}
-									onDismiss={close}
+									onDismiss={triggers.onDismiss("harness", close)}
 									harness={harness}
 									title={agentTitle}
-									onClick={() => setOpenMenu("harness")}
+									onClick={toggle("harness")}
 									enabled={!busy}
 									testTag="spawn-harness"
 									// The capsule shows the model alone; TalkBack hears the agent too, as VoiceOver does.
@@ -239,9 +242,9 @@ export function SpawnComposerControls({
 							// The approval mode as its symbol alone, as the chat's; the menu
 							// and TalkBack name it.
 							end={
-								<DropdownMenu expanded={openMenu === "approval"} properties={KEEP_KEYBOARD} onDismissRequest={close} color={t.bgElevated}>
+								<DropdownMenu expanded={openMenu === "approval"} properties={KEEP_KEYBOARD} onDismissRequest={triggers.onDismiss("approval", close)} color={t.bgElevated}>
 									<DropdownMenu.Trigger>
-										<IconButton onClick={() => setOpenMenu("approval")} enabled={!busy} colors={{ contentColor: t.textSecondary }} modifiers={[testID("spawn-approval")]}>
+										<IconButton onClick={toggle("approval")} enabled={!busy} colors={{ contentColor: t.textSecondary }} modifiers={[testID("spawn-approval")]}>
 											<Icon source={materialDrawable("verified_user")} size={iconSize.lg} contentDescription={`Approval, ${approvalOption?.label ?? "Auto"}`} />
 										</IconButton>
 									</DropdownMenu.Trigger>

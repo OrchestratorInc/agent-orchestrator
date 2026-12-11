@@ -86,7 +86,7 @@ A local session can move to a different agent without losing its conversation. T
 - **Chat:** open the agent, model, and reasoning effort picker in the composer, choose **Agent**, and pick another agent and its model. The switch happens when you send your next message.
 - **Terminal UI:** open **Session actions** (the … button on the session tab), choose **Agent**, pick the agent and model, then click **Switch**.
 
-Only agents that are installed and ready on that computer are offered, and Chat offers only agents with Chat support. Switch while the agent is idle; Orchestrator refuses a switch while the agent is working or waiting on an approval or question. Cloud sessions cannot switch agents.
+Only agents that are installed and ready on that computer are offered, and Chat offers only agents with Chat support. In Chat you can pick another agent while the current one is working: your message waits in the queue, the messages queued before it still run on the current agent, and the session switches when your message's turn comes. In the Terminal UI, and with `ao session switch`, switch while the agent is idle; Orchestrator refuses that switch while the agent is working or waiting on an approval or question. Cloud sessions cannot switch agents.
 
 ## Project rules
 

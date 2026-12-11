@@ -2264,22 +2264,14 @@ func (m *sideManager) deleteRegisteredForkOnce(ctx context.Context, side domain.
 	if side.Harness != "" && source.harness != side.Harness {
 		return
 	}
-	deleter, ok := source.conv.(ports.ChatForkDeleter)
-	if !ok {
-		_ = m.completeForkCleanup(ctx, side, id)
-		return
-	}
-	if err := deleter.DeleteFork(ctx, id); err != nil {
-		if errors.Is(err, ports.ErrChatCapabilityUnavailable) {
-			_ = m.completeForkCleanup(ctx, side, id)
-			return
+	// One attempt: a provider that answers with an error is not asked again.
+	if deleter, ok := source.conv.(ports.ChatForkDeleter); ok {
+		if err := deleter.DeleteFork(ctx, id); err != nil && !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+			m.service.log.Warn("side provider cleanup failed", "side", side.ID, "error", err)
 		}
-		m.service.log.Warn("side provider cleanup deferred", "side", side.ID, "error", err)
-		return
 	}
-	if err := m.completeForkCleanup(ctx, side, id); err != nil {
+	if err := m.completeForkCleanup(context.WithoutCancel(ctx), side, id); err != nil {
 		m.service.log.Warn("side fork cleanup record removal failed", "side", side.ID, "error", err)
-		return
 	}
 }
 

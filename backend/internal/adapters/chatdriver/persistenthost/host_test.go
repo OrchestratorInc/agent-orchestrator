@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestMain(m *testing.M) {
@@ -1009,4 +1013,41 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
 	}
+}
+
+func TestConnectOrStartReportsMissingWorkdir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	cfg := Config{
+		SessionID: "missing-dir", DataDir: t.TempDir(), Workdir: missing, Argv: []string{"provider"},
+		Prepare: func(context.Context) (PreparedProvider, error) {
+			t.Fatal("Prepare ran for invalid workdir")
+			return PreparedProvider{}, nil
+		},
+	}
+	_, err := ConnectOrStart(context.Background(), cfg)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "fork/exec") {
+		t.Fatalf("missing workdir error = %v, want os.ErrNotExist naming %q without fork/exec", err, missing)
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workdir = file
+	_, err = ConnectOrStart(context.Background(), cfg)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("file workdir error = %v, want not a directory", err)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := hostDir("", "../invalid")
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/persistenthost")
+	errorstest.RequireStackless(t, ErrCommandUsage)
+	errorstest.RequireStackless(t, errACPJournalFull)
+	errorstest.RequireStackless(t, ErrAttached)
+	errorstest.RequireStackless(t, ErrUnauthorized)
+	errorstest.RequireStackless(t, ErrIncompatible)
+	errorstest.RequireStackless(t, ErrHostExists)
+	errorstest.RequireStackless(t, ErrOwnershipInconclusive)
+	errorstest.RequireStackless(t, ErrNotRunning)
 }
