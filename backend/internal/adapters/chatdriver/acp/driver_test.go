@@ -2769,6 +2769,78 @@ func TestACPDriverResumeReportsAnInitializeCutShortByItsDeadline(t *testing.T) {
 	}
 }
 
+// initialize is bounded by its own handshake limit, not only by the wake's
+// context: with the caller's context still live, an agent that never answers
+// initialize fails on the handshake deadline, which a wake retries.
+func TestACPDriverResumeReportsAnInitializeCutShortByTheHandshakeLimit(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:    &acpsdk.AgentCapabilities{LoadSession: true},
+		blockInitialize: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	driver.handshakeTimeout = 300 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if ctx.Err() != nil {
+		t.Fatalf("the caller's context ended (%v); only the handshake limit should have", ctx.Err())
+	}
+	agent.mu.Lock()
+	initialized := agent.initParams.ProtocolVersion != 0
+	agent.mu.Unlock()
+	if !initialized {
+		t.Fatal("the agent never received initialize")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want the handshake's context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ports.ErrChatDriverIncompatible) {
+		t.Fatalf("Resume error = %v, an initialize that ran out of time must not read as an incompatible driver", err)
+	}
+}
+
+// The SDK reports "peer disconnected" instead of the context's error when the
+// connection closes as the request's context ends. That request still ran out
+// of AO's time, so it keeps the deadline a wake retries, while a disconnect
+// with the context still live does not read as one.
+func TestClassifiersKeepTheDeadlineForADisconnectAsItEnds(t *testing.T) {
+	disconnects := []error{
+		acpsdk.NewInternalError(map[string]any{"error": "peer disconnected before response"}),
+		acpsdk.NewInternalError(map[string]any{"error": "peer disconnected while waiting for pre-response notifications"}),
+	}
+	classifiers := map[string]func(requestEnd, error) error{
+		"session/load":   resumeLoadError,
+		"session/resume": resumeSessionError,
+		"initialize":     initializeError,
+	}
+	for name, classify := range classifiers {
+		for _, disconnect := range disconnects {
+			err := classify(requestEnd{context: context.DeadlineExceeded, connLost: true}, disconnect)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s: %v at the deadline = %v, want context.DeadlineExceeded", name, disconnect, err)
+			}
+			if errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, ports.ErrChatDriverIncompatible) {
+				t.Fatalf("%s: %v at the deadline = %v, must not read as the provider's failure", name, disconnect, err)
+			}
+
+			err = classify(requestEnd{connLost: true}, disconnect)
+			if errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s: %v before the deadline = %v, must not read as a deadline", name, disconnect, err)
+			}
+		}
+	}
+}
+
 // An answer the agent sent back to initialize keeps its meaning even when the
 // deadline passed as it arrived.
 func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {

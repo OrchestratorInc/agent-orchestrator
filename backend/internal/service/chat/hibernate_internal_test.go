@@ -127,7 +127,11 @@ func TestRefreshAttemptKeepsAnAgentAnswerThatArrivedAfterItsLimit(t *testing.T) 
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := refreshNativeHistoryAttempt(context.Background(), answeringRefresher{err: agentAnswer{errors.New("history refused")}})
+	refusal := agentAnswer{errors.New("history refused")}
+	_, err := refreshNativeHistoryAttempt(context.Background(), answeringRefresher{err: refusal})
+	if !errors.Is(err, refusal) {
+		t.Fatalf("refresh error = %v, want the agent's refusal %v", err, refusal)
+	}
 	if errors.Is(err, errNativeHistoryLoadAttemptTimeout) || wakeTimedOut(expired, err) {
 		t.Fatalf("refresh error = %v, an answer after the attempt limit must not be retried as a timeout", err)
 	}

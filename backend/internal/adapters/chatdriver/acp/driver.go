@@ -360,6 +360,8 @@ type Driver struct {
 	spawn       spawnFunc // short-lived catalog discovery only
 	openProcess func(context.Context, LaunchConfig, func(context.Context) (map[string]string, error)) (*process, error)
 	connectHost func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
+	// handshakeTimeout bounds each request that starts an agent's session.
+	handshakeTimeout time.Duration
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)
@@ -370,7 +372,10 @@ func New(cfg Config, log *slog.Logger) *Driver {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	driver := &Driver{cfg: cfg, log: log, spawn: spawnAgent, connectHost: persistenthost.ConnectOrStart}
+	driver := &Driver{
+		cfg: cfg, log: log, spawn: spawnAgent, connectHost: persistenthost.ConnectOrStart,
+		handshakeTimeout: handshakeTimeout,
+	}
 	driver.openProcess = driver.connectProcess
 	return driver
 }
@@ -481,7 +486,7 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	}
 	defer func() { _ = conv.Close() }()
 
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
 		Cwd:        workingDir,
@@ -683,7 +688,7 @@ func (d *Driver) openNewSession(
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	sessionStarted := time.Now()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
@@ -896,7 +901,7 @@ func (d *Driver) resumeSession(
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
-	resumeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	resumeCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	meta := map[string]any(nil)
 	if d.cfg.SessionMeta != nil {
@@ -1186,7 +1191,7 @@ func (d *Driver) initialize(
 		return conv, init, state, nil
 	}
 
-	initCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	initCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	airCapabilities := []string{"sessionFailure"}
 	if d.cfg.AsyncTasks {
@@ -1478,9 +1483,10 @@ func (e endedContext) Unwrap() []error { return []error{e.err, e.cause} }
 
 // endedByContext reports a request that failed because AO's own context ended.
 // The SDK fails such a request with a synthetic error whose data names the
-// context's cause (its error when none was set), so a reply of the same shape
-// carrying other text, such as "model not found" arriving as the deadline
-// passes, is still the agent's answer.
+// context's cause (its error when none was set), or its disconnect text when
+// the connection closed at the same time, so a reply of the same shape carrying
+// other text, such as "model not found" arriving as the deadline passes, is
+// still the agent's answer.
 func endedByContext(end requestEnd, err error) bool {
 	if end.context == nil {
 		return false
@@ -1493,7 +1499,9 @@ func endedByContext(end requestEnd, err error) bool {
 		return false
 	}
 	text := sdkErrorText(requestErr)
-	if text == end.context.Error() {
+	// When the connection closes as the context ends, the SDK reports the
+	// disconnect instead, though the context had already run out.
+	if text == end.context.Error() || sdkDisconnectMessages[text] {
 		return true
 	}
 	var ended endedContext
