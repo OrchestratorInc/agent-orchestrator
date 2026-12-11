@@ -4573,6 +4573,16 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in srgb, var(--color-border-strong) 85%, transparent);
 }
 
+/* An agent's reply bubble sits a step darker than the user's, so the two sides
+   of a bubble chat read apart. */
+.chat-reply-bubble {
+	background: color-mix(in oklch, var(--color-bg-elevated) 80%, black);
+}
+
+:root[data-theme="light"] .chat-reply-bubble {
+	background: var(--color-raised);
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does
