@@ -98,6 +98,7 @@ const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit be
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
+	sideChatsOffered = true,
 	onSideChatsChange,
 	subagentContainer,
 	onRevealSubagents,
@@ -188,6 +189,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
+	/** False where a side chat has nowhere to show, such as a split pane: `/btw` and "Add to side chat" stay out. */
+	sideChatsOffered?: boolean;
 	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
@@ -660,7 +663,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		revealPending();
 		return subscribeSessionSearchReveal(uiSessionId, revealPending);
 	}, [onSelectChat, uiSessionId]);
-	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
+	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable && sideChatsOffered;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
 	// A background task opens in its own temporary side-panel tab.
 	const openBackgroundTask = useCallback((task: BackgroundTask) => {

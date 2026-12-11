@@ -257,6 +257,19 @@ describe("splitBeside", () => {
 		for (const key of ["session", "session:a", "session:c"]) expect(layoutBoxes(ended!.root).leaves.get(key)!.w).toBeCloseTo(1 / 3);
 	});
 
+	it("evens the row the closed pane was in, not a row nested past a column", () => {
+		const files: SplitNode = { type: "split", dir: "row", ratio: 0.7, a: leaf("file:1"), b: leaf("file:2") };
+		const column: SplitNode = { type: "split", dir: "column", ratio: 0.5, a: files, b: leaf("file:3") };
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.3, a: leaf("session"), b: { type: "split", dir: "row", ratio: 0.5, a: leaf("session:b"), b: column } };
+		const [group] = withoutTab([{ id: "g", root }], "session:b");
+		const boxes = layoutBoxes(group!.root).leaves;
+		expect(boxes.get("session")!.w).toBeCloseTo(0.5);
+		expect(boxes.get("file:1")!.w / (boxes.get("file:1")!.w + boxes.get("file:2")!.w)).toBeCloseTo(0.7);
+		// A pane alone in its row below a column leaves the outer row alone.
+		const [inner] = withoutTab([{ id: "g", root }], "file:1", true);
+		expect(layoutBoxes(inner!.root).leaves.get("session")!.w).toBeCloseTo(0.3);
+	});
+
 	it("leaves a split of this session's own tabs as it was when one closes", () => {
 		const root: SplitNode = { type: "split", dir: "row", ratio: 0.25, a: leaf("chat"), b: { ...twoColumns, a: leaf("shell"), b: leaf("sh-2") } };
 		const [group] = withoutTab([{ id: "g", root }], "sh-2");

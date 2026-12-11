@@ -116,7 +116,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 			<DropdownMenuTrigger asChild>
 				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
 					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
-					<span className="tabular-nums">{total}</span>
+					<span data-composer-label="" className="tabular-nums">{total}</span>
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>

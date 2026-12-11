@@ -20,7 +20,7 @@ import {
 } from "../types/workspace";
 import { useWorkspaceScope, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
-import { focusedPaneSessionId } from "../lib/session-pane-target";
+import { focusedPaneSessionId, useFocusedPaneSessionId } from "../lib/session-pane-target";
 import {
 	clearTerminateSessionState,
 	useProjectTerminateSessionStates,
@@ -329,6 +329,7 @@ export function SessionArchiveShortcut({
 	const queryClient = useQueryClient();
 	const kill = useTerminateSession();
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
+	const paneFocused = useFocusedPaneSessionId(session.id) !== undefined;
 
 	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
@@ -342,7 +343,7 @@ export function SessionArchiveShortcut({
 		clearTerminateSessionState(queryClient, session.id, session.hostId);
 		setConfirmOpen(true);
 	});
-	useSessionMenuAvailable("archive-session", !isPending);
+	useSessionMenuAvailable("archive-session", !isPending && !paneFocused);
 
 	return (
 		<>

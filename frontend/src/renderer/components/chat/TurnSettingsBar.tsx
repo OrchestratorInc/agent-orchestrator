@@ -532,7 +532,7 @@ export function TurnSettingsBar({
 						/>
 					) : null}
 
-					{afterPicker ? <span data-composer-optional="" className="contents">{afterPicker}</span> : null}
+					{afterPicker}
 
 					{standaloneExecutionMode && onChangeConfigOption ? (
 						<ExecutionModePicker
