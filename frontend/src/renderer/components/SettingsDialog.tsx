@@ -387,6 +387,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		showSaveStatus,
 		projectSaveState,
 		activeProjectSection,
+		activeSection: isProjectSettings ? activeProjectSection : activeSection,
+		scope: isProjectSettings ? ("project" as const) : ("global" as const),
 		remoteHostId,
 		close: closeSettingsDialog,
 		title: activeLabel,
@@ -668,7 +670,12 @@ export function SettingsPane() {
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
+					<div
+						className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6"
+						data-settings-scope={entry.scope}
+						data-settings-section={entry.activeSection}
+						data-telemetry-surface={entry.telemetrySurface}
+					>
 						{entry.body()}
 					</div>
 				</div>
@@ -810,7 +817,12 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 							<DialogDescription className="sr-only">{t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
 						</DialogHeader>
-						<div aria-busy={!layer.isBodyReady} className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}>
+						<div
+							aria-busy={!layer.isBodyReady}
+							className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
+							data-settings-scope={layer.scope}
+							data-settings-section={layer.activeSection}
+						>
 							<div className="flex min-h-0 flex-1 flex-col" ref={(node) => { if (node && bodyHost.parentElement !== node) node.appendChild(bodyHost); }} />
 						</div>
 					</div>

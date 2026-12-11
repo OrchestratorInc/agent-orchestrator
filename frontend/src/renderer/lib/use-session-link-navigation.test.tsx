@@ -214,5 +214,75 @@ describe("useSessionLinkNavigation", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 			expect(notices()).toEqual([expect.stringContaining("Couldn't find \"nowhere\"")]);
 		});
+
+		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
+			vi.useFakeTimers();
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsScope = "global";
+			body.dataset.settingsSection = "general";
+			document.body.appendChild(body);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/general#demo-missing-heading"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("never highlights or focuses a matching heading on another Settings section after switching", async () => {
+			vi.useFakeTimers();
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsScope = "global";
+			body.dataset.settingsSection = "shortcuts";
+			const heading = document.createElement("h2");
+			heading.textContent = "Appearance";
+			heading.scrollIntoView = vi.fn();
+			body.appendChild(heading);
+			document.body.appendChild(body);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(heading.scrollIntoView).not.toHaveBeenCalled();
+				expect(document.activeElement).not.toBe(heading);
+				expect(document.querySelector("[data-ao-link-highlight]")).toBeNull();
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("preserves the retry window while the requested Settings section is still loading", async () => {
+			vi.useFakeTimers();
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsScope = "global";
+			body.dataset.settingsSection = "general";
+			document.body.appendChild(body);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+				body.dataset.settingsSection = "shortcuts";
+				const heading = document.createElement("h2");
+				heading.textContent = "Appearance";
+				heading.scrollIntoView = vi.fn();
+				body.appendChild(heading);
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				expect(heading.scrollIntoView).toHaveBeenCalledTimes(1);
+				expect(document.activeElement).toBe(heading);
+				expect(notices()).toEqual([]);
+			} finally {
+				document.querySelectorAll("[data-ao-link-highlight]").forEach((el) => el.remove());
+				body.remove();
+			}
+		});
 	});
 });

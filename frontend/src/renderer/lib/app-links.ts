@@ -204,10 +204,19 @@ export function anchorSpells(anchor: string, label: string): boolean {
  * Scroll to the section `anchor` names inside the root `getRoot` returns and
  * outline it briefly. Resolves false when it never appears.
  */
-export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, labels: readonly string[] = []): Promise<boolean> {
+export function revealAnchor(
+	anchor: string,
+	getRoot: () => ParentNode | null,
+	labels: readonly string[] = [],
+	shouldContinue: () => boolean = () => true,
+): Promise<boolean> {
 	return new Promise((resolve) => {
 		let attempts = 0;
 		const attempt = () => {
+			if (!shouldContinue()) {
+				resolve(false);
+				return;
+			}
 			const root = getRoot();
 			const target = root ? findAnchorTarget(root, anchor, labels) : null;
 			if (target) {
@@ -215,7 +224,7 @@ export function revealAnchor(anchor: string, getRoot: () => ParentNode | null, l
 				flashHighlight(target);
 				focusSection(target);
 				resolve(true);
-			} else if (++attempts < ANCHOR_ATTEMPTS) window.setTimeout(attempt, ANCHOR_RETRY_MS);
+			} else if (++attempts < ANCHOR_ATTEMPTS && shouldContinue()) window.setTimeout(attempt, ANCHOR_RETRY_MS);
 			else resolve(false);
 		};
 		// The first look waits a beat so a page that is switching is not read before it changes.
