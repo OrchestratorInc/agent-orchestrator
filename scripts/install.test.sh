@@ -682,6 +682,52 @@ try:
         os.chmod(unreadable, 0o600)
         perm_out = p_perm.stdout + p_perm.stderr
         assert p_perm.returncode != 0 and "curl exited 37" in perm_out, (p_perm.returncode, perm_out)
+
+        os.chmod(tag1_dir, 0o000)
+        h_dirperm = os.path.join(root, "nightly-file-dirperm")
+        os.makedirs(h_dirperm, exist_ok=True)
+        p_dirperm = subprocess.run(
+            ["sh", installer, "--nightly"],
+            env={
+                "HOME": h_dirperm,
+                "PATH": os.environ["PATH"],
+                "AO_INSTALL_BASE_URL": f"file://{file_rel}",
+                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+            },
+            capture_output=True,
+            text=True,
+        )
+        os.chmod(tag1_dir, 0o755)
+        dirperm_out = p_dirperm.stdout + p_dirperm.stderr
+        assert p_dirperm.returncode != 0 and "curl exited 37" in dirperm_out, (p_dirperm.returncode, dirperm_out)
+
+        space_rel = os.path.join(root, "file rel")
+        space_tag1 = os.path.join(space_rel, "download", "v0.1.0-nightly.1")
+        os.makedirs(space_tag1, exist_ok=True)
+        space_unreadable = os.path.join(space_tag1, asset_name)
+        with open(space_unreadable, "wb") as f:
+            f.write(bundle_bytes)
+        os.chmod(space_unreadable, 0o000)
+        h_space = os.path.join(root, "nightly-file-space")
+        os.makedirs(h_space, exist_ok=True)
+        p_space = subprocess.run(
+            ["sh", installer, "--nightly"],
+            env={
+                "HOME": h_space,
+                "PATH": os.environ["PATH"],
+                "AO_INSTALL_BASE_URL": f"file://localhost{space_rel.replace(' ', '%20')}",
+                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+            },
+            capture_output=True,
+            text=True,
+        )
+        os.chmod(space_unreadable, 0o600)
+        space_out = p_space.stdout + p_space.stderr
+        assert p_space.returncode != 0 and "curl exited 37" in space_out, (p_space.returncode, space_out)
 finally:
     srv.shutdown()
 PY
