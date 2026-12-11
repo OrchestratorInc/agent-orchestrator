@@ -120,7 +120,19 @@ Follow this workflow discipline inside `browser_run`:
    approval prompt. Page scripts (`page.evaluate`, `locator.evaluate`,
    `waitForFunction`), including in-page `fetch()` / `XMLHttpRequest` calls
    inside them, run without prompting. Never bypass CAPTCHAs or anti-bot
-   challenges — stop and ask the user to complete them in the Browser panel.
+   challenges — hand the browser to the user for them (next item).
+6. **Handing the browser to the user:** when a step needs the person (signing
+   in, a CAPTCHA, a payment, a choice only they can make), end the current
+   script, then call `browser_run` with only `handoff: "<one short sentence of
+   what to do>"` and no `code`. It shows them the Browser panel and waits up to
+   6 minutes until they press Done; nothing runs meanwhile. Never put passwords,
+   codes or page text in `handoff`. The user can also press Take control (or
+   just click or type in your page) at any time: your script stops and the
+   result says so, which is not a failure. Either way, take a fresh snapshot
+   before acting, keep what the user changed, and ask if it conflicts with the
+   task. If the result says the user still has control, end your turn; they
+   will tell you when to go on. In Chrome mode or on a remote browser host there
+   is no handoff: ask in chat.
 
 ### Declarative batching (`ao browser batch`)
 

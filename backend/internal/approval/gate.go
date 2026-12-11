@@ -34,7 +34,12 @@ const BrowserWaitTimeout = 90 * time.Second
 // the approval wait plus the command's own run. The CLI waits slightly
 // longer than this so the daemon's answer (a deny) always arrives first.
 // TestBrowserTimeoutsNest keeps the three in order.
-const BrowserCommandBudget = BrowserWaitTimeout + 90*time.Second
+const BrowserCommandBudget = BrowserWaitTimeout + 90*time.Second + BrowserPersonControlWait
+
+// BrowserPersonControlWait is how long a browser_run may wait while a person
+// has the browser (PERSON_CONTROL_WAIT_MS in the desktop app). With the
+// rest of the budget it stays under the MCP client's 10-minute tool limit.
+const BrowserPersonControlWait = 6 * time.Minute
 
 // MaxTimeout bounds caller-chosen timeouts.
 const MaxTimeout = 10 * time.Minute

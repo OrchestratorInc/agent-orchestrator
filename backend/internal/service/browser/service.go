@@ -75,6 +75,9 @@ type Service struct {
 	// approvalsErr is why the gate could not load. While set, actions that
 	// may need approval are refused rather than run unasked.
 	approvalsErr error
+	// handoffs, when set, makes a waiting browser_run handoff a notification.
+	handoffs   HandoffNotifier
+	handoffLog *slog.Logger
 }
 
 // New creates a browser service.
@@ -169,6 +172,13 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
+	if action == "run" && target == TargetChrome && args["handoff"] != nil {
+		return browserruntime.Result{}, action, apierr.Invalid(
+			"BROWSER_HANDOFF_CHROME_UNSUPPORTED",
+			"Handing the browser over works in the Orchestrator Browser panel only; in Chrome mode ask the user in chat",
+			nil,
+		)
+	}
 	if action == "run" && target == TargetChrome {
 		return browserruntime.Result{}, action, apierr.Invalid(
 			"BROWSER_REPL_CHROME_UNSUPPORTED",
@@ -192,6 +202,9 @@ func (s *Service) Execute(
 		validated, err := s.validateAndStampRunArgs(session, args)
 		if err != nil {
 			return browserruntime.Result{}, action, err
+		}
+		if _, handoff := validated["handoff"]; handoff {
+			defer s.notifyHandoff(session)()
 		}
 		// "run" skips top-level preflight because every consequential step inside
 		// the script is gated dynamically via browser.sock v4 approval-check.
@@ -358,16 +371,23 @@ func (s *Service) validateAndStampRunArgs(session domain.Session, args map[strin
 		}
 		code = s
 	}
-	if !reset && strings.TrimSpace(code) == "" {
-		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true", nil)
+	handoff, hasHandoff, err := validateHandoff(args)
+	if err != nil {
+		return nil, err
+	}
+	if !hasHandoff && !reset && strings.TrimSpace(code) == "" {
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true or handoff is set", nil)
 	}
 	stamped := make(map[string]interface{}, len(args)+2)
 	for key, value := range args {
 		switch key {
-		case "_projectId", "projectId", "_artifactDir", "artifactDir", "_approvalMode", "_approvalSiteRules", "title":
+		case "_projectId", "projectId", "_artifactDir", "artifactDir", "_approvalMode", "_approvalSiteRules", "title", "handoff":
 			continue
 		}
 		stamped[key] = value
+	}
+	if hasHandoff {
+		stamped["handoff"] = handoff
 	}
 	if rawTitle, ok := args["title"]; ok && rawTitle != nil {
 		s, ok := rawTitle.(string)

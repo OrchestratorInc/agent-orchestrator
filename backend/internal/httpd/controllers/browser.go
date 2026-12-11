@@ -228,7 +228,8 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			"AGENT_BROWSER_COMMAND_BLOCKED":
 			status = http.StatusBadRequest
 			typeName = "bad_request"
-		case "STALE_REFERENCE", "TAB_NOT_FOUND", "BROWSER_TARGET_MISMATCH":
+		case "STALE_REFERENCE", "TAB_NOT_FOUND", "BROWSER_TARGET_MISMATCH",
+			"BROWSER_USER_TOOK_OVER", "BROWSER_USER_HAS_CONTROL":
 			status = http.StatusConflict
 			typeName = "conflict"
 		case "AGENT_BROWSER_TIMEOUT":
