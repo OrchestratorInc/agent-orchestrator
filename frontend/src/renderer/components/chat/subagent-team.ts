@@ -298,6 +298,50 @@ export function withSpawnedSessions(
 	});
 }
 
+/**
+ * Name the harness each launch ran under, for a session that changed harness since.
+ *
+ * A native launch records no harness, so its logo fell back to the session's current
+ * one: a Claude subagent turned into an OpenCode one the moment the session switched.
+ * The switch marker says which harness the session left, so every launch before it
+ * that names none ran under that one. A launch after the last switch is left alone and
+ * keeps falling back to the session's harness, which is still the one it ran under.
+ *
+ * Rows before `gapBeforeSequence` are an older window with unloaded history after it,
+ * so a switch past the gap says nothing about them: one may have happened unseen in
+ * between. A launch named before keeps the row it was given, so a turn that did not
+ * change is not drawn again.
+ */
+export function withLaunchHarness(items: ConversationItem[], gapBeforeSequence?: number): ConversationItem[] {
+	let left: string | undefined;
+	let changed = false;
+	let pastGap = false;
+	const out = items.slice();
+	for (let index = out.length - 1; index >= 0; index--) {
+		const item = out[index]!;
+		if (!pastGap && gapBeforeSequence !== undefined && item.sequence < gapBeforeSequence) {
+			pastGap = true;
+			left = undefined;
+		}
+		if (item.kind !== "activity") continue;
+		if (item.detail?.event === "provider_switch") {
+			left = stringOf(item.detail.sourceHarness) ?? left;
+			continue;
+		}
+		if (!left || item.detail?.harness || !isSubagentLaunch(item)) continue;
+		let named = namedLaunches.get(item);
+		if (named?.detail?.harness !== left) {
+			named = { ...item, detail: { ...item.detail, harness: left } };
+			namedLaunches.set(item, named);
+		}
+		out[index] = named;
+		changed = true;
+	}
+	return changed ? out : items;
+}
+
+const namedLaunches = new WeakMap<ConversationActivity, ConversationActivity>();
+
 export function launchedSession(launch: ConversationActivity): string | undefined {
 	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
 }

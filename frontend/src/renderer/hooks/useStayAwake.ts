@@ -10,6 +10,7 @@ type MobileStatus = components["schemas"]["MobileStatusResponse"];
 // so a lid setup failure must still leave idle wake on.
 type Change = { on: boolean; lidClosed?: boolean; rememberMobile?: boolean; idleFallback?: boolean };
 const mutationKey = ["stay-awake-toggle"] as const;
+const outcomeKey = ["stay-awake-toggle", "outcome"] as const;
 
 /** The desktop and mobile controls share intent, pending state, and ownership. */
 export function useStayAwake(enabled = true) {
@@ -40,6 +41,19 @@ export function useStayAwake(enabled = true) {
 		select: (m) => m.state.variables as Change,
 	});
 	const intent = pending.at(-1);
+	// One outcome for every control: the newest settled toggle's failure shows in
+	// each Stay Awake switch (the footer menu, the rail's, Settings), not only in
+	// the one that was clicked. It is kept in its own cache entry, which every
+	// toggle overwrites as it settles, so a success clears it even after that
+	// mutation is gone from the mutation cache. A newer toggle in flight hides it.
+	const { data: lastError = null } = useQuery<string | null>({
+		queryKey: outcomeKey,
+		queryFn: () => null,
+		enabled: false,
+		initialData: null,
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: Number.POSITIVE_INFINITY,
+	});
 	const busy = useIsMutating({ mutationKey }) > 0 || awake.busy;
 	// Requested ownership must stay clearable even when a rule is waiting or a
 	// safety stop has released the host assertion. Actual wake is separate.
@@ -54,6 +68,9 @@ export function useStayAwake(enabled = true) {
 	const mutation = useMutation({
 		mutationKey,
 		scope: { id: "stay-awake-toggle" },
+		onSettled: (_data, error) => {
+			cache.setQueryData<string | null>(outcomeKey, error instanceof Error ? error.message : null);
+		},
 		mutationFn: async (change: Change) => {
 			// Serialize writes across controls and coalesce clicks made while a request
 			// is in flight. The newest pending intent is what the user sees.
@@ -180,7 +197,7 @@ export function useStayAwake(enabled = true) {
 		set: (on: boolean, rememberMobile = false) => change({ on, rememberMobile }),
 		setLid: (lidClosed: boolean) => change({ on: true, lidClosed }),
 		busy,
-		error: mutation.error instanceof Error ? mutation.error.message : null,
+		error: intent ? null : lastError,
 		supported: awakeCapability(awake.state, "idle")?.available ?? false,
 		starting: intent?.on === true,
 		stopping: intent?.on === false,

@@ -279,7 +279,11 @@ function Timeline({
 	 * (ChatSessionScreen's KeyboardGestureArea), so the two platforms match.
 	 */
 	dragDismissesKeyboard?: boolean;
-	/** How much the floating composer has grown past one line; the conversation rises by it. */
+	/**
+	 * How much the floating composer has grown past one line. The conversation
+	 * rises by it, as scroll room below its end (the chat scroll view's
+	 * `extraContentPadding`), so its start can still be scrolled to.
+	 */
 	composerGrowth?: SharedValue<number>;
 	/**
 	 * How much shorter the composer is drawn than `bottomInset` allows for
@@ -335,7 +339,11 @@ function Timeline({
 	// The list's own height and its content's, for `scrollToLatest`.
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);
-	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
+	// The room the list has made below its content: for the keyboard (see
+	// `keyboardOffset`) and the lines typed into the composer (`composerGrowth`).
+	// Where the list's end is, so what decides whether it is at the tail.
+	const scrollInset = useRef(0);
+	// Its keyboard's part alone: whether the keyboard is open, and the room a sent message gets under it.
 	const keyboardInset = useRef(0);
 	// A follow to the end from JS while the keyboard scrolls the list jumped it;
 	// it waits for the keyboard to stop.
@@ -363,20 +371,26 @@ function Timeline({
 			followRef={followRef}
 			keyboardLiftBehavior="always"
 			offset={keyboardOffset}
-			onContentInsetChange={(insets) => { keyboardInset.current = insets.bottom; }}
+			extraContentPadding={composerGrowth}
+			onContentInsetChange={(insets) => {
+				scrollInset.current = insets.bottom;
+				keyboardInset.current = Math.max(0, insets.bottom - (composerGrowth ? composerGrowth.value : 0));
+			}}
 		/>
-	), [followRef, keyboardOffset]);
-	// The conversation rises with lines typed (see `composerGrowth`). On Android
-	// it is also held to the composer through the keyboard's stretch behind the
-	// navigation bar, where the composer has already come to rest (ChatComposer's
-	// `dockRise`).
+	), [composerGrowth, followRef, keyboardOffset]);
+	// On Android the conversation is held to the composer through the keyboard's
+	// stretch behind the navigation bar, where the composer has already come to
+	// rest (ChatComposer's `dockRise`). Lines typed raise it as scroll room (see
+	// `composerGrowth`); only a list without the chat's scroll view, which has
+	// no room to give, is lifted by them instead. Lifted, the conversation's
+	// start went under the header, past where any scroll reached.
 	const keyboard = useReanimatedKeyboardAnimation();
 	const keyboardRest = keyboardOffset === undefined ? 0 : keyboardOffset - KEYBOARD_END_GAP_TUCK;
 	// A conversation shorter than the list is lifted only as far as it can
 	// scroll, not on the straight line, so it is not held either.
 	const fillsList = useSharedValue(false);
 	const growthLift = useAnimatedStyle(() => {
-		const growth = composerGrowth ? composerGrowth.value : 0;
+		const growth = composerGrowth && keyboardOffset === undefined ? composerGrowth.value : 0;
 		let hold = 0;
 		if (Platform.OS === "android" && keyboardOffset !== undefined && fillsList.value) {
 			const height = -keyboard.height.value;
@@ -568,9 +582,9 @@ function Timeline({
 	usePreventRemove(editing, cancelEdit);
 	const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);
 	const jumpViewPosition = 0.18;
-	// Where the native scrollToEnd lands: its content inset is the keyboard's room.
+	// Where the native scrollToEnd lands: past its content inset, the keyboard's and the typed lines' room.
 	const endOffset = () => {
-		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
 		return Platform.OS === "ios" && underHeader > 0 ? Math.max(overflow, -underHeader) : Math.max(overflow, 0);
 	};
 	// A glide needs the chat's own scroll view, a list that has opened and settled, and motion.
@@ -604,7 +618,7 @@ function Timeline({
 		const scroll = listRef.current?.getNativeScrollRef() as { scrollToEnd?(options: { animated: boolean }): void } | null | undefined;
 		const clampsUnderHeader = Platform.OS === "ios" && underHeader > 0;
 		if (clampsUnderHeader && !viewportHeight.current) return;
-		const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);
+		const overflow = contentHeight.current - (viewportHeight.current - scrollInset.current);
 		// `scrollToOffset` passes a negative offset through; FlatList's own
 		// scrollToEnd, the fallback below, clamps it to 0. The native scrollTo
 		// then clamps to the list's own content inset, which leaves out the one
@@ -887,12 +901,12 @@ function Timeline({
 			// Our send scroll ended here. Output it held back goes now, even if
 			// the list is within a thumb of the end.
 			const owed = endSendScroll();
-			if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);
+			if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);
 			return;
 		}
 		const offset = event.nativeEvent.contentOffset.y;
 		glide.place(offset);
-		const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+		const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
 		// Only once whether to follow is final: the native follow is handed the
 		// list on this write, and an earlier one passed it a stale answer.
@@ -973,7 +987,7 @@ function Timeline({
 								scrollOffset.current = event.nativeEvent.contentOffset.y;
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
-								const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
+								const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);
 								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
