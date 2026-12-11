@@ -374,6 +374,31 @@ func TestPRFilesMatchARemoteThatUsesTheRepositorysOldName(t *testing.T) {
 	}
 }
 
+func TestRemoteURLMatchesPRThroughRecordedRenames(t *testing.T) {
+	pr := domain.PullRequest{Provider: "github", Host: "github.com", Repo: "acme/app"}
+	old := "https://github.com/Old-Owner/app.git"
+	cases := []struct {
+		name    string
+		url     string
+		pr      domain.PullRequest
+		renames map[string]string
+		want    bool
+	}{
+		{"exact name", "https://github.com/ACME/app.git", pr, nil, true},
+		{"old name without a rename", old, pr, nil, false},
+		{"one rename", old, pr, map[string]string{"github.com/old-owner/app": "acme/app"}, true},
+		{"renamed twice", old, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "acme/app"}, true},
+		{"PR stored under the old name", old, domain.PullRequest{Provider: "github", Host: "github.com", Repo: "Old-Owner/app"}, map[string]string{"github.com/old-owner/app": "acme/app"}, true},
+		{"renames that loop", old, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "old-owner/app"}, false},
+		{"rename on another host", old, pr, map[string]string{"gitlab.com/old-owner/app": "acme/app"}, false},
+	}
+	for _, tc := range cases {
+		if got := remoteURLMatchesPR(tc.url, tc.pr, tc.renames); got != tc.want {
+			t.Errorf("%s: remoteURLMatchesPR = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {
 	remoteRoot := t.TempDir()
 	upstream := filepath.Join(remoteRoot, "upstream.git")

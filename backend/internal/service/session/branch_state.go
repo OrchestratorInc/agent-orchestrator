@@ -462,7 +462,7 @@ func branchBaseNames(ref string) (name, display string) {
 // own repository. A fork checkout keeps that repository on a remote other than
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
-	var remotes, renames map[string]string
+	var remotes map[string]string
 	read, readOK := false, false
 	for i := range targets {
 		if !targets[i].hasPR {
@@ -470,31 +470,24 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 		}
 		if !read {
 			remotes, readOK = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
-			renames = s.repositoryRenames(ctx)
 			read = true
 		}
 		if !readOK {
 			targets[i].remotesUnread = true
 			continue
 		}
-		if name := prRemote(remotes, targets[i].pr, renames); name != "" {
+		if name := prRemote(remotes, targets[i].pr); name != "" {
 			targets[i].prRef = "refs/remotes/" + name + "/" + strings.TrimSpace(targets[i].pr.TargetBranch)
 		}
 	}
 }
 
 // prRemote names the remote whose URL is the PR's repository, preferring
-// origin when several are. A remote with the PR's exact name wins over one
-// matched only through a recorded rename, which can be stale.
-func prRemote(remotes map[string]string, pr domain.PullRequest, renames map[string]string) string {
-	if name := prRemoteMatching(remotes, pr, nil); name != "" {
-		return name
-	}
-	return prRemoteMatching(remotes, pr, renames)
-}
-
-func prRemoteMatching(remotes map[string]string, pr domain.PullRequest, renames map[string]string) string {
-	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, renames) {
+// origin when several are. Only the exact repository name matches: a recorded
+// rename can be stale once another repository reuses the old name, and its
+// main would then move the branch counts.
+func prRemote(remotes map[string]string, pr domain.PullRequest) string {
+	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, nil) {
 		return defaultBranchRemote
 	}
 	names := make([]string, 0, len(remotes))
@@ -503,7 +496,7 @@ func prRemoteMatching(remotes map[string]string, pr domain.PullRequest, renames 
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if remoteURLMatchesPR(remotes[name], pr, renames) {
+		if remoteURLMatchesPR(remotes[name], pr, nil) {
 			return name
 		}
 	}
