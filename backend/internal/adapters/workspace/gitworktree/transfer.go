@@ -406,10 +406,10 @@ func (w *Workspace) RestoreTransferIndex(ctx context.Context, info ports.Workspa
 		}
 		return nil
 	}
-	defer func() { _, _ = w.run(ctx, w.binary, "-C", path, "update-ref", "-d", staged) }()
 	if out, err := w.run(ctx, w.binary, "-C", path, "read-tree", staged); err != nil {
 		return errors.Errorf("gitworktree: restore staged work: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	_, _ = w.run(ctx, w.binary, "-C", path, "update-ref", "-d", staged)
 	// Refresh the cached file stats; files that differ from the index report as such.
 	_, _ = w.run(ctx, w.binary, "-C", path, "update-index", "-q", "--refresh")
 	return nil

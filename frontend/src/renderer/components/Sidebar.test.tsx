@@ -252,6 +252,7 @@ const workspace: WorkspaceSummary = {
 
 const session: WorkspaceSession = {
 	id: "proj-1-1",
+	url: "https://orchestrator.inc/open/session/proj-1/proj-1-1?host=h_test",
 	workspaceId: "proj-1",
 	workspaceName: "Project One",
 	title: "fix login",

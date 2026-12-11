@@ -31,7 +31,7 @@ func TestPackTransferLeavesOutAConversationThatDoesNotFit(t *testing.T) {
 		t.Fatalf("pack = %+v, %v, %v; want the bundle alone", archive, withConversation, err)
 	}
 	out := t.TempDir()
-	if err := unpackTransfer(filepath.Join(dir, transferArchiveName), out); err != nil {
+	if err := unpackTestTransfer(t, filepath.Join(dir, transferArchiveName), out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, transferBundleName)); err != nil {
@@ -61,8 +61,18 @@ func TestUnpackTransferRefusesOtherEntries(t *testing.T) {
 		_, _ = tw.Write([]byte("x"))
 		_ = tw.Close()
 		_ = f.Close()
-		if err := unpackTransfer(archive, t.TempDir()); !errors.Is(err, ErrTransferArchive) {
+		if err := unpackTestTransfer(t, archive, t.TempDir()); !errors.Is(err, ErrTransferArchive) {
 			t.Fatalf("entry %q = %v, want ErrTransferArchive", name, err)
 		}
 	}
+}
+
+func unpackTestTransfer(t *testing.T, path, dir string) error {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	return unpackTransfer(f, dir)
 }

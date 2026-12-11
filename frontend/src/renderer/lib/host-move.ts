@@ -111,8 +111,10 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 		// Leave the move pending so Retry finishes it instead of running it twice.
 		if (step === "receive" && (error instanceof Unreachable || code === "TRANSFER_UNCONFIRMED")) throw new MoveError(message, step, false, "RECEIVE_UNCONFIRMED", transferId);
 		// Another app moving this session may have delivered it while this copy failed.
-		const delivered = step === "copy" && transfer && !(error instanceof Unreachable)
-			? await receiveUnlessNotCopied(target.client, target.projectId, transfer, target.label).catch(() => undefined)
+		const delivered = step === "copy" && transfer
+			? await receiveUnlessNotCopied(target.client, target.projectId, transfer, target.label).catch((recoveryError: unknown) => {
+				throw new MoveError(recoveryError instanceof Error ? recoveryError.message : message, "receive", false, "RECEIVE_UNCONFIRMED", transferId);
+			})
 			: undefined;
 		if (!delivered) throw new MoveError(message, step, await cancelMove(source, transferId), code, transferId);
 		({ sessionId, warnings, resumed } = delivered);

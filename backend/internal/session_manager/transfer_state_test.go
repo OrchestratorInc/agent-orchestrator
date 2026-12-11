@@ -64,6 +64,7 @@ type moveWorkspace struct {
 	head     string
 	released []string
 	apply    func(ports.WorkspaceInfo)
+	check    func()
 }
 
 func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo, _ string) error {
@@ -73,7 +74,12 @@ func (w *moveWorkspace) ApplyPreserved(_ context.Context, ws ports.WorkspaceInfo
 	return nil
 }
 
-func (w *moveWorkspace) CheckTransfer(context.Context, ports.WorkspaceInfo) error { return nil }
+func (w *moveWorkspace) CheckTransfer(context.Context, ports.WorkspaceInfo) error {
+	if w.check != nil {
+		w.check()
+	}
+	return nil
+}
 func (w *moveWorkspace) BundleTransfer(_ context.Context, _ ports.WorkspaceInfo, _, _, bundlePath string) (string, bool, bool, error) {
 	return strings.Repeat("a", 40), true, true, w.bundle(bundlePath)
 }
@@ -145,6 +151,10 @@ func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 	if again, err := m.PrepareTransfer(ctx, "mer-1", "trsecond0", toB, false); err != nil || again.TransferID != "trfirst00" {
 		t.Fatalf("second prepare = %q, %v; want the unfinished move", again.TransferID, err)
 	}
+	m.removeSourceTransfer(transfer.TransferID)
+	if again, err := m.PrepareTransfer(ctx, "mer-1", "trexpired", toB, false); err != nil || again.TransferID != transfer.TransferID {
+		t.Fatalf("expired preparation: %q, %v", again.TransferID, err)
+	}
 	before := store.sessions["mer-1"]
 	if err := m.SwitchTUIProvider(ctx, "mer-1", domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex}); !errors.Is(err, ErrTransferPending) {
 		t.Fatalf("switch agent = %v, want ErrTransferPending", err)
@@ -156,6 +166,21 @@ func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 	other.ProjectID = "web-2"
 	if _, err := m.PrepareTransfer(ctx, "mer-1", "trthird00", other, false); !errors.Is(err, ErrTransferPending) {
 		t.Fatalf("prepare to another project = %v, want ErrTransferPending", err)
+	}
+}
+
+func TestPrepareTransferRechecksActivityBeforeStopping(t *testing.T) {
+	m, store, ws, rt := newMoveManager(t)
+	ws.check = func() {
+		rec := store.sessions["mer-1"]
+		rec.Activity.State = domain.ActivityActive
+		store.sessions[rec.ID] = rec
+	}
+	if _, err := m.PrepareTransfer(ctx, "mer-1", "tractive1", toB, false); !errors.Is(err, ErrTransferAgentBusy) || len(rt.destroyedIDs) > 0 || len(store.moves) > 0 {
+		t.Fatalf("active turn: %v, stopped %v, moves %v", err, rt.destroyedIDs, store.moves)
+	}
+	if _, err := m.PrepareTransfer(ctx, "mer-1", "tractive2", toB, true); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -304,6 +329,13 @@ func TestReceivedSessionAcknowledgesOnlyAFinishedReceive(t *testing.T) {
 		t.Fatalf("another move with this id = %v, want ErrClientRequestConflict", err)
 	}
 
+	ended := store.sessions["mer-3"]
+	ended.IsTerminated = true
+	store.sessions[ended.ID] = ended
+	if _, _, err := m.receivedSession(ctx, transfer); !errors.Is(err, ErrTransferUnconfirmed) {
+		t.Fatalf("ended destination: %v", err)
+	}
+
 	rt.destroyErr = errors.New("still running")
 	transfer.TransferID = "trfourth0"
 	add("mer-4", "transfer-trfourth0", false)
@@ -378,6 +410,28 @@ func TestReceiveTransferRecordsTheWorktreeBeforeApplyingTheWork(t *testing.T) {
 	}
 	if recorded == "" {
 		t.Fatal("the moved work went into a worktree the session row does not record")
+	}
+}
+
+func TestTransferCleanupWaitsForShellAndRetriesOnStartup(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Metadata.WorkspacePath = t.TempDir()
+	store.sessions[rec.ID] = rec
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trblocked", toB, false); err != nil {
+		t.Fatal(err)
+	}
+	closer := &fakeShellTerminalCloser{err: errors.New("shell still running")}
+	m.SetShellTerminalCloser(closer)
+	done := toB
+	done.SessionID = "web-9"
+	if _, err := m.CommitTransfer(ctx, rec.ID, "trblocked", done); err == nil || len(ws.released) != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("cleanup with a live shell: %v, %v", err, ws.calls)
+	}
+	closer.err = nil
+	m.retryTransferCleanup(ctx)
+	if len(ws.released) != 1 || transferLeft(t, m, "trblocked") || !slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("cleanup retry: %v, released %v", ws.calls, ws.released)
 	}
 }
 

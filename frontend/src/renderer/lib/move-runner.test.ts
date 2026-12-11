@@ -76,6 +76,20 @@ describe("runMove", () => {
 		expect(moveSession).toHaveBeenCalledTimes(3);
 	});
 
+	it("does not start a cancelled move when its replacement starts", async () => {
+		vi.mocked(moveSession).mockResolvedValue(result);
+		const first = runMove(key, input(["active", "idle"]), { afterTurn: true });
+		await vi.advanceTimersByTimeAsync(0);
+		cancelWaitingMove(key);
+		const next = input(["idle"]);
+		next.target.hostId = "host-c";
+		await runMove(key, next, { afterTurn: true });
+		await vi.advanceTimersByTimeAsync(2000);
+		await first;
+		expect(moveSession).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(moveSession).mock.calls[0][0].target.hostId).toBe("host-c");
+	});
+
 	it("drops a queued move when it is cancelled", async () => {
 		const run = runMove(key, input(["active"]), { afterTurn: true });
 		await vi.advanceTimersByTimeAsync(0);

@@ -43,7 +43,7 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	// A new turn started before the move could: ask again rather than fail.
 	if (move.phase === "asking" || (move.phase === "failed" && move.error?.code === "TRANSFER_AGENT_BUSY")) {
 		return (
-			<Row icon={<ArrowRightLeft aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />} title={t("moveSession.busyTitle")} detail={t("moveSession.busyBody")}>
+			<Row icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />} title={t("moveSession.busyTitle")} detail={t("moveSession.busyBody")}>
 				<Button size="sm" variant="secondary" onClick={() => actions.retry({ stopTurn: true })}>{t("moveSession.stopAndMove")}</Button>
 				<Button size="sm" variant="primary" onClick={() => actions.retry({ afterTurn: true })}>{t("moveSession.afterTurn")}</Button>
 				{dismiss}
@@ -52,12 +52,12 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	}
 	if (move.phase === "waiting" || move.phase === "moving") {
 		return (
-			<Row icon={<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-[var(--color-status-working)]" />} title={t("moveSession.moving", { host })} detail={stepText}>
+			<Row icon={<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />} title={t("moveSession.moving", { host })} detail={stepText}>
 				{move.phase === "waiting" ? <Button size="sm" variant="ghost" onClick={() => cancelWaitingMove(key)}>{t("moveSession.cancelMove")}</Button> : null}
 			</Row>
 		);
 	}
-	const alert = <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />;
+	const alert = <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />;
 	if (move.phase === "done") {
 		return (
 			<Row alert icon={alert} title={t("moveSession.commitFailed", { target: host, message: move.result?.commitError ?? "" })}>
