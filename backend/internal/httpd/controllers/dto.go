@@ -643,6 +643,10 @@ type SessionView struct {
 	LastUserMessageAt *time.Time `json:"lastUserMessageAt,omitempty"`
 	// LastInteractionAt includes human direction and same-project orchestrator messages.
 	LastInteractionAt *time.Time `json:"lastInteractionAt,omitempty"`
+	// LatestMessage is one plain line of the session's newest transcript text:
+	// the agent's latest reply, or the person's latest prompt before a reply.
+	// Lists and single reads carry it; other session responses may omit it.
+	LatestMessage string `json:"latestMessage,omitempty" maxLength:"160" description:"One plain line of the session's newest transcript text: the agent's latest reply, or the latest prompt before a reply."`
 	// LastEventAt is when something a person would notice last happened: an
 	// activity-state transition, a PR lifecycle or CI change, or a review
 	// submission. Derived at read time; see domain.Session.LastEventAt.

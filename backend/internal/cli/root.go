@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -31,7 +32,13 @@ func Execute() error {
 	return executeWithDeps(DefaultDeps(), os.Args[1:])
 }
 
-func executeWithDeps(deps Deps, args []string) error {
+func executeWithDeps(deps Deps, args []string) (err error) {
+	var cmd *cobra.Command
+	defer func() {
+		if err != nil && jsonRequested(cmd, args, err) {
+			err = jsonModeError{err}
+		}
+	}()
 	deps = deps.withDefaults()
 	// A configured self-hosted agent browser has its own command interface, so
 	// `ao browser` must reach it before Cobra parses desktop-only commands
@@ -43,9 +50,15 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
-	cmd := NewRootCommand(deps)
-	cmd.SetArgs(args)
-	err := cmd.Execute()
+	root, cmdCtx := newRootCommand(deps)
+	if err := findUnknownCommand(root, args); err != nil {
+		return err
+	}
+	root.SetArgs(args)
+	cmd, err = root.ExecuteC()
+	if hint, fromDaemon := findHint(err); fromDaemon {
+		err = hintedError{err, cmdCtx.onHost(hint)}
+	}
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
@@ -295,6 +308,11 @@ var hostCommands = map[string]bool{
 
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
+	root, _ := newRootCommand(deps)
+	return root
+}
+
+func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	deps = deps.withDefaults()
 	ctx := &commandContext{deps: deps}
 
@@ -310,6 +328,14 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if ctx.json {
+				if reason, refused := jsonRefused[cmd.CommandPath()]; refused {
+					return usageError{fmt.Errorf("`%s` does not take --json: %s", cmd.CommandPath(), reason)}
+				}
+				for _, target := range ctx.jsonTargets {
+					*target = true
+				}
+			}
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
@@ -336,10 +362,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().BoolVar(&ctx.json, "json", false, "Print the result as one JSON value on stdout, and a failure as one JSON error object on stderr")
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return usageError{err}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return usageError{flagParseError{unknownFlagError(cmd, err)}}
 	})
 
 	root.AddCommand(newDaemonCommand())
@@ -409,7 +436,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		}
 	}
 
-	return root
+	return root, ctx
 }
 
 type commandContext struct {
@@ -423,6 +450,8 @@ type commandContext struct {
 	cloud       *cloudAccount
 	org         string
 	fromSession string
+	json        bool
+	jsonTargets []*bool
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)
