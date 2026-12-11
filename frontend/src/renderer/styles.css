@@ -9072,6 +9072,11 @@ html[data-new-desktop-ui]:root[data-window-translucent="true"] {
 	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, color-mix(in srgb, black 15%, var(--ao-shell-solid)));
 }
 
+/* A live browser page clears the centre plate (below), so the fill leaves it out too. */
+html[data-new-desktop-ui]:root[data-window-translucent="true"][data-browser-native-live] {
+	--ao-composer-solid: color-mix(in srgb, var(--foreground) 5%, var(--ao-shell-solid));
+}
+
 html[data-new-desktop-ui]:root[data-theme="light"][data-window-translucent="true"] {
 	--ao-shell-tint: color-mix(in srgb, color-mix(in srgb, var(--sidebar), white 75%) 77%, transparent);
 }
