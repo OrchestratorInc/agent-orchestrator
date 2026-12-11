@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Plug, Settings2 } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
 import { connectorsApi, sessionConnectorsQueryKey, type SessionConnector } from "../../hooks/useConnectors";
 import { ConnectorSignInDialog } from "../settings/ConnectorSignInDialog";
@@ -10,9 +10,9 @@ import { useUiStore } from "../../stores/ui-store";
 import type { McpServer } from "../../types/conversation";
 import { apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenuSeparator } from "../ui/dropdown-menu";
+import { OptionMenuItem, OptionMenuLabel } from "../ui/option-menu";
 import { Switch } from "../ui/switch";
-import { CHAT_MENU_CLASS, TRIGGER_CLASS } from "./TurnSettingsBar";
 
 type RowState = "off" | "needsSignIn" | "failed" | "starting" | "loaded" | "added";
 
@@ -39,10 +39,10 @@ const ORCHESTRATOR_SERVERS: ReadonlySet<string> = new Set(["ao"]);
 
 function GroupLabel({ text, count }: { text: string; count: number }) {
 	return (
-		<DropdownMenuLabel className="flex items-center justify-between gap-3">
+		<OptionMenuLabel className="flex items-center justify-between gap-3">
 			<span className="min-w-0 truncate">{text}</span>
 			<span className="tabular-nums">{count}</span>
-		</DropdownMenuLabel>
+		</OptionMenuLabel>
 	);
 }
 
@@ -58,7 +58,40 @@ function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 	);
 }
 
-export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownSignIn, ownToggle, onSignedIn }: {
+type SignInTarget = { key: string; name: string; own?: boolean };
+type ConnectorRow = { connector: SessionConnector; report?: McpServer; state: RowState };
+
+/**
+ * A chat's connectors, read once for the composer's + menu: its Connectors row
+ * (ConnectorsMenuEntry), the list it opens in place (ConnectorsMenuPanel), and
+ * what needs the user, if anything (the + button takes the warning colour and
+ * names it in its tooltip).
+ */
+export type ChatConnectors = {
+	hostId?: string;
+	label: string;
+	/** Why a connector needs the user ("Needs sign-in" or "Failed"), when one does. */
+	attention?: string;
+	rows: readonly ConnectorRow[];
+	own: readonly McpServer[];
+	fromOrchestrator: string;
+	fromAgent: string;
+	ownSignIn: boolean;
+	ownToggle: boolean;
+	toggling: ReadonlySet<string>;
+	toggleOwn: (name: string, enabled: boolean) => void;
+	signIn: (target: SignInTarget) => void;
+	/** Polls the list while it is shown, so states settle as the agent reports them. */
+	watch: (on: boolean) => void;
+};
+
+/**
+ * Reads the chat's connectors. `connectors` is undefined until they are known,
+ * and for a chat without any. `dialog` is the sign-in dialog: it is rendered
+ * outside the + menu, which closes when a sign-in starts.
+ */
+export function useChatConnectors({ enabled = true, sessionId, hostId, agentName, servers, ownSignIn = false, ownToggle = false, onSignedIn }: {
+	enabled?: boolean;
 	sessionId: string;
 	hostId?: string;
 	agentName: string;
@@ -66,162 +99,218 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	ownSignIn?: boolean;
 	ownToggle?: boolean;
 	onSignedIn?: (connector: ReadyConnector) => void;
-}) {
+}): { connectors?: ChatConnectors; dialog: ReactNode } {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const [signingIn, setSigningIn] = useState<{ key: string; name: string; own?: boolean } | null>(null);
+	const [watching, setWatching] = useState(false);
+	const [signingIn, setSigningIn] = useState<SignInTarget | null>(null);
 	const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
 	const query = useQuery({
 		queryKey: sessionConnectorsQueryKey(sessionId, hostId),
 		queryFn: () => connectorsApi.forSession(sessionId, hostId),
-		refetchInterval: open ? 3000 : false,
+		enabled,
+		refetchInterval: watching ? 3000 : false,
 		staleTime: 30_000,
 	});
 	const serverCount = servers.length;
-	const { refetch } = query;
+	const { refetch, data } = query;
 	useEffect(() => {
-		if (serverCount > 0) void refetch({ cancelRefetch: false });
-	}, [serverCount, refetch]);
-	if (!query.data) return null;
-	const connectors = query.data;
-	const keys = new Set(connectors.map((connector) => connector.key));
-	const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
-	const toggleOwn = (name: string, enabled: boolean) => {
+		if (enabled && serverCount > 0) void refetch({ cancelRefetch: false });
+	}, [enabled, serverCount, refetch]);
+	const toggleOwn = useCallback((name: string, on: boolean) => {
 		setToggling((pending) => new Set(pending).add(name));
-		connectorsApi.setOwnEnabled(sessionId, name, enabled, hostId)
+		connectorsApi.setOwnEnabled(sessionId, name, on, hostId)
 			.catch((error: unknown) => useUiStore.getState().showGlobalToast(apiErrorMessage(error, t("chat.connectors.toggleFailed", { name })), undefined, { tone: "error" }))
 			.finally(() => setToggling((pending) => {
 				const next = new Set(pending);
 				next.delete(name);
 				return next;
 			}));
-	};
-	const total = connectors.length + own.length;
-	if (total === 0) return null;
-	const reported = new Map(servers.map((server) => [server.name, server]));
-	const rows = connectors.map((connector) => ({ connector, report: reported.get(connector.key), state: connectorRowState(connector, reported.get(connector.key)) }));
-	const attention = rows.some((row) => row.state === "needsSignIn" || row.state === "failed") || (Boolean(ownSignIn) && own.some(canSignInOwn));
+	}, [hostId, sessionId, t]);
+	const reported = useMemo(() => new Map(servers.map((server) => [server.name, server])), [servers]);
+	const connectors = useMemo((): ChatConnectors | undefined => {
+		if (!enabled || !data) return undefined;
+		const keys = new Set(data.map((connector) => connector.key));
+		const own = servers.filter((server) => !keys.has(server.name) && !ORCHESTRATOR_SERVERS.has(server.name) && (ownToggle || server.status !== "disabled"));
+		const total = data.length + own.length;
+		if (total === 0) return undefined;
+		const rows = data.map((connector) => ({ connector, report: reported.get(connector.key), state: connectorRowState(connector, reported.get(connector.key)) }));
+		return {
+			hostId,
+			label: t("chat.connectors.chip", { count: total }),
+			attention: rows.some((row) => row.state === "needsSignIn") || (ownSignIn && own.some(canSignInOwn))
+				? t(stateKeys.needsSignIn)
+				: rows.some((row) => row.state === "failed") ? t(stateKeys.failed) : undefined,
+			rows,
+			own,
+			fromOrchestrator: t("chat.connectors.fromOrchestrator"),
+			fromAgent: t("chat.connectors.fromAgent", { agent: agentName }),
+			ownSignIn,
+			ownToggle,
+			toggling,
+			toggleOwn,
+			signIn: setSigningIn,
+			watch: setWatching,
+		};
+	}, [agentName, data, enabled, hostId, ownSignIn, ownToggle, reported, servers, t, toggleOwn, toggling]);
 	const ownRefusal = (name: string) => {
 		const row = reported.get(name);
 		if (row?.status === "failed") return row.error || t("chat.connectors.failed");
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
-	const label = t("chat.connectors.chip", { count: total });
-	const fromOrchestrator = t("chat.connectors.fromOrchestrator");
-	const fromAgent = t("chat.connectors.fromAgent", { agent: agentName });
+	const dialog = signingIn ? (
+		<ConnectorSignInDialog
+			connector={{ id: signingIn.key, name: signingIn.name, signedIn: false }}
+			hostId={hostId}
+			own={signingIn.own ? { sessionId, ready: reported.get(signingIn.key)?.status === "ready", refused: ownRefusal(signingIn.key) } : undefined}
+			onClose={(signedIn) => {
+				setSigningIn(null);
+				void refetch();
+				if (signedIn && !signingIn.own && reported.get(signingIn.key)?.status !== "ready") onSignedIn?.({ key: signingIn.key, name: signingIn.name });
+			}}
+		/>
+	) : null;
+	return { connectors, dialog };
+}
 
+/**
+ * The composer's + menu row for connectors. Choosing it keeps the menu open and
+ * turns it into the connector list (ConnectorsMenuPanel), in place, as the
+ * Artifacts row does.
+ */
+export function ConnectorsMenuEntry({ connectors, onOpen }: { connectors: ChatConnectors; onOpen: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<OptionMenuItem
+			className="gap-2"
+			data-telemetry-id="composer.connectors"
+			onSelect={(event) => {
+				event.preventDefault();
+				onOpen();
+			}}
+		>
+			<Plug aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", connectors.attention && "text-warning")} />
+			<span className="shrink-0 text-foreground">{t("settings.connectors")}</span>
+			<span className="min-w-0 flex-1 truncate text-muted-foreground">
+				{connectors.attention ? <span className="text-warning">{connectors.attention} · </span> : null}
+				{connectors.label}
+			</span>
+			<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+		</OptionMenuItem>
+	);
+}
+
+/** The + menu's connector list: Orchestrator's connectors, the agent's own servers, and Manage connectors. */
+export function ConnectorsMenuPanel({ connectors, onBack, onClose }: {
+	connectors: ChatConnectors;
+	/** Back to the + menu's own rows. */
+	onBack: () => void;
+	/** Closes the whole + menu, before a sign-in dialog opens. */
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	const { rows, own, fromOrchestrator, fromAgent, watch } = connectors;
+	useEffect(() => {
+		watch(true);
+		return () => watch(false);
+	}, [watch]);
+	const signIn = (target: SignInTarget) => {
+		onClose();
+		connectors.signIn(target);
+	};
 	return (
 		<>
-		<DropdownMenu open={open} onOpenChange={setOpen}>
-			<DropdownMenuTrigger asChild>
-				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
-					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
-					<span className="tabular-nums">{total}</span>
-				</Button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
-				<div className="flex max-h-80 flex-col overflow-y-auto">
-					{rows.length > 0 ? (
-						<>
-							{own.length > 0 ? <GroupLabel text={fromOrchestrator} count={rows.length} /> : null}
-							<div role="list" aria-label={own.length > 0 ? fromOrchestrator : label} className="flex flex-col">
-								{rows.map(({ connector, report, state }) => (
-									<div key={connector.key} role="listitem" className="flex items-start justify-between gap-3 px-2 py-1.5">
-										<span className="min-w-0">
-											<span className="block truncate text-foreground">{connector.name}</span>
-											<span className="block truncate text-muted-foreground">
-												{connector.transport === "stdio"
-													? t("settings.connectors.dialog.tabCommand")
-													: connector.calls > 0
-														? `${t("chat.connectors.calls", { count: connector.calls })}${connector.lastTool ? ` · ${connector.lastTool}` : ""}`
-														: t("chat.connectors.noCalls")}
-											</span>
-										</span>
-										{state === "needsSignIn" && connector.auth === "oauth" ? (
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												className="shrink-0"
-												aria-label={t("chat.connectors.signIn", { name: connector.name })}
-												onClick={() => {
-													setOpen(false);
-													setSigningIn(connector);
-												}}
-											>
-												{t("settings.connectors.signIn")}
-											</Button>
-										) : (
-											<RowStateLabel state={state} error={report?.error} />
-										)}
-									</div>
-								))}
-							</div>
-						</>
-					) : null}
-					{own.length > 0 ? (
-						<>
-							{rows.length > 0 ? <DropdownMenuSeparator /> : null}
-							<GroupLabel text={fromAgent} count={own.length} />
-							<div role="list" aria-label={fromAgent} className="flex flex-col">
-								{own.map((server) => (
-									<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
-										<span className="min-w-0 flex-1 truncate text-foreground">{server.name}</span>
-										{ownSignIn && canSignInOwn(server) ? (
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												className="shrink-0"
-												aria-label={t("chat.connectors.signIn", { name: server.name })}
-												onClick={() => {
-													setOpen(false);
-													setSigningIn({ key: server.name, name: server.name, own: true });
-												}}
-											>
-												{t("settings.connectors.signIn")}
-											</Button>
-										) : (
-											<RowStateLabel state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
-										)}
-										{ownToggle ? (
-											<Switch
-												className="mt-0.5 shrink-0"
-												aria-label={t("chat.connectors.toggle", { name: server.name })}
-												checked={server.status !== "disabled"}
-												disabled={toggling.has(server.name)}
-												onCheckedChange={(enabled) => toggleOwn(server.name, enabled)}
-											/>
-										) : null}
-									</div>
-								))}
-							</div>
-						</>
-					) : null}
-				</div>
-				{hostId ? null : (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem onSelect={() => useUiStore.getState().openGlobalSettings("connectors", { preserveProject: true })}>
-							<Settings2 aria-hidden="true" />
-							{t("chat.connectors.manage")}
-						</DropdownMenuItem>
-					</>
-				)}
-			</DropdownMenuContent>
-		</DropdownMenu>
-		{signingIn ? (
-			<ConnectorSignInDialog
-				connector={{ id: signingIn.key, name: signingIn.name, signedIn: false }}
-				hostId={hostId}
-				own={signingIn.own ? { sessionId, ready: reported.get(signingIn.key)?.status === "ready", refused: ownRefusal(signingIn.key) } : undefined}
-				onClose={(signedIn) => {
-					setSigningIn(null);
-					void refetch();
-					if (signedIn && !signingIn.own && reported.get(signingIn.key)?.status !== "ready") onSignedIn?.({ key: signingIn.key, name: signingIn.name });
+			<OptionMenuItem
+				className="gap-2"
+				onSelect={(event) => {
+					event.preventDefault();
+					onBack();
 				}}
-			/>
-		) : null}
+			>
+				<ChevronLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="text-foreground">{t("settings.connectors")}</span>
+			</OptionMenuItem>
+			<div className="flex max-h-80 flex-col overflow-y-auto">
+				{rows.length > 0 ? (
+					<>
+						{own.length > 0 ? <GroupLabel text={fromOrchestrator} count={rows.length} /> : null}
+						<div role="list" aria-label={own.length > 0 ? fromOrchestrator : connectors.label} className="flex flex-col">
+							{rows.map(({ connector, report, state }) => (
+								<div key={connector.key} role="listitem" className="flex items-start justify-between gap-3 px-2 py-1.5">
+									<span className="min-w-0">
+										<span className="block truncate text-foreground">{connector.name}</span>
+										<span className="block truncate text-muted-foreground">
+											{connector.transport === "stdio"
+												? t("settings.connectors.dialog.tabCommand")
+												: connector.calls > 0
+													? `${t("chat.connectors.calls", { count: connector.calls })}${connector.lastTool ? ` · ${connector.lastTool}` : ""}`
+													: t("chat.connectors.noCalls")}
+										</span>
+									</span>
+									{state === "needsSignIn" && connector.auth === "oauth" ? (
+										<Button
+											type="button"
+											variant="secondary"
+											size="xs"
+											className="shrink-0"
+											aria-label={t("chat.connectors.signIn", { name: connector.name })}
+											onClick={() => signIn({ key: connector.key, name: connector.name })}
+										>
+											{t("settings.connectors.signIn")}
+										</Button>
+									) : (
+										<RowStateLabel state={state} error={report?.error} />
+									)}
+								</div>
+							))}
+						</div>
+					</>
+				) : null}
+				{own.length > 0 ? (
+					<>
+						{rows.length > 0 ? <DropdownMenuSeparator /> : null}
+						<GroupLabel text={fromAgent} count={own.length} />
+						<div role="list" aria-label={fromAgent} className="flex flex-col">
+							{own.map((server) => (
+								<div key={server.name} role="listitem" className="flex items-start gap-3 px-2 py-1.5">
+									<span className="min-w-0 flex-1 truncate text-foreground">{server.name}</span>
+									{connectors.ownSignIn && canSignInOwn(server) ? (
+										<Button
+											type="button"
+											variant="secondary"
+											size="xs"
+											className="shrink-0"
+											aria-label={t("chat.connectors.signIn", { name: server.name })}
+											onClick={() => signIn({ key: server.name, name: server.name, own: true })}
+										>
+											{t("settings.connectors.signIn")}
+										</Button>
+									) : (
+										<RowStateLabel state={connectorRowState({ enabled: server.status !== "disabled", status: server.status === "needs-auth" ? "needs_signin" : "connected" }, server)} error={server.error} />
+									)}
+									{connectors.ownToggle ? (
+										<Switch
+											className="mt-0.5 shrink-0"
+											aria-label={t("chat.connectors.toggle", { name: server.name })}
+											checked={server.status !== "disabled"}
+											disabled={connectors.toggling.has(server.name)}
+											onCheckedChange={(on) => connectors.toggleOwn(server.name, on)}
+										/>
+									) : null}
+								</div>
+							))}
+						</div>
+					</>
+				) : null}
+			</div>
+			{connectors.hostId ? null : (
+				<>
+					<DropdownMenuSeparator />
+					<OptionMenuItem className="gap-2" onSelect={() => useUiStore.getState().openGlobalSettings("connectors", { preserveProject: true })}>
+						<Settings2 aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+						<span className="text-foreground">{t("chat.connectors.manage")}</span>
+					</OptionMenuItem>
+				</>
+			)}
 		</>
 	);
 }
