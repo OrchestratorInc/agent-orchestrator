@@ -1,6 +1,7 @@
 package gitworktree
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -1078,6 +1079,27 @@ func (w *Workspace) StashUncommitted(ctx context.Context, info ports.WorkspaceIn
 	// that a sparse checkout leaves out, are not added to an empty one.
 	if err := w.copyIndex(ctx, path, tmpIdxPath); err != nil {
 		return "", errors.Errorf("gitworktree: copy index: %w", err)
+	}
+	// Git omits edits marked assume-unchanged. Clear that flag only in the copy.
+	list := aoprocess.CommandContext(ctx, w.binary, "-C", path, "ls-files", "-v", "-z")
+	list.Env = append(os.Environ(), "GIT_INDEX_FILE="+tmpIdxPath)
+	entries, err := list.Output()
+	if err != nil {
+		return "", errors.Errorf("gitworktree: list index flags: %w", err)
+	}
+	var assumed bytes.Buffer
+	for entry := range bytes.SplitSeq(entries, []byte{0}) {
+		if len(entry) > 2 && entry[0] >= 'a' && entry[0] <= 'z' {
+			assumed.Write(entry[2:])
+			assumed.WriteByte(0)
+		}
+	}
+	if assumed.Len() > 0 {
+		clearFlags := aoprocess.CommandContext(ctx, w.binary, "-C", path, "update-index", "--no-assume-unchanged", "-z", "--stdin")
+		clearFlags.Env, clearFlags.Stdin = list.Env, &assumed
+		if err := clearFlags.Run(); err != nil {
+			return "", errors.Errorf("gitworktree: clear index flags: %w", err)
+		}
 	}
 	// Stage all tracked and non-ignored untracked files into the temp index.
 	// GIT_INDEX_FILE overrides the index so the real index is never touched.

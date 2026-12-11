@@ -215,6 +215,29 @@ func mustStash(t *testing.T, ws *Workspace, info ports.WorkspaceInfo) string {
 	return ref
 }
 
+func TestRestoreTransferIndexKeepsTheStagedRefOnFailure(t *testing.T) {
+	git, _, _, _, ws, _, info := transferPair(t, "feature/index-lock")
+	ctx := context.Background()
+	ref := "refs/ao/preserved/lockedindex"
+	runGit(t, git, info.Path, "update-ref", ref+indexSuffix, "HEAD")
+	lock := filepath.Join(gitOutput(t, git, info.Path, "rev-parse", "--absolute-git-dir"), "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.RestoreTransferIndex(ctx, info, ref); err == nil {
+		t.Fatal("restored a locked index")
+	}
+	if _, err := ws.RevParse(ctx, info.Path, ref+indexSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.RestoreTransferIndex(ctx, info, ref); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRestoreTransferIndexUnstagesWhenNothingWasStaged(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -342,6 +365,7 @@ func TestTransferKeepsTrackedFilesGitIgnores(t *testing.T) {
 	writeFile(t, info.Path, "sparse.txt", "left out of this checkout\n")
 	runGit(t, git, info.Path, "add", "-f", "-A", ".")
 	runGit(t, git, info.Path, "commit", "-m", "base")
+	runGit(t, git, info.Path, "update-index", "--assume-unchanged", "README.md")
 	writeFile(t, info.Path, "README.md", "only edit\n")
 	writeFile(t, info.Path, "new.log", "forced\n")
 	runGit(t, git, info.Path, "add", "-f", "new.log")
