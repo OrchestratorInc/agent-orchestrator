@@ -8859,7 +8859,7 @@ describe("ChatWorkspace shell tabs", () => {
 		expect(closeShellTerminalShortcutStates).toEqual([]);
 	});
 
-	it("enables the close-shell shortcut and closes the active shell tab", () => {
+	it("enables the close-shell shortcut and closes the active shell tab only when Settings is closed", () => {
 		const onCloseShellTerminal = vi.fn();
 		const view = render(
 			<ChatWorkspace
@@ -8872,6 +8872,15 @@ describe("ChatWorkspace shell tabs", () => {
 		);
 
 		expect(closeShellTerminalShortcutStates.at(-1)).toBe(true);
+
+		act(() => useUiStore.getState().openGlobalSettings());
+		try {
+			act(() => [...closeShellTerminalListeners][0]?.());
+			expect(onCloseShellTerminal).not.toHaveBeenCalled();
+		} finally {
+			act(() => useUiStore.getState().closeSettings());
+		}
+
 		act(() => [...closeShellTerminalListeners][0]?.());
 		expect(onCloseShellTerminal).toHaveBeenCalledWith("shell-2");
 
