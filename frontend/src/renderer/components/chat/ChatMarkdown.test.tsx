@@ -35,7 +35,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -45,7 +45,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 			useQueryClient();
 			linkSource.reads += 1;
 			// A real source with no data answers a fresh [] on every render.
-			return { ready: true, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
+			return { ready: linkSource.ready, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
 		},
 	};
 });
@@ -61,6 +61,7 @@ beforeEach(() => {
 	vi.mocked(renderMermaidDiagram).mockClear();
 	linkSource.workspaces = [];
 	linkSource.reads = 0;
+	linkSource.ready = true;
 });
 
 /** Render inside a query client, which a chat's link workspaces are read through. */
@@ -617,6 +618,19 @@ describe("ChatMarkdown", () => {
 		await userEvent.setup().click(other);
 		expect(openExternal).toHaveBeenCalledWith(otherHost);
 		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		openExternal.mockRestore();
+	});
+
+	it("keeps a listed session's web link a web link while its source is not ready", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		linkSource.ready = false;
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(url, onSessionLinkOpen);
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await userEvent.setup().click(screen.getByRole("link"));
+		expect(openExternal).toHaveBeenCalledWith(url);
+		expect(onSessionLinkOpen).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 
