@@ -535,6 +535,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			liveWriteDeadlineTimer = setTimeout(() => {
 				liveWriteDeadlineTimer = null;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
+				// Any callback from before this trip is now stale. Without the bump,
+				// a trip with nothing queued leaves the token unchanged, and the
+				// abandoned write's late callback would pass the token check, reset
+				// the escalation counter and let an intermittently wedged write
+				// stall-recover forever without reaching the second-trip rebuild.
+				liveWriteToken++;
 				console.warn("[terminal] live write callback did not arrive; abandoning the live writer's latch");
 				liveWriteInFlight = false;
 				noteWriteStall("live");

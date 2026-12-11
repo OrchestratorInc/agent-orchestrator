@@ -192,8 +192,12 @@ function cacheDescriptor(
 	if (terminalTarget?.kind === "shell") {
 		if (!terminalTargetBelongsToSession(terminalTarget, session?.id)) return null;
 		const ownerKey = `shell:${session?.id ?? "standalone"}:${terminalTarget.handleId}`;
+		// The reset nonce must be part of the key: a write-stall rebuild bumps
+		// only the nonce, so without it the session's wedged shell terminal stays
+		// mounted while the worker terminal remounts as a collateral side effect.
+		const nonce = session?.id ? terminalResetNonce(session.id) : 0;
 		return {
-			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}`,
+			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|reset:${nonce}`,
 			generation: terminalTarget.generation,
 			handleId: terminalTarget.handleId,
 			kind: "shell",

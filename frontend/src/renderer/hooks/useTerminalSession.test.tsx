@@ -725,6 +725,28 @@ describe("useTerminalSession", () => {
 			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
 		});
 
+		it("does not let a stalled write's late callback reset the rebuild escalation", () => {
+			const { terminal, muxes } = setup({ coverInitialReplay: false });
+			terminal.autoCompleteWrites = false;
+			// The store persists across tests; drop a previous test's rebuild so
+			// the cooldown cannot swallow this test's escalation.
+			useTerminalResetStore.setState({ lastStallRebuildAt: {} });
+			const noncesBefore = useTerminalResetStore.getState().nonces["sess-1"] ?? 0;
+			act(() => muxes[0].emitOpened("handle-1"));
+			// Trip with nothing queued: the recovery dispatch writes nothing, so
+			// the ownership token is still the abandoned write's.
+			act(() => muxes[0].emitData("handle-1", "chunk a"));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			// Its callback lands late. With the token invalidated by the trip it
+			// must be ignored — or it would reset the escalation counter and an
+			// intermittent wedge could stall-recover forever.
+			act(() => terminal.pendingWriteCallbacks[0]?.());
+			// Second trip reaches the rebuild.
+			act(() => muxes[0].emitData("handle-1", "chunk b"));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
+		});
+
 		it("streams reviewer-style attachments without the replay gate", () => {
 			const { view, terminal, muxes } = setup({ coverInitialReplay: false });
 			expect(view.result.current.replaySettled).toBe(true);
