@@ -83,6 +83,7 @@ describe("CloudAgentAccountsPanel", () => {
 				windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 64, durationMinutes: 10080 }] },
 		] });
 		renderPanel();
+		await screen.findByText("work@example.com");
 		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
 		expect(within(row("a-4")).queryByRole("progressbar")).toBeNull();
 	});
