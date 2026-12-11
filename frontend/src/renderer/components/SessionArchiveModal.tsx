@@ -31,8 +31,11 @@ import {
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isMacPlatform } from "../lib/platform";
+import { cn } from "../lib/utils";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { EmptyState } from "./EmptyState";
+import { Button } from "./ui/button";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { CloseButton } from "./ui/close-button";
 import { ArchivedSessionCardAdapter, DeleteArchivedSessionDialog } from "./SessionsBoardAdapters";
@@ -91,7 +94,10 @@ export function SessionArchiveModal({
 	connected,
 	hostId,
 	initialQuery,
+	loadFailed = false,
+	loading = false,
 	onCloseAutoFocus,
+	onRetry,
 	onOpenChange,
 	onOpenSession,
 	open,
@@ -103,7 +109,12 @@ export function SessionArchiveModal({
 	hostId?: string;
 	/** The search each request starts from. */
 	initialQuery?: string;
+	/** The archive's sessions failed to load: an empty list is not an empty archive. */
+	loadFailed?: boolean;
+	/** The first load is still running: an empty list is not an empty archive yet. */
+	loading?: boolean;
 	onCloseAutoFocus?: (event: Event) => void;
+	onRetry?: () => void;
 	onOpenChange: (open: boolean) => void;
 	onOpenSession: (session: WorkspaceSession) => void;
 	open: boolean;
@@ -490,14 +501,33 @@ export function SessionArchiveModal({
 						/>
 					</CommandBar>
 					<div
-						className="h-[calc(88vh-6rem)] max-h-[calc(88vh-6rem)] scrollbar-none scroll-py-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-1 pb-3 outline-none"
+						className={cn(
+							"h-[calc(88vh-6rem)] max-h-[calc(88vh-6rem)] scrollbar-none scroll-py-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-1 pb-3 outline-none",
+							sessions.length === 0 && "flex flex-col",
+						)}
 						data-slot="command-list"
 						onScroll={onListScroll}
 						ref={scrollerRef}
 					>
-						{shown.length === 0 ? (
+						{sessions.length === 0 && loadFailed ? (
+							<EmptyState
+								actions={onRetry ? <Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("archiveModal.retry")}</Button> : undefined}
+								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
+								role="alert"
+								title={t("archiveModal.loadFailed")}
+							/>
+						) : sessions.length === 0 && loading ? (
+							<p className="flex flex-1 items-center justify-center pb-empty-offset-y text-control text-muted-foreground" role="status">{t("common.loading")}</p>
+						) : sessions.length === 0 ? (
+							<EmptyState
+								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
+								description={t("archiveModal.emptyDescription")}
+								scene="archive"
+								title={t("archiveModal.empty")}
+							/>
+						) : shown.length === 0 ? (
 							<div className="px-[var(--size-command-pad-x)] py-8 text-center text-control text-muted-foreground" role="status">
-								{sessions.length === 0 ? t("archiveModal.empty") : t("command.noResults")}
+								{t("command.noResults")}
 							</div>
 						) : null}
 						{/* Always full height, however few cards there are, so the modal
@@ -528,7 +558,7 @@ export function SessionArchiveModal({
 						</div>
 					</div>
 					<CommandFooter aria-hidden="true">
-						<FooterHint keys={["←↑↓→"]} label={t("command.navigate")} />
+						{sessions.length > 0 ? <FooterHint keys={["←↑↓→"]} label={t("command.navigate")} /> : null}
 						{activeSession ? <FooterHint keys={["Enter"]} label={t("command.open")} /> : null}
 						{activeSession && restoreAvailable ? (
 							<FooterHint keys={[MOD_KEY, "Enter"]} label={t("archiveModal.restore")} />

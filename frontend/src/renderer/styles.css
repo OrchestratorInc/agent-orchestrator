@@ -7832,6 +7832,67 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
 }
 
+/* Ruto empty-state drawings (components/illustrations): an ink sketch in the
+ * theme's own greys. Every colour is mixed from the foreground and the opaque
+ * page colour (a translucent window clears --background), so the same drawing
+ * reads on dark and light themes. No hue, no glow, no motion. */
+.ruto-illustration {
+	--ruto-surface: var(--solid-bg-primary, var(--color-bg-primary));
+	--ruto-fill: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+	--ruto-top: color-mix(in srgb, var(--ruto-fill), white 16%);
+	--ruto-side: color-mix(in srgb, var(--ruto-fill), black 28%);
+	--ruto-hi: color-mix(in srgb, var(--ruto-fill), white 32%);
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 64%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 36%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 20%, var(--ruto-surface));
+	--ruto-p-top: color-mix(in srgb, var(--ruto-p-front), white 14%);
+	--ruto-p-side: color-mix(in srgb, var(--ruto-p-front), black 28%);
+	--ruto-p-hi: var(--ruto-hi);
+	display: block;
+	flex: none;
+	max-width: 100%;
+	height: auto;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+}
+
+:is(.dark, :root:not([data-theme="light"])) .ruto-illustration {
+	--ruto-fill: color-mix(in srgb, var(--foreground) 34%, var(--ruto-surface));
+	--ruto-ink: color-mix(in srgb, var(--ruto-fill), black 48%);
+	--ruto-line: color-mix(in srgb, var(--foreground) 46%, var(--ruto-surface));
+	--ruto-p-front: color-mix(in srgb, var(--foreground) 26%, var(--ruto-surface));
+}
+
+.ruto-illustration :is(.ruto-rf, .ruto-rt, .ruto-rs, .ruto-pf, .ruto-pt, .ruto-ps, .ruto-ph, .ruto-pd) {
+	stroke: var(--ruto-ink);
+	stroke-width: 1.3;
+	stroke-linejoin: round;
+}
+.ruto-illustration .ruto-rf { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-rt { fill: var(--ruto-top); }
+.ruto-illustration .ruto-rs { fill: var(--ruto-side); }
+.ruto-illustration .ruto-pf { fill: var(--ruto-p-front); }
+.ruto-illustration .ruto-pt { fill: var(--ruto-p-top); }
+.ruto-illustration .ruto-ps { fill: var(--ruto-p-side); }
+.ruto-illustration .ruto-ph { fill: var(--ruto-p-hi); }
+.ruto-illustration .ruto-pd { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ol { fill: none; stroke: var(--ruto-ink); stroke-linejoin: round; stroke-linecap: round; }
+/* Only outlines without their own width: a stylesheet width beats the attribute, and the
+   wide 4.2 outlines under light strokes (wand, clock legs, easel) need theirs. */
+.ruto-illustration .ruto-ol:not([stroke-width]) { stroke-width: 1.3; }
+.ruto-illustration .ruto-ln { fill: none; stroke: var(--ruto-line); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-lf { fill: var(--ruto-line); }
+.ruto-illustration .ruto-eye { fill: var(--ruto-ink); }
+.ruto-illustration .ruto-ew1 { fill: var(--ruto-side); }
+.ruto-illustration .ruto-ew2 { fill: var(--ruto-fill); }
+.ruto-illustration .ruto-se { fill: none; stroke: var(--ruto-ink); stroke-linecap: round; stroke-linejoin: round; }
+.ruto-illustration .ruto-glint { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-blush { fill: var(--ruto-top); opacity: 0.7; }
+.ruto-illustration .ruto-sp { fill: var(--ruto-hi); }
+.ruto-illustration .ruto-shadow { opacity: 0.75; }
+.ruto-illustration .ruto-hatch { stroke: var(--ruto-ink); stroke-width: 0.9; }
+
 /* Onboarding illustration style: a black-and-white line drawing. Strokes
  * only: every fill is clear, so the drawing sits on the onboarding page, and
  * one thin line weight in the page's own foreground draws every edge (white

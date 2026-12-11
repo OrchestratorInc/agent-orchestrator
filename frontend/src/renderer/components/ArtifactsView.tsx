@@ -64,6 +64,7 @@ import { Checkbox } from "./ui/checkbox";
 import { ArtifactPreviewModal } from "./ArtifactPreviewModal";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
 import {
 	DropdownMenu,
@@ -461,6 +462,7 @@ export function ArtifactsView() {
 		</Button>
 	) : undefined;
 	const showRecent = recentCards.length > 0;
+	const emptyPage = !workspaceQuery.isLoading && !workspaceQuery.error && !hasArtifacts && !showRecent;
 	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
@@ -665,14 +667,14 @@ export function ArtifactsView() {
 										<TooltipContent side="bottom">{t("artifacts.select")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								<CreateArtifactMenu
+								{emptyPage ? null : <CreateArtifactMenu
 									workspaces={workspaces ?? []}
 									create={createArtifact.create}
 									pending={createArtifact.pending}
 									label="new"
 									align="end"
 									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
-								/>
+								/>}
 							</>
 						)}
 					</div>
@@ -721,14 +723,15 @@ export function ArtifactsView() {
 					{/* Radix wraps the content in a display:table box that grows to its widest
 					    row, so long names never truncate and push each row's time out of
 					    view in a narrow panel; a block box keeps the rows to the panel's width. */}
-					<ScrollArea.Viewport ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!">
-						<div className="@container pt-3 pr-4 pb-4 pl-(--space-4_5)">
+					<ScrollArea.Viewport ref={fadeRef} className={cn("edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!", emptyPage && "[&>div]:h-full")}>
+						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
 							) : workspaceQuery.error ? (
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
 							) : !hasArtifacts && !showRecent ? (
-								<EmptyArtifacts workspaces={workspaces ?? []} />
+								// A failed source keeps its error above; the drawing is for a truly empty list.
+								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
 								<>
 									<ArtifactsSection
@@ -1055,7 +1058,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[] }) {
+function EmptyArtifacts({ workspaces, illustration = true, className }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
@@ -1064,28 +1067,30 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	// Without a local agent a cloud project, which runs its own, can still start one.
 	if (!agentReady && !hasCloudProject) {
 		return (
-			<div className="flex flex-col items-center gap-1 py-24 text-center">
-				<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.noAgent.title")}</h2>
-				<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.noAgent.description")}</p>
-				<Button variant="ghost" size="sm" className="mt-2" onClick={() => openGlobalSettings("harness")}>
-					{t("artifacts.noAgent.action")}
-				</Button>
-			</div>
+			<EmptyState
+				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("artifacts.noAgent.action")}</Button>}
+				className={className}
+				description={t("artifacts.noAgent.description")}
+				title={t("artifacts.noAgent.title")}
+			/>
 		);
 	}
 	return (
-		<div className="flex flex-col items-center gap-1 py-24 text-center">
-			<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.empty.title")}</h2>
-			<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.empty.description")}</p>
-			<CreateArtifactMenu
-				workspaces={workspaces}
-				create={create}
-				pending={pending}
-				className="mt-3"
-				align="center"
-				localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
-			/>
-		</div>
+		<EmptyState
+			actions={(
+				<CreateArtifactMenu
+					workspaces={workspaces}
+					create={create}
+					pending={pending}
+					align="center"
+					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+				/>
+			)}
+			className={className}
+			description={t("artifacts.empty.description")}
+			scene={illustration ? "artifacts" : undefined}
+			title={t("artifacts.empty.title")}
+		/>
 	);
 }
 

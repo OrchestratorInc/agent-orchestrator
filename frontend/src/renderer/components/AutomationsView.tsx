@@ -9,6 +9,7 @@ import { ArrowDownUp, ArrowUpRight, Bell, BellRing, CalendarClock, CircleAlert, 
 import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { ResizeHandle } from "./ResizeHandle";
+import { EmptyState } from "./EmptyState";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
 import {
@@ -343,11 +344,14 @@ export function AutomationsView() {
 						</section>
 					) : null}
 					{!query.isLoading && !query.error && !hasAutomations ? (
-						<div className="mt-6 flex flex-col items-center gap-3 border-t border-border pt-12 pb-8 text-center">
-							<Clock aria-hidden="true" className="size-icon-lg text-passive" />
-							<p className="text-control text-muted-foreground">{t("automations.empty.title")}</p>
-							<Button type="button" size="sm" variant="secondary" onClick={() => openCreate()}>{t("automations.new")}</Button>
-						</div>
+						<EmptyState
+							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}><Plus aria-hidden="true" className="size-icon-sm" />{t("automations.new")}</Button>}
+							className="mt-8 border-t border-border pt-10 pb-8"
+							description={t("automations.empty.description")}
+							// A failed cloud list keeps its error above; no drawing in a failed state.
+							scene={cloud.error ? undefined : "automations"}
+							title={t("automations.empty.title")}
+						/>
 					) : null}
 					{hasAutomations ? (
 						<section aria-label={t("automations.title")}>

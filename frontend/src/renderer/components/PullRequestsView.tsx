@@ -6,6 +6,7 @@ import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
+import { EmptyState } from "./EmptyState";
 import { prStateIcon } from "./PRPills";
 import { Pressable } from "./ui/pressable";
 
@@ -33,8 +34,7 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 		merged: t("pullRequests.tab.merged"),
 		closed: t("pullRequests.tab.closed"),
 	};
-	const empty: Record<PullRequestFilter, string> = {
-		all: t("pullRequests.empty.all"),
+	const empty: Partial<Record<PullRequestFilter, string>> = {
 		open: t("pullRequests.empty.open"),
 		draft: t("pullRequests.empty.draft"),
 		merged: t("pullRequests.empty.merged"),
@@ -63,9 +63,21 @@ function PullRequestsTabs({ rows, onOpen }: { rows: readonly PullRequestListRow[
 					))}
 				</div>
 			</div>
-			<div aria-labelledby={tabId(status)} className="min-h-0 flex-1 overflow-y-auto px-1.5 pt-2 pb-4" id={panelId} role="tabpanel">
+			<div aria-labelledby={tabId(status)} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pt-2 pb-4" id={panelId} role="tabpanel">
 				{shown.length === 0 ? (
-					<p className="mx-auto mt-16 max-w-72 text-center text-xs text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					rows.length === 0 && (status === "all" || status === "open") ? (
+						// No pull requests at all gets Ruto; a filter that hides some keeps the plain line.
+						<EmptyState
+							className="flex-1 justify-center px-3 pb-empty-offset-y"
+							data-pull-requests-empty=""
+							description={t("pullRequests.emptyState.description")}
+							scene="pullRequests"
+							size="panel"
+							title={t("pullRequests.emptyState.title")}
+						/>
+					) : (
+						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
 						{shown.map((row) => (

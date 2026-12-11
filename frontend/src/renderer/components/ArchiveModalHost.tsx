@@ -40,6 +40,8 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	const local = useWorkspaceQuery({ enabled: open && !hostId, subscribed: open && !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: open && Boolean(hostId), subscribed: open && Boolean(hostId) });
 	const workspaces = hostId ? remote.data : local.data;
+	const loadFailed = Boolean(hostId ? remote.error : (local.error ?? local.cloudError));
+	const loading = (hostId ? remote : local).isPending;
 
 	const liveSessions = useMemo(() => {
 		const scoped = projectId ? (workspaces ?? []).filter((workspace) => workspace.id === projectId) : workspaces ?? [];
@@ -92,7 +94,10 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 			connected={connected}
 			hostId={hostId}
 			initialQuery={request.query}
+			loadFailed={loadFailed}
+			loading={loading}
 			onCloseAutoFocus={onCloseAutoFocus}
+			onRetry={() => void (hostId ? remote : local).refetch()}
 			onOpenChange={onOpenChange}
 			onOpenSession={openSession}
 			open={open}
