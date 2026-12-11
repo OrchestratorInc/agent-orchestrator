@@ -299,12 +299,13 @@ export type DailyActiveHeartbeatOptions = {
  * nothing about someone who had switched channels but not yet updated. The
  * setting is the truth; the version is a consequence of it.
  */
-export type ReleaseChannel = "stable" | "nightly" | "feature" | "unknown";
+export type ReleaseChannel = "stable" | "nightly" | "rc" | "feature" | "unknown";
 
 export function releaseChannelFrom(settings: { channel?: unknown; feature?: unknown } | null | undefined): ReleaseChannel {
 	if (!settings) return "unknown";
 	if (settings.feature != null) return "feature";
 	if (settings.channel === "nightly") return "nightly";
+	if (settings.channel === "rc") return "rc";
 	if (settings.channel === "latest") return "stable";
 	return "unknown";
 }
