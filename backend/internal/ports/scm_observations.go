@@ -93,7 +93,26 @@ type SCMObservation struct {
 
 	// Changed marks which semantic buckets changed compared with the DB snapshot.
 	Changed SCMChanged
+
+	// Trigger names what made the observer read this PR (SCMTrigger*), for
+	// latency telemetry. Empty when the observation came from elsewhere.
+	Trigger string `json:"-"`
 }
+
+// What made the SCM observer read a PR, reported as trigger on
+// ao.pr_feedback.delivered.
+const (
+	// SCMTriggerTick is the regular poll cadence.
+	SCMTriggerTick = "tick"
+	// SCMTriggerForcedReview is a poll asked for by an AO review submission.
+	SCMTriggerForcedReview = "forced_review"
+	// SCMTriggerSessionRefresh is an early refresh after a local command that
+	// probably changed the PR (gh pr merge, git push).
+	SCMTriggerSessionRefresh = "session_refresh"
+	// SCMTriggerTerminalReconcile is the pass that finds PRs that left the
+	// open list (merged or closed).
+	SCMTriggerTerminalReconcile = "terminal_reconcile"
+)
 
 // SCMChanged marks which semantic state buckets changed in the successful poll.
 type SCMChanged struct {
@@ -301,6 +320,11 @@ type SCMCheckObservation struct {
 	LogTail string
 	// ProviderID is an opaque provider id used for follow-up provider calls.
 	ProviderID string
+	// CompletedAt is when the provider finished the check (a status context's
+	// createdAt); zero while running or when unknown. It feeds latency
+	// telemetry only, so it stays out of the CI hash (json:"-"): a re-run must
+	// not read as a CI change, and adding it left stored hashes unchanged.
+	CompletedAt time.Time `json:"-"`
 }
 
 // SCMReviewObservation carries normalized review-decision and review-thread facts.

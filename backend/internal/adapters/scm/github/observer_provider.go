@@ -590,7 +590,7 @@ mergeCommit{ oid }
 commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:CONTEXT_LIMIT){ nodes{
   __typename
   ... on CheckRun { `+checkRunFields+` }
-  ... on StatusContext { context state targetUrl }
+  ... on StatusContext { context state targetUrl createdAt }
 } pageInfo{ hasNextPage endCursor } } } } } }
 `, "CONTEXT_LIMIT", strconv.Itoa(scmBatchCheckContextLimit))
 }
@@ -661,7 +661,7 @@ repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
   commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
     ... on CheckRun { `+checkRunFields+` }
-    ... on StatusContext { context state targetUrl }
+    ... on StatusContext { context state targetUrl createdAt }
   } pageInfo{ hasNextPage endCursor } } } } } }
 } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, scmBatchCheckContextLimit, graphQLString(cursor))
@@ -809,6 +809,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["conclusion"]))
 			ch.URL = firstNonEmpty(str(n["detailsUrl"]), str(n["url"]))
+			ch.CompletedAt = parseGitHubTime(str(n["completedAt"]))
 			if id := int64(num(n["databaseId"])); id > 0 {
 				ch.ProviderID = strconv.FormatInt(id, 10)
 			}
@@ -817,6 +818,7 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["state"]))
 			ch.URL = str(n["targetUrl"])
+			ch.CompletedAt = parseGitHubTime(str(n["createdAt"]))
 		default:
 			continue
 		}

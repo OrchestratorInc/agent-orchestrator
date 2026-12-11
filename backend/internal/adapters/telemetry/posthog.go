@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // OfficialBuild is set from the CLI release stamp before any exporter starts.
@@ -484,6 +485,36 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"outcome":              {},
 		"waiting_input_count":  {},
 	},
+	// SCM feedback latency (internal/deliverytelemetry/feedback.go): how long
+	// after a CI failure, review or merge conflict happened on GitHub AO told
+	// the worker, and for Chat sessions when the agent picked it up.
+	"ao.pr_feedback.delivered": {
+		"feedback_kind":         {},
+		"harness":               {},
+		"mode":                  {},
+		"trigger":               {},
+		"event_to_delivered_ms": {},
+		"event_to_observed_ms":  {},
+		"observed_to_sent_ms":   {},
+		"held_ms":               {},
+		"hold_reason":           {},
+		"clock_skew_suspect":    {},
+		"project_telemetry_id":  {},
+		"session_telemetry_id":  {},
+	},
+	"ao.pr_feedback.picked_up": {
+		"feedback_kind":        {},
+		"harness":              {},
+		"pickup_ms":            {},
+		"project_telemetry_id": {},
+		"session_telemetry_id": {},
+	},
+	// SCM observer health (internal/observe/scm/telemetry.go): one event per
+	// rate-limit cooldown. Its poll summary's keys are added in init.
+	"ao.scm_providers.rate_limited": {
+		"provider":    {},
+		"cooldown_ms": {},
+	},
 	"ao.sessions.input_wait_started": {
 		"state": {},
 	},
@@ -535,6 +566,7 @@ func init() {
 	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
+	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
 }
 
 type postHogClient interface {
