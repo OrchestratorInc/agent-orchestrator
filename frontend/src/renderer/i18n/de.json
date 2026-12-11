@@ -5142,6 +5142,8 @@
 	"settings.billing.cloudLimits": "Cloud-Agenten",
 	"settings.billing.featureProjects_one": "{{count}} Cloud-Projekt",
 	"settings.billing.featureProjects_other": "{{count}} Cloud-Projekte",
+	"settings.billing.featureCredits_one": "{{count}} Nutzungsguthaben pro Monat",
+	"settings.billing.featureCredits_other": "{{count}} Nutzungsguthaben pro Monat",
 	"settings.billing.planEnterprise": "Enterprise",
 	"settings.billing.enterprisePrice": "Individueller Preis",
 	"settings.billing.enterpriseAgents": "Unbegrenzt viele gleichzeitige Cloud-Agenten",

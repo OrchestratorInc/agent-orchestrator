@@ -9045,6 +9045,10 @@ components:
           type: integer
           minimum: 1
           description: Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial.
+        includedCredits:
+          type: integer
+          minimum: 1
+          description: Usage credits the plan grants each month it is paid for, monthly or yearly (a yearly plan grants them every month). Absent when the plan includes none, or the deployment does not meter usage credits, and from older control planes.
         yearly:
           $ref: "#/components/schemas/PlanOfferPrice"
     PlanOfferPrice:

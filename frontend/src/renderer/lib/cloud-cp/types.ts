@@ -2725,6 +2725,8 @@ export interface CloudCpPlanOffer {
 	 * an org that already subscribed or trialed. Absent from older control planes.
 	 */
 	trialDays?: number;
+	/** Usage credits the plan grants each paid month, yearly plans included; absent when none or credits are off. */
+	includedCredits?: number;
 	/** The same plan sold yearly, with the same limits; absent when the deployment sells it monthly only. */
 	yearly?: CloudCpPlanOfferPrice;
 }

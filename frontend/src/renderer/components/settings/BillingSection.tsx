@@ -10,7 +10,7 @@ import { aoBridge } from "../../lib/bridge";
 import { formatMoney } from "../../lib/cloud-billing-format";
 import { freeCloudFromSummary, freeCloudOffered, usePublicFreeCloud } from "../../lib/cloud-free";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
-import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
+import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
 import { useCloudSession } from "../../lib/cloud-session";
 import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
 import { noteUpgradeSignIn } from "../../lib/cloud-upgrade";
@@ -30,6 +30,8 @@ export { cloudBillingQueryKey };
 /** After Checkout or the Portal opens, poll briefly so the new plan shows without a manual refresh. */
 const POLL_WINDOW_MS = 3 * 60_000;
 const RECOMMENDED_PLAN = "starter";
+/** The paid plans planFeatures describes, cheapest first. */
+const PAID_PLANS = [RECOMMENDED_PLAN, "pro"];
 /** Enterprise is sold by the founders, not through Checkout. */
 const ENTERPRISE_BOOKING_URL = "https://cal.com/agentwrapper/ao-design-partner?overlayCalendar=true";
 
@@ -68,14 +70,15 @@ function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
 	};
 	if (publicPlans.isPending) return <LoadingNotice title={title} titleHidden={titleHidden} text={t("settings.billing.loading")} />;
 	if (publicPlans.data && !publicPlans.data.enabled) return <Notice title={title} titleHidden={titleHidden} text={t("settings.billing.disabled")} />;
-	// A control plane from before the public plans read shows the plans it can: Free and Enterprise.
-	const offers = publicPlans.data?.plans ?? [];
+	// A control plane from before the public plans read: the paid plans with what they include, unpriced.
+	const priced = (publicPlans.data?.plans.length ?? 0) > 0;
+	const offers: CloudCpPlanOffer[] = priced ? publicPlans.data!.plans : PAID_PLANS.map((name) => ({ name, id: "" }));
 	const yearlyOffered = offers.some((offer) => offer.yearly);
 	const shownInterval: CloudCpBillingInterval = yearlyOffered ? interval : "month";
 	const freeMinutes = publicFree.offer?.enabled ? publicFree.offer.minutesTotal : 0;
 	return (
 		<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden}>
-			{offers.length === 0 ? (
+			{!priced ? (
 				<div className="settings-row-bar">
 					<p className="min-w-0 text-pretty text-xs text-settings-muted">{t("settings.billing.signIn")}</p>
 					<Button size="sm" variant="quiet" onClick={startSignIn}>{t("shell.signIn")}</Button>
@@ -95,7 +98,7 @@ function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
 							plan={offer.name}
 							name={planName(offer.name)}
 							{...offerPrice(shown, t)}
-							{...(offer.limits ? planFeatures(offer.name, offer.limits, t) : { features: [] })}
+							{...planFeatures(offer, t)}
 							current={false}
 							recommended={recommended}
 							action={(
@@ -338,7 +341,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								plan={offer.name}
 								name={planName(offer.name)}
 								{...offerPrice(shown, t)}
-								{...(offer.limits ? planFeatures(offer.name, offer.limits, t) : { features: [] })}
+								{...planFeatures(offer, t)}
 								current={isCurrent}
 								trial={isCurrent && onTrial}
 								recommended={recommended}
@@ -648,14 +651,16 @@ function planName(plan: string): string {
 }
 
 /**
- * What a paid plan includes: what cloud adds over local (Starter lists it, Pro
- * builds on Starter), then the limits from its Stripe product. The control
- * plane enforces those limits only on cloud sessions, so they are listed apart.
- * Session-hour windows and resets are left to the Usage section.
+ * What a paid plan includes, signed in or out: what cloud adds over local
+ * (Starter lists it, Pro builds on Starter), then the limits and monthly usage
+ * credits from its Stripe product. The control plane enforces those limits only
+ * on cloud sessions, so they are listed apart. Session-hour windows and resets
+ * are left to the Usage section.
  */
-function planFeatures(plan: string, limits: CloudCpPlanLimits, t: TFunction): { intro?: string; features: string[]; cloudLimits: string[] } {
-	const starter = plan === RECOMMENDED_PLAN;
-	const pro = plan === "pro";
+function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "includedCredits">, t: TFunction): { intro?: string; features: string[]; cloudLimits: string[] } {
+	const { limits } = offer;
+	const starter = offer.name === RECOMMENDED_PLAN;
+	const pro = offer.name === "pro";
 	const included = starter
 		? [
 			t("settings.billing.cloudAway"), t("settings.billing.cloudGithub"),
@@ -665,9 +670,13 @@ function planFeatures(plan: string, limits: CloudCpPlanLimits, t: TFunction): { 
 			? [t("settings.billing.proCoder")]
 			: [];
 	const cloudLimits = [
-		t("settings.billing.featureProjects", { count: limits.orchestratorSlots }),
-		// Agents run in the plan's running slots; each cloud project's orchestrator is on top.
-		t("settings.billing.featureAgents", { count: runningSlots(limits) }),
+		...(limits ? [
+			t("settings.billing.featureProjects", { count: limits.orchestratorSlots }),
+			// Agents run in the plan's running slots; each cloud project's orchestrator is on top.
+			t("settings.billing.featureAgents", { count: runningSlots(limits) }),
+		] : []),
+		// A yearly plan grants them every month too.
+		...(offer.includedCredits && offer.includedCredits > 0 ? [t("settings.billing.featureCredits", { count: offer.includedCredits })] : []),
 	];
 	return {
 		intro: starter ? t("settings.billing.everythingInFree") : pro ? t("settings.billing.everythingInStarter") : undefined,
