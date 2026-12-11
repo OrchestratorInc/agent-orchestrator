@@ -3132,7 +3132,7 @@
 	"shell.archivedSessionsAria_other": "Archived sessions, {{count}}",
 	"shell.archivedSessions": "Archived sessions",
 	"shell.sessions": "Sessions",
-	"shell.noProject": "Projectless",
+	"shell.noProject": "No project",
 	"shell.orchestrators": "Orchestrators",
 	"shell.orchestratorsOptions": "Orchestrator options",
 	"shell.sortBy": "Sort by",
