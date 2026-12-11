@@ -323,13 +323,14 @@ type AccountView struct {
 type seenOrg struct{ id, name string }
 
 type accountRefresh struct {
-	account domain.AgentAccount
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	waiters int
-	result  *reading
-	retry   bool
+	account   domain.AgentAccount
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	waiters   int
+	result    *reading
+	retry     bool
+	published bool
 }
 
 // List returns every account, the computer's own first per provider. refresh
@@ -478,7 +479,10 @@ func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccoun
 			result = f.result
 		}
 		s.mu.Lock()
-		retry := f.retry && f.ctx.Err() != nil
+		if f.published {
+			result = f.result
+		}
+		retry := f.retry && f.ctx.Err() != nil && !f.published
 		f.waiters--
 		if f.waiters == 0 {
 			f.cancel()
@@ -524,6 +528,7 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	r := s.probe(ctx, account)
 	s.mu.Lock()
 	f.result = r
+	f.published = r != nil && s.readings[account.ID] == r && f.ctx.Err() == nil
 	if s.refreshes[account.ID] == f {
 		delete(s.refreshes, account.ID)
 	}
