@@ -466,15 +466,15 @@ export { MAX_SCANNED_PAGE } from "../shared/cloud-share";
 
 /**
  * A remote host's file's text, read to find what a page's stylesheet, script
- * or other page uses, or null when it is larger than limit bytes: the body is
- * stopped there, never held whole.
+ * or other page uses, with the SHA-256 of the bytes read, or null when it is
+ * larger than limit bytes: the body is stopped there, never held whole.
  */
 export async function readHostShareFileText(
 	fetchHost: HostFetch,
 	file: { url: string },
 	limit: number,
 	signal?: AbortSignal,
-): Promise<{ text: string; fingerprint?: string; resolvedPath?: string } | null> {
+): Promise<{ text: string; sha256: string; fingerprint?: string; resolvedPath?: string } | null> {
 	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
 	if (!response.ok) {
 		await response.body?.cancel().catch(() => undefined);
@@ -484,8 +484,13 @@ export async function readHostShareFileText(
 	const fingerprint = hostShareFingerprint(response.headers)?.fingerprint;
 	// And the file the host read them from, once its symlinks were followed.
 	const resolvedPath = hostResolvedPath(response.headers);
-	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }), ...(resolvedPath === undefined ? {} : { resolvedPath }) });
-	if (!response.body) return read("");
+	const read = (bytes: Buffer) => ({
+		text: bytes.toString("utf8"),
+		sha256: createHash("sha256").update(bytes).digest("hex"),
+		...(fingerprint === undefined ? {} : { fingerprint }),
+		...(resolvedPath === undefined ? {} : { resolvedPath }),
+	});
+	if (!response.body) return read(Buffer.alloc(0));
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let total = 0;
@@ -506,7 +511,7 @@ export async function readHostShareFileText(
 		if (error instanceof CloudShareError || signal?.aborted) throw error;
 		throw new CloudShareError("host_unavailable", "The machine this file is on stopped answering. Check that it is online and try again.");
 	}
-	return read(Buffer.concat(chunks).toString("utf8"));
+	return read(Buffer.concat(chunks));
 }
 
 /**
@@ -546,9 +551,10 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
  * readShareFileText with the version read: a page file's text, read to find
  * what it uses, and its fingerprint then (see shareFileFingerprint). One
  * written to while it was read has no version (""): the copy published
- * never matches it, so the publish is offered again.
+ * never matches it, so the publish is offered again. The SHA-256 of the bytes
+ * read catches a rewrite that keeps the file's size and modification time.
  */
-export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string } | null> {
+export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string; sha256: string } | null> {
 	const handle = await openResolved(file);
 	try {
 		const stat = await handle.stat();
@@ -557,7 +563,11 @@ export async function readShareFileScan(file: ResolvedShareFile, limit: number):
 		if (bytes === null) return null;
 		const before = shareFileFingerprint(stat);
 		const after = shareFileFingerprint(await handle.stat());
-		return { text: bytes.toString("utf8"), fingerprint: before === after && bytes.length === stat.size ? before : "" };
+		return {
+			text: bytes.toString("utf8"),
+			fingerprint: before === after && bytes.length === stat.size ? before : "",
+			sha256: createHash("sha256").update(bytes).digest("hex"),
+		};
 	} finally {
 		await handle.close();
 	}
@@ -1188,8 +1198,9 @@ function inBatches<T>(items: readonly T[], size: number): T[][] {
 /**
  * Uploads the files a page uses under the page's upload (pageToken),
  * PAGE_FILE_UPLOADS at a time, and returns their file tokens, or null when
- * the control plane predates included files: it then cannot take a files
- * list either, since it refuses fields it does not know. With no files, one
+ * the control plane predates included files: a 404 before any start was
+ * taken. It then cannot take a files list either, since it refuses fields it
+ * does not know; a 404 once a start was taken fails the upload. With no files, one
  * request that is refused either way tells which: an unknown route (404) or
  * a path it checks (400), unless probe is false. A video the control plane
  * refuses (415: its video CDN is off) is left out and the page is published
@@ -1224,7 +1235,9 @@ async function uploadPageFiles(
 	if (signal?.aborted) stop();
 	signal?.addEventListener("abort", stop, { once: true });
 	let next = 0;
-	let predates = false;
+	// A 404 means the control plane predates included files only until any start shows the route.
+	let routeSeen = false;
+	let predates: { error: unknown } | undefined;
 	let failure: { error: unknown } | undefined;
 	// The first failure is the one thrown: the uploads it stops fail as aborted.
 	const fail = (error: unknown) => {
@@ -1239,13 +1252,15 @@ async function uploadPageFiles(
 			try {
 				start = await callApi<UploadStart>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
 					{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256, ...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}) }, uploads.signal);
+				routeSeen = true;
 			} catch (error) {
-				if (isMissingRoute(error)) {
-					predates = true;
+				if (isMissingRoute(error) && !routeSeen) {
+					predates ??= { error };
 					uploads.abort();
 					return;
 				}
 				if (isRefusedType(error) || isVideoTooLarge(error)) {
+					routeSeen = true;
 					results[index] = { refused: isRefusedType(error) ? "type" : "size" };
 					onSent(file.snapshot.size);
 					continue;
@@ -1271,8 +1286,11 @@ async function uploadPageFiles(
 	} finally {
 		signal?.removeEventListener("abort", stop);
 	}
-	if (predates && !failure) return null;
 	if (failure) throw failure.error;
+	if (predates) {
+		if (routeSeen) throw predates.error;
+		return null;
+	}
 	signal?.throwIfAborted();
 	const uploaded: UploadedPageFiles = { tokens: [], refusedVideos: [], tooLargeVideos: [] };
 	files.forEach((file, index) => {

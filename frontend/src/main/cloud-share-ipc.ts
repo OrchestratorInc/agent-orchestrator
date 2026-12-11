@@ -234,7 +234,8 @@ async function copyPageLibraries(
 	options: { snapshotDir: string; fetcher?: LibraryFetch; signal?: AbortSignal; made: ShareSnapshot[] },
 ): Promise<{ page: ShareSnapshot; bytes: number }> {
 	const included = new Set([page.relativePath, ...pageFiles.referenced.values()]);
-	const external = page.external.filter((used) => included.has(used.in));
+	// By the file that names it: a bare import's in is the page whose import map it goes through.
+	const external = page.external.filter((used) => included.has(used.namedBy ?? used.in));
 	if (external.length === 0) return { page: page.snapshot, bytes: 0 };
 	const importMap = pageImportMap(page.html);
 	// One list takes at most MAX_PAGE_FILES, the page's own files first; batches take any number.
@@ -596,7 +597,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
-		for (const used of found.files) fingerprints[used.referencedPath] = used.file.sha256;
+		// One whose scan read no version ("") may use files not looked for: "" offers the page again.
+		for (const used of found.files) fingerprints[used.referencedPath] = used.scannedFingerprint === "" ? "" : used.file.sha256;
 		return {
 			// Each is bound to the version listed, the one its fingerprint records:
 			// one committed again since is left out and named missing.
@@ -706,12 +708,14 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// records it (hostPageFileVersion): "" when the host no longer serves it
 	// there, and undefined when the host could not say, which counts as unchanged.
 	// One the host no longer says it resolves is "" too: publishing leaves it
-	// out. One resolving to another file is another version, in the page's
-	// folder or beside it.
-	const hostPageFileNow = async (file: CloudHostShareFile, referencedPath: string, signal: AbortSignal): Promise<string | undefined> => {
+	// out, as it does one resolving outside the page's folder when the control
+	// plane serves only that folder. One resolving to another file is another
+	// version, in the page's folder or, when served, beside it.
+	const hostPageFileNow = async (file: CloudHostShareFile, referencedPath: string, folder: string, outsideServed: () => Promise<boolean>, signal: AbortSignal): Promise<string | undefined> => {
 		try {
 			const info = await inspectHostShareFile(deps.fetchHost, hostFile({ ...file, path: referencedPath }), signal);
 			if (!info.resolvedPath) return "";
+			if (folder !== "." && !info.resolvedPath.startsWith(`${folder}/`) && !(await outsideServed())) return "";
 			return hostPageFileVersion(info.resolvedPath, info.fingerprint);
 		} catch (error) {
 			if (error instanceof CloudShareError && (error.code === "file_missing" || error.code === "invalid_file" || error.code === "host_unsupported" || hostRefusedFile(error))) return "";
@@ -725,16 +729,19 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// Each is looked up from its headers alone, a few at a time, until one has.
 	// The check has one deadline and stops at the first answer about the host
 	// rather than a file, which then counts as unchanged: the panel waits on it.
-	const hostPageFilesChanged = async (file: CloudHostShareFile, recorded: Record<string, string>): Promise<boolean> => {
+	const hostPageFilesChanged = async (file: CloudHostShareFile, recorded: Record<string, string>, folder: string): Promise<boolean> => {
 		const entries = Object.entries(recorded);
 		const deadline = AbortSignal.timeout(HOST_PAGE_FILES_DEADLINE_MS);
+		// Asked only when a file resolves outside the page's folder.
+		const features = pageFeaturesOnce(deps, file.baseUrl, deadline);
+		const outsideServed = async () => (await features()).entries;
 		let next = 0;
 		let changed = false;
 		let stopped = false;
 		const worker = async () => {
 			while (!changed && !stopped && !deadline.aborted && next < entries.length) {
 				const [referencedPath, version] = entries[next++];
-				const now = await hostPageFileNow(file, referencedPath, deadline);
+				const now = await hostPageFileNow(file, referencedPath, folder, outsideServed, deadline);
 				if (now === undefined) stopped = true;
 				else if (now !== version) changed = true;
 			}
@@ -757,7 +764,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			fingerprint: info.fingerprint,
 			...(shareId ? { shareId } : {}),
 			...(publishedFingerprint ? { publishedFingerprint } : {}),
-			...(pageFiles && await hostPageFilesChanged(file, pageFiles) ? { pageFilesChanged: true } : {}),
+			...(pageFiles && await hostPageFilesChanged(file, pageFiles, path.posix.dirname(info.resolvedPath ?? info.relativePath)) ? { pageFilesChanged: true } : {}),
 		};
 	};
 
@@ -909,7 +916,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				// Rewritten since it was read, a copy may use files that were not looked for: nothing is published, and it is offered again.
 				if (found.files.some((used, index) => {
 					const result = results[index];
-					return used.scannedFingerprint !== undefined && result !== undefined && !("reason" in result) && !sameShareFingerprint(used.scannedFingerprint, result.fingerprint);
+					if (used.scannedFingerprint === undefined || result === undefined || "reason" in result) return false;
+					return !sameShareFingerprint(used.scannedFingerprint, result.fingerprint) || (used.scannedSha256 !== undefined && used.scannedSha256 !== result.sha256);
 				})) return await changed();
 				// In the page's order, as a local page's are.
 				found.files.forEach((used, index) => {
@@ -1169,7 +1177,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 							fileSnapshots.push(copy);
 							results[index] = copy;
 							// Rewritten since it was read, its copy may use files that were not looked for: nothing is published, and it is offered again.
-							if (used.scannedFingerprint !== undefined && !sameShareFingerprint(used.scannedFingerprint, copy.fingerprint)) {
+							if (used.scannedFingerprint !== undefined && (!sameShareFingerprint(used.scannedFingerprint, copy.fingerprint) || (used.scannedSha256 !== undefined && used.scannedSha256 !== copy.sha256))) {
 								rewritten = true;
 								stopped = true;
 							}

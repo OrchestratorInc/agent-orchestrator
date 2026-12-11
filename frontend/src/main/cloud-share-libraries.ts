@@ -32,7 +32,7 @@ import type { CloudSharePageFileSkipReason } from "../shared/cloud-share";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { CloudShareError, ensureSnapshotRoom, type PageFileSnapshot, type ShareSnapshot } from "./cloud-share";
 import { isLocalAddress } from "./render-check-proxy";
-import { externalURL, type PageExternalReference, type PageFileSkip, type PageImportMapEntry, pageElements, resolveImport, scriptLoads, scriptReferences, stylesheetReferences } from "./cloud-share-page-files";
+import { externalURL, type PageExternalReference, type PageFileSkip, type PageImportMapEntry, pageElements, resolveImport, runsAsScript, scriptLoads, scriptReferences, stylesheetReferences } from "./cloud-share-page-files";
 
 /** The CDNs whose files a page may have copied: exact hosts, https only. */
 export const LIBRARY_HOSTS: ReadonlySet<string> = new Set([
@@ -355,7 +355,7 @@ export function rewriteReferences(text: string, kind: "html" | "css" | "js", rep
 				entered = added !== body;
 				body = added;
 			}
-		} else body = rewriteScript(body, replacements);
+		} else if (runsAsScript(element.attrs)) body = rewriteScript(body, replacements);
 		out.push(body);
 		at = element.textEnd;
 	}
@@ -628,7 +628,9 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 			continue;
 		}
 		wanted.push({ url, reference: used.reference, root: true, ...(used.document ? { document: used.document } : {}), ...(used.importPrefix ? { mirrored: true as const } : {}) });
-		rootUses.set(url.href, [...(rootUses.get(url.href) ?? []), used]);
+		let uses = rootUses.get(url.href);
+		if (!uses) rootUses.set(url.href, (uses = []));
+		uses.push(used);
 	}
 	if (wanted.length === 0) return { ...unchanged, skipped };
 	if (!(await input.takesCopies())) {
@@ -667,6 +669,13 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		return got;
 	};
 
+	// A refusal no later use undoes (the totals only grow): the cache keeps the reason, not the body.
+	const refuse = (item: Wanted, reason: CloudSharePageFileSkipReason): undefined => {
+		downloads.set(item.url.href, Promise.resolve({ skip: reason }));
+		leave(item.reference, reason);
+		return undefined;
+	};
+
 	// The copy of what item downloaded, made if it can be, or why not said.
 	const copyOf = (item: Wanted, got: Downloaded): Copy | undefined => {
 		// Two URLs that redirect to one file share its copy, unless an import map's folder must hold it.
@@ -687,18 +696,10 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 			return undefined;
 		}
 		// The link takes no longer source URL; the page keeps loading it from the CDN.
-		if (got.url.href.length > MAX_SOURCE_URL) {
-			leave(item.reference, "library_unreachable");
-			return undefined;
-		}
-		if (input.maxCopies !== undefined && created >= input.maxCopies) {
-			leave(item.reference, "library_limit");
-			return undefined;
-		}
-		if (total + got.bytes.length > MAX_PAGE_LIBRARY_BYTES) {
-			leave(item.reference, "library_too_large");
-			return undefined;
-		}
+		if (got.url.href.length > MAX_SOURCE_URL) return refuse(item, "library_unreachable");
+		if (input.maxCopies !== undefined && created >= input.maxCopies) return refuse(item, "library_limit");
+		// A smaller file may still fit.
+		if (total + got.bytes.length > MAX_PAGE_LIBRARY_BYTES) return refuse(item, "library_too_large");
 		total += got.bytes.length;
 		created += 1;
 		// One an import map's prefix loads goes at the path the prefix's folder gives it, as
@@ -792,6 +793,34 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 	// the bytes downloaded, and what they load in turn. A use whose integrity
 	// does not match keeps loading the original, which its browser checks.
 	const all: LibraryUse[] = [...input.external, ...mapped];
+	// The page and its files, which are rewritten to load the copies.
+	const fileContainers: LibraryContainer[] = input.files.map((used) => ({ relativePath: used.referencedPath, served: used.path, snapshot: used.snapshot }));
+	const containers = [input.page, ...fileContainers];
+	// Where the link serves each, by its path in the session's artifacts: one file may be served at two.
+	const servedAt = new Map<string, string[]>();
+	for (const container of containers) {
+		let at = servedAt.get(container.relativePath);
+		if (!at) servedAt.set(container.relativePath, (at = []));
+		at.push(container.served);
+	}
+	// The relative URLs container loads a use's copy by: a script's fetch() resolves from each page it runs in.
+	const urlsOf = (used: LibraryUse, container: LibraryContainer, copy: Copy) =>
+		(used.fromDocument ? servedAt.get(used.document ?? "") ?? [] : [container.served]).map((from) => linkRelativeURL(from, copy.path) + fragmentOf(used.written));
+	// A URL a file writes that would need two relative URLs (a fetch() in pages at two depths) is left loading the original.
+	const unwritable = new Set<string>();
+	for (const container of containers) {
+		const urls = new Map<string, Set<string>>();
+		for (const used of all) {
+			const url = used.in === container.relativePath && !used.importPrefix ? libraryURL(used.url) : undefined;
+			const copy = url instanceof URL ? copies.get(url.href) : undefined;
+			if (!copy) continue;
+			let each = urls.get(used.written);
+			if (!each) urls.set(used.written, (each = new Set()));
+			for (const relative of urlsOf(used, container, copy)) each.add(relative);
+		}
+		for (const [written, each] of urls) if (each.size !== 1) unwritable.add(`${container.relativePath}\0${written}`);
+	}
+	const rewritable = (used: LibraryUse) => !unwritable.has(`${used.in}\0${used.written}`);
 	const usable = new Set<Copy>();
 	const reachable: Copy[] = [];
 	const reach = (copy: Copy | undefined) => {
@@ -803,7 +832,8 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		const url = libraryURL(used.url);
 		if (!(url instanceof URL)) continue;
 		const copy = copies.get(url.href);
-		if (copy && used.integrity && !matchesIntegrity(copy.bytes, used.integrity)) leave(used.reference, "library_integrity");
+		if (copy && !rewritable(used)) leave(used.reference, "library_unreachable");
+		else if (copy && used.integrity && !matchesIntegrity(copy.bytes, used.integrity)) leave(used.reference, "library_integrity");
 		else reach(copy);
 	}
 	while (reachable.length > 0) {
@@ -846,11 +876,9 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		return (mapOf(used.in) ?? []).filter((entry) => entry.key.endsWith("/") && entry.value === used.written).map((entry) => entry.key + used.url.slice(base.length));
 	};
 
-	// The page and its files, each rewritten to load the copies.
-	const fileContainers: LibraryContainer[] = input.files.map((used) => ({ relativePath: used.referencedPath, served: used.path, snapshot: used.snapshot }));
 	// By container: one file served at two paths names the copies by two relative URLs.
 	const rewrites = new Map<LibraryContainer, Buffer>();
-	for (const container of [input.page, ...fileContainers]) {
+	for (const container of containers) {
 		const uses = all.filter((used) => used.in === container.relativePath);
 		const kind = container === input.page ? "html" : scannedKindOf(container.served);
 		if (uses.length === 0 || !kind) continue;
@@ -874,7 +902,8 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 				}
 				continue;
 			}
-			replacements.set(used.written, linkRelativeURL(container.served, copy.path) + fragmentOf(used.written));
+			if (!rewritable(used)) continue;
+			replacements.set(used.written, urlsOf(used, container, copy)[0]);
 			verify.set(used.written, copy.bytes);
 			if (copy.changed) dropIntegrity.add(used.written);
 		}

@@ -206,6 +206,57 @@ describe("copyCloudArtifactsToFolder", () => {
 		expect(await readdir(join(dir, "cloud-artifacts")).catch(() => [])).toEqual([]);
 	});
 
+	it("stops the other downloads when a file fails, and fails with that file's error", async () => {
+		const { readdir } = await import("node:fs/promises");
+		const { join } = await import("node:path");
+		const { copyCloudArtifactsToFolder } = await import("./cloud-artifact-ipc");
+		const dir = await dataDir();
+		const env = { AO_DATA_DIR: dir };
+		const stopped: string[] = [];
+		// Each hangs until its request is aborted: one before answering, one part way through its body.
+		const hang = (signal: AbortSignal | null | undefined, name: string) => new Promise<never>((_resolve, reject) => {
+			const stop = () => {
+				stopped.push(name);
+				reject(new DOMException("The operation was aborted.", "AbortError"));
+			};
+			if (signal?.aborted) stop();
+			signal?.addEventListener("abort", stop, { once: true });
+		});
+		const source = {
+			fetch: vi.fn(async (url: string, init?: RequestInit) => {
+				if (url.endsWith("&bad")) {
+					await new Promise((resolve) => setTimeout(resolve, 10));
+					return new Response("", { status: 403 });
+				}
+				if (url.endsWith("&answer")) return hang(init?.signal, "answer");
+				const body = new ReadableStream<Uint8Array>({
+					start: (controller) => controller.enqueue(new TextEncoder().encode("part")),
+					cancel: () => {
+						stopped.push("body");
+					},
+				});
+				return new Response(body);
+			}),
+		};
+		const files = [
+			{ path: "answer.txt", url: `${FILE_URL}&answer` },
+			{ path: "body.txt", url: `${FILE_URL}&body` },
+			{ path: "bad.txt", url: `${FILE_URL}&bad` },
+		];
+		await expect(copyCloudArtifactsToFolder(source, { sessionId: SESSION, files }, env)).rejects.toThrow("Couldn't copy bad.txt: Artifact request failed (403)");
+		expect(stopped.sort()).toEqual(["answer", "body"]);
+		expect(await readdir(join(dir, "cloud-artifacts")).catch(() => [])).toEqual([]);
+	});
+
+	it("gives up on a download whose body stops arriving", async () => {
+		const { join } = await import("node:path");
+		const { downloadCloudArtifact } = await import("./cloud-artifact-ipc");
+		const dir = await dataDir();
+		const body = new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(new TextEncoder().encode("part")) });
+		const source = { fetch: vi.fn(async () => new Response(body)) };
+		await expect(downloadCloudArtifact(source, FILE_URL, join(dir, "stalled.txt"), { idleMs: 20 })).rejects.toThrow("stopped downloading");
+	});
+
 	it("copies a file larger than the app reads into memory", async () => {
 		const { stat } = await import("node:fs/promises");
 		const { join } = await import("node:path");

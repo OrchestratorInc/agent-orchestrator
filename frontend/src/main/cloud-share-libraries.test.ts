@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { PassThrough } from "node:stream";
 import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,6 +150,12 @@ describe("rewriteReferences", () => {
 		expect(rewriteReferences(js, "js", replacements)).toBe(`import a from "~lib/unpkg.com/a~1.js"; export * from '~lib/unpkg.com/a~1.js'; import("~lib/unpkg.com/a~1.js"); new URL("~lib/unpkg.com/a~1.js", import.meta.url); fetch("~lib/unpkg.com/a~1.js"); credit.textContent = "${url}"; // import "${url}"`);
 		const html = `<script type="importmap">{"imports":{"${url}":"${url}"}}</script><script>credit.textContent = "${url}";</script><script type="application/json">{"u":"${url}"}</script>`;
 		expect(rewriteReferences(html, "html", replacements)).toBe(`<script type="importmap">{"imports":{"~lib/unpkg.com/a~1.js":"~lib/unpkg.com/a~1.js"}}</script><script>credit.textContent = "${url}";</script><script type="application/json">{"u":"${url}"}</script>`);
+	});
+
+	it("leaves a script body the browser does not run as it is", () => {
+		const url = "https://unpkg.com/a.js?x=1&y=2";
+		const html = `<script type="text/plain">import "${url}";</script><script type="text/template">fetch("${url}")</script><script type="module">import "${url}";</script>`;
+		expect(rewriteReferences(html, "html", replacements)).toBe(`<script type="text/plain">import "${url}";</script><script type="text/template">fetch("${url}")</script><script type="module">import "~lib/unpkg.com/a~1.js";</script>`);
 	});
 });
 
@@ -549,6 +557,110 @@ describe("includePageLibraries", () => {
 		expect(result.skipped).toEqual([{ reference: "https://unpkg.com/bad@1/b.js", reason: "library_integrity" }]);
 		// The disk is asked for what is written: the copy and the page rewritten.
 		expect(room.asked).toEqual([result.snapshots.reduce((sum, snapshot) => sum + snapshot.size, 0)]);
+	});
+
+	// A page and the files it includes, found by the scanner as when publishing.
+	const publishTree = async (html: string, tree: Record<string, string>, served: Record<string, Served>) => {
+		const page = await snapshotOf("page.html", html);
+		const resolve = async (relative: string) => {
+			if (!(relative in tree)) throw new Error(`unexpected lookup ${relative}`);
+			return { relativePath: relative, size: tree[relative].length };
+		};
+		const found = await findPageFiles("site/index.html", html, resolve, async (file) => ({ text: tree[file.relativePath] }));
+		const files = await Promise.all(found.files.map(async (used, index) => ({ path: used.path, referencedPath: used.referencedPath, snapshot: await snapshotOf(`file-${index}`, tree[used.referencedPath]) })));
+		const importMap = pageImportMap(html);
+		const result = await includePageLibraries({
+			external: found.external,
+			...(importMap ? { importMap } : {}),
+			importMaps: found.importMaps,
+			page: { relativePath: "site/index.html", served: found.entryPath ?? "", snapshot: page },
+			files,
+			takesCopies: async () => true,
+			snapshotDir: dir,
+			fetcher: fetcherOf(served).fetcher,
+		});
+		const textOf = async (at: string) => fs.readFile(result.files.find((file) => file.path === at)?.snapshot.path ?? "", "utf8");
+		return { result, textOf };
+	};
+
+	const atlas = "https://unpkg.com/world-atlas@2/countries.json";
+	const d3 = "https://unpkg.com/d3@7/dist/d3.js";
+	const atlasServed: Record<string, Served> = {
+		[atlas]: { type: "application/json", body: "{}" },
+		[d3]: { type: "text/javascript", body: "export default 1;" },
+	};
+
+	it("rewrites a script's fetch() relative to the page it runs in, and its imports relative to the script", async () => {
+		const { result, textOf } = await publishTree(`<script type="module" src="js/main.js"></script>`, {
+			"site/js/main.js": `import d3 from "${d3}"; fetch("${atlas}");`,
+		}, atlasServed);
+		expect(await textOf("js/main.js")).toBe(`import d3 from "../~lib/unpkg.com/d3@7/dist/d3.js"; fetch("./~lib/unpkg.com/world-atlas@2/countries.json");`);
+		expect(result.skipped).toEqual([]);
+	});
+
+	it("leaves a script's fetch() as it is when it runs in pages at two depths, and says so", async () => {
+		const { result, textOf } = await publishTree(`<script type="module" src="js/main.js"></script><iframe src="embed/chart.html"></iframe>`, {
+			"site/js/main.js": `import d3 from "${d3}"; fetch("${atlas}");`,
+			"site/embed/chart.html": `<script type="module" src="../js/main.js"></script>`,
+		}, atlasServed);
+		expect(await textOf("js/main.js")).toBe(`import d3 from "../~lib/unpkg.com/d3@7/dist/d3.js"; fetch("${atlas}");`);
+		expect(result.skipped).toEqual([
+			// As the scanner names a fetch(): from the page it runs in.
+			{ reference: atlas, reason: "library_unreachable" },
+			{ reference: `embed/chart.html → ${atlas}`, reason: "library_unreachable" },
+		]);
+		// Nothing loads the copy, so none is uploaded.
+		expect(result.files.map((file) => file.sourceUrl).filter(Boolean)).toEqual([d3]);
+	});
+
+	it("keeps no downloaded body a copy is refused for good", async () => {
+		// The global gc, reached without --expose-gc on the command line.
+		v8.setFlagsFromString("--expose-gc");
+		const gc = vm.runInNewContext("gc") as () => void;
+		const long = `/b@1/${"x".repeat(2100)}.js`;
+		const css = `a { background: url(./a.png) }`;
+		// Each body made, by its size: the copied stylesheet's and the refused script's.
+		const refusedSize = (3 << 20) + 7;
+		const bodies = new Map<number, WeakRef<Buffer>>();
+		const concat = Buffer.concat;
+		Buffer.concat = ((list: readonly Uint8Array[], length?: number) => {
+			const out = concat(list, length);
+			if (out.length === refusedSize || out.length === css.length) bodies.set(out.length, new WeakRef(out));
+			return out;
+		}) as typeof Buffer.concat;
+		let alive: { copied: boolean; refused: boolean } | undefined;
+		try {
+			const { fetcher } = fetcherOf({
+				"https://unpkg.com/a@1/a.css": { type: "text/css", body: css },
+				"https://unpkg.com/b@1": { status: 302, location: long },
+				[`https://unpkg.com${long}`]: { type: "text/javascript", body: Buffer.alloc(refusedSize) },
+				"https://unpkg.com/a@1/a.png": { type: "image/png", body: "png" },
+			});
+			// Asked for in the second wave, once the first is done: the script, its URL too long, was refused by then.
+			const watching: LibraryFetch = async (url, init) => {
+				if (url.endsWith("/a.png")) {
+					await new Promise((resolve) => setImmediate(resolve));
+					gc();
+					alive = { copied: bodies.get(css.length)?.deref() !== undefined, refused: bodies.get(refusedSize)?.deref() !== undefined };
+				}
+				return fetcher(url, init);
+			};
+			const html = `<link rel="stylesheet" href="https://unpkg.com/a@1/a.css"><script src="https://unpkg.com/b@1"></script>`;
+			const result = await includePageLibraries({
+				external: (await findPageFiles("site/index.html", html, async () => { throw new Error("unexpected lookup"); })).external,
+				page: { relativePath: "site/index.html", served: "", snapshot: await snapshotOf("page.html", html) },
+				files: [],
+				takesCopies: async () => true,
+				snapshotDir: dir,
+				fetcher: watching,
+			});
+			expect(result.skipped).toEqual([{ reference: "https://unpkg.com/b@1", reason: "library_unreachable" }]);
+		} finally {
+			Buffer.concat = concat;
+		}
+		expect([...bodies.keys()].sort((a, b) => a - b)).toEqual([css.length, refusedSize]);
+		// The copy's body is kept for upload; the refused one's is let go.
+		expect(alive).toEqual({ copied: true, refused: false });
 	});
 
 	it("leaves no part of a snapshot whose write failed", async () => {

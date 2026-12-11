@@ -193,6 +193,8 @@ interface FakeOptions {
 	fileDelayMs?: number;
 	/** Every file's part PUT but failFile's waits until its request is aborted. */
 	holdFiles?: boolean;
+	/** Starting this file's upload answers 404, after the other starts have answered. */
+	missingFile?: string;
 }
 
 function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
@@ -247,6 +249,10 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 				}
 				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
 				if (request.path === "") return json({ code: "invalid_request", message: "path" }, 400);
+				if (request.path === options.missingFile) {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					return json({ code: "not_found", message: "gone" }, 404);
+				}
 				if (options.refuseVideos && request.path.endsWith(".mp4")) return json({ code: "artifact_share_type_unsupported", message: "Videos can't be included in a shared page yet." }, 415);
 				if (options.maxVideoBytes !== undefined && request.path.endsWith(".mp4") && request.size > options.maxVideoBytes) {
 					return json({ code: "artifact_share_video_too_large", message: "Videos over 1 GiB can't be shared." }, 413);
@@ -543,13 +549,27 @@ describe("uploadShare", () => {
 
 	it("publishes a page alone, without a files list, to a control plane that predates them", async () => {
 		const page = await snapshotOf("<img src=a.png>", "page.html");
-		for (const files of [[], [{ path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") }]]) {
+		const a = { path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") };
+		const b = { path: "b.png", snapshot: await snapshotOf("bb", "b.png") };
+		for (const files of [[], [a], [a, b]]) {
 			const control = fakeControlPlane(4);
 			const result = await uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined);
 			expect(result.pageFiles).toEqual({ included: 0, unsupported: true, refusedVideos: [], tooLargeVideos: [] });
 			const finalize = JSON.parse(control.calls.find((call) => call.url.endsWith("/finalize"))!.body as string);
 			expect(finalize).not.toHaveProperty("files");
 		}
+	});
+
+	it("fails, rather than publishing the page alone, when a file's start is refused with 404 after another started", async () => {
+		const page = await snapshotOf("<img src=a.png><img src=b.png>", "page.html");
+		const files = [
+			{ path: "a.png", snapshot: await snapshotOf("aaaa", "a.png") },
+			{ path: "b.png", snapshot: await snapshotOf("bb", "b.png") },
+		];
+		const control = fakeControlPlane(4, { files: true, missingFile: "b.png" });
+		await expect(uploadShare(control.api, { baseUrl: "https://cp.test", snapshot: page, name: "page.html", project: "p", feature: "f", page: { files } }, () => undefined))
+			.rejects.toMatchObject({ status: 404 });
+		expect(control.calls.some((call) => call.url.endsWith("/finalize"))).toBe(false);
 	});
 
 	it("leaves the files out of a file that is not a page", async () => {

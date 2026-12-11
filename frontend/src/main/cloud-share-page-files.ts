@@ -82,6 +82,8 @@ export interface PageFile<T = ResolvedShareFile> {
 	 * or page): a copy published at another version may use files not looked for.
 	 */
 	scannedFingerprint?: string;
+	/** The SHA-256 of the bytes read then, when the reader gave one: catches a rewrite that keeps the version. */
+	scannedSha256?: string;
 }
 
 export interface PageFileSkip {
@@ -279,6 +281,36 @@ const CONDITION_BEFORE = /(?:^|[^\w$.])(?:if|while|for|with|for\s+await)$/;
 /** How deep template literals nest in each other's ${} before the rest of a script is taken as one's text. */
 const MAX_TEMPLATE_DEPTH = 256;
 
+/** Whether a "/" at index in a script's code, read from from on, starts a regular expression: last is the code's last character that is not a space. */
+function startsRegex(text: string, index: number, from: number, last: string): boolean {
+	const before = (length: number) => text.slice(Math.max(from, index - length), index).trimEnd();
+	return last === "" || REGEX_AFTER.has(last) || REGEX_AFTER_WORD.test(before(12)) || REGEX_AFTER_OF.test(before(40));
+}
+
+/** From a regular expression's "/" at start, the index just past its closing "/", or its line's end; a "/" escaped or in a [...] class does not close it. */
+function endOfRegex(text: string, start: number, to: number): number {
+	let j = start + 1;
+	let inClass = false;
+	while (j < to && text[j] !== "\n") {
+		const c = text[j];
+		if (c === "\\") {
+			j += 2;
+			continue;
+		}
+		if (c === "[") inClass = true;
+		else if (c === "]") inClass = false;
+		else if (c === "/" && !inClass) break;
+		j += 1;
+	}
+	return Math.min(j + 1, to);
+}
+
+/** What a script's code last reads as after char at index: the ")" closing if (...), while (...), for (...) or with (...) reads as "{", as a statement starts after it. */
+function codeAfter(text: string, index: number, from: number, char: string, parens: boolean[]): string {
+	if (char === "(") parens.push(CONDITION_BEFORE.test(text.slice(Math.max(from, index - 16), index).trimEnd()));
+	return char === ")" && parens.pop() === true ? "{" : char;
+}
+
 /**
  * text as long as it is, with what is not code blanked to spaces (line breaks
  * kept), so a pattern matched in it finds only code, and what it captured
@@ -341,10 +373,13 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 		if (known !== undefined) return known;
 		let braces = 1;
 		let j = start;
+		let last = "";
+		const parens: boolean[] = [];
 		while (j < n && braces > 0) {
 			const char = text[j];
 			if (char === '"' || char === "'" || char === "`") {
 				j = endOfQuoted(j, depth);
+				last = char;
 				continue;
 			}
 			if (char === "/" && (text[j + 1] === "*" || text[j + 1] === "/")) {
@@ -353,8 +388,15 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 				j = close === -1 ? n : block ? close + 2 : close;
 				continue;
 			}
+			// A regular expression's "{", "}" or quote is not code (mask reads it the same way).
+			if (char === "/" && startsRegex(text, j, start, last)) {
+				j = endOfRegex(text, j, n);
+				last = ")";
+				continue;
+			}
 			if (char === "{") braces += 1;
 			else if (char === "}") braces -= 1;
+			if (char !== " " && char !== "\n" && char !== "\t" && char !== "\r") last = codeAfter(text, j, start, char, parens);
 			j += 1;
 		}
 		codeEnds.set(start, j);
@@ -369,7 +411,6 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 		let lastAt = -1;
 		// For each "(" still open, whether it holds a condition (CONDITION_BEFORE).
 		const parens: boolean[] = [];
-		const before = (index: number, length: number) => text.slice(Math.max(from, index - length), index).trimEnd();
 		// A literal from i to end: its delimiters kept, what it holds blanked.
 		const literal = (end: number, closing: boolean) => {
 			const inner = end - (closing ? 1 : 0);
@@ -405,25 +446,8 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 				lastAt = end - 1;
 				continue;
 			}
-			if (
-				kind === "js" &&
-				char === "/" &&
-				(last === "" || REGEX_AFTER.has(last) || REGEX_AFTER_WORD.test(before(i, 12)) || REGEX_AFTER_OF.test(before(i, 40)))
-			) {
-				let j = i + 1;
-				let inClass = false;
-				while (j < to && text[j] !== "\n") {
-					const c = text[j];
-					if (c === "\\") {
-						j += 2;
-						continue;
-					}
-					if (c === "[") inClass = true;
-					else if (c === "]") inClass = false;
-					else if (c === "/" && !inClass) break;
-					j += 1;
-				}
-				const end = Math.min(j + 1, to);
+			if (kind === "js" && char === "/" && startsRegex(text, i, from, last)) {
+				const end = endOfRegex(text, i, to);
 				literal(end, text[end - 1] === "/" && end > i + 1);
 				// A "/" right after a regular expression divides.
 				last = ")";
@@ -437,10 +461,8 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 				lastAt = i - 1;
 				continue;
 			}
-			if (kind === "js" && char === "(") parens.push(CONDITION_BEFORE.test(before(i, 16)));
 			if (char !== " " && char !== "\n" && char !== "\t" && char !== "\r") {
-				// After the ")" of if (...), while (...), for (...) or with (...), a statement starts.
-				last = kind === "js" && char === ")" && parens.pop() === true ? "{" : char;
+				last = kind === "js" ? codeAfter(text, i, from, char, parens) : char;
 				lastAt = i;
 			}
 			i += 1;
@@ -618,7 +640,7 @@ function isTable(value: unknown): value is ImportMapTable {
  * is not JSON, or its imports, its scopes or one of its scopes is not an
  * object (an array, say), as a browser then ignores the whole map.
  */
-function parseImportMap(json: string): { imports: ImportMapTable; scopes: ImportMapTable[] } | undefined {
+function parseImportMap(json: string): { imports: ImportMapTable; scopes: Record<string, ImportMapTable> } | undefined {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(json);
@@ -629,8 +651,7 @@ function parseImportMap(json: string): { imports: ImportMapTable; scopes: Import
 	const imports = parsed.imports === undefined ? {} : parsed.imports;
 	const scopes = parsed.scopes === undefined ? {} : parsed.scopes;
 	if (!isTable(imports) || !isTable(scopes)) return undefined;
-	const tables = Object.values(scopes);
-	return tables.every(isTable) ? { imports, scopes: tables } : undefined;
+	return Object.values(scopes).every(isTable) ? { imports, scopes: scopes as Record<string, ImportMapTable> } : undefined;
 }
 
 /** A path of the page's own in an import map: "./", "../" or "/", not "//". */
@@ -649,7 +670,7 @@ export function importMapFiles(json: string): string[] {
 	if (!map) return [];
 	const files: string[] = [];
 	const seen = new Set<string>();
-	for (const table of [map.imports, ...map.scopes]) {
+	for (const table of [map.imports, ...Object.values(map.scopes)]) {
 		for (const value of Object.values(table)) {
 			if (typeof value !== "string") continue;
 			const trimmed = value.trim();
@@ -691,7 +712,7 @@ export function pageFileReferences(html: string): PageReference[] {
 			else if ((attrs.get("type") ?? "").trim().toLowerCase() === "importmap") for (const file of importMapFiles(text)) scripts.push({ url: file });
 			// An inline script's paths are the page's own: it has no URL of its own.
 			// A block the browser doesn't run (a template, JSON data, text/plain) names no file it loads.
-			else if (runsAsScript(attrs)) for (const { url, bare } of scriptReferences(text)) scripts.push({ url, ...(bare ? { bare } : {}) });
+			else if (runsAsScript(attrs)) for (const { url, bare, fromDocument } of scriptReferences(text)) scripts.push({ url, ...(bare ? { bare } : {}), ...(fromDocument ? { fromDocument } : {}) });
 			continue;
 		}
 		if (name === "style") for (const url of cssURLs(text)) push(url);
@@ -768,7 +789,7 @@ const FETCHED_SCRIPT_TYPES = new Set(["text/babel", "text/jsx", "text/typescript
  * text/plain, text/template or application/json, holds data, and what it
  * mentions is not loaded. Without a type, a language attribute names it.
  */
-function runsAsScript(attrs: Map<string, string>): boolean {
+export function runsAsScript(attrs: Map<string, string>): boolean {
 	const type = attrs.get("type");
 	if (type !== undefined) return SCRIPT_TYPES.has(type.trim().toLowerCase());
 	const language = attrs.get("language");
@@ -789,19 +810,60 @@ function importMapText(html: string): string | undefined {
 	return undefined;
 }
 
+/** A page's import map: its imports, and each scope's, by the scope's key as written. */
+interface ImportMapTables {
+	imports: PageImportMapEntry[];
+	scopes: Array<{ key: string; entries: PageImportMapEntry[] }>;
+}
+
+function stringEntries(table: ImportMapTable): PageImportMapEntry[] {
+	return Object.entries(table)
+		.filter((entry): entry is [string, string] => typeof entry[1] === "string")
+		.map(([key, value]) => ({ key, value }));
+}
+
 /**
  * Every entry of the page's import map whose value is a string, as written,
- * on another site or the page's own: what its bare module imports resolve
- * through. Its scopes are not read. Undefined when it has none, or a browser
- * ignores it (parseImportMap).
+ * on another site or the page's own, in its imports and its scopes: what its
+ * bare module imports resolve through. Undefined when it has none, or a
+ * browser ignores it (parseImportMap).
  */
-function importMapEntries(html: string): PageImportMapEntry[] | undefined {
+function importMapTables(html: string): ImportMapTables | undefined {
 	const json = importMapText(html);
 	const map = json === undefined ? undefined : parseImportMap(json);
 	if (!map) return undefined;
-	return Object.entries(map.imports)
-		.filter((entry): entry is [string, string] => typeof entry[1] === "string")
-		.map(([key, value]) => ({ key, value }));
+	return { imports: stringEntries(map.imports), scopes: Object.entries(map.scopes).map(([key, table]) => ({ key, entries: stringEntries(table) })) };
+}
+
+/** A base for the session's artifacts, to resolve URLs between their files. */
+const ARTIFACTS_BASE = "https://page.invalid/";
+
+/** A path in the session's artifacts as a URL's path, each segment encoded. */
+function encodedPath(relative: string): string {
+	return relative.split("/").map(encodeURIComponent).join("/");
+}
+
+/** A bare import by module through document's map: the longest scope holding module that maps it to the page's own path, else the map's imports. */
+function resolveScopedImport(map: ImportMapTables, document: string, module: string, specifier: string): ReturnType<typeof resolveImport> {
+	const page = new URL(encodedPath(document), ARTIFACTS_BASE);
+	const at = new URL(encodedPath(module), ARTIFACTS_BASE).href;
+	const scopes: Array<{ url: string; entries: PageImportMapEntry[] }> = [];
+	for (const { key, entries } of map.scopes) {
+		const trimmed = key.trim();
+		if (SCHEME.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) continue;
+		let url: string;
+		try {
+			url = new URL(trimmed, page).href;
+		} catch {
+			continue;
+		}
+		if (at === url || (url.endsWith("/") && at.startsWith(url))) scopes.push({ url, entries });
+	}
+	for (const scope of scopes.sort((a, b) => b.url.length - a.url.length)) {
+		const got = resolveImport(scope.entries, specifier);
+		if (got) return externalURL(got.value) === undefined ? got : resolveImport(map.imports, specifier);
+	}
+	return resolveImport(map.imports, specifier);
 }
 
 /** The entries whose values are URLs on another site; undefined for none. */
@@ -816,7 +878,7 @@ function externalEntries(entries: PageImportMapEntry[] | undefined): PageImportM
  * scopes are not read. Undefined when it has none, or it is not JSON.
  */
 export function pageImportMap(html: string): PageImportMapEntry[] | undefined {
-	return externalEntries(importMapEntries(html));
+	return externalEntries(importMapTables(html)?.imports);
 }
 
 /**
@@ -881,7 +943,7 @@ function referencedPath(reference: string, from: string): { path: string } | { s
 	const trimmed = reference.trim();
 	if (trimmed === "" || trimmed.startsWith("#") || SCHEME.test(trimmed) || trimmed.startsWith("//")) return null;
 	if (trimmed.startsWith("/") || trimmed.startsWith("\\")) return { skip: "outside" };
-	const fromPath = from.split("/").map(encodeURIComponent).join("/");
+	const fromPath = encodedPath(from);
 	let resolved: URL;
 	let deep: URL;
 	try {
@@ -1096,6 +1158,10 @@ export interface PageExternalReference {
 	importPrefix?: true;
 	/** The page or framed page it is loaded in, whose import map a library's bare imports go through. */
 	document?: string;
+	/** The file whose text names it, by served path: for a bare import, the module, not the page whose map it goes through. */
+	namedBy?: string;
+	/** Written where it resolves from the document (a script's fetch()), not from the file: a relative copy path starts at document. */
+	fromDocument?: true;
 }
 
 /**
@@ -1132,6 +1198,7 @@ function referencesIn(scanned: ScannedFile): Array<PageReference & { from: strin
 export interface PageFileText {
 	text: string;
 	fingerprint?: string;
+	sha256?: string;
 }
 
 /**
@@ -1144,8 +1211,9 @@ export interface PageFileText {
  * it uses is found too; without it only the page is read. It throws one of the same CloudShareErrors for a file it can
  * no longer read, which is still listed without what it uses; any other
  * failure, such as a host that stopped answering, fails the whole publish.
- * A file that was read carries the version read as scannedFingerprint: a
- * copy published at another version may use files that were not looked for.
+ * A file that was read carries the version read as scannedFingerprint, and
+ * the SHA-256 of its bytes as scannedSha256 when read gives one: a copy
+ * published at another version may use files that were not looked for.
  * A file named only by files left out is left out too, unreported: the
  * shared page never asks for it.
  */
@@ -1157,12 +1225,15 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	options: PageFilesOptions = {},
 ): Promise<PageFilesFound<T>> {
 	const folder = path.posix.dirname(pageRelativePath);
-	/** One way a file is named: by the file served at parent, as reference, climbing to climbed (climbedFolder). */
-	type Writing = { parent: string; reference: string; climbed: string };
-	/** documentServed: the page the file was found from, which a script it is would run in. */
-	type Lookup = { reference: string; served: string; relative: string; documentServed: string; writings: Writing[] };
+	/** The file served at parent names it; one it resolves from document (a fetch(), the page's import map) loads only where both go. */
+	type Namer = { parent: string; document?: string };
+	/** One way a file is named: by its namer, as reference, climbing to climbed (climbedFolder). */
+	type Writing = Namer & { reference: string; climbed: string };
+	/** documentServed: the page the file was found from, which a script it is would run in; runs: some reference runs it, not only fetches it. */
+	type Lookup = { reference: string; served: string; relative: string; documentServed: string; writings: Writing[]; runs: boolean };
 	/** What is skipped as written, and the files that name it. */
-	type Skipped = { skip: PageFileSkip; parents: Set<string> };
+	type Skipped = { skip: PageFileSkip; namers: Map<string, Namer> };
+	const namerKey = (namer: Namer) => `${namer.parent}\0${namer.document ?? ""}`;
 	// In the order found: what is skipped as written, and what is looked up; each once, by what it is.
 	const found: Array<Skipped | Lookup> = [];
 	const byKey = new Map<string, Skipped | Lookup>();
@@ -1188,6 +1259,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	let scannedBytes = 0;
 	// The version each file was read at, by its path in the session's artifacts.
 	const scannedFingerprints = new Map<string, string>();
+	const scannedHashes = new Map<string, string>();
 	// Each script by served path, once read: what it names and the pages it was taken for.
 	const scripts = new Map<string, { references: PageReference[]; documents: Set<string> }>();
 	// Every page a script is loaded from: one read for another page runs in this one too.
@@ -1195,28 +1267,33 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	// What is loaded from other sites, each once per file that writes it and page it runs in.
 	const external: PageExternalReference[] = [];
 	const externalSeen = new Set<string>();
-	// The file that names each, by served path: one only a file left out names is not copied.
-	const externalNamedBy: string[] = [];
+	// What names each: one only files left out name is not copied.
+	const externalNamedBy: Namer[] = [];
 	// Each page's import map entries on other sites (PageFilesFound.importMaps).
 	const importMaps = new Map<string, PageImportMapEntry[]>();
 	// Each page's whole import map: a module resolves its bare imports through every entry of the page it runs in.
-	const importEntries = new Map<string, PageImportMapEntry[]>();
-	const pageEntries = importMapEntries(html);
+	const importEntries = new Map<string, ImportMapTables>();
+	const pageEntries = importMapTables(html);
 	if (pageEntries) importEntries.set(pageRelativePath, pageEntries);
-	const pageMap = externalEntries(pageEntries);
+	const pageMap = externalEntries(pageEntries?.imports);
 	if (pageMap) importMaps.set(pageRelativePath, pageMap);
+	// Lookups found before that a reference running them names now: read now.
+	const promoted: Lookup[] = [];
+	// Links back to the page that climb above its folder: the link's root must hold each.
+	const selfWritings: Writing[] = [];
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
 		const lookups: Lookup[] = [];
 		const parent = scanned.served;
-		for (const { url, svgUse, from, integrity, bare } of referencesIn(scanned)) {
+		for (const { url, svgUse, from, integrity, bare, fromDocument } of referencesIn(scanned)) {
 			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			// A bare import loads a file only through the import map of the page it runs in: the entry
 			// it resolves to, on another site or the page's own, wherever the map's other entries lead.
 			const map = bare ? importEntries.get(scanned.documentServed) : undefined;
-			const mapped = map ? resolveImport(map, url) : undefined;
+			const mapped = map ? resolveScopedImport(map, scanned.documentServed, parent, url) : undefined;
 			if (bare && !mapped) continue;
+			const namer: Namer = { parent, ...((mapped || fromDocument) && scanned.documentServed !== parent ? { document: scanned.documentServed } : {}) };
 			// Another site's file: copied into the link, if it can be.
 			const target = externalURL(mapped ? mapped.url : url);
 			// Where the file is, and the file its path resolves from.
@@ -1243,27 +1320,39 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 						...(integrity ? { integrity } : {}),
 						...(mapped?.prefix ? { importPrefix: true as const } : {}),
 						document: scanned.documentServed,
+						namedBy: scanned.served,
+						...(!mapped && from !== scanned.served ? { fromDocument: true as const } : {}),
 					});
-					externalNamedBy.push(parent);
+					externalNamedBy.push(namer);
 				}
 				continue;
 			}
 			const result = referencedPath(path, base);
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
-			if ("path" in result && !svgUse && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
+			// A fetch() reads a file as data: what it names is not loaded, unless a reference also runs it.
+			const runs = !svgUse && !fromDocument;
+			if ("path" in result && runs && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
 			const reference = named;
+			const writing: Writing = { ...namer, reference, climbed: climbedFolder(path, base) };
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			const earlier = byKey.get(key);
 			// Every way a file is written counts: the link's root must hold the highest folder each climbs to.
 			if (earlier) {
-				if ("skip" in earlier) earlier.parents.add(parent);
-				else earlier.writings.push({ parent, reference, climbed: climbedFolder(path, base) });
+				if ("skip" in earlier) earlier.namers.set(namerKey(namer), namer);
+				else {
+					earlier.writings.push(writing);
+					if (runs && !earlier.runs) {
+						earlier.runs = true;
+						earlier.documentServed = scanned.documentServed;
+						promoted.push(earlier);
+					}
+				}
 				continue;
 			}
 			const skip = (reason: PageFileSkipReason) => {
-				const entry: Skipped = { skip: { reference, reason }, parents: new Set([parent]) };
+				const entry: Skipped = { skip: { reference, reason }, namers: new Map([[namerKey(namer), namer]]) };
 				byKey.set(key, entry);
 				found.push(entry);
 			};
@@ -1285,8 +1374,12 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				skip("video_stream");
 				continue;
 			}
-			if (served === pageRelativePath) continue;
-			const lookup: Lookup = { reference, served, relative: served, documentServed: scanned.documentServed, writings: [{ parent, reference, climbed: climbedFolder(path, base) }] };
+			// The page itself is not uploaded again; a link back to it that climbs above its folder still sets the link's root.
+			if (served === pageRelativePath) {
+				if (sharedFolder(folder, writing.climbed) !== folder) selfWritings.push(writing);
+				continue;
+			}
+			const lookup: Lookup = { reference, served, relative: served, documentServed: scanned.documentServed, writings: [writing], runs };
 			byKey.set(key, lookup);
 			found.push(lookup);
 			lookups.push(lookup);
@@ -1294,13 +1387,14 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		return lookups;
 	};
 
-	// Runs work on each item, a few at once, stopping every worker at the first failure.
+	// Runs work on each item, a few at once, stopping every worker at the first failure, which is thrown once all have settled.
 	const stopped = () => options.signal?.aborted === true;
+	let failed = false;
+	const halted = () => failed || stopped();
 	const eachAtOnce = async <I>(items: I[], work: (item: I) => Promise<void>, keepGoing: () => boolean = () => true) => {
 		let next = 0;
-		let failed = false;
 		const worker = async () => {
-			while (!failed && !stopped() && keepGoing() && next < items.length) {
+			while (!halted() && keepGoing() && next < items.length) {
 				const item = items[next++];
 				try {
 					await work(item);
@@ -1310,7 +1404,9 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				}
 			}
 		};
-		await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, items.length) }, worker));
+		const settled = await Promise.allSettled(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, items.length) }, worker));
+		const rejected = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
+		if (rejected) throw rejected.reason;
 	};
 
 	let scanning: ScannedFile[] = [{ served: pageRelativePath, documentServed: pageRelativePath, kind: "html", references: pageFileReferences(html) }];
@@ -1319,7 +1415,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const scannedServed = new Set<string>([pageRelativePath]);
 	// What each file names, by its path in the session's artifacts and how it
 	// is read, so it is read once however many paths serve it.
-	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string; importMap?: PageImportMapEntry[]; entries?: PageImportMapEntry[] } | null>();
+	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string; sha256?: string; importMap?: PageImportMapEntry[]; entries?: ImportMapTables } | null>();
 	// Reads running, and a wake-up for those waiting on the room they hold.
 	let reading = 0;
 	let wake: () => void = () => undefined;
@@ -1361,8 +1457,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		if (!read) break;
 		// What the stylesheets, scripts and pages just found use is looked for next; one the link can never serve is not read.
 		const toRead: Array<{ lookup: Lookup; file: T; kind: "html" | "css" | "js"; key: string }> = [];
-		for (const lookup of lookups) {
-			const kind = scannedKind(lookup.served);
+		for (const lookup of [...lookups, ...promoted.splice(0)]) {
+			const kind = lookup.runs ? scannedKind(lookup.served) : null;
 			const file = resolved.get(lookup.relative);
 			if (!kind || file === undefined || typeof file === "string" || !allowed(lookup.relative, file) || scannedServed.has(lookup.served)) continue;
 			if (!servableSomewhere(lookup.relative)) continue;
@@ -1378,8 +1474,9 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			// Room is set aside before reading, so reads at once never pass the budget
 			// together; room held by reads still running may come back, so they are waited for.
 			const want = Math.min(entry.file.size ?? MAX_SCANNED_PAGE, MAX_SCANNED_PAGE);
-			while (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES && reading > 0) await released;
-			if (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES) return;
+			while (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES && reading > 0 && !halted()) await released;
+			// Stopped, or another read failed, while it waited: nothing more is read.
+			if (halted() || scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES) return;
 			scannedBytes += want;
 			reading += 1;
 			let used = 0;
@@ -1392,13 +1489,17 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 					return;
 				}
 				used = Math.min(Buffer.byteLength(got.text), want);
-				const entries = entry.kind === "html" ? importMapEntries(got.text) : undefined;
-				const importMap = externalEntries(entries);
-				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }), ...(importMap ? { importMap } : {}), ...(entries ? { entries } : {}) });
+				const entries = entry.kind === "html" ? importMapTables(got.text) : undefined;
+				const importMap = externalEntries(entries?.imports);
+				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }), ...(got.sha256 === undefined ? {} : { sha256: got.sha256 }), ...(importMap ? { importMap } : {}), ...(entries ? { entries } : {}) });
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is
 				// not found, so, as for one that grew, the copy published is compared with no version.
-				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
+				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) {
+					// Before release() wakes the reads waiting for room, so none starts.
+					failed = true;
+					throw error;
+				}
 				readFiles.set(entry.key, { references: [], fingerprint: "" });
 			} finally {
 				scannedBytes -= want - used;
@@ -1410,6 +1511,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const got = readFiles.get(entry.key);
 			if (!got) return [];
 			if (got.fingerprint !== undefined) scannedFingerprints.set(entry.lookup.relative, got.fingerprint);
+			if (got.sha256 !== undefined) scannedHashes.set(entry.lookup.relative, got.sha256);
 			const served = entry.lookup.served;
 			const references = got.references;
 			// A script's fetch() paths resolve from the page that loads it; a page's from itself.
@@ -1437,7 +1539,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	let root = folder;
 	const climbsAbove = (lookup: Lookup) => lookup.writings.some((writing) => sharedFolder(folder, writing.climbed) !== folder);
 	// A file written by a path that climbs above the page's folder needs the page served at its own path too.
-	if (outsideAllowed === undefined && typeof options.outside === "function" && found.some((entry) => !("skip" in entry) && climbsAbove(entry))) {
+	if (outsideAllowed === undefined && typeof options.outside === "function" && (selfWritings.length > 0 || found.some((entry) => !("skip" in entry) && climbsAbove(entry)))) {
 		outsideAllowed = await (asking ??= options.outside());
 	}
 	for (const entry of found) {
@@ -1448,6 +1550,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		root = sharedFolder(root, path.posix.dirname(entry.relative));
 		if (outsideAllowed === true) for (const writing of entry.writings) root = sharedFolder(root, writing.climbed);
 	}
+	if (outsideAllowed === true) for (const writing of selfWritings) root = sharedFolder(root, writing.climbed);
 	let entryPath = root === folder ? undefined : underRoot(root, pageRelativePath);
 	// A page the link could not serve at its own path stays at the root, with its own folder's files.
 	const beside = entryPath === undefined || validServedPath(entryPath);
@@ -1479,21 +1582,25 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const verdicts = new Map<Lookup, ReturnType<typeof verdict>>();
 	const namedBy = new Map<string, Array<Skipped | Lookup>>();
 	for (const entry of found) {
-		for (const parent of "skip" in entry ? entry.parents : entry.writings.map((writing) => writing.parent)) {
-			const named = namedBy.get(parent);
-			if (named) named.push(entry);
-			else namedBy.set(parent, [entry]);
+		for (const namer of "skip" in entry ? entry.namers.values() : entry.writings) {
+			for (const by of namer.document === undefined ? [namer.parent] : [namer.parent, namer.document]) {
+				const named = namedBy.get(by);
+				if (named) named.push(entry);
+				else namedBy.set(by, [entry]);
+			}
 		}
 		if (!("skip" in entry)) verdicts.set(entry, verdict(entry, entry.reference));
 	}
 	// What the shared page asks for: the page, and what each file it gets names by a path that works.
 	const loaded = new Set<string>([pageRelativePath]);
+	// A namer whose file the shared page asks for, and, for one resolved from a page, that page too.
+	const live = (namer: Namer) => loaded.has(namer.parent) && (namer.document === undefined || loaded.has(namer.document));
 	const queue = [pageRelativePath];
 	for (let parent = queue.pop(); parent !== undefined; parent = queue.pop()) {
 		for (const entry of namedBy.get(parent) ?? []) {
 			if ("skip" in entry || loaded.has(entry.served)) continue;
 			const result = verdicts.get(entry);
-			if (!result || "skip" in result || !entry.writings.some((writing) => writing.parent === parent && !broken(writing))) continue;
+			if (!result || "skip" in result || !entry.writings.some((writing) => (writing.parent === parent || writing.document === parent) && live(writing) && !broken(writing))) continue;
 			loaded.add(entry.served);
 			queue.push(entry.served);
 		}
@@ -1504,11 +1611,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const outside: PageFilesFound<T>["outside"] = [];
 	for (const entry of found) {
 		if ("skip" in entry) {
-			if ([...entry.parents].some((parent) => loaded.has(parent))) skipped.push(entry.skip);
+			if ([...entry.namers.values()].some(live)) skipped.push(entry.skip);
 			continue;
 		}
 		// Named only by files left out: the shared page never asks for it.
-		const writings = entry.writings.filter((writing) => loaded.has(writing.parent));
+		const writings = entry.writings.filter(live);
 		if (writings.length === 0) continue;
 		const reference = writings[0].reference;
 		const result = reference === entry.reference ? verdicts.get(entry) : verdict(entry, reference);
@@ -1527,10 +1634,19 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		}
 		const { relative } = entry;
 		const scannedFingerprint = scannedFingerprints.get(relative);
-		files.push({ path: result.at, referencedPath: relative, file: result.file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
+		const scannedSha256 = scannedHashes.get(relative);
+		files.push({
+			path: result.at,
+			referencedPath: relative,
+			file: result.file,
+			...(scannedFingerprint === undefined ? {} : { scannedFingerprint }),
+			...(scannedSha256 === undefined ? {} : { scannedSha256 }),
+		});
 		if (!inFolder(relative) || !inFolder(result.file.relativePath)) outside.push({ referencedPath: relative, relativePath: result.file.relativePath });
 		for (const failed of new Set(writings.filter(broken).map((writing) => writing.reference))) skipped.push({ reference: failed, reason: brokenReason });
 	}
-	const used = external.filter((_, index) => loaded.has(externalNamedBy[index]));
+	const backLinks = new Set(selfWritings.filter((writing) => live(writing) && broken(writing)).map((writing) => writing.reference));
+	for (const reference of backLinks) skipped.push({ reference, reason: brokenReason });
+	const used = external.filter((_, index) => live(externalNamedBy[index]));
 	return { files, skipped, outside, external: used, importMaps, ...(entryPath === undefined ? {} : { entryPath }) };
 }

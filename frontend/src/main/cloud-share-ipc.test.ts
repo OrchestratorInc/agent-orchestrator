@@ -53,6 +53,8 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const sent: unknown[] = [];
 	// The bytes storage received, every part of every upload.
 	const stored = { bytes: 0 };
+	// What storage received for each upload, by its token ("tok" for the page), its parts in order.
+	const uploaded = new Map<string, string>();
 	const authorizations: Array<string | null> = [];
 	const sender = { id: 7, isDestroyed: () => false, send: vi.fn((channel: string, value: unknown) => channel === CLOUD_SHARE_PROGRESS_CHANNEL && sent.push(value)) };
 	const hostFiles = options.hostFiles ?? new Map<string, HostArtifact>();
@@ -138,11 +140,13 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 				return json({ uploadToken: "tok", partSize: PART_SIZE, partCount: Math.max(1, Math.ceil(size / PART_SIZE)) }, 201);
 			}
 			if (pathname.endsWith("/uploads/parts")) {
-				const { parts } = JSON.parse(String(init.body)) as { parts: Array<{ partNumber: number }> };
-				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test/p?n=${partNumber}`, headers: {}, size: 0 })) });
+				const { uploadToken, parts } = JSON.parse(String(init.body)) as { uploadToken: string; parts: Array<{ partNumber: number }> };
+				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test/p?n=${partNumber}&t=${encodeURIComponent(uploadToken)}`, headers: {}, size: 0 })) });
 			}
 			if (pathname === "/p") {
 				stored.bytes += (init.body as Uint8Array | undefined)?.byteLength ?? 0;
+				const uploadToken = new URL(url).searchParams.get("t") ?? "";
+				uploaded.set(uploadToken, (uploaded.get(uploadToken) ?? "") + Buffer.from((init.body as Uint8Array | undefined) ?? []).toString());
 				return new Response("", { headers: { etag: '"e1"' } });
 			}
 			if (pathname.endsWith("/finalize")) {
@@ -198,7 +202,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		return invoke("cloudShare:publish", { ...target, fingerprint });
 	};
 	const hostFile = { source: "host", hostId: HOST_ID, baseUrl: "https://cp.test", sessionId: "sess-1", path: "docs/deck.html", projectId: "proj-9", artifactId: "art-7" };
-	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, libraryRequests, requests, bodies, posted, records, sent, stored, handlers, sender, authorizations };
+	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, libraryRequests, requests, bodies, posted, records, sent, stored, uploaded, handlers, sender, authorizations };
 }
 
 async function snapshots(): Promise<string[]> {
@@ -500,10 +504,10 @@ describe("cloudShare IPC", () => {
 		});
 
 		it("includes a file beside the page's folder, serving the page at its own path, once the control plane can", async () => {
-			const { invoke, bodies } = setup({ cloudFiles: session(), pageEntries: true, sharePageFiles: { included: 3, refusedVideos: [], tooLargeVideos: [], missing: [] } });
+			const { invoke, bodies } = setup({ cloudFiles: session(), pageEntries: true, sharePageFiles: { included: 4, refusedVideos: [], tooLargeVideos: [], missing: [] } });
 			await expect(invoke("cloudShare:publish", page)).resolves.toMatchObject({
 				status: "published",
-				pageFiles: { included: 3, outside: { count: 1, files: ["up.png"] } },
+				pageFiles: { included: 4, skipped: 1, left: [{ reference: "gone.png", reason: "missing" }], outside: { count: 1, files: ["up.png"] } },
 			});
 			expect(bodies.get(`${CLOUD_SESSION_PATH}/artifacts/share`)).toMatchObject({
 				entryPath: "site/index.html",
@@ -620,6 +624,20 @@ describe("cloudShare IPC", () => {
 			files.get = (key: string) => (key === PAGE ? "<p>newer</p>" : listedGet(key));
 			await expect(invoke("cloudShare:publish", page)).resolves.toMatchObject({ status: "changed" });
 			expect(requests).not.toContain(`POST ${CLOUD_SESSION_PATH}/artifacts/share`);
+		});
+
+		it("offers to republish a page whose stylesheet could not be read at its listed version", async () => {
+			const html = `<link rel="stylesheet" href="site.css">`;
+			const files = new Map([[PAGE, html], ["site/site.css", "body { background: url(a.png) }"], ["site/a.png", "png"]]);
+			// The list names the stylesheet's version, but the bytes served are a newer one: what it uses is not found.
+			const { invoke } = setup({ cloudFiles: files, sharePageFiles: { included: 1, refusedVideos: [], tooLargeVideos: [], missing: [] } });
+			const listedGet = files.get.bind(files);
+			files.get = (key: string) => (key === "site/site.css" ? "body { background: url(b.png) }" : listedGet(key));
+			const shown = { ...page, fingerprint: sha(html) };
+			await expect(invoke("cloudShare:publish", shown)).resolves.toMatchObject({ status: "published" });
+			files.get = listedGet;
+			// Though the stylesheet is the version listed, the publish never looked in it.
+			expect(((await invoke("cloudShare:inspect", shown)) as { pageFilesChanged?: boolean }).pageFilesChanged).toBe(true);
 		});
 	});
 
@@ -789,7 +807,7 @@ describe("cloudShare IPC", () => {
 
 		it("copies them into its link and uploads the page rewritten to load the copies, once the control plane can", async () => {
 			await writePage();
-			const { publish, invoke, file, posted, bodies, sent } = setup({ files: true, pageLibraries: true, libraries });
+			const { publish, invoke, file, posted, bodies, sent, uploaded } = setup({ files: true, pageLibraries: true, libraries });
 			const result = await publish();
 			expect(result).toMatchObject({
 				status: "published",
@@ -803,10 +821,14 @@ describe("cloudShare IPC", () => {
 				["~lib/fonts.gstatic.com/s/inter/v13/a.woff2", FONT],
 				[expect.stringMatching(/^~lib\/fonts\.googleapis\.com\/css2~[0-9a-f]{8}\.css$/), FONTS],
 			]));
-			// The page uploaded loads the copies: it is not the file's own bytes.
+			// The page uploaded loads the copies it uploaded, by the paths their uploads started at.
 			const page = bodies.get("/api/cloud/v1/me/artifact-shares/uploads") as { size: number; sha256: string };
-			expect(page.sha256).not.toBe(sha(HTML));
-			expect(page.size).toBe(Buffer.byteLength(HTML.replace(FONTS, "./~lib/fonts.googleapis.com/css2~00000000.css").replace(CHART, "./~lib/cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js")));
+			const uploadedPage = uploaded.get("tok") ?? "";
+			expect(page.sha256).toBe(sha(uploadedPage));
+			expect(uploadedPage).toBe(HTML.replace(FONTS, `./${starts.find((start) => start.sourceUrl === FONTS)?.path}`).replace(CHART, `./${starts.find((start) => start.sourceUrl === CHART)?.path}`));
+			// And the stylesheet copied loads the font copied.
+			const fontsCopy = starts.find((start) => start.sourceUrl === FONTS)!.path;
+			expect(uploaded.get(`file:${fontsCopy}`)).toContain(starts.find((start) => start.sourceUrl === FONT)!.path.split("/").pop());
 			// Yet the record is the file's own version, so the page does not read as changed.
 			const inspection = (await invoke("cloudShare:inspect", file)) as { fingerprint: string; publishedFingerprint?: string };
 			expect(inspection.publishedFingerprint).toBe(inspection.fingerprint);
@@ -826,6 +848,30 @@ describe("cloudShare IPC", () => {
 			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("libraries");
 			expect(libraryRequests).toEqual([]);
 			expect(await snapshots()).toEqual([]);
+		});
+
+		it("copies a bare import only when a script left in imports it, not for one gone before it was copied", async () => {
+			const THREE = "https://esm.sh/three@1";
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			for (const keptImports of [false, true]) {
+				await fs.writeFile(path.join(docs, "gone.js"), `import "three";`);
+				await fs.writeFile(path.join(docs, "kept.js"), keptImports ? `import "three";` : `export {};`);
+				await fs.writeFile(path.join(docs, "report.html"), `<script type="importmap">{"imports":{"three":"${THREE}"}}</script><script type="module" src="gone.js"></script><script type="module" src="kept.js"></script>`);
+				// gone.js is read for what it imports, then removed before it is copied.
+				const open = fs.open.bind(fs);
+				let opened = 0;
+				const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+					if (String(args[0]).endsWith("gone.js") && ++opened === 2) await fs.rm(path.join(docs, "gone.js"));
+					return open(...args);
+				});
+				const { publish, libraryRequests } = setup({ files: true, pageLibraries: true, libraries: { [THREE]: { type: "text/javascript", body: "export default 3;" } } });
+				try {
+					await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: { included: keptImports ? 2 : 1 } });
+				} finally {
+					spy.mockRestore();
+				}
+				expect(libraryRequests).toEqual(keptImports ? [THREE] : []);
+			}
 		});
 
 		it("publishes the page without what cannot be downloaded, and says so", async () => {
@@ -974,6 +1020,36 @@ describe("cloudShare IPC", () => {
 			if (!rewritten && path.dirname(String(args[0])) === path.join(dataDir, "snapshots")) {
 				rewritten = true;
 				await fs.writeFile(path.join(docs, "site.css"), `body { background: url(new-and-longer.png) }`);
+			}
+			return open(...args);
+		});
+		try {
+			await expect(publish()).resolves.toMatchObject({ status: "changed" });
+		} finally {
+			spy.mockRestore();
+		}
+		expect(requests.filter((request) => request.endsWith("/finalize"))).toEqual([]);
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("publishes nothing when a stylesheet is rewritten at the same size and modification time between being read and being copied", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		const css = path.join(docs, "site.css");
+		// A whole second, which every filesystem keeps as it is set.
+		const time = new Date("2026-01-01T00:00:00Z");
+		await fs.writeFile(css, `body { background: url(old.png) }`);
+		await fs.utimes(css, time, time);
+		await fs.writeFile(path.join(docs, "old.png"), "png");
+		await fs.writeFile(path.join(docs, "report.html"), `<link rel="stylesheet" href="site.css">`);
+		const { publish, requests } = setup({ files: true });
+		// Its fingerprint stays as it was read: only its bytes tell.
+		const open = fs.open;
+		let rewritten = false;
+		const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+			if (!rewritten && path.dirname(String(args[0])) === path.join(dataDir, "snapshots")) {
+				rewritten = true;
+				await fs.writeFile(css, `body { background: url(new.png) }`);
+				await fs.utimes(css, time, time);
 			}
 			return open(...args);
 		});
@@ -1338,7 +1414,7 @@ describe("cloudShare IPC for a remote host's file", () => {
 
 	it("copies the libraries a host's page loads from CDNs into its link, as a local page's", async () => {
 		const html = `<script src="https://unpkg.com/a@1/a.js"></script><img src="img/a.png">`;
-		const { publish, hostFile, posted, sent } = setup({
+		const { publish, hostFile, posted, sent, uploaded } = setup({
 			files: true,
 			pageLibraries: true,
 			libraries: { "https://unpkg.com/a@1/a.js": { type: "text/javascript", body: "a" } },
@@ -1347,8 +1423,8 @@ describe("cloudShare IPC for a remote host's file", () => {
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0, libraries: { count: 1, hosts: ["unpkg.com"] } } });
 		const starts = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; sourceUrl?: string }>;
 		expect(starts.map(({ path: at, sourceUrl }) => [at, sourceUrl])).toEqual([["img/a.png", undefined], ["~lib/unpkg.com/a@1/a.js", "https://unpkg.com/a@1/a.js"]]);
-		const page = (posted.get("/api/cloud/v1/me/artifact-shares/uploads") as Array<{ size: number }>)[0];
-		expect(page.size).toBe(Buffer.byteLength(html.replace("https://unpkg.com/", "./~lib/unpkg.com/")));
+		// The page uploaded loads the copy, by the path its upload started at.
+		expect(uploaded.get("tok")).toBe(html.replace("https://unpkg.com/a@1/a.js", `./${starts[1].path}`));
 		const last = sent.at(-1) as { sentBytes: number; totalBytes: number };
 		expect(last.sentBytes).toBe(last.totalBytes);
 		expect(await snapshots()).toEqual([]);
@@ -1373,6 +1449,21 @@ describe("cloudShare IPC for a remote host's file", () => {
 			css.resolvesTo = serves === 1 ? "docs/css/other.css" : undefined;
 		} };
 		const hostFiles = hostPage(`<link rel="stylesheet" href="css/site.css">`, {});
+		hostFiles.set("sess-1/docs/css/site.css", css);
+		const { publish, hostFile, requests } = setup({ files: true, hostFiles });
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "changed" });
+		expect(requests.some((request) => request.endsWith("/finalize"))).toBe(false);
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("publishes nothing when a host's stylesheet is rewritten under the same tag between being scanned and being copied", async () => {
+		// Each download of css/site.css: looked up, scanned, then copied. The copy gets other bytes of the same size and time.
+		let serves = 0;
+		const css: HostArtifact = { body: "body { background: url(old.png) }", mtimeNs: MTIME_NS, served: () => {
+			serves += 1;
+			if (serves === 2) css.body = "body { background: url(new.png) }";
+		} };
+		const hostFiles = hostPage(`<link rel="stylesheet" href="css/site.css">`, { "css/old.png": { body: "png" } });
 		hostFiles.set("sess-1/docs/css/site.css", css);
 		const { publish, hostFile, requests } = setup({ files: true, hostFiles });
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "changed" });
@@ -1510,16 +1601,18 @@ describe("cloudShare IPC for a remote host's file", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
-	it("offers to republish a host page for a file it left out that now resolves beside its folder, which a page can include", async () => {
-		const hostFiles = hostPage(`<img src="link.png">`, { "link.png": { body: "png" } });
-		const link = hostFiles.get("sess-1/docs/link.png")!;
-		// Pointed out of the folder between its lookup and its download: left out, recorded as "".
-		link.served = () => { link.resolvesTo = "private/customer.png"; link.served = undefined; };
-		const { invoke, publish, hostFile } = setup({ files: true, hostFiles });
-		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 1 } });
-		const inspect = () => invoke("cloudShare:inspect", hostFile) as Promise<{ pageFilesChanged?: boolean }>;
-		// Republishing includes it from where it resolves now.
-		expect((await inspect()).pageFilesChanged).toBe(true);
+	it("offers to republish a host page for a file it left out that now resolves beside its folder, only where a page can include it", async () => {
+		for (const pageEntries of [true, false]) {
+			const hostFiles = hostPage(`<img src="link.png">`, { "link.png": { body: "png" } });
+			const link = hostFiles.get("sess-1/docs/link.png")!;
+			// Pointed out of the folder between its lookup and its download: left out, recorded as "".
+			link.served = () => { link.resolvesTo = "private/customer.png"; link.served = undefined; };
+			const { invoke, publish, hostFile } = setup({ files: true, hostFiles, pageEntries });
+			await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 1 } });
+			const inspect = () => invoke("cloudShare:inspect", hostFile) as Promise<{ pageFilesChanged?: boolean }>;
+			// Republishing includes it from where it resolves now, unless the link serves only the page's folder.
+			expect((await inspect()).pageFilesChanged === true).toBe(pageEntries);
+		}
 	});
 
 	it("never reports a host page's progress past its total when a file grew after it was listed", async () => {

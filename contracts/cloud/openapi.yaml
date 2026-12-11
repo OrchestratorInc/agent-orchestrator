@@ -15970,7 +15970,10 @@ components:
             path, with ~<hash><extension> added to the file name when the URL
             has a query or its path lacks a fitting extension, or at
             ~lib/<host>/~<hash><extension> when the path cannot be served as
-            it is. No other file may be under ~lib/.
+            it is. One loaded through an import map's prefix is served at the
+            path it was asked for under the prefix's folder, with sourceUrl
+            the URL that request redirected to, on the same host. No other
+            file may be under ~lib/.
         size:
           type: integer
           format: int64

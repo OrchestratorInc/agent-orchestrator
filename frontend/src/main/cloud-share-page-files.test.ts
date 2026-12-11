@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -613,14 +614,69 @@ describe("findPageFiles following what the page's files use", () => {
 
 	it("sets aside a file's own size, not the most one may be", async () => {
 		const names = Array.from({ length: 40 }, (_, index) => `css/${index}.css`);
-		const read = vi.fn(async () => ({ text: "a {}" }));
-		await findPageFiles(
+		const held: Array<() => void> = [];
+		const read = vi.fn(async () => {
+			await new Promise<void>((resolve) => held.push(resolve));
+			return { text: "a {}" };
+		});
+		const done = findPageFiles(
 			"site/index.html",
 			names.map((name) => `<link rel="stylesheet" href="${name}">`).join(""),
 			async (relative) => ({ relativePath: relative, size: 4 }),
 			read,
 		);
+		// Room for the most a file may be would let two read at once; a small file's own size lets more.
+		await vi.waitFor(() => expect(held.length).toBeGreaterThan(2));
+		const releasing = setInterval(() => held.splice(0).forEach((resolve) => resolve()), 1);
+		await done.finally(() => clearInterval(releasing));
 		expect(read).toHaveBeenCalledTimes(40);
+	});
+
+	it("starts no read waiting for room once its signal is aborted", async () => {
+		const controller = new AbortController();
+		const held: Array<() => void> = [];
+		const read = vi.fn(async () => {
+			await new Promise<void>((resolve) => held.push(resolve));
+			return { text: "" };
+		});
+		const done = findPageFiles(
+			"site/index.html",
+			Array.from({ length: 8 }, (_, index) => `<link rel="stylesheet" href="css/${index}.css">`).join(""),
+			async (relative) => ({ relativePath: relative, size: MAX_SCANNED_PAGE }),
+			read,
+			{ signal: controller.signal },
+		);
+		await vi.waitFor(() => expect(held).toHaveLength(2));
+		controller.abort();
+		held.splice(0).forEach((resolve) => resolve());
+		await done;
+		expect(read).toHaveBeenCalledTimes(2);
+	});
+
+	it("fails only once every read running has settled, starting none after the failure", async () => {
+		const held: Array<() => void> = [];
+		let calls = 0;
+		const read = vi.fn(async () => {
+			calls += 1;
+			if (calls === 2) throw new Error("disk on fire");
+			await new Promise<void>((resolve) => held.push(resolve));
+			return { text: "" };
+		});
+		let settled = false;
+		const outcome = findPageFiles(
+			"site/index.html",
+			Array.from({ length: 8 }, (_, index) => `<link rel="stylesheet" href="css/${index}.css">`).join(""),
+			async (relative) => ({ relativePath: relative, size: MAX_SCANNED_PAGE }),
+			read,
+		).then(() => "done", (error: Error) => error.message).finally(() => {
+			settled = true;
+		});
+		await vi.waitFor(() => expect(held).toHaveLength(1));
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(settled).toBe(false);
+		held.splice(0).forEach((resolve) => resolve());
+		expect(await outcome).toBe("disk on fire");
+		expect(read).toHaveBeenCalledTimes(2);
 	});
 
 	it("still includes a file gone since it was looked up, and fails on anything else", async () => {
@@ -644,7 +700,7 @@ describe("findPageFiles following what the page's files use", () => {
 			await fs.writeFile(path.join(dir, "site.css"), "a { }");
 			const stat = await fs.stat(path.join(dir, "site.css"));
 			const file = { realPath: path.join(dir, "site.css"), relativePath: "site.css", name: "site.css", size: stat.size, dev: stat.dev, ino: stat.ino } as Parameters<typeof readLocalPageFile>[0];
-			expect(await readLocalPageFile(file)).toEqual({ text: "a { }", fingerprint: `${stat.size}:${Math.trunc(stat.mtimeMs)}` });
+			expect(await readLocalPageFile(file)).toEqual({ text: "a { }", fingerprint: `${stat.size}:${Math.trunc(stat.mtimeMs)}`, sha256: createHash("sha256").update("a { }").digest("hex") });
 			await fs.rm(path.join(dir, "site.css"));
 			await expect(readLocalPageFile(file)).rejects.toMatchObject({ code: "file_missing" });
 		} finally {
@@ -841,6 +897,14 @@ window.fetch("w.json"); self . fetch("s.json"); globalThis.fetch("g.json"); fetc
 		expect(urls("const t = `${/* } */ fetch(\"data.json\")}`;")).toEqual(["data.json"]);
 	});
 
+	it("reads a regular expression in a template's ${} as one, so its quote or brace hides nothing after it", () => {
+		expect(urls("const a = `${s.replace(/'/g, \"\\\\'\")}`;\nfetch(\"after.json\");")).toEqual(["after.json"]);
+		expect(urls("const a = `${s.replace(/\\{/g, \"\")}`;\nfetch(\"brace.json\");")).toEqual(["brace.json"]);
+		expect(urls("const t = `${/}/.test(v) ? fetch(\"data.json\") : \"\"}`;")).toEqual(["data.json"]);
+		// A division is still a division.
+		expect(urls("const t = `${a / b}${'}'}`; fetch(\"div.json\"); const u = `${c / d / e}`;")).toEqual(["div.json"]);
+	});
+
 	it("reads templates nested past any real script's depth without running out of stack", () => {
 		const deep = "`${".repeat(10000) + "x" + "}`".repeat(10000);
 		const started = performance.now();
@@ -924,6 +988,66 @@ describe("findPageFiles leaving out what the shared page never asks for", () => 
 		expect(found.files.map((file) => file.path)).toEqual(["exact.js", "vendor/local/a.js"]);
 		expect(found.external.map((used) => used.url)).toEqual(["https://esm.sh/lib/remote.js"]);
 		expect(found.skipped).toEqual([]);
+	});
+
+	it("resolves a module's bare import through the import map scope that holds it", async () => {
+		const { resolve, read } = fromTree({
+			"site/js/app.js": `import "ui/button.js"; import "lib/x.js"; import "other";`,
+			"site/js/ui/button.js": "export {}",
+			"site/top/x.js": "export {}",
+			"site/scoped/x.js": "export {}",
+		});
+		const page = `<script type="importmap">{"imports":{"lib/":"./top/","other":"https://esm.sh/other@1"},
+"scopes":{"./js/":{"ui/":"./js/ui/","other":"https://esm.sh/other@2"},"./js/app.js":{"lib/":"./scoped/"},"./elsewhere/":{"ui/":"./nowhere/"}}}</script>
+<script type="module" src="js/app.js"></script><script type="module">import "ui/button.js"; import "lib/x.js";</script>`;
+		const found = await findPageFiles("site/index.html", page, resolve, read);
+		// The page's own module is in no scope: its "ui/" import goes through no entry, and its "lib/" through the imports.
+		// app.js's most specific scope maps "lib/", and the next one "ui/".
+		expect(found.files.map((file) => file.path)).toEqual(["js/app.js", "top/x.js", "js/ui/button.js", "scoped/x.js"]);
+		// A scope's entry on another site is left to the map's imports, as before scopes were read.
+		expect(found.external.map((used) => used.url)).toEqual(["https://esm.sh/other@1"]);
+		expect(found.skipped).toEqual([]);
+	});
+
+	it("includes what a shared script fetches for a page left out only with that page", async () => {
+		const { resolve, read } = fromTree({
+			"site/js/app.js": `fetch("data.json"); import "lib";`,
+			"site/sub/doc.html": `<script type="importmap">{"imports":{"lib":"./lib.js"}}</script><script type="module" src="../js/app.js"></script>`,
+			"site/data.json": "{}",
+			"site/sub/data.json": "{}",
+			"site/sub/lib.js": "export {}",
+		});
+		const outside = vi.fn(async () => false);
+		const found = await findPageFiles("site/index.html", `<script type="module" src="js/app.js"></script><a href="../site/sub/doc.html">Doc</a>`, resolve, read, { outside });
+		expect(found.files.map((file) => file.path)).toEqual(["js/app.js", "data.json"]);
+		expect(found.skipped).toEqual([{ reference: "../site/sub/doc.html", reason: "cloud_outdated" }]);
+	});
+
+	it("includes a file a script only fetches without reading what it names, unless a page also runs it", async () => {
+		const tree = { "site/example.js": `import "./demo.js";`, "site/demo.js": "export {}", "site/sample.css": ".a { background: url(a.png) }", "site/a.png": "png" };
+		const { resolve } = fromTree(tree);
+		const read = vi.fn(fromTree(tree).read);
+		const fetched = await findPageFiles("site/index.html", `<script>fetch("example.js").then((r) => r.text()); fetch("sample.css");</script>`, resolve, read);
+		expect(fetched.files.map((file) => file.path)).toEqual(["example.js", "sample.css"]);
+		expect(read).not.toHaveBeenCalled();
+		// A framed page runs it, found after the fetch: what it imports goes too.
+		const both = { ...tree, "site/frame.html": `<script type="module" src="example.js"></script>` };
+		const run = await findPageFiles("site/index.html", `<script>fetch("example.js")</script><iframe src="frame.html"></iframe>`, fromTree(both).resolve, fromTree(both).read);
+		expect(run.files.map((file) => file.path)).toEqual(["example.js", "frame.html", "demo.js"]);
+	});
+
+	it("serves the page from a wider root when a linked page links back to it by climbing above its folder", async () => {
+		const { resolve, read } = fromTree({ "site/sub/about.html": `<a href="../../site/index.html">Home</a>` });
+		const found = await findPageFiles("site/index.html", `<a href="sub/about.html">About</a>`, resolve, read, { outside: true });
+		expect(found.entryPath).toBe("site/index.html");
+		expect(found.files.map((file) => file.path)).toEqual(["site/sub/about.html"]);
+		expect(found.skipped).toEqual([]);
+		const outside = vi.fn(async () => false);
+		const older = await findPageFiles("site/index.html", `<a href="sub/about.html">About</a>`, resolve, read, { outside });
+		expect(older.entryPath).toBeUndefined();
+		expect(older.files.map((file) => file.path)).toEqual(["sub/about.html"]);
+		expect(older.skipped).toEqual([{ reference: "sub/about.html → ../../site/index.html", reason: "cloud_outdated" }]);
+		expect(outside).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not let an SVG <use> that climbs above the folder hold back an image the page shows", async () => {
