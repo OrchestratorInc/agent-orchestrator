@@ -112,8 +112,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const paneTarget = session.hostId || session.cloud ? null : sessionPaneTargetFor(session.id);
 	if (paneTarget) {
 		entries.push(
-			{ kind: "item", id: "session-split-right", icon: <Columns2 aria-hidden="true" />, label: t("tabMenu.splitRight"), onSelect: () => paneTarget.open(session.id, "right") },
-			{ kind: "item", id: "session-split-down", icon: <Rows2 aria-hidden="true" />, label: t("tabMenu.splitDown"), onSelect: () => paneTarget.open(session.id, "bottom") },
+			{ kind: "item", id: "session-split-right", icon: <Columns2 aria-hidden="true" />, label: t("tabMenu.splitRight"), onSelect: () => paneTarget.open(session.id, "right"), accelerator: "s" },
+			{ kind: "item", id: "session-split-down", icon: <Rows2 aria-hidden="true" />, label: t("tabMenu.splitDown"), onSelect: () => paneTarget.open(session.id, "bottom"), accelerator: "d" },
 			{ kind: "separator", id: "session-split-sep" },
 		);
 	}

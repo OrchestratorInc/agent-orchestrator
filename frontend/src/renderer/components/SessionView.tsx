@@ -1392,6 +1392,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		for (const workspace of localWorkspaces ?? []) for (const candidate of workspace.sessions) byId.set(candidate.id, candidate);
 		return byId;
 	}, [localWorkspaces]);
+	// An orchestrator pane names its project too, so two projects' orchestrators side by side read apart.
+	const sessionPaneTitle = useCallback(
+		(shown: WorkspaceSession) => {
+			if (!isOrchestratorSession(shown)) return shown.title;
+			const project = localWorkspaces?.find((workspace) => workspace.id === shown.workspaceId)?.name;
+			return project ? `${t("shell.orchestrator")} · ${project}` : t("shell.orchestrator");
+		},
+		[localWorkspaces, t],
+	);
 	const canShowSessionPane = useCallback(
 		(id: string) => {
 			const candidate = localSessionsById.get(id);
@@ -2572,7 +2581,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					onSelect,
 					onClose,
 					onOpen: () => navigateToSession(shown.workspaceId, shown.id),
-					label: isOrchestratorSession(shown) ? t("shell.orchestrator") : shown.title,
+					label: sessionPaneTitle(shown),
 					icon: <ShellAgentIcon agent={{ harness: shown.provider, state }} done={false} />,
 				};
 			}
@@ -2614,7 +2623,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				agentHandleId: tracksAgent ? key : undefined,
 				resumeHarness: shell?.resumeHarness,
 			};
-	}, [centerFileRequestsBySession, closePane, localSessionsById, navigateToSession, reviewerHarness, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
+	}, [centerFileRequestsBySession, closePane, localSessionsById, navigateToSession, reviewerHarness, sessionPaneTitle, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {
@@ -2730,17 +2739,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	};
 	const canShowSessionPaneRef = useRef(canShowSessionPane);
 	canShowSessionPaneRef.current = canShowSessionPane;
-	// Only the routed session's view takes panes. While another session or a
-	// new chat loads, this view is held on screen but is no longer the one in use.
+	// Only the view in use takes panes: not one held while another session
+	// loads, nor one covered by a starting chat or Settings.
 	const routed = useRouterState({ select: (state) => (state.matches.at(-1)?.params as { sessionId?: string } | undefined)?.sessionId === sessionId });
+	const takesPanes = sessionPanesAllowed && routed && mainViewVisible;
 	useEffect(() => {
-		if (!sessionPanesAllowed || !routed) return undefined;
+		if (!takesPanes) return undefined;
 		return registerSessionPaneTarget({
 			sessionId,
 			canOpen: (id) => canShowSessionPaneRef.current(id),
 			open: (id, side) => openSessionPaneRef.current(id, side),
 		});
-	}, [routed, sessionId, sessionPanesAllowed]);
+	}, [sessionId, takesPanes]);
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
@@ -2753,7 +2763,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const paneSessionId = sessionPaneId(key);
 		if (paneSessionId) {
 			const shown = localSessionsById.get(paneSessionId);
-			return { key, kind: "session", title: shown ? (isOrchestratorSession(shown) ? t("shell.orchestrator") : shown.title) : paneSessionId };
+			return { key, kind: "session", title: shown ? sessionPaneTitle(shown) : paneSessionId };
 		}
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
@@ -2846,12 +2856,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			} else if (sessionPaneId(tab)) {
 				// Another session on this computer, such as an orchestrator's worker.
 				const id = sessionPaneId(tab)!;
+				if (id === sessionId) throw new PaneCommandError("INVALID_PANE_COMMAND", "A session cannot be split beside itself.");
 				if (!canShowSessionPane(id)) {
 					throw new PaneCommandError(
 						"TAB_NOT_FOUND",
-						id === sessionId
-							? "A session cannot be split beside itself."
-							: `No session "${id}" on this computer can be shown here. Use another local session's id (ao session ls).`,
+						`No session "${id}" on this computer can be shown here. Use another local, unarchived session's id (ao session ls).`,
 					);
 				}
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
