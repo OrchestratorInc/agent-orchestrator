@@ -10,7 +10,7 @@ import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
 import { cn } from "../../lib/utils";
 import { ToggleRow } from "../chat/AgentSwitchPicker";
-import { EffortPicker, formatEffortLabel } from "./EffortPicker";
+import { EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "./EffortPicker";
 import { useModelTuning, type ModelTuningControlsProps } from "./ModelTuningControls";
 import { OptionMenuItem, OptionMenuSub, OptionMenuSubContent, OptionMenuSubTrigger } from "../ui/option-menu";
 import { Pressable } from "../ui/pressable";
@@ -172,14 +172,17 @@ export function AgentModelCombobox({
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
 	});
-	const effortOptions = effortModel?.efforts?.filter((effort) => effort && effort.toLowerCase() !== "default") ?? [];
+	const { choices: effortOptions, unverified: unverifiedEfforts } = resolveEffortChoices(
+		effortModel?.efforts,
+		Boolean((explicitModel || effortModel) && !listsModelVariants(agentId)),
+	);
 	const explicitEffort = tuning?.effort?.toLowerCase() === "default" ? "" : tuning?.effort;
 	const showEffort = Boolean(tuning && (effortOptions.length || explicitEffort));
 	const providerEffort = effortModel?.defaultEffort;
-	const defaultEffort = providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
+	const defaultEffort = !unverifiedEfforts && providerEffort && effortOptions.includes(providerEffort) ? providerEffort : "";
 	// No provider default for these levels: AO picks one and saves it when the
 	// model is chosen, so the control never reads as unset.
-	const aoDefaultEffort = fallbackEffort(effortOptions, providerEffort);
+	const aoDefaultEffort = unverifiedEfforts ? undefined : fallbackEffort(effortOptions, providerEffort);
 	const effectiveEffort = explicitEffort || defaultEffort || aoDefaultEffort || "";
 	// A caller that pins choices treats an unset model as "follow the agent", so
 	// AO's fallback level is not written for it: that would pin an effort right
@@ -190,7 +193,11 @@ export function AgentModelCombobox({
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
-	const currentEffortLabel = effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.models.effortNotReported");
+	const currentEffortLabel = effectiveEffort
+		? formatEffortLabel(effectiveEffort, t)
+		: unverifiedEfforts
+			? `${t("settings.models.effort")} (${t("settings.models.unverifiedTag")})`
+			: t("settings.models.effortNotReported");
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
 	const allowDirectCustom = entryMode === "direct";
 	const [search, setSearch] = useState("");
@@ -634,18 +641,22 @@ export function AgentModelCombobox({
 								setEffortMenuOpen(false);
 								effortTriggerRef.current?.focus();
 							}}>
-								{effortOptions.map((effort) => (
-									<OptionMenuItem key={effort} role="menuitemradio" aria-checked={effort === effectiveEffort}
-										active={effort === effectiveEffort} onSelect={() => {
-											tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
-											setEffortMenuOpen(false);
-											setAwaitingEffort(false);
-											setMenuOpen(false);
-										}} className="gap-3 text-xs">
-										{formatEffortLabel(effort, t)}
-										{effort === effectiveEffort && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
-									</OptionMenuItem>
-								))}
+								<EffortMenuItems
+									value={effectiveEffort}
+									choices={effortOptions.map((effort) => ({ value: effort }))}
+									defaultValue=""
+									defaultEffort={defaultEffort || undefined}
+									keepDefaultPick={preserveDefaultSelection}
+									availability={effortOptions.length ? "supported" : "unknown"}
+									unverified={unverifiedEfforts}
+									compact
+									onChange={(effort) => {
+										tuning.onEffortChange(!preserveDefaultSelection && effort === defaultEffort ? "" : effort);
+										setEffortMenuOpen(false);
+										setAwaitingEffort(false);
+										setMenuOpen(false);
+									}}
+								/>
 							</OptionMenuSubContent>
 						</OptionMenuSub>
 					</div>
@@ -655,7 +666,7 @@ export function AgentModelCombobox({
 	);
 	const effortRoleLabel = tuning?.roleLabel ? `${tuning.roleLabel} ` : "";
 	// Like useModelTuning: a listed model that reports no efforts hasn't ruled a saved effort out.
-	const effortAvailability = effortModel && effortModel.efforts === undefined ? "unknown" : "supported";
+	const effortAvailability = effortOptions.length ? "supported" : effortModel && effortModel.efforts === undefined ? "unknown" : "supported";
 	return (
 		<>
 			{/* The wrapper stays put while the catalog loads, so the model trigger is never remounted. */}
@@ -669,6 +680,7 @@ export function AgentModelCombobox({
 						defaultEffort={defaultEffort || undefined}
 						keepDefaultPick={preserveDefaultSelection}
 						availability={effortAvailability}
+						unverified={unverifiedEfforts}
 						disabled={disabled}
 						triggerClassName="w-fit"
 						onChange={tuning.onEffortChange}

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { isConcreteModelID } from "../../lib/agent-model-choices";
-import { EffortPicker } from "./EffortPicker";
+import { EffortPicker, resolveEffortChoices } from "./EffortPicker";
 import { SettingsRow } from "./SettingsRow";
 
 type Model = components["schemas"]["AgentModelInfo"];
@@ -38,10 +38,10 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 		(concreteModel ? models?.find((item) => item.id === concreteModel) : undefined) ??
 		(concreteModel === "" ? models?.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined) ??
 		(concreteModel === "" && effortsWithoutModel ? { id: "", label: "", efforts: [...effortsWithoutModel] } : undefined);
-	// A model the catalog does not list is still validated against its (empty)
-	// capabilities. Only a listed model whose provider never reports efforts is
-	// treated as unknown, so a saved effort is kept rather than flagged.
-	const capabilitiesKnown = models !== undefined && (!selected || selected.efforts !== undefined);
+	// Only a listed model that reports supported effort levels has known
+	// capabilities. Missing/empty efforts (e.g. gateway or off-catalog models)
+	// fall back to unverified choices so saved or custom efforts are kept.
+	const capabilitiesKnown = Boolean(models !== undefined && selected?.efforts?.length);
 	const invalidEffort = Boolean(effort && capabilitiesKnown && !selected?.efforts?.includes(effort));
 
 	useEffect(() => {
@@ -68,13 +68,15 @@ export function ModelTuningControls(props: ModelTuningControlsProps) {
 	const warning = invalidEffort
 		? t("settings.models.unsupportedTuning", { role: roleLabel ? `${roleLabel} ` : "" })
 		: null;
-	const effortOptions = selected?.efforts?.filter((value) => value && value.toLowerCase() !== "default") ?? [];
+	const concreteModel = isConcreteModelID(props.model) ? props.model : "";
+	const { choices: effortOptions, unverified: unverifiedEfforts } = resolveEffortChoices(selected?.efforts, Boolean(concreteModel || selected));
 	const effortControl = <EffortPicker
 		label={`${prefix}${t("settings.models.effort")}`}
 		value={effort.toLowerCase() === "default" ? "" : effort}
 		choices={effortOptions.map((value) => ({ value }))}
 		defaultEffort={selected?.defaultEffort}
-		availability={!selected || selected.efforts === undefined ? "unknown" : effortOptions.length ? "supported" : "unsupported"}
+		availability={!selected && !concreteModel ? "unknown" : effortOptions.length ? "supported" : "unsupported"}
+		unverified={unverifiedEfforts}
 		disabled={disabled}
 		onChange={onEffortChange}
 		triggerClassName={variant === "composer" ? "composer-chip composer-toolbar-option" : "justify-end"}

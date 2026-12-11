@@ -7219,5 +7219,8 @@
 	"chat.path.openDefaultApp": "デフォルトのアプリで開く",
 	"files.openInDefaultApp": "デフォルトのアプリで開く",
 	"files.defaultApp.executableRevealed": "{{name}} で表示しました — 実行可能ファイルは自動的に開きません。",
-	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした"
+	"files.defaultApp.openFailed": "デフォルトのアプリでファイルを開けませんでした",
+	"settings.models.unverifiedEfforts": "未検証 — プロバイダーからレベルが報告されていません",
+	"settings.models.unverifiedTag": "未検証",
+	"settings.models.customEffortPlaceholder": "カスタム推論レベル…"
 }

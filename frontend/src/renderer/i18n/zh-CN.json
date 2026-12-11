@@ -7201,5 +7201,8 @@
 	"chat.path.openDefaultApp": "在默认应用中打开",
 	"files.openInDefaultApp": "在默认应用中打开",
 	"files.defaultApp.executableRevealed": "已在 {{name}} 中显示 — 不会自动打开可执行文件。",
-	"files.defaultApp.openFailed": "无法在默认应用中打开文件"
+	"files.defaultApp.openFailed": "无法在默认应用中打开文件",
+	"settings.models.unverifiedEfforts": "未验证 — 提供商未报告推理强度级别",
+	"settings.models.unverifiedTag": "未验证",
+	"settings.models.customEffortPlaceholder": "自定义强度…"
 }

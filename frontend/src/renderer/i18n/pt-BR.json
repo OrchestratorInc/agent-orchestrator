@@ -7455,5 +7455,8 @@
 	"chat.path.openDefaultApp": "Abrir no app padrão",
 	"files.openInDefaultApp": "Abrir no app padrão",
 	"files.defaultApp.executableRevealed": "Mostrado no {{name}} — arquivos executáveis não são abertos automaticamente.",
-	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão"
+	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão",
+	"settings.models.unverifiedEfforts": "Não verificado — o provedor não informou níveis",
+	"settings.models.unverifiedTag": "não verificado",
+	"settings.models.customEffortPlaceholder": "Esforço personalizado…"
 }

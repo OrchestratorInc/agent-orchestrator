@@ -7683,5 +7683,8 @@
 	"chat.path.openDefaultApp": "Открыть в приложении по умолчанию",
 	"files.openInDefaultApp": "Открыть в приложении по умолчанию",
 	"files.defaultApp.executableRevealed": "Показано в {{name}} — исполняемые файлы не открываются автоматически.",
-	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию"
+	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию",
+	"settings.models.unverifiedEfforts": "Не проверено — провайдер не сообщил уровни",
+	"settings.models.unverifiedTag": "не проверено",
+	"settings.models.customEffortPlaceholder": "Свой уровень…"
 }

@@ -7219,5 +7219,8 @@
 	"chat.path.openDefaultApp": "In Standard-App öffnen",
 	"files.openInDefaultApp": "In Standard-App öffnen",
 	"files.defaultApp.executableRevealed": "In {{name}} angezeigt — ausführbare Dateien werden nicht automatisch geöffnet.",
-	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden"
+	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden",
+	"settings.models.unverifiedEfforts": "Unbestätigt — Anbieter hat keine Stufen gemeldet",
+	"settings.models.unverifiedTag": "unbestätigt",
+	"settings.models.customEffortPlaceholder": "Benutzerdefinierter Aufwand…"
 }

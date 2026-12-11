@@ -1,9 +1,23 @@
 import type { TFunction } from "i18next";
 import { Check } from "@/components/app-icons";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
+
+export const FALLBACK_EFFORT_LEVELS = ["low", "medium", "high"] as const;
+
+export function resolveEffortChoices(reportedEfforts: readonly string[] | undefined, hasModel: boolean): {
+	choices: string[];
+	unverified: boolean;
+} {
+	const explicit = reportedEfforts?.filter((value) => value && value.toLowerCase() !== "default") ?? [];
+	if (explicit.length > 0) return { choices: explicit, unverified: false };
+	if (hasModel) return { choices: [...FALLBACK_EFFORT_LEVELS], unverified: true };
+	return { choices: [], unverified: false };
+}
 
 export type EffortChoice = { value: string; label?: string };
 export type EffortAvailability = "supported" | "unsupported" | "unknown" | "launch-unavailable";
@@ -16,6 +30,8 @@ export type EffortMenuProps = {
 	/** Reports a pick of defaultEffort as that level rather than as defaultValue. */
 	keepDefaultPick?: boolean;
 	availability?: EffortAvailability;
+	/** True when effort levels fell back to a generic ladder because the model reported none. */
+	unverified?: boolean;
 	/** Chat composer menus: 12px rows with muted inactive items, like the model list. */
 	compact?: boolean;
 };
@@ -62,8 +78,9 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 	return effortLevelKey(reported) ? formatEffortLabel(reported, t) : followLabel;
 }
 
-export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", compact = false }: EffortMenuProps) {
+export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, compact = false }: EffortMenuProps) {
 	const { t } = useTranslation();
+	const [customEffort, setCustomEffort] = useState("");
 	const rowSize = compact ? "text-xs" : "text-control";
 	const levels = choices.filter((choice) => choice.value !== defaultValue && choice.value.toLowerCase() !== "default");
 	const following = value === defaultValue || (!value && defaultValue === "default");
@@ -74,8 +91,9 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 		? levels.find((choice) => choice.value.toLowerCase() === reportedDefault || choice.label?.toLowerCase() === reportedDefault)
 		: undefined;
 	return <>
+		{unverified ? <div className={cn("px-2 py-1 text-caption text-muted-foreground")}>{t("settings.models.unverifiedEfforts")}</div> : null}
 		{unknown ? <OptionMenuItem disabled className={cn(rowSize, "text-muted-foreground")}>
-			{t(availability === "unknown" ? "settings.models.currentEffort" : "settings.models.savedEffortUnavailable", { effort: formatEffortLabel(value, t) })}
+			{t(availability === "unknown" && !unverified ? "settings.models.currentEffort" : unverified ? "settings.models.currentEffort" : "settings.models.savedEffortUnavailable", { effort: formatEffortLabel(value, t) })}
 		</OptionMenuItem> : null}
 		{!unavailable && levels.map((choice) => {
 			const isDefault = choice === defaultChoice;
@@ -86,7 +104,31 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 				<Check aria-hidden="true" className={`ml-3 size-icon-xs shrink-0 ${active ? "" : "invisible"}`} />
 			</OptionMenuItem>;
 		})}
-		{unknown && defaultValue !== null ? <OptionMenuItem onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}
+		{(unknown || (unverified && value && !following)) && defaultValue !== null ? <OptionMenuItem onSelect={() => onChange(defaultValue)}>{t("settings.models.clearEffort")}</OptionMenuItem> : null}
+		{!unavailable && unverified ? (
+			<form
+				className="mt-1 flex items-center gap-1 border-t border-border px-1 pt-1"
+				onSubmit={(event) => {
+					event.preventDefault();
+					const next = customEffort.trim();
+					if (!next) return;
+					onChange(next);
+					setCustomEffort("");
+				}}
+			>
+				<Input
+					value={customEffort}
+					onChange={(event) => setCustomEffort(event.target.value)}
+					onKeyDown={(event) => event.stopPropagation()}
+					placeholder={t("settings.models.customEffortPlaceholder")}
+					aria-label={t("settings.models.customEffortPlaceholder")}
+					className="h-7 min-w-0 flex-1 text-xs"
+				/>
+				<Button type="submit" size="sm" variant="secondary" disabled={!customEffort.trim()}>
+					{t("common.apply", { defaultValue: "Apply" })}
+				</Button>
+			</form>
+		) : null}
 	</>;
 }
 
@@ -102,8 +144,9 @@ export function EffortPicker(props: EffortMenuProps & { disabled?: boolean; labe
 	});
 	if (!props.choices.some((choice) => choice.value && choice.value.toLowerCase() !== "default") && (!props.value || following)) return null;
 	return <OptionMenu>
-		<OptionMenuTrigger variant={props.triggerVariant} disabled={props.disabled} aria-label={props.label || t("settings.models.effort")} className={props.triggerClassName}>
+		<OptionMenuTrigger variant={props.triggerVariant} disabled={props.disabled} aria-label={props.label || t("settings.models.effort")} title={props.unverified ? t("settings.models.unverifiedEfforts") : undefined} className={props.triggerClassName}>
 			<span className="min-w-0 truncate">{label}</span>
+			{props.unverified ? <span className="shrink-0 text-caption text-muted-foreground">({t("settings.models.unverifiedTag")})</span> : null}
 		</OptionMenuTrigger>
 		<OptionMenuContent align="end" className={cn("w-[min(16rem,calc(100vw-2rem))]! min-w-0! max-w-[calc(100vw-2rem)]!", props.menuClassName)}><EffortMenuItems {...props} />{props.footer ? <div className="mt-1 border-t border-border pt-1">{props.footer}</div> : null}</OptionMenuContent>
 	</OptionMenu>;

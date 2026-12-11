@@ -7199,5 +7199,8 @@
 	"chat.path.openDefaultApp": "Open in default app",
 	"files.openInDefaultApp": "Open in default app",
 	"files.defaultApp.executableRevealed": "Revealed in {{name}} — executable files aren't opened automatically.",
-	"files.defaultApp.openFailed": "Could not open file in default app"
+	"files.defaultApp.openFailed": "Could not open file in default app",
+	"settings.models.unverifiedEfforts": "Unverified — provider did not report effort levels",
+	"settings.models.unverifiedTag": "unverified",
+	"settings.models.customEffortPlaceholder": "Custom effort…"
 }

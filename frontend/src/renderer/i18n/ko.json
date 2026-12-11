@@ -7219,5 +7219,8 @@
 	"chat.path.openDefaultApp": "기본 앱에서 열기",
 	"files.openInDefaultApp": "기본 앱에서 열기",
 	"files.defaultApp.executableRevealed": "{{name}}에 표시됨 — 실행 파일은 자동으로 열리지 않습니다.",
-	"files.defaultApp.openFailed": "기본 앱에서 파일을 열 수 없습니다"
+	"files.defaultApp.openFailed": "기본 앱에서 파일을 열 수 없습니다",
+	"settings.models.unverifiedEfforts": "미확인 — 공급자가 추론 수준을 보고하지 않음",
+	"settings.models.unverifiedTag": "미확인",
+	"settings.models.customEffortPlaceholder": "사용자 지정 수준…"
 }

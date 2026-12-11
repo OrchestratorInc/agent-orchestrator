@@ -643,4 +643,25 @@ describe("AgentModelCombobox", () => {
 		await userEvent.click(await screen.findByText("Thinking"));
 		expect(onChange).toHaveBeenCalledWith("claude-opus-4-8-thinking-high");
 	});
+
+	it("renders an unverified effort picker when a gateway or off-catalog model has no reported efforts", async () => {
+		const onEffortChange = vi.fn();
+		const onValidityChange = vi.fn();
+		renderCombobox(
+			[{ id: "glm-5", label: "GLM 5", provider: "z.ai", efforts: [] }],
+			{
+				value: "glm-5",
+				effortPlacement: "chip",
+				tuning: { effort: "", onEffortChange, onValidityChange, roleLabel: "Worker" },
+			},
+		);
+		expect(onEffortChange).not.toHaveBeenCalled();
+		expect(onValidityChange).toHaveBeenLastCalledWith(true);
+		const effortButton = screen.getByRole("button", { name: "Worker Effort" });
+		expect(effortButton).toHaveTextContent("(unverified)");
+		await userEvent.click(effortButton);
+		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Medium" }));
+		expect(onEffortChange).toHaveBeenCalledWith("medium");
+	});
 });

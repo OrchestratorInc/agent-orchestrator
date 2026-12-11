@@ -33,7 +33,7 @@ import {
 } from "../ui/option-menu";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
-import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel } from "../settings/EffortPicker";
+import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
 import { agentModelDisplayLabel, claudeChoiceModel, isDefaultPlaceholderLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -235,8 +235,10 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const availableEfforts = (selected ?? fallback)?.efforts ?? [];
-	const efforts = availableEfforts.filter((effort) => effort.toLowerCase() !== "default");
+	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
+		(selected ?? fallback)?.efforts,
+		Boolean(settings.model || selected || fallback),
+	);
 	const selectedEffort =
 		settings.reasoningEffort && settings.reasoningEffort !== "default"
 			? settings.reasoningEffort
@@ -288,7 +290,7 @@ export function TurnSettingsBar({
 		`${harness}:${settings.model ?? fallback?.id}`,
 		// Only for a model this agent lists: just after a switch the settings can still be
 		// the previous agent's, and saving an effort would carry its model onto the new one.
-		nativeModelMenu && nativeEffortUnset && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
+		nativeModelMenu && nativeEffortUnset && !unverifiedEfforts && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
 		(value) => onChange?.({ ...settings, reasoningEffort: value }),
 		{ disabled: optionDisabled || !onChange, applyOnMount: autoSelectEffortOnOpen },
 	);
@@ -502,7 +504,8 @@ export function TurnSettingsBar({
 							groupLabel={modelGroupLabel}
 							efforts={efforts}
 							defaultEffort={(selected ?? fallback)?.defaultEffort}
-							availability={(selected ?? fallback)?.efforts === undefined ? "unknown" : efforts.length ? "supported" : "unsupported"}
+							availability={!(selected ?? fallback) && !settings.model ? "unknown" : efforts.length ? "supported" : "unsupported"}
+							unverified={unverifiedEfforts}
 							reroute={reroute}
 							rerouted={rerouted}
 							chosenLabel={chosenLabel}
@@ -765,6 +768,7 @@ function ModelEffortPicker({
 	efforts,
 	defaultEffort,
 	availability,
+	unverified = false,
 	reroute,
 	rerouted,
 	chosenLabel,
@@ -783,6 +787,7 @@ function ModelEffortPicker({
 	efforts: string[];
 	defaultEffort?: string;
 	availability: "supported" | "unsupported" | "unknown";
+	unverified?: boolean;
 	reroute?: ModelReroute;
 	rerouted?: string;
 	chosenLabel: string;
@@ -852,13 +857,14 @@ function ModelEffortPicker({
 					<OptionMenuSub closeOnSelect>
 						<OptionMenuSubTrigger
 							label={t("settings.models.effort")}
-							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}
+							value={`${effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}${unverified ? ` (${t("settings.models.unverifiedTag")})` : ""}`}
 						/>
 						<OptionMenuSubContent data-telemetry-surface="model_picker" className={CHAT_MENU_CLASS}>
 							<EffortMenuItems
 								value={savedEffort}
 								choices={effortChoices}
 								availability={availability}
+								unverified={unverified}
 								defaultEffort={defaultEffort}
 								compact
 								onChange={(value) => change({ ...settings, reasoningEffort: value || undefined })}

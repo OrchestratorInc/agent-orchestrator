@@ -7199,5 +7199,8 @@
 	"chat.path.openDefaultApp": "Varsayılan uygulamada aç",
 	"files.openInDefaultApp": "Varsayılan uygulamada aç",
 	"files.defaultApp.executableRevealed": "{{name}} içinde gösterildi — çalıştırılabilir dosyalar otomatik olarak açılmaz.",
-	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı"
+	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı",
+	"settings.models.unverifiedEfforts": "Doğrulanmadı — sağlayıcı düzeyleri bildirmedi",
+	"settings.models.unverifiedTag": "doğrulanmadı",
+	"settings.models.customEffortPlaceholder": "Özel düzey…"
 }
