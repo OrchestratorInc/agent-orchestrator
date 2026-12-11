@@ -357,12 +357,13 @@ func (s *Service) prFileSource(ctx context.Context, id domain.SessionID, number 
 // prWorkspaceRoot chooses the registered repository and remote matching the
 // PR's persisted provider repository. Workspace projects can contain child
 // repositories, and a fork checkout can keep the PR base repository on a
-// non-origin remote.
+// non-origin remote. A remote can still use a renamed repository's old name.
 func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (string, string, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
 		return "", "", err
 	}
+	renames := s.repositoryRenames(ctx)
 	if len(rows) == 0 {
 		rows = []domain.SessionWorktreeRecord{{WorktreePath: rec.Metadata.WorkspacePath}}
 	}
@@ -379,7 +380,7 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 			if urlErr != nil {
 				continue
 			}
-			if remoteURLMatchesPR(rawURL, pr) {
+			if remoteURLMatchesPR(rawURL, pr, renames) {
 				return row.WorktreePath, remote, nil
 			}
 		}
@@ -387,9 +388,25 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 	return "", "", apierr.NotFound("PR_SOURCE_REPOSITORY_NOT_FOUND", "No registered workspace repository matches the selected pull request")
 }
 
+// repositoryRenames maps "host/old-name" to the provider's current name for
+// each renamed or transferred repository, all lowercase. A failed read leaves
+// it empty, so remotes are matched by their literal names.
+func (s *Service) repositoryRenames(ctx context.Context) map[string]string {
+	rows, err := s.store.ListRepositoryRenames(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[r.Host+"/"+r.OldName] = r.Name
+	}
+	return out
+}
+
 // remoteURLMatchesPR reports whether a git remote URL is the PR's persisted
-// provider repository.
-func remoteURLMatchesPR(rawURL string, pr domain.PullRequest) bool {
+// provider repository, also when the remote still uses the repository's name
+// from before a rename or transfer, which the provider keeps redirecting.
+func remoteURLMatchesPR(rawURL string, pr domain.PullRequest, renames map[string]string) bool {
 	want := strings.Trim(strings.ToLower(pr.Repo), "/")
 	if want == "" {
 		return false
@@ -399,6 +416,9 @@ func remoteURLMatchesPR(rawURL string, pr domain.PullRequest) bool {
 		return false
 	}
 	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
+	if current, ok := renames[strings.ToLower(identity.Host)+"/"+got]; ok {
+		got = current
+	}
 	return strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want
 }
 

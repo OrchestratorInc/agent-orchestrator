@@ -494,18 +494,26 @@ func TestPRRemotePrefersOriginAndMatchesTheRepository(t *testing.T) {
 		"upstream": "git@github.com:acme/app.git",
 		"mirror":   "https://github.com/acme/app",
 	}
-	if got := prRemote(remotes, pr); got != "mirror" {
+	if got := prRemote(remotes, pr, nil); got != "mirror" {
 		t.Fatalf("prRemote = %q, want the first matching remote by name", got)
 	}
 	remotes["origin"] = "https://github.com/ACME/app.git"
-	if got := prRemote(remotes, pr); got != "origin" {
+	if got := prRemote(remotes, pr, nil); got != "origin" {
 		t.Fatalf("prRemote = %q, want origin", got)
 	}
-	if got := prRemote(map[string]string{"fork": "https://github.com/me/app.git"}, pr); got != "" {
+	if got := prRemote(map[string]string{"fork": "https://github.com/me/app.git"}, pr, nil); got != "" {
 		t.Fatalf("prRemote = %q, want no match", got)
 	}
-	if got := prRemote(remotes, domain.PullRequest{Provider: "github", Host: "github.com", TargetBranch: "main"}); got != "" {
+	if got := prRemote(remotes, domain.PullRequest{Provider: "github", Host: "github.com", TargetBranch: "main"}, nil); got != "" {
 		t.Fatalf("prRemote without a PR repository = %q, want no match", got)
+	}
+	// A remote can still use the repository's name from before a rename.
+	renamed := map[string]string{"origin": "https://github.com/Old-Owner/app.git"}
+	if got := prRemote(renamed, pr, nil); got != "" {
+		t.Fatalf("prRemote with no recorded rename = %q, want no match", got)
+	}
+	if got := prRemote(renamed, pr, map[string]string{"github.com/old-owner/app": "acme/app"}); got != "origin" {
+		t.Fatalf("prRemote through a recorded rename = %q, want origin", got)
 	}
 }
 

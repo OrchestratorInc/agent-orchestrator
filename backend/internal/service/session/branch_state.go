@@ -462,7 +462,7 @@ func branchBaseNames(ref string) (name, display string) {
 // own repository. A fork checkout keeps that repository on a remote other than
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
-	var remotes map[string]string
+	var remotes, renames map[string]string
 	read, readOK := false, false
 	for i := range targets {
 		if !targets[i].hasPR {
@@ -470,13 +470,14 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 		}
 		if !read {
 			remotes, readOK = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
+			renames = s.repositoryRenames(ctx)
 			read = true
 		}
 		if !readOK {
 			targets[i].remotesUnread = true
 			continue
 		}
-		if name := prRemote(remotes, targets[i].pr); name != "" {
+		if name := prRemote(remotes, targets[i].pr, renames); name != "" {
 			targets[i].prRef = "refs/remotes/" + name + "/" + strings.TrimSpace(targets[i].pr.TargetBranch)
 		}
 	}
@@ -484,8 +485,8 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 
 // prRemote names the remote whose URL is the PR's repository, preferring
 // origin when several are.
-func prRemote(remotes map[string]string, pr domain.PullRequest) string {
-	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr) {
+func prRemote(remotes map[string]string, pr domain.PullRequest, renames map[string]string) string {
+	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, renames) {
 		return defaultBranchRemote
 	}
 	names := make([]string, 0, len(remotes))
@@ -494,7 +495,7 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if remoteURLMatchesPR(remotes[name], pr) {
+		if remoteURLMatchesPR(remotes[name], pr, renames) {
 			return name
 		}
 	}

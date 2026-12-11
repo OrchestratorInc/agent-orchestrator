@@ -343,6 +343,32 @@ func TestPRFilesSelectMatchingChildRepository(t *testing.T) {
 	}
 }
 
+// A repository renamed or transferred on the provider keeps answering under
+// its old name, so a checkout's origin often still uses it. The PR is stored
+// under the current name, and its files still open through the recorded rename.
+func TestPRFilesMatchARemoteThatUsesTheRepositorysOldName(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/Old-Owner/repo.git")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	writeWorkspaceFile(t, repo, "README.md", "pull request\n")
+	runGit(t, repo, "commit", "-am", "pr change")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 7, URL: "https://github.com/new-owner/repo/pull/7", Provider: "github", Host: "github.com", Repo: "New-Owner/repo", TargetBranch: "main", BaseSHA: base, HeadSHA: head}}
+	svc := &Service{store: st}
+
+	var apiErr *apierr.Error
+	if _, err := svc.ListPRFiles(context.Background(), "ao-1", 7, ""); !errors.As(err, &apiErr) || apiErr.Code != "PR_SOURCE_REPOSITORY_NOT_FOUND" {
+		t.Fatalf("ListPRFiles without a recorded rename: err = %v, want PR_SOURCE_REPOSITORY_NOT_FOUND", err)
+	}
+	st.repositoryRenames = []domain.RepositoryRename{{Host: "github.com", OldName: "old-owner/repo", Name: "new-owner/repo"}}
+	files, err := svc.ListPRFiles(context.Background(), "ao-1", 7, "")
+	if err != nil || len(files.Files) != 1 || files.Files[0].Path != "README.md" {
+		t.Fatalf("files = %#v, err = %v; want README.md through the rename", files, err)
+	}
+}
+
 func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {
 	remoteRoot := t.TempDir()
 	upstream := filepath.Join(remoteRoot, "upstream.git")
