@@ -6330,20 +6330,32 @@ var ErrPromptSubmissionUnobserved = errors.New("prompt submission was not observ
 // boundary. Supported TUIs correlate the durable id through UserPromptSubmit;
 // a successful pane write alone never satisfies this method.
 func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+	_, err := m.SendSemanticTurn(ctx, id, message, clientMessageID)
+	return err
+}
+
+// SendSemanticTurn is SendSemantic that also returns the Chat turn the message
+// became ("" for a terminal session, which has no turns).
+func (m *Manager) SendSemanticTurn(ctx context.Context, id domain.SessionID, message, clientMessageID string) (string, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return ErrNotFound
+		return "", ErrNotFound
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
+		turnID, handled, sendErr := m.sendChatTurn(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
 		if !handled {
-			return ErrSemanticAcceptanceUnsupported
+			return "", ErrSemanticAcceptanceUnsupported
 		}
-		return sendErr
+		return turnID, sendErr
 	}
+	return "", m.sendSemanticTerminal(ctx, rec, id, message, clientMessageID)
+}
+
+// sendSemanticTerminal delivers semantic context to a terminal session.
+func (m *Manager) sendSemanticTerminal(ctx context.Context, rec domain.SessionRecord, id domain.SessionID, message, clientMessageID string) error {
 	receipts, ok := m.store.(semanticDeliveryStore)
 	if !ok {
 		return errors.Errorf("%w: durable delivery receipts are unavailable", ErrSemanticAcceptanceUnsupported)

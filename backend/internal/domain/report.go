@@ -143,6 +143,9 @@ type ReportRecord struct {
 	LastError          string
 	DeliveryBatchID    string
 	TargetSessionID    SessionID
+	// DeliveredTurnID is the recipient's Chat turn the report was delivered
+	// into, once acknowledged; empty for a terminal recipient or an older row.
+	DeliveredTurnID string
 }
 
 // ReportLane is the queue a report waits in.

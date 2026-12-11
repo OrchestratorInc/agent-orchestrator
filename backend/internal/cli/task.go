@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,13 +17,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // `ao task` is the scripted way for another tool or coding agent to hand
@@ -31,7 +36,8 @@ import (
 //
 // Exit codes: 0 the task started (running or done), 1 it failed,
 // 2 usage error only (the CLI-wide meaning), 3 it is waiting on the user, 4 a
-// wait ran out while the task was still queued (it will run; do not resend).
+// wait ran out while the task was still queued (it will run; do not resend),
+// 5 the daemon refused the request (agent token or grant limit).
 // A task outcome never goes through usageError, so these are not counted as
 // usage errors.
 
@@ -57,6 +63,9 @@ const (
 )
 
 const defaultTaskTimeout = 120 * time.Second
+
+// taskTimeoutDefaults is how --timeout's help names its defaults.
+const taskTimeoutDefaults = "2m; 30m with --until done"
 
 // taskGuidanceTimeout bounds the optional sign-in guidance lookup.
 var taskGuidanceTimeout = 5 * time.Second
@@ -97,14 +106,138 @@ type taskResult struct {
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
+	// activity is the session's activity state at that reading (not printed).
+	activity string
+	// turnSince is when the task's turn started, or was requested when the
+	// start is unknown (Chat only; not printed).
+	turnSince time.Time
 	// waitTimedOut marks a result a wait gave up on (not printed).
 	waitTimedOut bool
 	// waitInterrupted marks a wait its caller stopped (not printed).
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
-	sess   *taskSession
-	cause  error
+	// reply is the agent's final reply to a done task, as recorded (printed
+	// only by `--until done`).
+	reply string
+	// replyCommand prints the full reply when it had to be shortened.
+	replyCommand string
+	// replyByOffset: replyCommand selects the reply by its offset from the
+	// newest turn, the only selector session history has, so a turn recorded
+	// after the wait shifts it.
+	replyByOffset bool
+	// workers are the workers an orchestrator task started, each at its
+	// latest reading (printed only by `--until done`).
+	workers []taskWorkerReport
+	// untilDoneTimedOut marks a `--until done` wait that ended while the task
+	// was still in progress (not printed).
+	untilDoneTimedOut bool
+	// followUp: the orchestrator turns its workers' reports started after the
+	// task's turn (read by `--until done`; not printed).
+	followUp taskFollowUp
+	// pendingReports names the task's workers whose report has not reached
+	// the orchestrator yet; reportsKnown says the daemon reports delivery
+	// state at all (read by `--until done`; not printed).
+	pendingReports []string
+	// unseenReportTurns names workers whose delivered report went into an
+	// orchestrator turn the conversation read did not show yet.
+	unseenReportTurns []string
+	// undeliveredReports names workers whose report the daemon gave up on.
+	undeliveredReports []string
+	reportsKnown       bool
+	// allReported: every worker has a final report the orchestrator received.
+	allReported bool
+	// reportsTracked: the daemon records the turn each report is delivered
+	// into, and the report list was read this time.
+	reportsTracked bool
+	// reportsAnswered: every worker's final report was delivered into an
+	// orchestrator turn this reading's conversation shows finished, so nothing
+	// about those reports is still on its way (read by `--until done`).
+	reportsAnswered bool
+	// reportsReadFailed: the report list could not be read this time.
+	reportsReadFailed bool
+	// reportsUnknown: no report-list read has succeeded during this wait.
+	reportsUnknown bool
+	// goneWorkers: the orchestrator finished and the only workers not done
+	// can no longer be read (for example deleted sessions); not printed.
+	goneWorkers []string
+	sess        *taskSession
+	cause       error
+}
+
+// taskWorkerReport is one worker of an orchestrator task in `--until done`
+// output.
+type taskWorkerReport struct {
+	SessionID      string `json:"sessionId"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason"`
+	Reply          string `json:"reply"`
+	ReplyTruncated bool   `json:"replyTruncated"`
+	// replyCommand prints the worker's full reply (not printed).
+	replyCommand string
+	// replyByOffset: replyCommand selects the reply by its offset from the
+	// newest turn, as taskResult.replyByOffset (not printed).
+	replyByOffset bool
+	// turnSince is when the worker's latest turn started, or was requested
+	// when the start is unknown (not printed); zero when unknown. A report
+	// counts for that turn only if it was written at or after it.
+	turnSince time.Time
+	// turnUnknown: the worker was read, but which turn it is on is not known
+	// (a terminal worker), so two readings cannot show it stayed on one turn.
+	turnUnknown bool
+}
+
+// taskDoneJSON is the --json shape of `--until done`: the stable task fields
+// plus the final reply and the workers. URL, Agent, Model and Effort appear
+// as in taskResult; every other field is always present.
+type taskDoneJSON struct {
+	Status         string             `json:"status"`
+	TaskID         string             `json:"taskId"`
+	SessionIDs     []string           `json:"sessionIds"`
+	URL            string             `json:"url,omitempty"`
+	Reason         string             `json:"reason"`
+	Fix            string             `json:"fix"`
+	Agent          *taskPick          `json:"agent,omitempty"`
+	Model          *taskPick          `json:"model,omitempty"`
+	Effort         *taskPick          `json:"effort,omitempty"`
+	Reply          string             `json:"reply"`
+	ReplyTruncated bool               `json:"replyTruncated"`
+	Workers        []taskWorkerReport `json:"workers"`
+}
+
+// What a wait waits for: the default confirms the task started; done waits
+// until it finished, failed or needs the user.
+const (
+	taskUntilStarted = "started"
+	taskUntilDone    = "done"
+)
+
+// defaultTaskDoneTimeout is how long `--until done` waits by default: long
+// enough for a typical task to finish.
+const defaultTaskDoneTimeout = 30 * time.Minute
+
+// taskDonePollInterval paces status reads while waiting for a task to finish.
+var taskDonePollInterval = 2 * time.Second
+
+// taskReplyCap and taskWorkerReplyCap bound the replies `--until done`
+// prints, in characters; a longer reply keeps its start and end.
+var (
+	taskReplyCap       = 8000
+	taskWorkerReplyCap = 2000
+)
+
+// parseTaskUntil validates an --until value.
+func parseTaskUntil(cmd *cobra.Command, until string, timeout *time.Duration) (bool, error) {
+	switch strings.TrimSpace(until) {
+	case taskUntilStarted, "":
+		return false, nil
+	case taskUntilDone:
+		if !cmd.Flags().Changed("timeout") {
+			*timeout = defaultTaskDoneTimeout
+		}
+		return true, nil
+	}
+	return false, usageError{fmt.Errorf("invalid --until %q: use %q or %q", until, taskUntilStarted, taskUntilDone)}
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
@@ -123,11 +256,13 @@ type taskStartOptions struct {
 	base    string
 	worker  bool
 	wait    bool
+	until   string
 	timeout time.Duration
 	json    bool
 }
 
 type taskWaitOptions struct {
+	until   string
 	timeout time.Duration
 	json    bool
 }
@@ -145,10 +280,15 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again,\n" +
 			"5 refused by the caller's grant or agent token (level too low, project outside its limit, action not in the catalog,\n" +
 			"or an invalid token); do not retry.\n" +
-			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
+			"--wait and `ao task wait` confirm the task started; add --until done to wait until it finished.\n" +
+			"With --until done: 0 done (the agent's reply is printed), 1 failed, 3 waiting on the user,\n" +
+			"4 still in progress when the wait ended (default 30m); run `ao task wait <id> --until done` again.\n" +
+			"A turn that left a background task running is not done until that task ends.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input. Once start has read the session, it also prints\n" +
-			"agent, model and effort, each {value, source}; an empty value's source is \"agent default\" or \"pending\".",
+			"agent, model and effort, each {value, source}; an empty value's source is \"agent default\" or \"pending\".\n" +
+			"With --until done it also has reply (the agent's final reply, \"\" unless done), replyTruncated, and workers\n" +
+			"([{sessionId, status, reason, reply, replyTruncated}] for an orchestrator task, else []).",
 		// Runnable so a mistyped subcommand (`ao task statuz`) is a usage
 		// error, exit 2, instead of help with exit 0. Bare `ao task` shows help.
 		Args: cobra.ArbitraryArgs,
@@ -179,6 +319,13 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if opts.timeout <= 0 {
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			}
+			if cmd.Flags().Changed("until") && !opts.wait {
+				return usageError{fmt.Errorf("--until applies only with --wait")}
+			}
+			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
+			if err != nil {
+				return err
+			}
 			// The orchestrator picks agents and branches for the workers it
 			// starts, so nothing could enforce these flags on that path.
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
@@ -200,23 +347,39 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			}
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
-			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
+			inProgress := res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning
+			switch {
+			case !opts.wait || res.waitTimedOut:
+			case untilDone && (inProgress || res.Status == taskStatusDone ||
+				((res.Status == taskStatusNeedsInput || res.Status == taskStatusFailed) && len(res.workers) > 0)):
+				// A done start reading still goes through the completion
+				// rules (an orchestrator may be answering its workers), and a
+				// worker-derived outcome is read again with completion-mode
+				// worker attribution (a reused worker's other work is not
+				// this task's).
+				res = ctx.waitTaskDone(runCtx, res, opts.timeout)
+			case inProgress:
 				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
 			if res.sess != nil {
 				agent, model, effort := taskPicks(*res.sess, cfg, opts)
 				res.Agent, res.Model, res.Effort = &agent, &model, &effort
 			}
+			if untilDone {
+				return ctx.writeTaskDoneResult(cmd, res, opts.json)
+			}
 			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVarP(&opts.project, "project", "p", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
-	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator")
-	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (requires --worker; default: the project's worker agent)")
-	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
+	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator ")
+	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (worker tasks only; default: the project's worker agent)")
+	f.StringVar(&opts.base, "base", "", "Base branch for the worker (worker tasks only; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
+	f.StringVar(&opts.until, "until", taskUntilStarted, "With --wait: \"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
+	f.Lookup("timeout").DefValue = taskTimeoutDefaults // one help line for both defaults
 	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -253,13 +416,22 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			if opts.timeout <= 0 {
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			}
+			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
+			if err != nil {
+				return err
+			}
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if untilDone {
+				return ctx.writeTaskDoneResult(cmd, ctx.waitTaskDone(runCtx, taskResult{TaskID: id.String()}, opts.timeout), opts.json)
+			}
 			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout)
 			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
+	cmd.Flags().StringVar(&opts.until, "until", taskUntilStarted, "\"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
+	cmd.Flags().Lookup("timeout").DefValue = taskTimeoutDefaults
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -274,6 +446,10 @@ type taskID struct {
 	// Used for the workers an orchestrator task started (never printed): an
 	// orchestrator can send a worker follow-up work after its first turn.
 	latest bool
+	// untilDone reads the task as `--until done` does (never printed): the
+	// workers its orchestrator's report-answer turns start count too, and a
+	// session whose background tasks still run is not done.
+	untilDone bool
 }
 
 // terminalTaskTurnPrefix marks a task sent to a terminal (TUI) session, which
@@ -422,39 +598,51 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 		if err := writeJSON(out, res); err != nil {
 			return err
 		}
-	} else {
-		line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
-		if res.TaskID == "" {
-			line = "task: " + res.Status
-		}
-		if res.Reason != "" {
-			line += " (" + res.Reason + ")"
-		}
-		if _, err := fmt.Fprintln(out, line); err != nil {
+	} else if err := writeTaskLines(out, res); err != nil {
+		return err
+	}
+	return taskResultExit(res)
+}
+
+// writeTaskLines prints a task result's status, sessions, picks and
+// fix lines.
+func writeTaskLines(out io.Writer, res taskResult) error {
+	line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
+	if res.TaskID == "" {
+		line = "task: " + res.Status
+	}
+	if res.Reason != "" {
+		line += " (" + res.Reason + ")"
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
+		return err
+	}
+	if len(res.SessionIDs) > 0 {
+		if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
 			return err
 		}
-		if len(res.SessionIDs) > 0 {
-			if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
-				return err
-			}
+	}
+	for _, pick := range []struct {
+		what string
+		p    *taskPick
+	}{{"agent", res.Agent}, {"model", res.Model}, {"effort", res.Effort}} {
+		if pick.p == nil {
+			continue
 		}
-		for _, pick := range []struct {
-			what string
-			p    *taskPick
-		}{{"agent", res.Agent}, {"model", res.Model}, {"effort", res.Effort}} {
-			if pick.p == nil {
-				continue
-			}
-			if _, err := fmt.Fprintf(out, "  %s: %s\n", pick.what, pick.p); err != nil {
-				return err
-			}
-		}
-		if res.Fix != "" {
-			if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
-				return err
-			}
+		if _, err := fmt.Fprintf(out, "  %s: %s\n", pick.what, pick.p); err != nil {
+			return err
 		}
 	}
+	if res.Fix != "" {
+		if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// taskResultExit maps a task result to its exit code.
+func taskResultExit(res taskResult) error {
 	msg := res.Reason
 	if res.Fix != "" {
 		msg += "; " + res.Fix
@@ -464,6 +652,10 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause}
 	case taskStatusNeedsInput:
 		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
+	}
+	if res.untilDoneTimedOut {
+		// Still in progress when the wait ended: never a retry.
+		return taskExitError{code: taskExitStillQueued, msg: "task still in progress: " + msg}
 	}
 	if res.waitTimedOut {
 		// Submitted, not confirmed before --timeout ran out: never a retry.
@@ -624,7 +816,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
 		case errors.As(err, &apiErr):
-			return c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err)
+			return c.unsupportedModelFix(ctx, project, "worker", workerAgent, err, c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err))
 		case err != nil:
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice").withCause(err)
@@ -651,7 +843,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		if project.Config != nil {
 			agent = strings.TrimSpace(project.Config.Orchestrator.Agent)
 		}
-		return c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err)
+		return c.unsupportedModelFix(ctx, project, "orchestrator", agent, err, c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err))
 	}
 	orchestratorID := strings.TrimSpace(ensured.Orchestrator.ID)
 	if orchestratorID == "" {
@@ -796,6 +988,55 @@ func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, 
 	return failedTask("", sessions, fmt.Sprintf("%s: %s", action, err.Error()), "").withCause(err)
 }
 
+// unsupportedModelFix gives a spawn the daemon refused for its model
+// (UNSUPPORTED_MODEL) a fix. No session exists to switch, so it names the
+// setting the model came from, with the first model the agent lists for this
+// account. A role's own model overrides the project's, so when the role has
+// one, changing the project's model would not help.
+func (c *commandContext) unsupportedModelFix(ctx context.Context, project projectDetails, role, agent string, err error, res taskResult) taskResult {
+	projectID := project.ID
+	var apiErr apiResponseError
+	if res.Fix != "" || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "UNSUPPORTED_MODEL" {
+		return res
+	}
+	agent = strings.TrimSpace(agent)
+	// The daemon applies a role's own model only when the role names no agent
+	// or names this one (effectiveAgentConfig); otherwise the refused model is
+	// the project's.
+	roleModel, refused := "", ""
+	if project.Config != nil {
+		ro := project.Config.Worker
+		if role == "orchestrator" {
+			ro = project.Config.Orchestrator
+		}
+		if roleAgent := strings.TrimSpace(ro.Agent); roleAgent == "" || agent == "" || roleAgent == agent {
+			roleModel = ro.AgentConfig.Model
+		}
+		refused = strings.TrimSpace(project.Config.AgentConfig.Model)
+	}
+	if rm := strings.TrimSpace(roleModel); rm != "" {
+		refused = rm
+	}
+	model := "<model>"
+	if agent != "" {
+		if catalog, err := c.fetchAgentModels(ctx, agent, projectID); err == nil {
+			// Never suggest the model that was just refused.
+			if ids := catalog.usable(refused); len(ids) > 0 {
+				model = ids[0]
+			}
+		}
+	}
+	if roleModel = strings.TrimSpace(roleModel); roleModel != "" {
+		res.Fix = fmt.Sprintf("the project's %s model, %s, overrides the project model: change it to one this account can use, such as %s, in the project's settings in the Orchestrator app, then start the task again", role, roleModel, model)
+	} else {
+		res.Fix = fmt.Sprintf("set a model this account can use with `ao project set-config %s --model %s`, then start the task again", projectID, model)
+	}
+	if agent != "" {
+		res.Fix += fmt.Sprintf("; `ao agent models %s` lists them", agent)
+	}
+	return res
+}
+
 // preflightTaskAgent re-checks an agent's sign-in now. Only a definite answer
 // stops the task: "configured" and "unknown" go ahead, and the first turn is
 // the authoritative check.
@@ -865,6 +1106,7 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 // taskSession is the part of GET /sessions/{id} a task status needs.
 type taskSession struct {
 	ID             string    `json:"id"`
+	ProjectID      string    `json:"projectId"`
 	URL            string    `json:"url"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
@@ -875,18 +1117,27 @@ type taskSession struct {
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
-	Activity       struct {
+	// LastTurnError is the error the session's newest turn ended on, as the
+	// agent reported it ("model_not_found: ..."). Read here for a terminal
+	// session only; an older daemon does not send it for one.
+	LastTurnError string `json:"lastTurnError"`
+	// Status is the daemon's derived status; "no_signal" marks a terminal
+	// session whose agent has reported no activity since it started.
+	Status   string `json:"status"`
+	Activity struct {
 		State          string    `json:"state"`
 		LastActivityAt time.Time `json:"lastActivityAt"`
 	} `json:"activity"`
 }
 
 type taskTurn struct {
-	ID            string `json:"id"`
-	State         string `json:"state"`
-	RetryOfTurnID string `json:"retryOfTurnId"`
-	ErrorMessage  string `json:"errorMessage"`
-	FailureCode   string `json:"failureCode"`
+	ID            string     `json:"id"`
+	State         string     `json:"state"`
+	RequestedAt   time.Time  `json:"requestedAt"`
+	StartedAt     *time.Time `json:"startedAt"`
+	RetryOfTurnID string     `json:"retryOfTurnId"`
+	ErrorMessage  string     `json:"errorMessage"`
+	FailureCode   string     `json:"failureCode"`
 }
 
 type taskActivity struct {
@@ -895,6 +1146,17 @@ type taskActivity struct {
 	ActivityKind string         `json:"activityKind"`
 	Status       string         `json:"status"`
 	Detail       map[string]any `json:"detail"`
+}
+
+// taskMessage is the part of a conversation message a task's reply needs.
+type taskMessage struct {
+	ID              string `json:"id"`
+	TurnID          string `json:"turnId"`
+	Sequence        int64  `json:"sequence"`
+	Role            string `json:"role"`
+	Origin          string `json:"origin"`
+	SenderSessionID string `json:"senderSessionId"`
+	Text            string `json:"text"`
 }
 
 type taskBatchedDelivery struct {
@@ -909,7 +1171,563 @@ type taskConversation struct {
 	OldestSequence    int64                 `json:"oldestSequence"`
 	BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
 	Turns             []taskTurn            `json:"turns"`
+	Messages          []taskMessage         `json:"messages"`
 	Activities        []taskActivity        `json:"activities"`
+}
+
+// finalReply is the text and sequence of the last assistant message of a
+// turn (sequence -1 when there is none).
+func (conv *taskConversation) finalReply(turnID string) (string, int64) {
+	reply, seq := "", int64(-1)
+	for _, msg := range conv.Messages {
+		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence >= seq {
+			reply, seq = msg.Text, msg.Sequence
+		}
+	}
+	return reply, seq
+}
+
+// taskFollowUp describes the orchestrator turns that its workers' reports
+// started after the task's own turn.
+type taskFollowUp struct {
+	// pending names a follow-up turn that is still queued or running.
+	pending string
+	// reply and replySequence are the last reply of a finished follow-up turn.
+	reply         string
+	replySequence int64
+	// failed names a follow-up turn that failed, was interrupted or was
+	// cancelled before it answered.
+	failed string
+	// asks names a running follow-up turn that waits on the user's answer or
+	// approval.
+	asks string
+	// spawned are the workers the follow-up turns started; spawnedCurrent
+	// leaves out those of a follow-up attempt a retry superseded.
+	spawned, spawnedCurrent []string
+	// released are workers that finished their part of this task (a report
+	// turn answered their done report) and were then given other work.
+	released map[string]bool
+}
+
+// workerStartedAfter says whether a worker's latest turn was requested while
+// a given orchestrator turn ran: after from and, when until is not zero,
+// before until (when the orchestrator's next turn started). ok is false when
+// that cannot be read.
+type workerStartedAfter func(worker string, from, until time.Time) (during, ok bool)
+
+// workerReportState is what the daemon's report list says about a task's
+// workers' reports.
+type workerReportState struct {
+	// pending: workers with a report not yet delivered to the orchestrator.
+	pending []string
+	// undelivered: workers whose report the daemon gave up on.
+	undelivered []string
+	// known: the daemon reports delivery state (some report carries it).
+	known bool
+	// tracked: the daemon records the turn each report is delivered into.
+	tracked bool
+	// allReported: every worker has a final report (done, needs input or
+	// stuck) that reached the orchestrator.
+	allReported bool
+	// answered: allReported, each worker's latest final report is done, and
+	// the daemon named the orchestrator turn each went into, and every such
+	// turn has finished.
+	answered bool
+	// readFailed: the list could not be read.
+	readFailed bool
+	// unseen: workers whose acknowledged report names an orchestrator turn
+	// the conversation read does not show yet (the report list was read
+	// after it): that turn may still be answering.
+	unseen []string
+}
+
+// reportRow is one report in the daemon's report list.
+type reportRow struct {
+	SessionID     string    `json:"sessionId"`
+	State         string    `json:"state"`
+	DeliveryState string    `json:"deliveryState"`
+	CreatedAt     time.Time `json:"createdAt"`
+	// DeliveredTurnID is the orchestrator turn the report went into, once
+	// delivered. An older daemon does not send it.
+	DeliveredTurnID string `json:"deliveredTurnId"`
+}
+
+// reportList is one read of a project's reports.
+type reportList struct {
+	rows []reportRow
+	// read: the list was read. readFailed: the read failed for any reason but
+	// a missing route (an older daemon without the route is neither).
+	read, readFailed bool
+	// tracked: the daemon records each delivered report's turn.
+	tracked bool
+	// refusal: the read was refused by the grant or the token; it will not
+	// clear on the next poll.
+	refusal error
+}
+
+// readReports reads the project's reports once per status reading, only those
+// written since the task's turn was requested: earlier ones cannot belong to
+// it. Other sessions' reports in that window are kept, since a turn that also
+// carries them was shared with other work. An older daemon ignores since and
+// returns them all, which reads the same.
+func (c *commandContext) readReports(ctx context.Context, projectID string, since time.Time) reportList {
+	if projectID == "" || c.onCloud() {
+		// The Cloud client has no reports today, so there are none to wait on.
+		return reportList{}
+	}
+	var out struct {
+		Reports              []reportRow `json:"reports"`
+		RecordsDeliveredTurn bool        `json:"recordsDeliveredTurn"`
+	}
+	query := url.Values{"projectId": {projectID}}
+	if !since.IsZero() {
+		// A margin for timestamps stored at a coarser precision.
+		query.Set("since", since.Add(-reportSinceMargin).UTC().Format(time.RFC3339Nano))
+	}
+	if err := c.getJSON(ctx, "reports?"+query.Encode(), &out); err != nil {
+		// A route an older daemon lacks says nothing is tracked. Any other
+		// failure (a 503, a refusal, a body that does not decode) says nothing
+		// at all, so completion stays provisional until a read succeeds.
+		var apiErr apiResponseError
+		missingRoute := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed)
+		out := reportList{readFailed: !missingRoute}
+		if refusedByGrant(err) {
+			out.refusal = err
+		}
+		return out
+	}
+	return reportList{rows: out.Reports, read: true, tracked: out.RecordsDeliveredTurn}
+}
+
+// reportSinceMargin widens the report read's since bound.
+const reportSinceMargin = time.Minute
+
+// deliveredTurns maps each orchestrator turn to the reports the daemon
+// delivered into it. ok is false when the list does not say this for every
+// delivered report of workers (an older daemon that does not record delivery
+// state or turns, or reports delivered before it recorded turns): then the
+// turns' text is read instead.
+func (l reportList) deliveredTurns(workers []string) (map[string][]workerReportLine, bool) {
+	if !l.read {
+		return nil, false
+	}
+	turns := map[string][]workerReportLine{}
+	for _, r := range l.rows {
+		if r.DeliveryState == "" && slices.Contains(workers, r.SessionID) {
+			// A worker's row without delivery state (an older daemon) does
+			// not say where its report went.
+			return nil, false
+		}
+		if r.DeliveryState != "acknowledged" {
+			continue
+		}
+		if r.DeliveredTurnID == "" {
+			if slices.Contains(workers, r.SessionID) {
+				return nil, false
+			}
+			continue
+		}
+		turns[r.DeliveredTurnID] = append(turns[r.DeliveredTurnID], workerReportLine{state: r.State, worker: r.SessionID})
+	}
+	return turns, true
+}
+
+// doneReporters names the sessions with a done report in the list, or nil
+// when the list was not read (then report headers are taken as written).
+func (l reportList) doneReporters() map[string]bool {
+	if !l.read {
+		return nil
+	}
+	done := map[string]bool{}
+	for _, r := range l.rows {
+		if r.State == "done" {
+			done[r.SessionID] = true
+		}
+	}
+	return done
+}
+
+// workerReports sums up the task's workers' reports in the list. An empty
+// list, or one without delivery state (an older daemon), is not known, so
+// the wait keeps its fixed settle time.
+func (l reportList) workerReports(workers []string, readings []taskWorkerReport, conv *taskConversation) workerReportState {
+	st := workerReportState{readFailed: l.readFailed, known: l.tracked, tracked: l.tracked}
+	if !l.read {
+		return st
+	}
+	since := map[string]time.Time{}
+	for _, r := range readings {
+		since[r.SessionID] = r.turnSince
+	}
+	reported := map[string]bool{}
+	// answered: workers whose latest final report is done and went into a
+	// turn that has finished. latest: when that report was written.
+	answered := map[string]bool{}
+	latest := map[string]time.Time{}
+	for _, r := range l.rows {
+		if r.DeliveryState != "" {
+			st.known = true
+		}
+		if !slices.Contains(workers, r.SessionID) {
+			continue
+		}
+		switch r.DeliveryState {
+		case "pending", "claimed":
+			if !slices.Contains(st.pending, r.SessionID) {
+				st.pending = append(st.pending, r.SessionID)
+			}
+		case "failed", "abandoned":
+			if !slices.Contains(st.undelivered, r.SessionID) {
+				st.undelivered = append(st.undelivered, r.SessionID)
+			}
+		case "acknowledged":
+			// Any report delivered into a turn this reading does not show (a
+			// final report or a checkpoint) may still be being answered,
+			// whichever turn of the worker wrote it. Checked before the turn
+			// filter: a terminal worker's turn start is not known.
+			if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
+				st.unseen = append(st.unseen, r.SessionID)
+			}
+			// A final report counts only for the worker's latest turn: one
+			// written for an earlier turn says nothing about this one.
+			t := since[r.SessionID]
+			if t.IsZero() || r.CreatedAt.Before(t) {
+				continue
+			}
+			switch r.State {
+			case "done", "needs_input", "stuck":
+				reported[r.SessionID] = true
+				if r.CreatedAt.Before(latest[r.SessionID]) {
+					break
+				}
+				latest[r.SessionID] = r.CreatedAt
+				// Only a done report answered by a finished turn settles the
+				// worker at once. After a needs_input or stuck report the
+				// worker may go on in the same turn and file another report
+				// after this list was read, so that needs a second reading.
+				answered[r.SessionID] = r.State == "done" && r.DeliveredTurnID != "" && conv.turnFinished(r.DeliveredTurnID)
+			}
+		}
+	}
+	st.allReported = st.known && len(st.pending) == 0
+	st.answered = st.allReported
+	for _, w := range workers {
+		if !reported[w] {
+			st.allReported = false
+		}
+		if !answered[w] {
+			st.answered = false
+		}
+	}
+	st.answered = st.answered && st.allReported && len(st.unseen) == 0
+	return st
+}
+
+// workerReportsHeader starts the message the daemon sends an orchestrator
+// with its workers' reports; each report links its worker as
+// "(ao://sessions/<project>/<worker>)".
+const workerReportsHeader = report.ReportsHeader
+
+// workerReportsEnvelope opens the reports the daemon appends to a person's
+// message when one arrives while reports wait for delivery, as
+// "\n\n<ao-worker-reports>\n...\n</ao-worker-reports>" at the message's end.
+const (
+	workerReportsEnvelope      = report.ChatReportOpen
+	workerReportsEnvelopeClose = report.ChatReportClose
+)
+
+// workerReportLine is one report in a worker-report message: its state and
+// the worker it came from.
+type workerReportLine struct{ state, worker string }
+
+// parseWorkerReports reads the reports in a worker-report message, from each
+// report's header line ("[state] [label](ao://sessions/<project>/<worker>)").
+// Links inside a report's note are not headers and do not count.
+func parseWorkerReports(text string) []workerReportLine {
+	// Reports arrive as their own message, or appended to a person's next
+	// message inside a <ao-worker-reports> envelope; only that part counts.
+	// The daemon appends the envelope last, so the last opening tag before
+	// the closing one at the end is it; an earlier mention of the tag in the
+	// person's own text is not.
+	if strings.HasSuffix(text, workerReportsEnvelopeClose) {
+		if i := strings.LastIndex(text, "\n\n"+workerReportsEnvelope+"\n"); i >= 0 {
+			text = text[i+len("\n\n"+workerReportsEnvelope+"\n") : len(text)-len(workerReportsEnvelopeClose)]
+		}
+	}
+	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
+		return nil
+	}
+	var lines []workerReportLine
+	for _, m := range workerReportHeaderLine.FindAllStringSubmatch(text, -1) {
+		id, err := url.PathUnescape(m[2])
+		if err != nil {
+			id = m[2]
+		}
+		lines = append(lines, workerReportLine{state: m[1], worker: id})
+	}
+	return lines
+}
+
+// workerReportHeaderLine matches a report's header line; the label may hold
+// escaped brackets.
+var workerReportHeaderLine = regexp.MustCompile(`(?m)^\[([a-z_]+)\] \[(?:\\.|[^\]\\])*\]\(ao://sessions/[^/()\s]+/([^/()\s]+)\)`)
+
+// classifyReportMessage says whether msg carries a report from one of
+// workers (fromUs), whether it carries anything else (foreign: a person's
+// message, or reports from other sessions), and which of workers reported
+// done in it (only those confirmedDone lists, when it is not nil).
+func classifyReportMessage(msg taskMessage, workers []string, confirmedDone map[string]bool) (fromUs, foreign bool, done []string) {
+	if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
+		fromUs = true
+	}
+	for _, line := range parseWorkerReports(msg.Text) {
+		if !slices.Contains(workers, line.worker) {
+			foreign = true
+			continue
+		}
+		fromUs = true
+		// A worker's note is copied into the message as written, so a
+		// header-shaped line can appear in it; a done header counts only when
+		// the report list has a done report from that worker.
+		if line.state == "done" && (confirmedDone == nil || confirmedDone[line.worker]) && !slices.Contains(done, line.worker) {
+			done = append(done, line.worker)
+		}
+	}
+	if !fromUs || msg.Origin == "human" {
+		foreign = true
+	}
+	return fromUs, foreign, done
+}
+
+// deliveredReportTurn reads one orchestrator turn by the reports the daemon
+// delivered into it (or into turns batched into it, or the turns it retries): fromUs when it carries a
+// report from one of workers, or a message one of them sent; foreign when it
+// also carries something else (another session's report, or a person's
+// message); done names workers whose done report it carries; reporting names
+// every session it carries a report from.
+func deliveredReportTurn(turnID string, sources []string, msgs []taskMessage, workers []string, delivered map[string][]workerReportLine) (fromUs, foreign bool, done, reporting []string) {
+	lines := slices.Clone(delivered[turnID])
+	for _, id := range sources {
+		lines = append(lines, delivered[id]...)
+	}
+	for _, line := range lines {
+		reporting = append(reporting, line.worker)
+		if !slices.Contains(workers, line.worker) {
+			foreign = true
+			continue
+		}
+		fromUs = true
+		if line.state == "done" && !slices.Contains(done, line.worker) {
+			done = append(done, line.worker)
+		}
+	}
+	for _, msg := range msgs {
+		// The report list is read from shortly before the task's turn, so a
+		// report written earlier and delivered into this turn has no row
+		// here; its header in the turn's text still shows the other work.
+		for _, line := range parseWorkerReports(msg.Text) {
+			if !slices.Contains(workers, line.worker) {
+				foreign = true
+			}
+		}
+		switch {
+		case msg.Origin == "human":
+			foreign = true
+		case slices.Contains(workers, msg.SenderSessionID):
+			fromUs = true
+		case msg.SenderSessionID != "":
+			// Another session's message, even one a worker's report was
+			// delivered with: what it starts may be that session's work.
+			foreign = true
+		case len(lines) == 0:
+			// Neither a report nor one of the workers: other work.
+			foreign = true
+		}
+	}
+	return fromUs, foreign, done, reporting
+}
+
+// workerFollowUps reads the turns after turnID that carry reports from the
+// task's workers. Turns that carry none, such as another task's brief, are
+// skipped, not a stop: a report turn can come after them. The orchestrator
+// often gives its final answer in a report turn. startedAfter tells whether a
+// finished worker took up new work after a turn for other work arrived; nil
+// releases it as soon as such a turn arrives.
+//
+// delivered, when not nil, names the reports the daemon delivered into each
+// turn, and is what decides which turns carry this task's reports. Without
+// it (an older daemon) the turns' text is read for report headers.
+func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool, delivered map[string][]workerReportLine, startedAfter workerStartedAfter) taskFollowUp {
+	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
+	selected := -1
+	for i, turn := range conv.Turns {
+		if turn.ID == turnID {
+			selected = i
+		}
+	}
+	if selected < 0 {
+		return out
+	}
+	// Scan from the first attempt of the task's retry chain: an earlier
+	// attempt's report turns (which ran before the selected retry) can start
+	// workers that are still this task's. The attempts themselves are the
+	// task, not follow-ups.
+	attempts := map[string]bool{}
+	start := selected
+	for i := selected; i >= 0 && !attempts[conv.Turns[i].ID]; {
+		attempts[conv.Turns[i].ID] = true
+		start = min(start, i)
+		if conv.Turns[i].RetryOfTurnID == "" {
+			break
+		}
+		i = conv.findTurn(conv.Turns[i].RetryOfTurnID)
+	}
+	// A report batched into another turn's input (a steer, or a queue drain)
+	// is answered by that host turn: read it with the host's own messages.
+	batched := map[string]bool{}
+	hosted := map[string][]taskMessage{}
+	hostedTurns := map[string][]string{}
+	for _, b := range conv.BatchedDeliveries {
+		if b.DeliveredWithTurnID == "" {
+			continue
+		}
+		batched[b.TurnID] = true
+		hostedTurns[b.DeliveredWithTurnID] = append(hostedTurns[b.DeliveredWithTurnID], b.TurnID)
+		for _, msg := range conv.Messages {
+			if msg.TurnID == b.TurnID && msg.Role == "user" {
+				hosted[b.DeliveredWithTurnID] = append(hosted[b.DeliveredWithTurnID], msg)
+			}
+		}
+	}
+	accepted := maps.Clone(attempts)
+	spawnedBy := map[string][]string{}
+	superseded := map[string]bool{}
+	doneIn := map[string][]string{}
+	// finished: workers whose done report a completed report turn answered.
+	// Once a turn for other work follows and the worker's latest turn started
+	// after it, the worker is released: the orchestrator reused it for that
+	// work, so its later reports are not this task's. A worker this task sent
+	// more work before that turn (an answer to its done report) is still on
+	// this task, so it is kept, and so is one whose turns cannot be read.
+	finished := map[string]bool{}
+	// sources: the turns whose delivered reports a turn carries: those
+	// batched into it and, for a retry, the turns it copies. The daemon
+	// records a report against the turn it went into, so a retry carries the
+	// same reports with none recorded against its own id.
+	sources := map[string][]string{}
+	var order []string
+	for i, turn := range conv.Turns[start+1:] {
+		if batched[turn.ID] || attempts[turn.ID] {
+			continue
+		}
+		// A report turn that ran before the selected attempt counts for the
+		// workers it started, but its reply and outcome are older than the
+		// selected attempt's own.
+		earlier := start+1+i < selected
+		eligible := slices.DeleteFunc(slices.Clone(workers), func(w string) bool { return out.released[w] })
+		// ours: the turn carries a report from this task's workers (or retries
+		// one that did). foreign: it also carries something else, so what it
+		// starts may belong to that other work.
+		ours, foreign := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
+		done := slices.Clone(doneIn[turn.RetryOfTurnID])
+		msgs := slices.Clone(hosted[turn.ID])
+		for _, msg := range conv.Messages {
+			if msg.TurnID == turn.ID && msg.Role == "user" {
+				msgs = append(msgs, msg)
+			}
+		}
+		var reporting []string
+		sources[turn.ID] = slices.Clone(hostedTurns[turn.ID])
+		if turn.RetryOfTurnID != "" {
+			sources[turn.ID] = append(append(sources[turn.ID], turn.RetryOfTurnID), sources[turn.RetryOfTurnID]...)
+		}
+		if delivered != nil {
+			fromUs, other, d, r := deliveredReportTurn(turn.ID, sources[turn.ID], msgs, eligible, delivered)
+			ours, foreign = ours || fromUs, foreign || other
+			done = append(done, d...)
+			reporting = r
+		} else {
+			for _, msg := range msgs {
+				fromUs, other, d := classifyReportMessage(msg, eligible, confirmedDone)
+				ours = ours || fromUs
+				foreign = foreign || other
+				done = append(done, d...)
+				for _, line := range parseWorkerReports(msg.Text) {
+					reporting = append(reporting, line.worker)
+				}
+			}
+		}
+		if foreign && turn.StartedAt != nil {
+			// A turn with other work in it (on its own, or shared with this
+			// task's reports) may reassign a finished worker to that work,
+			// but only once it runs: a worker given work before then (by a
+			// turn of this task still running ahead of it) is still this
+			// task's. A queued turn has reassigned nothing yet.
+			for w := range finished {
+				if out.released[w] || slices.Contains(reporting, w) {
+					continue
+				}
+				if startedAfter == nil {
+					out.released[w] = true
+				} else if during, ok := startedAfter(w, *turn.StartedAt, conv.nextStart(turn.ID)); ok && during {
+					out.released[w] = true
+				}
+			}
+		}
+		if !ours {
+			continue
+		}
+		accepted[turn.ID] = true
+		doneIn[turn.ID] = done
+		order = append(order, turn.ID)
+		if turn.RetryOfTurnID != "" {
+			superseded[turn.RetryOfTurnID] = true
+		}
+		for _, act := range conv.Activities {
+			// Workers a turn shared with other work starts belong to that work.
+			if !foreign && act.TurnID == turn.ID && act.ActivityKind == "ao_action" && detailString(act.Detail, "action") == "session.spawned" {
+				if target := detailString(act.Detail, "targetSessionId"); target != "" && !slices.Contains(spawnedBy[turn.ID], target) {
+					spawnedBy[turn.ID] = append(spawnedBy[turn.ID], target)
+				}
+			}
+		}
+		switch turn.State {
+		case "queued", "running":
+			if out.pending == "" {
+				out.pending = turn.ID
+			}
+			if turn.State == "running" && out.asks == "" {
+				for _, act := range conv.Activities {
+					if (act.ActivityKind == "approval" || act.ActivityKind == "user_input") && act.Status == "pending" && act.TurnID == turn.ID {
+						out.asks = turn.ID
+					}
+				}
+			}
+		case "completed", "recovered":
+			if reply, seq := conv.finalReply(turn.ID); reply != "" && !earlier && seq > out.replySequence {
+				out.reply, out.replySequence = reply, seq
+				out.failed = "" // a later answer supersedes an earlier failure
+			}
+			for _, w := range done {
+				finished[w] = true
+			}
+		case "failed", "interrupted", "cancelled":
+			if !earlier {
+				out.failed = turn.ID
+			}
+		}
+	}
+	for _, id := range order {
+		for _, target := range spawnedBy[id] {
+			if !slices.Contains(out.spawned, target) {
+				out.spawned = append(out.spawned, target)
+			}
+			if !superseded[id] && !slices.Contains(out.spawnedCurrent, target) {
+				out.spawnedCurrent = append(out.spawnedCurrent, target)
+			}
+		}
+	}
+	return out
 }
 
 // taskHistoryPageLimit bounds how many older conversation pages a status read
@@ -931,28 +1749,95 @@ func (c *commandContext) fetchTaskSession(ctx context.Context, id string) (taskS
 	return res.Session, nil
 }
 
+// workerStartedAfter reads each worker's latest turn once per evaluation. A
+// worker counts as started after a time only when its effective turn (the
+// latest one not still queued) was requested later: a queued turn is not
+// evidence the worker took up other work, and must not hide an approval on
+// the turn it is running. A zero time or an unreadable worker proves nothing.
+func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAfter {
+	latest := map[string]time.Time{}
+	read := map[string]bool{}
+	return func(worker string, from, until time.Time) (bool, bool) {
+		if !read[worker] {
+			read[worker] = true
+			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil {
+				putMemoConversation(ctx, worker, conv)
+				if t, ok := effectiveWorkerTurn(conv.Turns); ok {
+					latest[worker] = t.RequestedAt
+				}
+			}
+		}
+		t, ok := latest[worker]
+		if !ok || t.IsZero() || from.IsZero() {
+			return false, false
+		}
+		return t.After(from) && (until.IsZero() || t.Before(until)), true
+	}
+}
+
+// effectiveWorkerTurn is the turn a worker is on: its running turn if it has
+// one, else its latest turn that actually started. A queued turn, or one
+// cancelled before it started, is not evidence the worker took up other work.
+func effectiveWorkerTurn(turns []taskTurn) (taskTurn, bool) {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].State == "running" {
+			return turns[i], true
+		}
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if t.State == "queued" || (t.StartedAt == nil && (t.State == "cancelled" || t.State == "interrupted")) {
+			continue
+		}
+		return t, true
+	}
+	return taskTurn{}, false
+}
+
 // fetchTaskConversation reads the conversation and pages back until the
 // task's turn and all of its activity are loaded: until an earlier turn
 // appears too, or history ends. A worker task is its session's first turn, so
 // it reads back to the start.
 func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (*taskConversation, error) {
+	if id.latest {
+		if conv, ok := takeMemoConversation(ctx, id.session); ok {
+			return conv, nil
+		}
+	}
 	path := "sessions/" + url.PathEscape(id.session) + "/conversation"
 	var conv taskConversation
 	if err := c.getJSON(ctx, path, &conv); err != nil {
 		return nil, err
 	}
-	if id.latest {
-		return &conv, nil // the latest page holds the latest turn
-	}
 	for page := 0; page < taskHistoryPageLimit && conv.HasMoreBefore && conv.OldestSequence > 0; page++ {
-		// Once an earlier turn is loaded too, the page boundary no longer
-		// splits the task's turn, so its earliest activity (such as a worker
-		// it spawned) is loaded as well.
-		if id.turn != "" && conv.findTurn(id.turn) > 0 {
+		replyOnly := false
+		if id.latest {
+			// The latest page holds the latest turn, but a long turn can
+			// leave its last reply on an older page: read back until that
+			// reply loads or an earlier turn shows the whole turn is loaded.
+			t, ok := effectiveWorkerTurn(conv.Turns)
+			if !ok || (t.State != "completed" && t.State != "recovered") || conv.findTurn(t.ID) > 0 {
+				break
+			}
+			if reply, _ := conv.finalReply(t.ID); reply != "" {
+				break
+			}
+			// The newest page already shows how the turn ended; an older
+			// page is read only for its reply text.
+			replyOnly = true
+		} else if id.turn != "" && conv.findTurn(id.turn) > 0 {
+			// Once an earlier turn is loaded too, the page boundary no longer
+			// splits the task's turn, so its earliest activity (such as a
+			// worker it spawned) is loaded as well.
 			break
 		}
 		var older taskConversation
 		if err := c.getJSON(ctx, path+"?beforeSequence="+strconv.FormatInt(conv.OldestSequence, 10), &older); err != nil {
+			if replyOnly && !refusedByGrant(err) {
+				// The worker's state stands without its reply text: a failed
+				// read of that text must not make the worker unreadable.
+				break
+			}
 			return nil, err
 		}
 		if older.OldestSequence <= 0 || older.OldestSequence >= conv.OldestSequence {
@@ -961,6 +1846,131 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 		conv.prepend(older)
 	}
 	return &conv, nil
+}
+
+// laterWorkAt is when the session's first turn after turnID started running:
+// a background task started from then on belongs to that later work. Turns
+// run one at a time, so a later turn starts only once turnID's own turn has
+// ended, and a job that turn started (even after the later turn was queued)
+// started before it. While the later turn is still queued nothing after
+// turnID has run, so every background task counts and this is zero. A later
+// turn that ended without ever starting (cancelled while queued) is skipped. A task
+// whose turn started workers (withWorkers) has its own report-answer turns
+// after that turn too, so for one every background task counts as well.
+func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.Time {
+	if conv == nil || withWorkers {
+		return time.Time{}
+	}
+	i := conv.findTurn(turnID)
+	if i < 0 {
+		return time.Time{}
+	}
+	for _, turn := range conv.Turns[i+1:] {
+		if turn.RetryOfTurnID == conv.Turns[i].ID {
+			continue
+		}
+		if turn.StartedAt == nil {
+			if turn.State == "queued" || turn.State == "running" {
+				return time.Time{}
+			}
+			// Ended without ever running (cancelled while queued): it did
+			// no work, so the next turn that ran is the later work.
+			continue
+		}
+		return *turn.StartedAt
+	}
+	return time.Time{}
+}
+
+// turnFinished reports whether the conversation shows turnID (or the turn it
+// was batched into) and that turn is no longer queued or running.
+func (conv *taskConversation) turnFinished(turnID string) bool {
+	if conv == nil {
+		return false
+	}
+	i := conv.findTurn(turnID)
+	if i < 0 {
+		return false
+	}
+	switch conv.Turns[i].State {
+	case "queued", "running":
+		return false
+	}
+	return true
+}
+
+// conversationMemo lets one status reading read a worker's latest
+// conversation page once: the page read to tell whether a finished worker
+// took up new work is taken, once, by the first read of that worker's
+// status. Taking it removes it, so the confirming pass reads afresh.
+type conversationMemo struct {
+	mu    sync.Mutex
+	convs map[string]*taskConversation
+}
+
+type conversationMemoKey struct{}
+
+// withConversationMemo returns ctx carrying a fresh memo.
+func withConversationMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, conversationMemoKey{}, &conversationMemo{convs: map[string]*taskConversation{}})
+}
+
+func takeMemoConversation(ctx context.Context, session string) (*taskConversation, bool) {
+	m, _ := ctx.Value(conversationMemoKey{}).(*conversationMemo)
+	if m == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	conv, ok := m.convs[session]
+	delete(m.convs, session)
+	return conv, ok
+}
+
+func putMemoConversation(ctx context.Context, session string, conv *taskConversation) {
+	if m, _ := ctx.Value(conversationMemoKey{}).(*conversationMemo); m != nil {
+		m.mu.Lock()
+		m.convs[session] = conv
+		m.mu.Unlock()
+	}
+}
+
+// chainStart returns when the first attempt of turnID's retry chain was
+// requested: turnID's own request time when it retries nothing, zero when
+// the turn is not found.
+func (conv *taskConversation) chainStart(turnID string) time.Time {
+	var since time.Time
+	seen := map[string]bool{}
+	for i := conv.findTurn(turnID); i >= 0 && !seen[conv.Turns[i].ID]; {
+		turn := conv.Turns[i]
+		seen[turn.ID] = true
+		if !turn.RequestedAt.IsZero() && (since.IsZero() || turn.RequestedAt.Before(since)) {
+			since = turn.RequestedAt
+		}
+		if turn.RetryOfTurnID == "" {
+			break
+		}
+		i = conv.findTurn(turn.RetryOfTurnID)
+	}
+	return since
+}
+
+// nextStart is when the orchestrator's next turn after turnID started, or
+// zero if none has. Turns run one at a time, so work requested between a
+// turn's start and the next one's came from that turn.
+func (conv *taskConversation) nextStart(turnID string) time.Time {
+	batched := map[string]bool{}
+	for _, b := range conv.BatchedDeliveries {
+		if b.DeliveredWithTurnID != "" {
+			batched[b.TurnID] = true
+		}
+	}
+	for i := conv.findTurn(turnID) + 1; i > 0 && i < len(conv.Turns); i++ {
+		if turn := conv.Turns[i]; !batched[turn.ID] && turn.StartedAt != nil {
+			return *turn.StartedAt
+		}
+	}
+	return time.Time{}
 }
 
 // findTurn returns the index of the turn that carries turnID, following a
@@ -1015,6 +2025,20 @@ func (conv *taskConversation) prepend(older taskConversation) {
 		}
 	}
 	conv.Activities = append(acts, conv.Activities...)
+
+	seenMsgs := map[string]bool{}
+	for _, msg := range conv.Messages {
+		if msg.ID != "" {
+			seenMsgs[msg.ID] = true
+		}
+	}
+	msgs := make([]taskMessage, 0, len(older.Messages)+len(conv.Messages))
+	for _, msg := range older.Messages {
+		if msg.ID == "" || !seenMsgs[msg.ID] {
+			msgs = append(msgs, msg)
+		}
+	}
+	conv.Messages = append(msgs, conv.Messages...)
 	conv.BatchedDeliveries = append(older.BatchedDeliveries, conv.BatchedDeliveries...)
 	conv.HasMoreBefore = older.HasMoreBefore
 	conv.OldestSequence = older.OldestSequence
@@ -1033,6 +2057,10 @@ type taskObservation struct {
 	// turnID is the turn the status describes (after retries), empty for a
 	// terminal session or before the turn exists.
 	turnID string
+	// activity is the session's reported activity state at this read.
+	activity string
+	// missing: the read failed because the session does not exist (deleted).
+	missing bool
 	// ownFix: the evaluation itself named the recovery (for example a
 	// terminal turn that stopped without a reply), so result.Fix is not the
 	// default "answer the pending request".
@@ -1077,7 +2105,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
-		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), readFailed: true, transient: isTransientReadErr(err)}
+		var apiErr apiResponseError
+		missing := errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), readFailed: true, transient: isTransientReadErr(err), missing: missing}
 	}
 	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
@@ -1134,28 +2164,159 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	} else {
 		eval = evaluateTaskTurn(sess, conv, id.turn, id.latest)
 	}
+	if conv == nil && sess.Status == "no_signal" && (eval.status == taskStatusStarting || eval.status == taskStatusRunning) {
+		eval = noSignalTask(sess, eval)
+	}
 	res := taskResult{
 		Status:     eval.status,
 		TaskID:     id.String(),
 		SessionIDs: append([]string{id.session}, eval.spawned...),
 		Reason:     eval.reason,
 		Fix:        eval.fix,
+		reply:      eval.reply,
+	}
+	if eval.reply != "" {
+		if conv != nil && eval.replySequence >= 0 {
+			// The reply's own entry: --before is exclusive.
+			fullCap := 0
+			res.replyCommand = transcriptCommand(id.session, 1, eval.replySequence+1, &fullCap, "", "")
+		} else if conv == nil {
+			// Select the reply's own turn: the default page holds only the
+			// newest turns.
+			res.replyCommand = fmt.Sprintf("ao session history %s --offset %d --limit 1", id.session, max(eval.historyOffset, 0))
+			res.replyByOffset = true
+		}
 	}
 	switch eval.failureCode {
 	case "auth_required":
 		res.Fix = c.signInFix(ctx, sess.Harness)
 	case "provider_key_missing":
 		res.Fix = fmt.Sprintf("set up the API key that %s needs in the Orchestrator app's Agent Harnesses settings, then retry", sess.Harness)
+	case "model_not_found":
+		res.Fix = switchModelFix(id.session, sess.Harness, c.usableModels(ctx, sess, sess.Model))
+	}
+	if res.Status == taskStatusFailed {
+		if model, ok := codexagent.ParseUnavailableModel(res.Reason); ok {
+			res.Reason, res.Fix = unavailableModelResult(model, id.session, c.usableModels(ctx, sess, model))
+		}
 	}
 	if res.Status == taskStatusNeedsInput && res.Fix == "" {
 		res.Fix = answerInSessionFix(id.session, id.String())
 	}
+	// A turn that ended while work it put in the background still runs is not
+	// done yet: that work's result is still to come.
+	if id.untilDone && conv != nil && res.Status == taskStatusDone {
+		switch task, ok, err := c.liveBackgroundTask(ctx, id.session, conv.laterWorkAt(eval.turnID, len(eval.spawned) > 0)); {
+		case refusedByGrant(err):
+			// A refusal won't clear on the next poll: exit 5 like every other
+			// refused read, rather than wait out the timeout.
+			res.Status, res.Reason, res.Fix = taskStatusFailed, fmt.Sprintf("read background tasks of %s: %s", id.session, err), ""
+			res.cause = err
+		case err != nil:
+			res.Status = taskStatusRunning
+			res.Reason = fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
+		case ok:
+			res.Status = taskStatusRunning
+			res.Reason = fmt.Sprintf("the agent finished its turn, but its background task %s is still running", task)
+		}
+	}
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
-		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
+		workers, current := eval.spawned, eval.spawnedNow
+		// A worker read while following report turns is not read again by the
+		// first pass over the workers below.
+		ctx := withConversationMemo(ctx)
+		var follow taskFollowUp
+		var reports reportList
+		if id.untilDone && conv != nil && eval.status == taskStatusDone {
+			// Read from the first attempt of the retry chain: a report a
+			// worker filed before a retry may be delivered into a later turn.
+			since := conv.chainStart(eval.turnID)
+			reports = c.readReports(ctx, sess.ProjectID, since)
+			if reports.refusal != nil {
+				// A refusal won't clear on the next poll: exit 5 like every
+				// other refused read, rather than wait out the timeout.
+				res.Status, res.Reason, res.Fix = taskStatusFailed, fmt.Sprintf("read reports of project %s: %s", sess.ProjectID, reports.refusal), ""
+				res.cause = reports.refusal
+				return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, activity: sess.Activity.State}
+			}
+			// Workers the orchestrator started while answering its workers'
+			// reports are part of the task too, and may report in turn. Each
+			// pass adds at least one new worker from a finite set, so this
+			// ends with every worker found.
+			workers = slices.Clone(workers)
+			startedAfter := c.workerStartedAfter(ctx)
+			for {
+				delivered, ok := reports.deliveredTurns(workers)
+				if !ok {
+					delivered = nil
+				}
+				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters(), delivered, startedAfter)
+				added := false
+				for _, w := range follow.spawned {
+					if !slices.Contains(workers, w) {
+						workers = append(workers, w)
+						res.SessionIDs = append(res.SessionIDs, w)
+						added = true
+					}
+				}
+				if !added {
+					break
+				}
+			}
+			// Only the last pass knows every retry, so it alone decides which
+			// follow-up workers are current.
+			current = slices.Clone(current)
+			for _, w := range follow.spawnedCurrent {
+				if !slices.Contains(current, w) {
+					current = append(current, w)
+				}
+			}
+		}
+		// Workers that finished their part of this task and were then left to
+		// other work are done for it; their latest turn is that other work.
+		var released []taskWorkerReport
+		if len(follow.released) > 0 {
+			keep := func(w string) bool { return follow.released[w] }
+			for _, w := range workers {
+				if follow.released[w] {
+					released = append(released, taskWorkerReport{SessionID: w, Status: taskStatusDone,
+						Reason: "finished its part of this task (its done report was answered); its later work is not this task's"})
+				}
+			}
+			workers = slices.DeleteFunc(slices.Clone(workers), keep)
+			current = slices.DeleteFunc(slices.Clone(current), keep)
+		}
+		if len(workers) > 0 {
+			res = c.foldTaskWorkers(ctx, res, workers, current, id.untilDone)
+		}
+		if len(released) > 0 && res.Status == taskStatusDone {
+			res.Reason = fmt.Sprintf("the orchestrator and its %d worker(s) finished", len(workers)+len(released))
+		}
+		res.workers = append(res.workers, released...)
+		res.followUp = follow
+		if id.untilDone && res.Status == taskStatusDone {
+			rs := reports.workerReports(workers, res.workers, conv)
+			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
+			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
+			res.reportsAnswered = rs.answered && follow.pending == ""
+			res.reportsTracked = rs.tracked
+			res.unseenReportTurns = rs.unseen
+		}
 	}
 	res.phase = eval.phase
-	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != ""}
+	res.activity = sess.Activity.State
+	if conv != nil {
+		if i := conv.findTurn(eval.turnID); i >= 0 {
+			// From when the turn started: a report the previous turn wrote
+			// while this one was still queued is not this turn's.
+			res.turnSince = conv.Turns[i].RequestedAt
+			if t := conv.Turns[i].StartedAt; t != nil {
+				res.turnSince = *t
+			}
+		}
+	}
+	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
 }
 
 // waitingWorkersResult describes the workers that need a person: those with
@@ -1206,6 +2367,11 @@ type taskWorkerPass struct {
 	// recovery. needs holds both.
 	asks    []string
 	stopped []taskStoppedWorker
+	// reports is every worker's reading, in order, for `--until done`.
+	reports []taskWorkerReport
+	// gone holds the unread workers whose session no longer exists (deleted),
+	// with the error; they are also in active.
+	gone    []string
 	refusal error
 }
 
@@ -1217,19 +2383,40 @@ type taskStoppedWorker struct {
 
 // readTaskWorkers reads each worker at its latest turn. Failures of workers
 // from superseded attempts are left out.
-func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current []string) taskWorkerPass {
+func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current []string, untilDone bool) taskWorkerPass {
 	var pass taskWorkerPass
 	for _, worker := range workers {
-		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
+		obs := c.observeTask(ctx, taskID{session: worker, latest: true, untilDone: untilDone})
 		w := obs.result
-		if obs.readFailed && refusedByGrant(w.cause) {
+		// A refusal ends the read whatever it hit: the worker's session, or a
+		// later read (such as its background tasks) on a reading that
+		// otherwise succeeded, and for a superseded worker too.
+		if refusedByGrant(w.cause) {
 			pass.refusal = fmt.Errorf("read worker %s: %w", worker, w.cause)
 			return pass
+		}
+		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, replyByOffset: w.replyByOffset, turnSince: w.turnSince,
+			turnUnknown: !obs.readFailed && w.sess != nil && w.sess.Mode == "tui"}
+		if obs.readFailed {
+			wr.Status, wr.Reason = taskStatusRunning, "could not be read: "+w.Reason
+		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {
+			wr.Reason += " (superseded by a retry)"
+		}
+		pass.reports = append(pass.reports, wr)
+		if obs.readFailed && obs.missing && !slices.Contains(current, worker) {
+			// Deleted, and its attempt was superseded by a retry: like a
+			// failed worker of that attempt, it no longer counts.
+			wr.Status, wr.Reason = taskStatusFailed, "deleted: "+w.Reason+" (superseded by a retry)"
+			pass.reports[len(pass.reports)-1] = wr
+			continue
 		}
 		if obs.readFailed {
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
 			pass.active = append(pass.active, fmt.Sprintf("%s (could not be read: %s)", worker, w.Reason))
+			if obs.missing {
+				pass.gone = append(pass.gone, fmt.Sprintf("%s (%s)", worker, w.Reason))
+			}
 			continue
 		}
 		switch w.Status {
@@ -1267,13 +2454,19 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 // attempt: a retry that succeeded supersedes an earlier attempt's failures.
 // Workers that existed before the task started are not tracked, since nothing
 // records which of them the orchestrator messaged for it.
-func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string) taskResult {
-	pass := c.readTaskWorkers(ctx, workers, current)
+func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string, untilDone bool) taskResult {
+	pass := c.readTaskWorkers(ctx, workers, current, untilDone)
 	turnDone := res.Status == taskStatusDone
 	if turnDone && pass.refusal == nil && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
 		// Everything looked finished: confirm with a second pass, judged by
 		// the same rules (needs input, current-attempt failure, still working).
-		pass = c.readTaskWorkers(ctx, workers, current)
+		pass = c.readTaskWorkers(ctx, workers, current, untilDone)
+	}
+	res.workers = pass.reports
+	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.gone) > 0 && len(pass.gone) == len(pass.active) {
+		// Only workers that can no longer be read are left: no later read
+		// will show them finishing.
+		res.goneWorkers = pass.gone
 	}
 	switch {
 	case pass.refusal != nil:
@@ -1311,6 +2504,13 @@ type taskEvaluation struct {
 	// fix, when set, is the recovery the evaluation itself knows best; it
 	// takes the place of the default for its status.
 	fix string
+	// reply is the agent's final reply on a done turn; replySequence is its
+	// conversation entry's sequence (-1 for a terminal session's history).
+	reply         string
+	replySequence int64
+	// historyOffset is how many newer turns follow the reply's turn in a
+	// terminal session's history (`ao session history --offset`).
+	historyOffset int
 }
 
 // Why a task has not started yet.
@@ -1468,7 +2668,9 @@ func evaluateLiveTurn(sess taskSession, conv *taskConversation, turnID string, l
 	case "running":
 		return eval(taskStatusRunning, "the agent is working on it")
 	case "completed", "recovered":
-		return eval(taskStatusDone, "the agent finished its turn")
+		res := eval(taskStatusDone, "the agent finished its turn")
+		res.reply, res.replySequence = conv.finalReply(turn.ID)
+		return res
 	case "failed":
 		reason := strings.TrimSpace(turn.ErrorMessage)
 		if reason == "" {
@@ -1509,6 +2711,9 @@ func evaluateTerminalTask(sess taskSession) taskEvaluation {
 // covering at least the task's turn.
 type taskTerminalHistory struct {
 	turns []domain.HandoffTurn
+	// offsets[i] is how many newer turns the session has after turns[i]
+	// (`ao session history --offset`); nil when not known.
+	offsets []int
 	// unresolved: the task's turn could not be located in the history read.
 	unresolved bool
 }
@@ -1529,6 +2734,8 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 	}
 	// newest is newest-first, as the route pages it.
 	newest := page.Turns
+	// oldestOffset is the offset of a separately read oldest turn, or -1.
+	oldestOffset := -1
 	since, terminalTask := id.terminalSince()
 	switch {
 	case terminalTask:
@@ -1561,10 +2768,16 @@ func (c *commandContext) fetchTaskHistory(ctx context.Context, id taskID) (*task
 			return &taskTerminalHistory{unresolved: true}, nil
 		}
 		newest = append(newest, first.Turns[0])
+		oldestOffset = page.Total - 1
 	}
 	hist := &taskTerminalHistory{}
 	for k := len(newest) - 1; k >= 0; k-- {
 		hist.turns = append(hist.turns, newest[k])
+		offset := k // contiguous pages from the newest turn
+		if oldestOffset >= 0 && k == len(newest)-1 {
+			offset = oldestOffset
+		}
+		hist.offsets = append(hist.offsets, offset)
 	}
 	return hist, nil
 }
@@ -1576,6 +2789,19 @@ func transientOnly(err error) error {
 		return err
 	}
 	return nil
+}
+
+// noSignalTask fails a terminal task whose agent has reported no activity
+// since it started (the session's no_signal status, as `ao session wait`
+// reads it): its activity will never say when the task finishes, so waiting
+// on it would only run into the timeout. The agent may still have read the
+// brief, so the fix is to look, not to resend.
+func noSignalTask(sess taskSession, eval taskEvaluation) taskEvaluation {
+	eval.status = taskStatusFailed
+	eval.reason = fmt.Sprintf("the agent in %s has reported no activity since it started, so the daemon cannot tell when it finishes", sess.ID)
+	eval.fix = fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app; it may have received the task, so do not start it again before checking", sess.ID)
+	eval.phase = ""
+	return eval
 }
 
 // terminalTaskUnconfirmed is a terminal task whose brief has no recorded turn
@@ -1713,7 +2939,8 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		return terminalTurnEndedWithoutReply(sess, "the agent's turn on this task ended without a reply (terminal session) and the session has since moved on to later work; it likely ended on an error such as a usage limit or a failed request, or was interrupted. It was submitted, so do not start it again")
 	}
 	if replied {
-		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)"}
+		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse, replySequence: -1,
+			historyOffset: hist.newerTurns(idx)}
 		if terminalTask {
 			// Terminal history has no records of the workers the turn started,
 			// so this confirms the orchestrator's own turn only.
@@ -1734,7 +2961,11 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 	switch terminalTurnStop(sess, turn, now) {
 	case terminalStopSettled:
 		// The agent is back at its prompt and the turn recorded no reply: it
-		// ended on an error (a usage limit, a failed request).
+		// ended on an error (a usage limit, a failed request). The daemon
+		// keeps the error the agent reported for the session's newest turn.
+		if turnError := strings.TrimSpace(sess.LastTurnError); turnError != "" && hist.newerTurns(idx) == 0 {
+			return terminalTurnFailed(sess, turnError)
+		}
 		return terminalTurnEndedWithoutReply(sess, "the agent stopped without replying to the task (terminal session); its turn likely ended on an error such as a usage limit or a failed request. It was submitted, so do not start it again")
 	case terminalStopSettling:
 		// Either the reply is still being recorded or the turn failed. Not
@@ -1755,6 +2986,29 @@ func terminalTurnEndedWithoutReply(sess taskSession, reason string) taskEvaluati
 		reason: reason,
 		fix:    fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app, then resolve the error there", sess.ID),
 	}
+}
+
+// terminalTurnFailed is the result for a terminal task whose turn ended on
+// an error the agent reported. A model the agent cannot use never ran the
+// brief, so the task failed and the fix moves the session to another model;
+// any other error (a usage limit mid-turn) may have come after the agent
+// acted, so a person still has to look.
+func terminalTurnFailed(sess taskSession, turnError string) taskEvaluation {
+	// The hook stores "code: message", or the bare code when the agent gave
+	// no message.
+	if code, message, _ := strings.Cut(turnError, ": "); strings.TrimSpace(code) == "model_not_found" {
+		reason := "the agent could not use its model"
+		if model := strings.TrimSpace(sess.Model); model != "" {
+			reason += " " + model
+		}
+		reason += " and did not run the task (terminal session)"
+		if message = strings.TrimSpace(message); message != "" {
+			reason += ": " + message
+		}
+		return taskEvaluation{status: taskStatusFailed, reason: reason, failureCode: "model_not_found"}
+	}
+	eval := terminalTurnEndedWithoutReply(sess, fmt.Sprintf("the agent's turn on the task ended on an error (terminal session): %s. It was submitted, so do not start it again", turnError))
+	return eval
 }
 
 type terminalStop int
@@ -1999,4 +3253,108 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		out.Reason += " (last reading: " + last.Reason + ")"
 	}
 	return out
+}
+
+// newerTurns is how many turns the session has after turns[i].
+func (h *taskTerminalHistory) newerTurns(i int) int {
+	if i < len(h.offsets) {
+		return h.offsets[i]
+	}
+	return len(h.turns) - 1 - i
+}
+
+// unavailableModelResult replaces Codex's raw refusal of a model the signed-in
+// ChatGPT account cannot use with a plain reason and the commands that move this
+// session to another model and resend the brief. A new task would start on the
+// same default model, and a project-wide --model would also apply to its other
+// agents, so the fix stays on this session. usable names the models the
+// account lists, best first; with them the fix is a command to run as is.
+func unavailableModelResult(model, session string, usable []string) (reason, fix string) {
+	reason = codexagent.UnavailableModelMessage(model, usable)
+	resend := fmt.Sprintf("then send the brief again with `ao send --session %s --message \"<brief>\"`", session)
+	if len(usable) == 0 {
+		fix = fmt.Sprintf("pick a model this account can use (`codex` lists them under /model), switch this session to it with `ao session switch %s --model <model>`, %s", session, resend)
+		return reason, fix
+	}
+	fix = fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model %s`, %s", session, usable[0], resend)
+	return reason, fix
+}
+
+// switchModelFix moves a session whose agent refused its model to one the
+// account can use, then resends the brief: a new task would start on the same
+// model. usable names the models the agent lists, best first.
+func switchModelFix(session, agent string, usable []string) string {
+	resend := fmt.Sprintf("then send the brief again with `ao send --session %s --message \"<brief>\"`", session)
+	if len(usable) == 0 {
+		return fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model <model>` (`ao agent models %s` lists them), %s", session, agent, resend)
+	}
+	return fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model %s` (`ao agent models %s` lists them), %s", session, usable[0], agent, resend)
+}
+
+// usableModels reads the models the session's agent can start a session on
+// for this account, leaving out the refused one, the agent's default first.
+// Nil when the list cannot be read: the fix then says where to find them.
+func (c *commandContext) usableModels(ctx context.Context, sess taskSession, refused string) []string {
+	agent := strings.TrimSpace(sess.Harness)
+	if agent == "" {
+		return nil
+	}
+	catalog, err := c.fetchAgentModels(ctx, agent, strings.TrimSpace(sess.ProjectID))
+	if err != nil {
+		return nil
+	}
+	return catalog.usable(refused)
+}
+
+// taskBackgroundTasks is the part of GET /sessions/{id}/background-tasks a
+// task wait reads.
+type taskBackgroundTasks struct {
+	Tasks []struct {
+		ID          string     `json:"id"`
+		Description string     `json:"description"`
+		Command     string     `json:"command"`
+		State       string     `json:"state"`
+		StartedAt   *time.Time `json:"startedAt"`
+	} `json:"tasks"`
+}
+
+// liveBackgroundTask names a background task the session's agent started that
+// is still running or paused. A daemon without the route (an older one), or a
+// provider that reports none, reads as having none. A task that started at or
+// after laterWork (when set: the moment a later turn for other work started
+// running) belongs to that work, not this task.
+func (c *commandContext) liveBackgroundTask(ctx context.Context, session string, laterWork time.Time) (string, bool, error) {
+	if c.onCloud() {
+		// The Cloud client reports no background tasks today.
+		return "", false, nil
+	}
+	var got taskBackgroundTasks
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
+		// Only a route an older daemon lacks means no background tasks. Any
+		// other failure (a passing one, a refusal, a body that does not
+		// decode) says nothing about running work, so the caller keeps the
+		// task provisional or stops on the refusal.
+		var apiErr apiResponseError
+		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	for _, t := range got.Tasks {
+		if t.State != "running" && t.State != "paused" {
+			continue
+		}
+		if !laterWork.IsZero() && t.StartedAt != nil && !t.StartedAt.Before(laterWork) {
+			continue
+		}
+		name := strings.TrimSpace(t.Description)
+		if name == "" {
+			name = strings.TrimSpace(t.Command)
+		}
+		if name == "" {
+			name = t.ID
+		}
+		return strconv.Quote(name), true, nil
+	}
+	return "", false, nil
 }

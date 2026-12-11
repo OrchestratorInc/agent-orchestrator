@@ -26,6 +26,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Register a repo as a project | `ao project add --path <abs-path> --name <name>` |
 | List projects | `ao project ls` |
 | Check installed agent harnesses and readiness | `ao agent ls --refresh` |
+| List the models an agent offers this account | `ao agent models <agent>` |
 | Start on, or move a session to, another Claude Code or Codex account | `ao account ls`, then `ao spawn --account <id>` or `ao account switch <session> <id>`; see [commands/account.md](commands/account.md) |
 | Rename a worker session (not the orchestrator) | `ao session rename <id> "<name>"` |
 | Restore a killed session | `ao session restore <id>` |

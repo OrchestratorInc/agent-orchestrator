@@ -1994,7 +1994,7 @@ func telemetryAppVersion(configured, buildVersion string) string {
 }
 
 type reportSemanticSession interface {
-	SendSemantic(context.Context, domain.SessionID, string, string) error
+	SendSemanticTurn(context.Context, domain.SessionID, string, string) (string, error)
 	InterruptTUI(context.Context, domain.SessionID) error
 }
 
@@ -2037,21 +2037,21 @@ type reportSemanticDelivery struct {
 	}
 }
 
-func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) error {
+func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) (string, error) {
 	if d.sessions == nil {
-		return reportsvc.ErrReportDeliveryModeUnsupported
+		return "", reportsvc.ErrReportDeliveryModeUnsupported
 	}
-	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	turnID, err := d.sessions.SendSemanticTurn(ctx, id, message, idempotencyKey)
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
-		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}
 	if errors.Is(err, sessionmanager.ErrPromptSubmissionUnobserved) || (err != nil && strings.Contains(err.Error(), "prompt submission was not observed")) {
-		return errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrUnacknowledgedDelivery, err)
 	}
 	if errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) {
-		return errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
+		return "", errors.Errorf("%w: %w", reportsvc.ErrReportDeliveryModeUnsupported, err)
 	}
-	return err
+	return turnID, err
 }
 
 func (d reportSemanticDelivery) Interrupt(ctx context.Context, id domain.SessionID) error {

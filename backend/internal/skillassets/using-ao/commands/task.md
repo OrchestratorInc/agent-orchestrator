@@ -8,12 +8,24 @@ By default the project's orchestrator receives the task, plans it, and starts
 workers. With `--worker`, a single worker session takes it directly; use that
 for a small, one-off change.
 
+If Codex refuses the session's model because the signed-in account cannot use
+it, the task fails with the models the account lists and the exact
+`ao session switch` and `ao send` commands that move the session to one and
+resend the brief. When the daemon refuses the model before a session starts,
+the fix names the setting the model came from instead: the worker's or
+orchestrator's own model in the project's settings when that role sets one
+(it overrides the project model), otherwise
+`ao project set-config <project> --model <model>`. The fix names a model the
+account can use when the agent's model list loads, and the `<model>`
+placeholder when it does not.
+`ao agent models <agent>` lists the models the agent offers this account.
+
 ## Syntax
 
 ```
 ao task start "<brief>" [flags]
 ao task status <task-id> [--json]
-ao task wait <task-id> [--timeout <duration>] [--json]
+ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 ```
 
 ## Flags for `ao task start`
@@ -22,13 +34,17 @@ ao task wait <task-id> [--timeout <duration>] [--json]
 |---|---|---|
 | `-p, --project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
 | `--worker` | Give the task to one worker instead of the orchestrator | Off |
-| `--agent string` | Agent for the worker (only with `--worker`) | The project's worker agent |
-| `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
+| `--agent string` | Agent for the worker (worker tasks only) | The project's worker agent |
+| `--base string` | Base branch for the worker (worker tasks only) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
-| `--timeout duration` | How long `--wait` waits | `120s` |
-| `--json` | Print `{status, taskId, sessionIds, reason, fix}`, plus `agent`, `model` and `effort` once the session is read | Off |
+| `--until started\|done` | With `--wait`: `started` returns once the task has started; `done` waits until it is done, failed or needs the user, and prints the agent's reply | `started` |
+| `--timeout duration` | How long `--wait` waits | `120s`; `30m` with `--until done` |
+| `--json` | Print `{status, taskId, sessionIds, reason, fix}`, plus `agent`, `model` and `effort` once the session is read (and `reply`, `replyTruncated`, `workers` with `--until done`) | Off |
 
-Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
+`ao task wait` takes the same `--until`, `--timeout` and `--json` flags.
+`--until` on `ao task start` without `--wait` is a usage error (exit `2`).
+
+On an orchestrator task, `--agent` and `--base` are a usage error (exit `2`): the
 orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
@@ -36,7 +52,7 @@ project's defaults with `ao project set-config <id> --worker-agent <agent>
 `start` also prints the agent, model and effort the session got, and the
 setting each one came from when it matches one, for example
 `model: opus (project worker model)`. `agent default` means none is set, so the
-agent uses its own. Without `--worker` the values come with no setting: the
+agent uses its own. On an orchestrator task the values come with no setting: the
 project's orchestrator may have been running before the settings changed. With
 `--json` each is `{value, source}`, for example
 `"model": {"value": "opus", "source": "project worker model"}`; `source` is
@@ -62,12 +78,98 @@ a `--timeout` of at least `10s`. A status read that fails for a passing reason
 within `--timeout`. A task that was just created keeps its `taskId` even if its
 first status read fails.
 
-`--wait` and `ao task wait` confirm that the task **started**, not that it
-finished: they return once its turn has run for 5 seconds. An approval the
-agent asks for after that is not seen by that call. Once it has started,
-poll `ao task status <task-id>` every so often until `status` is `done`,
-`failed` or `needs_input`, and act on `needs_input` when it appears; another
-`ao task wait` would return again as soon as the task is running.
+By default `--wait` and `ao task wait` confirm that the task **started**, not
+that it finished: they return once its turn has run for 5 seconds. An approval
+the agent asks for after that is not seen by that call. To wait until the agent
+is done, add `--until done` (see below) instead of polling `ao task status`.
+
+`ao task wait` follows a task: a brief and the workers it starts. To wait on
+sessions you spawned yourself, or for the reply to an `ao send`, use
+[`ao session wait`](session.md#ao-session-wait) or `ao send --wait`.
+
+## Waiting until the agent is done (`--until done`)
+
+`ao task wait <task-id> --until done` and `ao task start ... --wait --until done`
+keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
+(default `30m`) ends. A Chat session whose turn ended while a background task it
+started (such as a long shell command) still runs reads `running`, with a reason
+naming that task, until the task ends. A background task started once a later
+turn of the session began running belongs to that turn and doesn't hold the
+earlier task; for a task that started workers every background task counts,
+since its later turns may answer those workers' reports. With `--host cloud` the
+wait checks neither background tasks nor worker reports, which Orchestrator Cloud
+does not report: there `done` means the turns finished, not that a background task
+ended or that every worker report reached the orchestrator. Exit codes in this mode:
+
+| Code | Meaning |
+|---|---|
+| `0` | `done`. The agent's final reply is printed after the status lines (`reply:`, or `reply: (the agent wrote no reply text)`), and `--json` sets `reply`. |
+| `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions), and a terminal session (the task's own or a worker's) whose agent has reported no activity since it started (`no_signal`, as in `ao session wait`): its activity will never show the task finishing, so check the session `fix` names instead of waiting again. |
+| `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
+| `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When the task's own terminal turn stopped without replying or recorded no turn, waiting again cannot confirm it: check the session `fix` names and judge its work there. When a tracked worker stopped without replying, follow that worker's recovery in `fix`, then keep waiting on the task. Never start the task again. |
+| `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
+| `5` | Refused: the daemon turned the request down because of the caller's agent token, its grant limit or its service key's level (`AGENT_TOKEN_INVALID`, `GRANT_REFUSED` or `SERVICE_KEY_FORBIDDEN`). Retrying won't help; `reason` says which. |
+
+With `--json` the object has three more fields, always present in this mode:
+
+- `reply`: the agent's final reply when `status` is `done` (a Chat turn's last
+  agent message, or a terminal session's recorded reply), otherwise `""`.
+  Replies longer than 8000 characters keep their start and end around a
+  `[... N chars omitted; full entry: <command> ...]` marker that names the
+  command printing the full text.
+- For a task sent to a Chat orchestrator, `reply` is its last answer on the
+  task, including the turns that carry its workers' reports (workers those
+  turns start are followed too). Turns for other work in between, such as
+  another task's brief, are skipped. A turn shared with other work (a
+  person's message the reports were appended to, or reports from another
+  task's workers in the same batch) counts for the reply, but workers it
+  starts are not followed. Once a report turn has answered a worker's `done`
+  report, a turn for other work has started running, and the worker took up
+  new work while that turn ran (before the orchestrator's next turn
+  started), the worker is done for this task: its later reports and turns
+  are not this task's. A turn for other work alone does not release it. A
+  worker this task gave another assignment before that turn started running,
+  or in a later turn of its own, stays this task's (an approval on that assignment still
+  reads `needs_input`), and a turn only queued on the worker does not count.
+  The task reads `running` while a report from one of its workers has not
+  reached the orchestrator yet (the daemon can hold a report for minutes,
+  for example while another task's worker is still active) and while the
+  orchestrator is still answering one. It also reads `running` while the
+  report list cannot be read (a failed or undecodable read); a read the
+  token or grant refuses fails the wait with exit `5` instead, and an older
+  daemon without the reports route gets the fixed wait of about 20 seconds.
+  The daemon records which orchestrator turn each report went into, so once
+  every worker's final report for its latest turn is a `done` report in a
+  turn that has finished, the task is `done` at once. A final `needs_input`
+  or `stuck` report for the latest turn that was answered needs one more
+  poll to agree, since the worker may go on in the same turn and report
+  again, and so does a worker with no report for its latest turn. A
+  terminal worker is the exception to all of these: its turns cannot be
+  told apart, so its reports are not matched to a turn and `done` must hold
+  for about 20 seconds. A report the daemon delivered into a turn the
+  conversation does not show yet keeps the wait polling until that turn
+  appears. An older daemon that does not record that turn gets about
+  20 seconds instead. A timeout or interrupt before that confirmation
+  exits `4`, not `0`. A report the daemon could not
+  deliver (`failed` or `abandoned`) is not waited for: the task can read
+  `done`, `reason` names that worker, and `reply` may not reflect its report.
+- `replyTruncated`: `true` when `reply` was shortened.
+- `workers`: for a task sent to a Chat orchestrator, each worker it started as
+  `{sessionId, status, reason, reply, replyTruncated}` (a worker's reply is
+  kept to 2000 characters and set only when that worker is `done`); `[]`
+  otherwise.
+
+In this mode every `fix` that says to keep waiting names
+`ao task wait <task-id> --until done`, so following it keeps waiting for
+completion. Control characters are removed from replies; other Unicode is
+printed as written.
+
+A terminal (TUI) session whose agent records no turns cannot show that a task
+is done. If the wait sees it work and then return to its prompt, it ends with
+`needs_input` (exit `3`) and says to check the session, instead of waiting out
+the timeout. For a terminal orchestrator's task (`<session>:tui-...`), that
+happens once the agent has sat at its prompt for about 20 seconds after working
+and still no turn with a reply is recorded for the brief.
 
 That polling works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session
@@ -80,8 +182,13 @@ If a terminal agent's turn records no reply and the agent has been back at its
 prompt for about 20 seconds, the task reads `needs_input` (exit `3`): the turn
 most likely ended on an error, such as a usage limit or a failed request, that
 the agent shows only in its own session. Until then the task reads `starting`,
-so a wait does not report it as started. Open that session (`fix` names it),
-resolve the error there, and do not start the task again. The task keeps
+so a wait does not report it as started. When the agent reported the error
+(Claude Code does), `reason` quotes it. A model the agent can't use means the
+brief never ran: the task reads `failed` (exit `1`), and `fix` names
+`ao session switch <id> --model <model>` (`ao agent models <agent>` lists the
+models) and the `ao send` that resends the brief. For any other error, open
+that session (`fix` names it), resolve the error there, and do not start the
+task again. The task keeps
 reading `needs_input` after the session records later work (for example a
 "continue" typed after the error): that later turn is not proof the task was
 done, so check the session and decide.
@@ -169,8 +276,16 @@ that worker with `ao session get <id>`.
 ## Examples
 
 ```bash
-# Send a task to the project's orchestrator and wait until it has started
+# Send a task to the orchestrator and wait until it has started
 ao task start "Fix the failing login test" --wait --json
+```
+
+```bash
+# Wait until the agent is done and print its reply
+ao task start "Add a unit test for parseDate" --wait --until done --json
+# Exit 4 means still in progress: wait again with the taskId it printed
+# (such as my-app-orchestrator:t5), never start it again
+ao task wait <taskId> --until done --json
 ```
 
 ```bash

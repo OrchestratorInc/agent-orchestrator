@@ -53,6 +53,37 @@ func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
 	}
 }
 
+func (f *fakeStore) ListReportsByProjectSince(_ context.Context, _ domain.ProjectID, since time.Time) ([]domain.ReportRecord, error) {
+	var out []domain.ReportRecord
+	for _, r := range f.reports {
+		if !r.CreatedAt.Before(since) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func TestListProjectFilteredKeepsOnlyChosenSessionsSince(t *testing.T) {
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	st := &fakeStore{reports: []domain.ReportRecord{
+		{ID: "old", SessionID: "w1", CreatedAt: at.Add(-time.Minute)},
+		{ID: "mine", SessionID: "w1", CreatedAt: at},
+		{ID: "other", SessionID: "w2", CreatedAt: at.Add(time.Second)},
+		{ID: "mine-later", SessionID: "w3", CreatedAt: at.Add(2 * time.Second)},
+	}}
+	got, err := New(Deps{Store: st}).ListProjectFiltered(context.Background(), "ao", ListFilter{Sessions: []domain.SessionID{"w1", "w3"}, Since: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "mine" || got[1].ID != "mine-later" {
+		t.Fatalf("filtered = %+v", got)
+	}
+	all, err := New(Deps{Store: st}).ListProjectFiltered(context.Background(), "ao", ListFilter{})
+	if err != nil || len(all) != 4 {
+		t.Fatalf("unfiltered = %d reports, err = %v", len(all), err)
+	}
+}
+
 func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 	now := time.Date(2026, 9, 7, 1, 2, 3, 0, time.UTC)
 	tests := []struct {

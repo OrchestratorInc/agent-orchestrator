@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -48,11 +49,60 @@ func (s *Store) RecordTerminalTurnResponse(ctx context.Context, id domain.Sessio
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.CloseTerminalTurn(ctx, gen.CloseTerminalTurnParams{
-		AgentResponse: strings.TrimSpace(response), RespondedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id),
+		AgentResponse: strings.TrimSpace(response), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
 	}); err != nil {
 		return errors.Errorf("record terminal turn response: %w", err)
 	}
 	return nil
+}
+
+// RecordTerminalTurnFailure closes the session's newest turn unanswered with
+// the provider's error. A failure with no open turn has nothing to close and
+// is ignored.
+func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.SessionID, turnError string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.FailTerminalTurn(ctx, gen.FailTerminalTurnParams{
+		TurnError: strings.TrimSpace(turnError), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
+	}); err != nil {
+		return errors.Errorf("record terminal turn failure: %w", err)
+	}
+	return nil
+}
+
+// ClearTerminalTurnError forgets the error the session's newest terminal turn
+// ended on, for a newer turn that has no row of its own and was prompted at
+// promptedAt. An error that ended after promptedAt is kept.
+func (s *Store) ClearTerminalTurnError(ctx context.Context, id domain.SessionID, promptedAt time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.ClearTerminalTurnError(ctx, gen.ClearTerminalTurnErrorParams{SessionID: string(id), PromptedAt: sql.NullTime{Time: promptedAt.UTC(), Valid: true}}); err != nil {
+		return errors.Errorf("clear terminal turn error: %w", err)
+	}
+	return nil
+}
+
+// ListFailedLatestTerminalTurns maps each of the sessions whose newest
+// terminal turn ended on a provider error to that error. A session whose
+// newest turn answered, is still open, failed without a reported error, or
+// that has no terminal turns is left out.
+func (s *Store) ListFailedLatestTerminalTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
+	out := make(map[domain.SessionID]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListFailedLatestTerminalTurns(ctx, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list failed latest terminal turns: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = row.TurnError
+	}
+	return out, nil
 }
 
 // ListTerminalTurns returns a session's stored terminal turns, oldest first.

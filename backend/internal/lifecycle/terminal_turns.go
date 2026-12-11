@@ -16,6 +16,12 @@ type terminalTurnRecorder interface {
 	RecordTerminalTurnResponse(context.Context, domain.SessionID, string, time.Time) error
 }
 
+// terminalTurnFailureRecorder keeps the provider's error on a failed turn.
+type terminalTurnFailureRecorder interface {
+	RecordTerminalTurnFailure(context.Context, domain.SessionID, string, time.Time) error
+	ClearTerminalTurnError(context.Context, domain.SessionID, time.Time) error
+}
+
 // recordTerminalTurn keeps AO's own record of a Terminal UI turn: the request
 // from the prompt hook and the agent's final message from the stop hook. Chat
 // turns live in the conversation tables, so the caller records only in terminal
@@ -35,6 +41,14 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 			// or the hook carried no text. Close any turn still open so the
 			// coming stop cannot answer an earlier request.
 			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			// This turn has no row, so the newest row's error would read as
+			// its own: forget it now that a newer turn runs. Only a root
+			// prompt starts a newer turn (a child agent's does not), and only
+			// an error that ended before this prompt is older than it (a
+			// prompt can arrive late).
+			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && err == nil && s.SubagentID == "" {
+				err = failures.ClearTerminalTurnError(ctx, rec.ID, at)
+			}
 			break
 		}
 		err = recorder.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{
@@ -52,7 +66,11 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 		// without an answer. Closing it unanswered keeps the user's retry from
 		// joining the failed request.
 		if s.SubagentID == "" && !staleTerminalStop(rec, s) {
-			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && strings.TrimSpace(s.TurnError) != "" {
+				err = failures.RecordTerminalTurnFailure(ctx, rec.ID, s.TurnError, at)
+			} else {
+				err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			}
 		}
 	}
 	if err != nil {

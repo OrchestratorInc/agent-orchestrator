@@ -106,6 +106,10 @@ type ActivitySignal struct {
 	// turn history and are never a replay checkpoint, so every agent may send them.
 	FinalAssistantMessage string
 	TurnUserRequest       string
+	// TurnError is the provider's error on a failed main turn (Claude Code's
+	// StopFailure message). Like FinalAssistantMessage it only feeds the
+	// terminal turn history.
+	TurnError string
 	// ConversationCheckpointOrigin distinguishes real human turns from AO's
 	// own coordination. Lifecycle persists coordination provenance across the
 	// prompt-submit/Stop boundary; an empty value is an older hook client.

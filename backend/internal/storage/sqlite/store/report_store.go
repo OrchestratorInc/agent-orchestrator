@@ -93,6 +93,16 @@ func (s *Store) ListReportsByProject(ctx context.Context, id domain.ProjectID) (
 	return s.reportsWithOutputs(ctx, rows)
 }
 
+// ListReportsByProjectSince is ListReportsByProject limited to reports created
+// at or after since.
+func (s *Store) ListReportsByProjectSince(ctx context.Context, id domain.ProjectID, since time.Time) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListReportsByProjectSince(ctx, gen.ListReportsByProjectSinceParams{ProjectID: string(id), Since: since})
+	if err != nil {
+		return nil, errors.Errorf("list project reports since: %w", err)
+	}
+	return s.reportsWithOutputs(ctx, rows)
+}
+
 // ListPendingReportSchedule returns the earliest pending work regardless of
 // availability so a coordinator can restore the original deadline after restart.
 func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]domain.ReportRecord, error) {
@@ -156,15 +166,16 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
 
-// AcknowledgeReportBatch completes only the project batch holding token.
-func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) (int, error) {
+// AcknowledgeReportBatch completes only the project batch holding token,
+// recording the Chat turn it was delivered into (empty when there is none).
+func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	if projectID == "" || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at),
+		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
 	})
 	if err != nil {
 		return 0, errors.Errorf("acknowledge project report batch: %w", err)
@@ -393,6 +404,7 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		SettlementDeadline: timeFromNull(r.SettlementDeadline), RepeatCount: r.RepeatCount,
 		ClaimToken: r.ClaimToken, ClaimedAt: timeFromNull(r.ClaimedAt), DeliveryAttempts: r.DeliveryAttempts,
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
-		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
+		DeliveryBatchID: r.DeliveryBatchID, DeliveredTurnID: r.DeliveredTurnID,
+		TargetSessionID: domain.SessionID(r.TargetSessionID),
 	}
 }

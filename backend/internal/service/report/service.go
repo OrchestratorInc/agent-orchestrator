@@ -67,21 +67,60 @@ func New(d Deps) *Service {
 // with each report's outputs in persisted position order. It never claims,
 // acknowledges, schedules, or otherwise mutates report delivery state.
 func (s *Service) ListProject(ctx context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
+	return s.ListProjectFiltered(ctx, projectID, ListFilter{})
+}
+
+// ListFilter narrows a project's report list. The zero value lists everything.
+type ListFilter struct {
+	// Sessions keeps only reports filed by these sessions when non-empty.
+	Sessions []domain.SessionID
+	// Since keeps only reports created at or after it when non-zero.
+	Since time.Time
+}
+
+// ListProjectFiltered is ListProject narrowed by filter, so a caller watching a
+// few workers reads only their recent reports instead of the whole project.
+func (s *Service) ListProjectFiltered(ctx context.Context, projectID domain.ProjectID, filter ListFilter) ([]domain.ReportRecord, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("report: store is required")
 	}
 	if projectID == "" {
 		return nil, apierr.Invalid("REPORT_PROJECT_REQUIRED", "Project id is required", nil)
 	}
-	reader, ok := s.store.(interface {
-		ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
-	})
-	if !ok {
-		return nil, errors.New("report: project reader is required")
+	var reports []domain.ReportRecord
+	var err error
+	if !filter.Since.IsZero() {
+		reader, ok := s.store.(interface {
+			ListReportsByProjectSince(context.Context, domain.ProjectID, time.Time) ([]domain.ReportRecord, error)
+		})
+		if !ok {
+			return nil, errors.New("report: project reader is required")
+		}
+		reports, err = reader.ListReportsByProjectSince(ctx, projectID, filter.Since)
+	} else {
+		reader, ok := s.store.(interface {
+			ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+		})
+		if !ok {
+			return nil, errors.New("report: project reader is required")
+		}
+		reports, err = reader.ListReportsByProject(ctx, projectID)
 	}
-	reports, err := reader.ListReportsByProject(ctx, projectID)
 	if err != nil {
 		return nil, err
+	}
+	if len(filter.Sessions) > 0 {
+		keep := make(map[domain.SessionID]bool, len(filter.Sessions))
+		for _, id := range filter.Sessions {
+			keep[id] = true
+		}
+		kept := reports[:0]
+		for _, r := range reports {
+			if keep[r.SessionID] {
+				kept = append(kept, r)
+			}
+		}
+		reports = kept
 	}
 	sort.SliceStable(reports, func(i, j int) bool {
 		if reports[i].CreatedAt.Equal(reports[j].CreatedAt) {

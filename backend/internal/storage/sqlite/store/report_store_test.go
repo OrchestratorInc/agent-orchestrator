@@ -199,12 +199,45 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 	if err != nil || len(retried) != 2 || retried[0].DeliveryBatchID != batchID {
 		t.Fatalf("retried = %+v, err = %v", retried, err)
 	}
-	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now); err != nil {
+	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now, "turn-2"); err != nil {
 		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"first": "turn-2", "second": "turn-2", "later": ""} {
+		got, ok, err := s.GetReport(ctx, id)
+		if err != nil || !ok || got.DeliveredTurnID != want {
+			t.Fatalf("report %s delivered turn = %q (ok=%v err=%v), want %q", id, got.DeliveredTurnID, ok, err, want)
+		}
 	}
 	next, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "token-3", now)
 	if err != nil || len(next) != 1 || next[0].ID != "later" || next[0].DeliveryBatchID == batchID {
 		t.Fatalf("next = %+v, err = %v", next, err)
+	}
+}
+
+func TestReportStoreListsProjectReportsSince(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for id, at := range map[string]time.Time{"old": now.Add(-time.Hour), "edge": now, "new": now.Add(time.Minute)} {
+		if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: id, SessionID: sess.ID, ProjectID: "ao", Message: id, CreatedAt: at, DeliveryState: domain.ReportPending, AvailableAt: at, RepeatCount: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListReportsByProjectSince(ctx, "ao", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, r := range got {
+		ids[r.ID] = true
+	}
+	if len(got) != 2 || !ids["edge"] || !ids["new"] {
+		t.Fatalf("since = %v, want edge and new only", ids)
 	}
 }
 
@@ -457,9 +490,9 @@ type retryBudgetDelivery struct {
 	submissions int
 }
 
-func (d *retryBudgetDelivery) Submit(context.Context, domain.SessionID, string, string) error {
+func (d *retryBudgetDelivery) Submit(context.Context, domain.SessionID, string, string) (string, error) {
 	d.submissions++
-	return d.err
+	return "", d.err
 }
 func (*retryBudgetDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
 

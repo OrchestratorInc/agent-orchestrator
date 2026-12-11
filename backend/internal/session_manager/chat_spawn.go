@@ -489,25 +489,31 @@ func (m *Manager) stopChatBestEffort(ctx context.Context, id domain.SessionID) {
 // a refusal — the controller queues a mid-turn message, which is strictly better
 // than the terminal path's habit of dropping a nudge it cannot safely deliver.
 func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (bool, error) {
+	_, handled, err := m.sendChatTurn(ctx, id, message, clientMessageID, options)
+	return handled, err
+}
+
+// sendChatTurn is sendChat that also returns the turn the message became.
+func (m *Manager) sendChatTurn(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (string, bool, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return false, errors.Errorf("send %s: session: %w", id, err)
+		return "", false, errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		return false, nil
+		return "", false, nil
 	}
 	if m.chat == nil {
-		return true, errors.Errorf("send %s: %w: chat mode is not available in this build",
+		return "", true, errors.Errorf("send %s: %w: chat mode is not available in this build",
 			id, ports.ErrChatUnsupported)
 	}
 	if rec.IsTerminated {
-		return true, errors.Errorf("send %s: %w", id, ErrTerminated)
+		return "", true, errors.Errorf("send %s: %w", id, ErrTerminated)
 	}
-	_, relayErr := m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	turnID, relayErr := m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
 	if relayErr != nil {
-		return true, errors.Errorf("send %s: %w", id, relayErr)
+		return "", true, errors.Errorf("send %s: %w", id, relayErr)
 	}
-	return true, nil
+	return turnID, true, nil
 }
 
 // SessionModeDefaults supplies the daemon-owned default session interface.

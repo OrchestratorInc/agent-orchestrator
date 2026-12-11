@@ -9809,7 +9809,7 @@ export interface components {
             lastEventAt: string;
             /** Format: date-time */
             lastInteractionAt?: null | string;
-            /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
+            /** @description Error of the session's latest turn when that turn failed (a Chat turn, or a Terminal UI turn whose agent reported a provider error such as an unknown model); absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
             lastTurnError?: string;
             /** Format: date-time */
             lastUserMessageAt?: null | string;
@@ -10930,6 +10930,7 @@ export interface components {
             keys: components["schemas"]["ProviderKey"][];
         };
         ListReportsResponse: {
+            recordsDeliveredTurn: boolean;
             reports: components["schemas"]["ReportResponse"][];
         };
         ListReviewsResponse: {
@@ -11764,6 +11765,9 @@ export interface components {
         ReportResponse: {
             /** Format: date-time */
             createdAt: string;
+            deliveredTurnId?: string;
+            /** @enum {string} */
+            deliveryState?: "pending" | "claimed" | "acknowledged" | "failed" | "abandoned";
             id: string;
             message?: string;
             note?: string;
@@ -12489,6 +12493,8 @@ export interface components {
             toolUseId?: string;
             /** @description Read-only provider-native transcript path exposed by the hook. */
             transcriptPath?: string;
+            /** @description The provider's error on a failed turn (a stop-failure event), kept for terminal turn history only. */
+            turnError?: string;
             /** @description The user's request for the turn, kept for terminal turn history only. */
             turnUserRequest?: string;
             /** @description Provider transcript metadata used by the local usage pipeline. */
@@ -27168,6 +27174,10 @@ export interface operations {
             query: {
                 /** @description Stable project identifier. */
                 projectId: string;
+                /** @description Only reports filed by these sessions. Repeat the parameter for several sessions. */
+                sessionId?: string[];
+                /** @description Only reports created at or after this RFC 3339 time. */
+                since?: string;
             };
             header?: never;
             path?: never;

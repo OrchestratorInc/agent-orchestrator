@@ -45,6 +45,30 @@ func (q *Queries) AppendTerminalTurnRequest(ctx context.Context, arg AppendTermi
 	return result.RowsAffected()
 }
 
+const clearTerminalTurnError = `-- name: ClearTerminalTurnError :exec
+UPDATE session_terminal_turns
+SET turn_error = ''
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = ?1)
+  AND session_terminal_turns.turn_error <> ''
+  AND session_terminal_turns.responded_at <= ?2
+`
+
+type ClearTerminalTurnErrorParams struct {
+	SessionID  string
+	PromptedAt sql.NullTime
+}
+
+// Forgets the error the session's newest turn ended on once a newer turn
+// starts without a row of its own (AO's own message opened it), so a later
+// read does not take that old error for the newer turn's. Only an error that
+// ended at or before the newer turn's prompt is cleared: a prompt that
+// arrives late must not erase a later failure. The store writes both times in
+// UTC, so their text compares in time order.
+func (q *Queries) ClearTerminalTurnError(ctx context.Context, arg ClearTerminalTurnErrorParams) error {
+	_, err := q.db.ExecContext(ctx, clearTerminalTurnError, arg.SessionID, arg.PromptedAt)
+	return err
+}
+
 const closeTerminalTurn = `-- name: CloseTerminalTurn :exec
 UPDATE session_terminal_turns
 SET agent_response = ?1, responded_at = ?2
@@ -82,6 +106,26 @@ func (q *Queries) DeleteTerminalTurnsForThread(ctx context.Context, arg DeleteTe
 	return err
 }
 
+const failTerminalTurn = `-- name: FailTerminalTurn :exec
+UPDATE session_terminal_turns
+SET agent_response = '', turn_error = ?1, responded_at = ?2
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = ?3)
+  AND session_terminal_turns.responded_at IS NULL
+`
+
+type FailTerminalTurnParams struct {
+	TurnError   string
+	RespondedAt sql.NullTime
+	SessionID   string
+}
+
+// Closes the session's newest turn unanswered with the provider's error. A
+// failure with no open turn changes nothing.
+func (q *Queries) FailTerminalTurn(ctx context.Context, arg FailTerminalTurnParams) error {
+	_, err := q.db.ExecContext(ctx, failTerminalTurn, arg.TurnError, arg.RespondedAt, arg.SessionID)
+	return err
+}
+
 const insertTerminalTurn = `-- name: InsertTerminalTurn :exec
 INSERT INTO session_terminal_turns (session_id, harness, native_session_id, user_request, requested_at)
 VALUES (?1, ?2, ?3, ?4, ?5)
@@ -104,6 +148,45 @@ func (q *Queries) InsertTerminalTurn(ctx context.Context, arg InsertTerminalTurn
 		arg.RequestedAt,
 	)
 	return err
+}
+
+const listFailedLatestTerminalTurns = `-- name: ListFailedLatestTerminalTurns :many
+SELECT t.session_id, t.turn_error
+FROM json_each(?1) AS j
+JOIN session_terminal_turns AS t ON t.session_id = CAST(j.value AS TEXT)
+WHERE t.id = (SELECT MAX(n.id) FROM session_terminal_turns AS n WHERE n.session_id = t.session_id)
+  AND t.turn_error <> ''
+`
+
+type ListFailedLatestTerminalTurnsRow struct {
+	SessionID string
+	TurnError string
+}
+
+// The sessions (a JSON array of ids) whose newest terminal turn ended on a
+// provider error, with that error. A session whose newest turn answered, is
+// still open, or failed without a reported error is left out.
+func (q *Queries) ListFailedLatestTerminalTurns(ctx context.Context, sessionIds interface{}) ([]ListFailedLatestTerminalTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedLatestTerminalTurns, sessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedLatestTerminalTurnsRow{}
+	for rows.Next() {
+		var i ListFailedLatestTerminalTurnsRow
+		if err := rows.Scan(&i.SessionID, &i.TurnError); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTerminalTurns = `-- name: ListTerminalTurns :many

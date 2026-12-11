@@ -160,3 +160,123 @@ func TestTerminalTurnStopsGrowingPastItsCap(t *testing.T) {
 		t.Fatalf("turns = %d, %v; want the first two joined and the third on its own", len(turns), err)
 	}
 }
+
+// A failed turn keeps the agent's error until a newer turn starts; an answered
+// or still-open newest turn reads no error.
+func TestTerminalTurnFailureKeepsTheErrorOfTheNewestTurn(t *testing.T) {
+	s, session := newTerminalTurnSession(t, "turn-errors")
+	ctx := context.Background()
+	at := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	latest := func() string {
+		t.Helper()
+		got, err := s.ListFailedLatestTerminalTurns(ctx, []domain.SessionID{session.ID, "no-such-session"})
+		if err != nil {
+			t.Fatalf("list failed latest terminal turns: %v", err)
+		}
+		if _, ok := got["no-such-session"]; ok {
+			t.Fatalf("a session with no turns read an error: %v", got)
+		}
+		return got[session.ID]
+	}
+	request := func(text string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{
+			SessionID: session.ID, Harness: domain.HarnessClaudeCode, UserRequest: text, RequestedAt: at,
+		}); err != nil {
+			t.Fatalf("record request: %v", err)
+		}
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("no turns: error = %q, want none", got)
+	}
+	request("say ok")
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, " model_not_found: no such model ", at.Add(time.Second)); err != nil {
+		t.Fatalf("record failure: %v", err)
+	}
+	if got := latest(); got != "model_not_found: no such model" {
+		t.Fatalf("after the failure: error = %q", got)
+	}
+	turns, err := s.ListTerminalTurns(ctx, session.ID)
+	if err != nil || len(turns) != 1 || turns[0].AgentResponse != "" {
+		t.Fatalf("turns = %+v, %v; want one unanswered turn", turns, err)
+	}
+	request("say ok again")
+	if got := latest(); got != "" {
+		t.Fatalf("a newer open turn: error = %q, want none", got)
+	}
+	if err := s.RecordTerminalTurnResponse(ctx, session.ID, "ok", at.Add(time.Second)); err != nil {
+		t.Fatalf("record response: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("an answered newest turn: error = %q, want none", got)
+	}
+	// A failure with no open turn changes nothing.
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, "late failure", at.Add(2*time.Second)); err != nil {
+		t.Fatalf("record late failure: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("a failure with no open turn: error = %q, want none", got)
+	}
+	// A newer turn without a row of its own clears the newest row's error.
+	request("say ok once more")
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, "model_not_found: no such model", at.Add(3*time.Second)); err != nil {
+		t.Fatalf("record failure: %v", err)
+	}
+	// A prompt observed before the failure, arriving late, keeps it.
+	if err := s.ClearTerminalTurnError(ctx, session.ID, at); err != nil {
+		t.Fatalf("clear error: %v", err)
+	}
+	if got := latest(); got != "model_not_found: no such model" {
+		t.Fatalf("a late earlier prompt cleared a later failure: error = %q", got)
+	}
+	if err := s.ClearTerminalTurnError(ctx, session.ID, at.Add(4*time.Second)); err != nil {
+		t.Fatalf("clear error: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("after clearing: error = %q, want none", got)
+	}
+}
+
+// The error clear compares the failure's and the prompt's times in time
+// order whatever offset each carries.
+func TestTerminalTurnErrorClearComparesTimesAcrossOffsets(t *testing.T) {
+	s, session := newTerminalTurnSession(t, "turn-error-offsets")
+	ctx := context.Background()
+	plusOne := time.FixedZone("+01", 3600)
+	latest := func() string {
+		t.Helper()
+		got, err := s.ListFailedLatestTerminalTurns(ctx, []domain.SessionID{session.ID})
+		if err != nil {
+			t.Fatalf("list failed latest terminal turns: %v", err)
+		}
+		return got[session.ID]
+	}
+	fail := func(at time.Time) {
+		t.Helper()
+		if err := s.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{
+			SessionID: session.ID, Harness: domain.HarnessClaudeCode, UserRequest: "say ok", RequestedAt: at.Add(-time.Minute),
+		}); err != nil {
+			t.Fatalf("record request: %v", err)
+		}
+		if err := s.RecordTerminalTurnFailure(ctx, session.ID, "model_not_found", at); err != nil {
+			t.Fatalf("record failure: %v", err)
+		}
+	}
+	// Failure at 09:02Z; a prompt at 10:01+01:00 (09:01Z) came before it.
+	fail(time.Date(2026, 12, 7, 9, 2, 0, 0, time.UTC))
+	if err := s.ClearTerminalTurnError(ctx, session.ID, time.Date(2026, 12, 7, 10, 1, 0, 0, plusOne)); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got := latest(); got != "model_not_found" {
+		t.Fatalf("an earlier prompt in another offset cleared a later failure: %q", got)
+	}
+	// Failure at 10:00+01:00 (09:00Z); a prompt at 09:01Z came after it.
+	fail(time.Date(2026, 12, 7, 10, 0, 0, 0, plusOne))
+	if err := s.ClearTerminalTurnError(ctx, session.ID, time.Date(2026, 12, 7, 9, 1, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("a later prompt in another offset kept an earlier failure: %q", got)
+	}
+}

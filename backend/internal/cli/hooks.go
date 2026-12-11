@@ -73,6 +73,7 @@ type setActivityAPIRequest struct {
 	LatestAssistantUpdate        string                              `json:"latestAssistantUpdate,omitempty"`
 	FinalAssistantMessage        string                              `json:"finalAssistantMessage,omitempty"`
 	TurnUserRequest              string                              `json:"turnUserRequest,omitempty"`
+	TurnError                    string                              `json:"turnError,omitempty"`
 	Harness                      string                              `json:"harness,omitempty"`
 	ConversationCheckpointOrigin domain.ConversationCheckpointOrigin `json:"conversationCheckpointOrigin,omitempty"`
 	CoordinationID               string                              `json:"coordinationId,omitempty"`
@@ -529,6 +530,7 @@ type hookConversationSnapshot struct {
 	LatestAssistantUpdate string
 	FinalAssistantMessage string
 	TurnUserRequest       string
+	TurnError             string
 	CheckpointOrigin      domain.ConversationCheckpointOrigin
 	CoordinationID        string
 	TranscriptPath        string
@@ -549,6 +551,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 		TranscriptPath       string `json:"transcript_path"`
 		TranscriptPathCamel  string `json:"transcriptPath"`
 		SubagentID           string `json:"agent_id"`
+		Error                string `json:"error"`
 	}
 	decodeErr := json.Unmarshal(payload, &p)
 	observedPrompt := firstHookValue(p.Prompt, p.UserPrompt, p.UserPromptCamel)
@@ -556,7 +559,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	if agent == domain.HarnessClaudeCode {
 		coordinationPrompt = normalizeClaudePastedPrompt(observedPrompt)
 	}
-	var userPrompt, assistant, finalMessage, turnID string
+	var userPrompt, assistant, finalMessage, turnID, turnError string
 	origin := domain.ConversationCheckpointOriginUnknown
 	// Conversation checkpoints are trusted only at the main-turn boundaries that
 	// own each fact. Several Claude payloads repeat prompt/assistant aliases on
@@ -589,6 +592,18 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 				assistant = p.LastAssistantMessage
 			}
 			finalMessage = firstHookValue(p.LastAssistantMessage, p.LastAssistantCamel, p.PromptResponse, p.PromptResponseCamel)
+		case "stop-failure":
+			// Claude Code's StopFailure names the error ("model_not_found") and
+			// puts the message it showed in last_assistant_message. It is the
+			// turn's error, never its reply.
+			if agent == domain.HarnessClaudeCode {
+				turnError = firstHookValue(p.LastAssistantMessage, p.LastAssistantCamel)
+				if code := strings.TrimSpace(p.Error); code != "" && turnError == "" {
+					turnError = code
+				} else if code != "" {
+					turnError = code + ": " + turnError
+				}
+			}
 		}
 	}
 	// AO's own handoff request and continuation kickoff are coordination turns,
@@ -606,7 +621,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	// whichever name its hook uses, but only from a payload that decoded cleanly.
 	turnRequest := userPrompt
 	if decodeErr != nil {
-		turnRequest, finalMessage = "", ""
+		turnRequest, finalMessage, turnError = "", "", ""
 	}
 	coordinationID, _ := domain.CoordinationDeliveryID(coordinationPrompt)
 	return hookConversationSnapshot{
@@ -615,6 +630,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 		LatestAssistantUpdate: capHookText(assistant, maxHookInteractionLen),
 		FinalAssistantMessage: capHookText(finalMessage, maxHookInteractionLen),
 		TurnUserRequest:       capHookText(turnRequest, maxHookInteractionLen),
+		TurnError:             capHookText(turnError, maxHookInteractionLen),
 		CheckpointOrigin:      origin,
 		CoordinationID:        coordinationID,
 		TranscriptPath:        capHookText(firstHookValue(p.TranscriptPath, p.TranscriptPathCamel), maxHookTranscriptPath),
@@ -1132,6 +1148,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		LatestAssistantUpdate:        conversation.LatestAssistantUpdate,
 		FinalAssistantMessage:        conversation.FinalAssistantMessage,
 		TurnUserRequest:              conversation.TurnUserRequest,
+		TurnError:                    conversation.TurnError,
 		Harness:                      agent,
 		ConversationCheckpointOrigin: conversation.CheckpointOrigin,
 		CoordinationID:               conversation.CoordinationID,

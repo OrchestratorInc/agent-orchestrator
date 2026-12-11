@@ -10215,6 +10215,22 @@ paths:
         schema:
           description: Stable project identifier.
           type: string
+      - description: Only reports filed by these sessions. Repeat the parameter for
+          several sessions.
+        in: query
+        name: sessionId
+        schema:
+          description: Only reports filed by these sessions. Repeat the parameter
+            for several sessions.
+          items:
+            type: string
+          type: array
+      - description: Only reports created at or after this RFC 3339 time.
+        in: query
+        name: since
+        schema:
+          description: Only reports created at or after this RFC 3339 time.
+          type: string
       responses:
         "200":
           content:
@@ -28552,9 +28568,11 @@ components:
           - "null"
           - string
         lastTurnError:
-          description: 'Error of the session''s latest Chat turn when that turn failed;
-            absent once a newer turn starts. Best effort: also absent when the turn
-            could not be read, so its absence does not prove the latest turn succeeded.'
+          description: 'Error of the session''s latest turn when that turn failed
+            (a Chat turn, or a Terminal UI turn whose agent reported a provider error
+            such as an unknown model); absent once a newer turn starts. Best effort:
+            also absent when the turn could not be read, so its absence does not prove
+            the latest turn succeeded.'
           type: string
         lastUserMessageAt:
           format: date-time
@@ -31563,12 +31581,15 @@ components:
       type: object
     ListReportsResponse:
       properties:
+        recordsDeliveredTurn:
+          type: boolean
         reports:
           items:
             $ref: '#/components/schemas/ReportResponse'
           type: array
       required:
       - reports
+      - recordsDeliveredTurn
       type: object
     ListReviewsResponse:
       properties:
@@ -33664,6 +33685,16 @@ components:
         createdAt:
           format: date-time
           type: string
+        deliveredTurnId:
+          type: string
+        deliveryState:
+          enum:
+          - pending
+          - claimed
+          - acknowledged
+          - failed
+          - abandoned
+          type: string
         id:
           type: string
         message:
@@ -35516,6 +35547,11 @@ components:
         transcriptPath:
           description: Read-only provider-native transcript path exposed by the hook.
           maxLength: 4096
+          type: string
+        turnError:
+          description: The provider's error on a failed turn (a stop-failure event),
+            kept for terminal turn history only.
+          maxLength: 16384
           type: string
         turnUserRequest:
           description: The user's request for the turn, kept for terminal turn history

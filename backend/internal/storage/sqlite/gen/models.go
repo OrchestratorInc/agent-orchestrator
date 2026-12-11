@@ -731,6 +731,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	DeliveredTurnID        string
 	TargetSessionID        string
 }
 
@@ -1052,6 +1053,7 @@ type SessionTerminalTurn struct {
 	AgentResponse   string
 	RequestedAt     time.Time
 	RespondedAt     sql.NullTime
+	TurnError       string
 }
 
 type SessionVersionMove struct {

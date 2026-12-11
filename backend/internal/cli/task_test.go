@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -836,6 +837,46 @@ func TestExitCodeKeepsOtherExitErrorsAtOne(t *testing.T) {
 	}
 	if got := ExitCode(fmt.Errorf("codex login failed: %w", err)); got != 1 {
 		t.Fatalf("ExitCode(wrapped exec.ExitError) = %d, want 1", got)
+	}
+}
+
+// A worker's latest page can hold only activity after its last reply: the
+// read pages back until that reply loads, and no further.
+func TestTaskStatusWorkerReplyOnAnOlderPage(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	var pages []string
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		pages = append(pages, query)
+		switch query {
+		case "":
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"completed"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		case "beforeSequence=300":
+			return 200, `{"hasMoreBefore":true,"oldestSequence":200,"turns":[{"id":"w1","state":"completed"}],"messages":[{"id":"m1","turnId":"w1","sequence":250,"role":"assistant","origin":"provider","text":"calc fixed"}]}`
+		}
+		t.Errorf("unexpected page %q", query)
+		return 500, `{}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	workers, _ := res["workers"].([]any)
+	if res["status"] != "done" || len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+		t.Fatalf("result = %v", res)
+	}
+	for _, p := range pages {
+		if p != "" && p != "beforeSequence=300" {
+			t.Fatalf("pages read = %q; want a stop once the reply loads", pages)
+		}
 	}
 }
 
@@ -1815,6 +1856,56 @@ func TestTaskStatusTerminalTaskIgnoresTurnsBeforeTheSend(t *testing.T) {
 	}
 }
 
+// A terminal turn that ended on an error the agent reported names it. A model
+// the agent cannot use never ran the brief, so the task fails with the command
+// that moves the session to another model; any other error still needs a
+// person. An older daemon sends no error and keeps the generic reason.
+func TestTaskStatusTerminalTurnErrorNamesIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		turnError string
+		exit      int
+		status    string
+		reason    []string
+		fix       []string
+	}{
+		"model": {`,"lastTurnError":"model_not_found: There's an issue with the selected model (claude-nonexistent-9)."`, 1, "failed",
+			[]string{"could not use its model claude-nonexistent-9", "There's an issue with the selected model"},
+			[]string{"ao session switch repo-2 --model claude-haiku-5-5", "ao agent models claude-code", "ao send --session repo-2"}},
+		"bare model code": {`,"lastTurnError":"model_not_found"`, 1, "failed",
+			[]string{"could not use its model claude-nonexistent-9 and did not run the task (terminal session)"},
+			[]string{"ao session switch repo-2 --model claude-haiku-5-5"}},
+		"usage limit": {`,"lastTurnError":"rate_limit: You've hit your limit."`, 3, "needs_input",
+			[]string{"ended on an error (terminal session): rate_limit: You've hit your limit.", "do not start it again"},
+			[]string{"ao session get repo-2"}},
+		"older daemon": {``, 3, "needs_input",
+			[]string{"the agent stopped without replying"}, []string{"ao session get repo-2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-2", 200, `{"session":{"id":"repo-2","projectId":"repo","harness":"claude-code","model":"claude-nonexistent-9","mode":"tui","provisionState":"ready"`+tc.turnError+`,"activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Minute)+`"}}}`)
+			d.set("GET /api/v1/sessions/repo-2/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"say ok","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+			d.set("GET /api/v1/agents/claude-code/models", 200, `{"models":[{"id":"claude-haiku-5-5","label":"Haiku","default":true}]}`)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-2", "--json")
+			res := decodeTaskResult(t, out)
+			reason, _ := res["reason"].(string)
+			fix, _ := res["fix"].(string)
+			if ExitCode(err) != tc.exit || res["status"] != tc.status {
+				t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+			}
+			for _, want := range tc.reason {
+				if !strings.Contains(reason, want) {
+					t.Fatalf("reason %q lacks %q", reason, want)
+				}
+			}
+			for _, want := range tc.fix {
+				if !strings.Contains(fix, want) {
+					t.Fatalf("fix %q lacks %q", fix, want)
+				}
+			}
+		})
+	}
+}
+
 // A --worker task on a terminal session reads done after it finishes, and
 // running while its turn is active without a reply.
 func TestTaskStatusTerminalWorkerFromHistory(t *testing.T) {
@@ -2715,5 +2806,174 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 		if got := []string{"agent: " + agent.String(), "model: " + model.String(), "effort: " + effort.String()}; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTaskStartUnavailableCodexModelNamesTheFix(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	// The refusal as Codex sends it, with the daemon's hint appended.
+	refusal := `{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\",\"code\":\"model_not_found\"}}\n\nChoose another model.`
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"failed","errorMessage":"`+refusal+`"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit = %d (%v), want 1", got, err)
+	}
+	res := decodeTaskResult(t, out)
+	if res["status"] != "failed" || res["reason"] != `Codex said "gpt-x" is not available on this ChatGPT account; choose another model` {
+		t.Fatalf("result = %v", res)
+	}
+	fix, _ := res["fix"].(string)
+	for _, want := range []string{"ao session switch repo-1 --model <model>", "ao send --session repo-1 --message"} {
+		if !strings.Contains(fix, want) {
+			t.Fatalf("fix %q lacks %q", fix, want)
+		}
+	}
+}
+
+func TestTaskStartUnavailableCodexModelNamesUsableModels(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	refusal := `{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\",\"code\":\"model_not_found\"}}\n\nChoose another model.`
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"failed","errorMessage":"`+refusal+`"}]}`)
+	// The account's list still shows the refused model (Codex accepts some
+	// unlisted ids and lists some it refuses); the default goes first.
+	d.set("GET /api/v1/agents/codex/models", 200, `{"agentId":"codex","models":[{"id":"gpt-x"},{"id":"gpt-small"},{"id":"gpt-main","isDefault":true},{"id":"gpt-small"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit = %d (%v), want 1", got, err)
+	}
+	res := decodeTaskResult(t, out)
+	if res["reason"] != `Codex said "gpt-x" is not available on this ChatGPT account; choose one of: gpt-main, gpt-small` {
+		t.Fatalf("reason = %v", res["reason"])
+	}
+	fix, _ := res["fix"].(string)
+	for _, want := range []string{"ao session switch repo-1 --model gpt-main`", "ao send --session repo-1 --message"} {
+		if !strings.Contains(fix, want) {
+			t.Fatalf("fix %q lacks %q", fix, want)
+		}
+	}
+	if strings.Contains(fix, "/model") {
+		t.Fatalf("fix %q still sends the agent to the interactive picker", fix)
+	}
+	if !slices.Contains(d.allQueries, "projectId=repo") {
+		t.Fatalf("models read without the project scope: %v", d.allQueries)
+	}
+}
+
+// routeDaemon answers both routes, so a test can see which one a start took.
+func routeDaemon(t *testing.T) *taskDaemon {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"w1","state":"running"}]}`)
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-orchestrator","projectId":"repo"}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+	d.set("POST /api/v1/sessions/repo-orchestrator/conversation/messages", 202, `{"turnId":"t1","state":"queued","duplicate":false}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t1","state":"queued"}]}`)
+	d.set("POST /api/v1/agents/codex/probe", 200, `{"supported":true,"installed":true,"agent":{"authStatus":"configured"}}`)
+	return d
+}
+
+// The route does not depend on who runs the command: a coding agent's start
+// goes to the orchestrator too, unless it passes --worker.
+func TestTaskStartFromACodingAgentStillGetsTheOrchestrator(t *testing.T) {
+	t.Setenv(registry.CallerAIAgentEnv, "codex")
+	d := routeDaemon(t)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if d.saw("POST /api/v1/orchestrators/delegate") || !d.saw("POST /api/v1/orchestrators") {
+		t.Fatalf("a coding agent's task should go to the orchestrator")
+	}
+}
+
+func TestTaskStartHasNoOrchestratorFlag(t *testing.T) {
+	_, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--orchestrator")
+	if got := ExitCode(err); got != 2 {
+		t.Fatalf("exit = %d (%v), want 2", got, err)
+	}
+}
+
+// A terminal agent that has reported no activity since it started (the
+// session's no_signal status) fails the task at once, as `ao session wait`
+// does, instead of reading as starting until the wait times out.
+func TestTaskNoSignalTerminalSessionFailsAtOnce(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"no_signal","activity":{"state":"idle"}}}`)
+
+	for _, args := range [][]string{{"task", "status", "repo-1", "--json"}, {"task", "wait", "repo-1", "--json"}} {
+		out, _, err := executeCLI(t, fakeClockDeps(), args...)
+		if got := ExitCode(err); got != 1 {
+			t.Fatalf("%v: exit = %d (%v), want 1", args, got, err)
+		}
+		res := decodeTaskResult(t, out)
+		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "has reported no activity since it started") ||
+			!strings.Contains(res["fix"].(string), "ao session get repo-1") || !strings.Contains(res["fix"].(string), "do not start it again") {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+
+	// Without no_signal the same idle terminal still reads as not started.
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"idle","activity":{"state":"idle"}}}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if err != nil || decodeTaskResult(t, out)["status"] == "failed" {
+		t.Fatalf("idle: err = %v, out = %s", err, out)
+	}
+}
+
+// A worker whose newest page shows its turn finished stays done when the
+// older page holding only its reply text fails to load: the reply is optional.
+func TestTaskStatusWorkerReplyPageFailureKeepsTheWorkerDone(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		if query == "" {
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"completed"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		}
+		return 503, `{"error":"unavailable","message":"try again"}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+	if res := decodeTaskResult(t, out); err != nil || res["status"] != "done" {
+		t.Fatalf("exit = %d (%v), result = %v", ExitCode(err), err, res)
+	}
+}
+
+// A recovered worker turn pages back for its reply the same way a completed
+// one does.
+func TestTaskWaitUntilDoneRecoveredWorkerReplyOnAnOlderPage(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		if query == "" {
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"recovered"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		}
+		return 200, `{"hasMoreBefore":false,"oldestSequence":200,"turns":[{"id":"w1","state":"recovered"}],"messages":[{"id":"m1","turnId":"w1","sequence":250,"role":"assistant","origin":"provider","text":"calc fixed"}]}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	workers, _ := res["workers"].([]any)
+	if res["status"] != "done" || len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+		t.Fatalf("result = %v", res)
 	}
 }

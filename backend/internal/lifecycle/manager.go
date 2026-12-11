@@ -640,6 +640,7 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 		s.LatestAssistantUpdate = ""
 		s.FinalAssistantMessage = ""
 		s.TurnUserRequest = ""
+		s.TurnError = ""
 		s.ProviderTurnID = ""
 	}
 	if !s.ConversationCheckpointOrigin.Valid() {

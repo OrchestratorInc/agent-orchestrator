@@ -230,6 +230,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao review trigger":                         {},
 	// ao search is a person searching their own history, or an agent searching
 	// its own past sessions through --json. It is not daemon-internal work.
+	"ao agent models":         {},
 	"ao search":               {},
 	"ao send":                 {},
 	"ao session":              {},

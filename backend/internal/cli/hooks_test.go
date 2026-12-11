@@ -169,6 +169,35 @@ func TestClaudeSubmissionRetryReusesContextNonce(t *testing.T) {
 	}
 }
 
+// Claude Code's StopFailure names the error and puts the message it showed in
+// last_assistant_message. That is the turn's error, never its reply.
+func TestHookConversationFactsClaudeStopFailureError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agent   domain.AgentHarness
+		event   string
+		payload string
+		want    string
+	}{
+		"code and message": {domain.HarnessClaudeCode, "stop-failure", `{"hook_event_name":"StopFailure","error":"model_not_found","last_assistant_message":"There's an issue with the selected model."}`, "model_not_found: There's an issue with the selected model."},
+		"message only":     {domain.HarnessClaudeCode, "stop-failure", `{"last_assistant_message":"Rate limited."}`, "Rate limited."},
+		"code only":        {domain.HarnessClaudeCode, "stop-failure", `{"error":"rate_limit"}`, "rate_limit"},
+		"a child's":        {domain.HarnessClaudeCode, "stop-failure", `{"agent_id":"child-1","error":"rate_limit"}`, ""},
+		"a plain stop":     {domain.HarnessClaudeCode, "stop", `{"error":"rate_limit","last_assistant_message":"done"}`, ""},
+		"another agent":    {domain.HarnessCodex, "stop-failure", `{"error":"rate_limit"}`, ""},
+		"bad payload":      {domain.HarnessClaudeCode, "stop-failure", `{"error":`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			facts := hookConversationFacts(tc.agent, tc.event, []byte(tc.payload))
+			if facts.TurnError != tc.want {
+				t.Fatalf("TurnError = %q, want %q", facts.TurnError, tc.want)
+			}
+			if tc.event == "stop-failure" && facts.FinalAssistantMessage != "" {
+				t.Fatalf("FinalAssistantMessage = %q, want none on a failure", facts.FinalAssistantMessage)
+			}
+		})
+	}
+}
+
 func TestHookConversationFactsNativeTurnIdentity(t *testing.T) {
 	for _, tt := range []struct {
 		name    string

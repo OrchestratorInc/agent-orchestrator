@@ -1595,3 +1595,31 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 			outside.SenderSessionID, outside.SenderDisplayName, found, err)
 	}
 }
+
+// A retried relay to a hibernated session returns the turn the first relay
+// queued, so a report batch records the turn it went into.
+func TestRelayRetryWhileHibernatedReturnsTheQueuedTurn(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		select {
+		case <-release:
+			return errors.New("test finished")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || !slept {
+		t.Fatalf("HibernateChat = %v, %v", slept, err)
+	}
+	first, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-h1")
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	again, err := h.svc.RelayChatTurnWithID(ctx, testSession, "reports", "report-batch-h1")
+	if err != nil || again != first {
+		t.Fatalf("retried relay = %q, %v; want the queued turn %q", again, err, first)
+	}
+}

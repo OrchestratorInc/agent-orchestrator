@@ -94,16 +94,31 @@ type ReportResponse struct {
 	Outputs     []ReportOutputResponse `json:"outputs,omitempty"`
 	CreatedAt   time.Time              `json:"createdAt"`
 	RepeatCount int64                  `json:"repeatCount"`
+	// DeliveryState is where the report is in its delivery to the
+	// orchestrator: pending or claimed until it reaches it, then acknowledged
+	// (or failed / abandoned).
+	DeliveryState string `json:"deliveryState,omitempty" enum:"pending,claimed,acknowledged,failed,abandoned"`
+	// DeliveredTurnID is the orchestrator chat turn the report was delivered
+	// into, once acknowledged. Empty while undelivered, and for reports
+	// delivered before the daemon recorded it.
+	DeliveredTurnID string `json:"deliveredTurnId,omitempty"`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
 type ListReportsResponse struct {
 	Reports []ReportResponse `json:"reports"`
+	// RecordsDeliveredTurn says this daemon records the deliveredTurnId of
+	// each report it delivers. An empty deliveredTurnId stays unknown: the
+	// report may be undelivered, or delivered before the daemon recorded the
+	// turn. Read deliveryState for whether it was delivered.
+	RecordsDeliveredTurn bool `json:"recordsDeliveredTurn"`
 }
 
 // ListReportsQuery selects reports by stable project identity.
 type ListReportsQuery struct {
-	ProjectID string `query:"projectId" required:"true" description:"Stable project identifier."`
+	ProjectID string   `query:"projectId" required:"true" description:"Stable project identifier."`
+	SessionID []string `query:"sessionId,omitempty" description:"Only reports filed by these sessions. Repeat the parameter for several sessions."`
+	Since     string   `query:"since,omitempty" description:"Only reports created at or after this RFC 3339 time."`
 }
 
 // HTTP response envelopes for the projects surface — the SINGLE definition of
@@ -2105,6 +2120,7 @@ type SetActivityRequest struct {
 	LatestAssistantUpdate        string                              `json:"latestAssistantUpdate,omitempty" maxLength:"16384" description:"Latest assistant update exposed by the provider hook."`
 	FinalAssistantMessage        string                              `json:"finalAssistantMessage,omitempty" maxLength:"16384" description:"The agent's final message of the turn, kept for terminal turn history only."`
 	TurnUserRequest              string                              `json:"turnUserRequest,omitempty" maxLength:"16384" description:"The user's request for the turn, kept for terminal turn history only."`
+	TurnError                    string                              `json:"turnError,omitempty" maxLength:"16384" description:"The provider's error on a failed turn (a stop-failure event), kept for terminal turn history only."`
 	Harness                      string                              `json:"harness,omitempty" maxLength:"64" description:"The agent whose hook sent this signal. A signal from an agent the session no longer runs is ignored."`
 	ConversationCheckpointOrigin domain.ConversationCheckpointOrigin `json:"conversationCheckpointOrigin,omitempty" enum:"human,coordination" description:"Whether the main-turn boundary came from a human or AO coordination."`
 	CoordinationID               string                              `json:"coordinationId,omitempty" description:"Opaque identity of an AO-authored semantic prompt accepted by the native agent."`

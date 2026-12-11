@@ -615,6 +615,7 @@ the report. Re-running skips rows that already exist.
 | `ao project rm <id>`                | `DELETE /api/v1/projects/{id}`                 |
 | `ao agent ls`                       | `POST /api/v1/agents/readiness/ensure` (`display`) |
 | `ao agent ls --refresh`             | `POST /api/v1/agents/refresh` (forced checks) |
+| `ao agent models <agent>`           | `GET /api/v1/agents/{agent}/models` |
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
@@ -652,8 +653,8 @@ the report. Re-running skips rows that already exist.
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
 | `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
-| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started (running or done) when the command waits; without `--wait` it also exits 0 while the task is `starting` or `queued`, so check `status`. 1 failed, 2 usage error, 3 waiting on the user, 4 the task was submitted but the wait ended before confirming it (timed out or interrupted, whether queued or still setting up; do not resend). `--wait --until done` waits for completion: 0 done (prints the reply), 1 failed, 3 waiting on the user, 4 still in progress. Any of them exits 5 when the daemon refuses the request (agent token or grant limit). |
+| `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`), or `GET /api/v1/sessions/{id}/history` for a terminal session; a sign-in fix comes from `GET /api/v1/agents/auth-plans`. `wait --until done` polls until done, failed or needs input and prints the final reply; it also reads `GET /api/v1/sessions/{id}/background-tasks`, and a session with a running background task is not done yet. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
@@ -747,7 +748,15 @@ pending for TUI adapters that cannot expose this semantic boundary.
 `GET /api/v1/reports?projectId=<id>` is the read-only persisted report
 projection. Consumers such as Project Summary can read ordered report facts
 and outputs through it without claiming, acknowledging, waking, or interrupting
-delivery.
+delivery. Optional `sessionId` (repeatable) and `since` (RFC 3339) narrow it to
+some sessions' reports or to recent ones. Each delivered report carries
+`deliveredTurnId`, the orchestrator chat turn it went into (recorded when the
+batch is sent as its own turn, or when it rides on a person's message). It is
+empty when no chat turn received the report (a terminal orchestrator) and for
+reports delivered before the daemon recorded turns, so an empty value does not
+mean the report is still pending: `deliveryState` says that. The response's
+`recordsDeliveredTurn` says only that this daemon records the turn.
+`ao task wait --until done` uses it to tell which turns answer a task's workers.
 
 If `--agent` / `--harness` is omitted, `ao spawn` uses the resolved project's
 `worker.agent` config. Before spawning, the CLI performs one targeted launch
