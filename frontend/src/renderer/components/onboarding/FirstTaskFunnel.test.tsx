@@ -282,6 +282,18 @@ describe("landAfterSetup", () => {
 		expect(exposures()).toEqual([]);
 	});
 
+	it("lands on Home without Add Project after an import added projects", async () => {
+		const navigateHome = vi.fn(async () => undefined);
+		await landAfterSetup(navigateHome, { skipped: false, replay: false, hasProject: true, imported: true });
+		expect(navigateHome).toHaveBeenCalledOnce();
+		expect(getIntroChat().open).toBe(false);
+		expect(useUiStore.getState().createProjectNonce).toBe(0);
+		expect(exposures()).toEqual([]);
+		const stored = JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null");
+		expect(stored).toMatchObject({ step: "project" });
+		expect(stored.addProjectOpen).toBeUndefined();
+	});
+
 	it("only goes Home after Skip setup", async () => {
 		const navigateHome = vi.fn(async () => undefined);
 		await landAfterSetup(navigateHome, { skipped: true, replay: false });

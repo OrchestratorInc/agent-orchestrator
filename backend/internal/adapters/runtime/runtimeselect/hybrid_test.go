@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -326,4 +327,15 @@ func TestHybridRuntimeRestartCanFallBackToTmux(t *testing.T) {
 	if !reflect.DeepEqual(legacy.calls, []string{"create:session-1"}) {
 		t.Fatalf("legacy calls = %v", legacy.calls)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	directErr := errors.New("host unavailable")
+	fallbackErr := errors.New("tmux unavailable")
+	runtime := newHybridRuntime(&fakeBackend{createErr: fallbackErr}, &fakeBackend{createErr: directErr}, nil, "stack-test")
+	_, err := runtime.Create(context.Background(), ports.RuntimeConfig{})
+	if !errors.Is(err, directErr) || !errors.Is(err, fallbackErr) {
+		t.Fatalf("joined causes lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/runtimeselect")
 }

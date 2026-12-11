@@ -476,6 +476,7 @@ export type CloudChatModels = {
 	reasoningEffort?: string;
 	source?: string;
 	cliVersion?: string;
+	accountListed?: boolean;
 };
 
 // ---- Terminal ---------------------------------------------------------------
