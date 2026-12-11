@@ -165,7 +165,7 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output health checks as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List every agent harness, including the ones that are not installed")
 	return cmd
 }
