@@ -207,7 +207,7 @@ surface (`npm run sqlc`, `npm run api`).
   preserve them. Desktop browser targets stop with the window. Updates and system
   shutdown still exit the app; Windows/Linux quit behavior is unchanged.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
-  session view + inspector, project settings, pull-requests page,
+  session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.
 - SessionView renders from the session's persisted mode: the existing terminal
   surface for TUI, or the durable Chat timeline/composer for Chat. Chat retains

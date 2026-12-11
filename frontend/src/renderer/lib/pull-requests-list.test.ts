@@ -13,7 +13,7 @@ const row = (number: number, state: PRState): PullRequestListRow => {
 		reviewComments: false,
 		updatedAt: "2026-12-01T00:00:00Z",
 	};
-	return { key: pr.url, pr, repository: "o/r", title: `PR ${number}`, sessionId: "s1", projectId: "a", projectName: "Project a", otherSessions: 0 };
+	return { key: pr.url, pr, repository: "o/r", title: `PR ${number}` };
 };
 
 describe("countPullRequestsByState", () => {

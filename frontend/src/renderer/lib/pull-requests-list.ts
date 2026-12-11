@@ -8,11 +8,6 @@ export type PullRequestListRow = {
 	pr: PullRequestFacts;
 	repository?: string;
 	title: string;
-	sessionId: string;
-	projectId: string;
-	projectName: string;
-	hostId?: string;
-	otherSessions: number;
 };
 
 export const PULL_REQUEST_STATES: readonly PRState[] = ["open", "draft", "merged", "closed"];
@@ -34,11 +29,6 @@ export function sessionPullRequestRows(session: WorkspaceSession, prs: readonly 
 			pr,
 			repository: prRepositoryFromUrl(pr.url),
 			title: summary.title || session.title,
-			sessionId: session.id,
-			projectId: session.workspaceId,
-			projectName: session.workspaceName,
-			hostId: session.hostId,
-			otherSessions: 0,
 		};
 	}));
 }
