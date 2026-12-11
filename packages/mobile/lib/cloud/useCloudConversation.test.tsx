@@ -70,8 +70,8 @@ function cloud(newest = 450) {
 
 let renderer: ReactTestRenderer | undefined;
 let chat: CloudConversation;
-function Probe({ client }: { client: CloudClient }) {
-	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+function Probe({ client, active = true }: { client: CloudClient; active?: boolean }) {
+	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active });
 	return null;
 }
 const settle = () => act(async () => { for (let tick = 0; tick < 6; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -854,6 +854,18 @@ describe("queued messages", () => {
 		const reads = (client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length;
 		await new Promise((resolve) => setTimeout(resolve, 1_000));
 		expect((client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
+	});
+
+	it("ends a queued message's wait when another chat covers this one, so nothing alerts over it", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await deleting;
+		expect(isAbortError(failure)).toBe(true);
 	});
 
 	it("deletes a queued message", async () => {

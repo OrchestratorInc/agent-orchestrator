@@ -749,13 +749,16 @@ export function useCloudConversation(input: {
 		}
 	}, [client, loadEvents, orgId, sessionId, snapshot]);
 
-	// Ends a queued message's wait for its outcome when the chat closes or changes session.
+	// Ends a queued message's wait for its outcome when the chat closes, changes
+	// session, or is covered (a linked session opened on top), so its outcome
+	// never alerts over another chat.
 	const queuedWaits = useRef(new AbortController());
 	useEffect(() => {
 		const controller = new AbortController();
 		queuedWaits.current = controller;
+		if (!active) controller.abort();
 		return () => controller.abort();
-	}, [orgId, sessionId]);
+	}, [active, orgId, sessionId]);
 
 	/** Rejects with an AbortError once the chat closes: that is no failure to report. */
 	const awaitQueuedOutcome = useCallback(async <T,>(after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
