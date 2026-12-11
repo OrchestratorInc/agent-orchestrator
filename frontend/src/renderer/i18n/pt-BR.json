@@ -1900,6 +1900,7 @@
 	"settings.cloudCustomModels.status.blocked": "Bloqueado: não é um endereço público",
 	"settings.cloudCustomModels.status.invalidResponse": "Lista de modelos ilegível",
 	"settings.cloudCustomModels.storageNote": "Armazenada com criptografia no AO Cloud, apenas para a sua conta. A chave nunca é exibida novamente.",
+	"settings.cloudCustomModels.savedNotInSessions": "Salvo. As sessões do Cloud desta organização ainda não são executadas em endpoints personalizados.",
 	"settings.cloudProvider": "Provedor de sandbox na nuvem",
 	"settings.cloudProvider.label": "Provedor",
 	"settings.cloudProvider.description": "Em qual provedor de sandbox suas novas sessões na nuvem são executadas. O plano de controle valida a escolha em relação aos provedores que oferece.",

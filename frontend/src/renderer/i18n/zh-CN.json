@@ -1865,6 +1865,7 @@
 	"settings.cloudCustomModels.status.blocked": "已阻止：不是公网地址",
 	"settings.cloudCustomModels.status.invalidResponse": "无法读取模型列表",
 	"settings.cloudCustomModels.storageNote": "加密存储在 AO Cloud 中，仅供你的账户使用。密钥不会再次显示。",
+	"settings.cloudCustomModels.savedNotInSessions": "已保存。此组织中的 Cloud 会话尚不在自定义端点上运行。",
 	"settings.cloudProvider": "云沙箱提供方",
 	"settings.cloudProvider.label": "提供方",
 	"settings.cloudProvider.description": "新的云会话运行所在的沙箱提供方。控制平面会根据其提供的提供方验证此选择。",

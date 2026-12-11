@@ -535,7 +535,7 @@ func TestSaveValidatesTheAddedModels(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("m-%d", i)
 	}
-	for _, models := range [][]string{{"two words"}, {"a,b"}, {"line\nbreak"}, {"vertical\vtab"}, {strings.Repeat("m", 257)}, tooMany} {
+	for _, models := range [][]string{{"two words"}, {"a,b"}, {"line\nbreak"}, {"vertical\vtab"}, {strings.Repeat("m", 257)}, tooMany, {"gateway-model", "opus"}, {"Sonnet"}} {
 		_, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test", Models: models}, testNow)
 		var validation *ValidationError
 		if !errors.As(err, &validation) {
@@ -560,5 +560,34 @@ func TestProjectEnvDropsTheAddedModelsForAnotherOrigin(t *testing.T) {
 	}
 	if env, err = store.ProjectEnv("codex", nil, false); err != nil || env[CodexModelListEnv] != "m-2" {
 		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved endpoint", env, err)
+	}
+}
+
+// A Claude alias names Claude Code's own model, never the endpoint's, so the
+// endpoint's list leaves it out even when it is the saved default.
+func TestModelListLeavesOutTheHarnessAliases(t *testing.T) {
+	spec, _ := Lookup("claude-code")
+	got := spec.ModelList(map[string]string{spec.ModelEnv: "opus", spec.ModelListEnv: "gateway-model,HAIKU,other"})
+	if want := []string{"gateway-model", "other"}; !slices.Equal(got, want) {
+		t.Fatalf("ModelList = %v, want %v", got, want)
+	}
+}
+
+// Another path on the saved host keeps the key but not the added models,
+// which name models of the saved base URL.
+func TestProjectEnvDropsTheAddedModelsForAnotherPath(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.Save("codex", Input{BaseURL: "https://gateway.example.com/tenant-a/v1", APIKey: "sk-test", Models: []string{"tenant-a-only"}}, testNow); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	env, err := store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-b/v1"}, false)
+	if err != nil {
+		t.Fatalf("ProjectEnv: %v", err)
+	}
+	if _, ok := env[CodexModelListEnv]; ok || env[CodexAPIKeyEnv] != "sk-test" {
+		t.Fatalf("env = %v, want the saved key and no added models for another path", env)
+	}
+	if env, err = store.ProjectEnv("codex", map[string]string{CodexBaseURLEnv: "https://gateway.example.com/tenant-a/v1/"}, false); err != nil || env[CodexModelListEnv] != "tenant-a-only" {
+		t.Fatalf("ProjectEnv = %v, %v; want the added models on the saved base URL", env, err)
 	}
 }

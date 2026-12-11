@@ -42,7 +42,7 @@ export function endpointSaved(endpoint: AgentEndpointStatus | undefined): boolea
  * made the default; until then the first model the endpoint lists is used.
  * AO Cloud passes onSave and onRemove to keep the endpoint in the control
  * plane instead of the daemon; the row is otherwise the same. */
-export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged, onSave, onRemove, storageNote }: {
+export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged, onSave, onRemove, storageNote, keyOptional = false }: {
 	agentId: string;
 	endpoint: AgentEndpointStatus;
 	hostId?: string;
@@ -55,6 +55,10 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	onRemove?: () => Promise<unknown>;
 	/** Where the key is kept, when not in the daemon's data folder. */
 	storageNote?: string;
+	/** The endpoint may run without a key (AO Cloud takes a keyless endpoint).
+	 * Only while none is saved: a saved key is kept, or entered again for a
+	 * new host, as without this. */
+	keyOptional?: boolean;
 }) {
 	const { t } = useTranslation();
 	const id = useId();
@@ -83,7 +87,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// port needs the key entered again, so it is never sent anywhere else.
 	const newHost = Boolean(endpoint.baseUrl) && baseUrl.trim() !== "" && endpointOrigin(baseUrl) !== endpointOrigin(endpoint.baseUrl);
 	const keepsKey = endpoint.hasApiKey && !unusable && !newHost;
-	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "") && !locked;
+	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
 
 	const save = async () => {
 		if (!canSave) return;

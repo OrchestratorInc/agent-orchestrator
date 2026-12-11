@@ -1865,6 +1865,7 @@
 	"settings.cloudCustomModels.status.blocked": "차단됨: 공개 주소가 아님",
 	"settings.cloudCustomModels.status.invalidResponse": "모델 목록을 읽을 수 없음",
 	"settings.cloudCustomModels.storageNote": "AO Cloud에 암호화되어 저장되며 내 계정에서만 사용됩니다. 키는 다시 표시되지 않습니다.",
+	"settings.cloudCustomModels.savedNotInSessions": "저장되었습니다. 이 조직의 Cloud 세션은 아직 사용자 지정 엔드포인트에서 실행되지 않습니다.",
 	"settings.cloudProvider": "클라우드 샌드박스 제공자",
 	"settings.cloudProvider.label": "제공자",
 	"settings.cloudProvider.description": "새 클라우드 세션이 실행되는 샌드박스 제공자입니다. 컨트롤 플레인이 제공하는 제공자를 기준으로 선택을 검증합니다.",

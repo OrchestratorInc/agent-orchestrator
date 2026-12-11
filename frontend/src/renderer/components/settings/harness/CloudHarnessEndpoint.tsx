@@ -1,7 +1,8 @@
 import { LoaderCircle, RefreshCw } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
+import { CUSTOM_MODEL_SESSIONS_FEATURE, cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
+import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import type { CloudCpCustomModelConnection } from "../../../lib/cloud-cp";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import type { AgentId } from "../../../lib/agent-options";
@@ -41,17 +42,23 @@ export function CloudEndpointMethod({ agentId, orgId, open, disabled, onToggle, 
 			onSave={endpoint.save}
 			onRemove={endpoint.remove}
 			storageNote={t("settings.cloudCustomModels.storageNote")}
+			keyOptional
 		/>
 		{endpoint.custom.isError ? <p role="alert" className="px-3 py-2 text-xs leading-4 text-error">{errorText(endpoint.custom.error, t("settings.harness.endpoint.saveFailed"))}</p> : null}
 	</>;
 }
 
 /** The saved custom base URL, leading the harness's account card as on the
- * local side; Edit reopens it in the sign-in options, where it is also removed. */
+ * local side; Edit reopens it in the sign-in options, where it is also removed.
+ * It says sessions use it only where the organization runs them on endpoints
+ * (custom-model-sessions): elsewhere a task starts without it. */
 export function CloudEndpointSavedRow({ agentId, orgId, disabled, onEdit }: { agentId: AgentId; orgId: string; disabled: boolean; onEdit: () => void }) {
+	const { t } = useTranslation();
+	const { features } = useCloudOffering(true, orgId);
 	const endpoint = useCloudHarnessEndpoint(orgId, agentId);
+	const summary = features.includes(CUSTOM_MODEL_SESSIONS_FEATURE) ? undefined : t("settings.cloudCustomModels.savedNotInSessions");
 	return endpoint.protocol && endpointSaved(endpoint.status)
-		? <EndpointRow endpoint={endpoint.status} agent={agentId} disabled={disabled} onEdit={onEdit} />
+		? <EndpointRow endpoint={endpoint.status} agent={agentId} disabled={disabled} onEdit={onEdit} summary={summary} />
 		: null;
 }
 
@@ -90,7 +97,8 @@ function EndpointModels({ agentId, connection, custom }: {
 	const manualIds = connection.manualModels.map((model) => model.id);
 	const suggestions = customModelSuggestions(connection);
 	const blocked = connection.listStatus === "blocked";
-	const unlisted = !blocked && connection.listStatus !== "pending" && connection.models.length === 0;
+	// Only an endpoint known to list nothing: a listing that failed says nothing about it.
+	const unlisted = connection.listStatus === "unsupported" || (connection.listStatus === "ok" && connection.models.length === 0);
 	const statusText: Partial<Record<CloudCpCustomModelConnection["listStatus"], string>> = {
 		pending: t("settings.cloudCustomModels.status.pending"),
 		auth_failed: t("settings.cloudCustomModels.status.authFailed"),
@@ -135,7 +143,8 @@ function EndpointModels({ agentId, connection, custom }: {
 		setDraft((value) => cleanCustomModelId(value) === typedAtStart ? "" : value);
 	};
 
-	return <div className="flex shrink-0 flex-col gap-3" data-cloud-endpoint-models="">
+	// Scrolls within the tab, so the Add field stays reachable in a short window.
+	return <div className="settings-thin-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain" data-cloud-endpoint-models="">
 		<div className="flex min-h-7 items-center justify-between gap-3">
 			<div className="min-w-0 space-y-0.5">
 				<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.endpoint.method")}</h3>
@@ -153,7 +162,7 @@ function EndpointModels({ agentId, connection, custom }: {
 			: suggestions.length && !blocked ? <p className="text-xs leading-4 text-settings-muted" data-endpoint-suggestions="">{t("settings.cloudCustomModels.suggestionsHint")}</p>
 			: null}
 		{error ? <p role="alert" className="text-xs leading-4 text-error">{error}</p> : null}
-		{models.length ? <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar max-h-80 overflow-y-auto overscroll-contain")} aria-label={t("settings.harness.endpoint.method")}>
+		{models.length ? <ul className={cn(HARNESS_CARD_CLASS, "shrink-0")} aria-label={t("settings.harness.endpoint.method")}>
 			{models.map((model) => {
 				const label = agentModelDisplayLabel(agentId, model.displayName || model.id);
 				const isDefault = connection.defaultModelId === model.id;

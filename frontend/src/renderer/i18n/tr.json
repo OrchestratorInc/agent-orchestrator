@@ -2231,6 +2231,7 @@
 	"settings.cloudCustomModels.status.blocked": "Engellendi: genel bir adres değil",
 	"settings.cloudCustomModels.status.invalidResponse": "Model listesi okunamıyor",
 	"settings.cloudCustomModels.storageNote": "AO Cloud'da şifrelenmiş olarak, yalnızca hesabınız için saklanır. Anahtar bir daha gösterilmez.",
+	"settings.cloudCustomModels.savedNotInSessions": "Kaydedildi. Bu kuruluştaki Cloud oturumları henüz özel uç noktalarda çalışmıyor.",
 	"settings.cloudProvider": "Cloud korumalı alan sağlayıcısı",
 	"settings.cloudProvider.label": "Sağlayıcı",
 	"settings.cloudProvider.description": "Yeni bulut oturumlarınızın hangi korumalı alan sağlayıcısında çalışacağı. Kontrol düzlemi seçimi sunduğu sağlayıcılara göre doğrular.",

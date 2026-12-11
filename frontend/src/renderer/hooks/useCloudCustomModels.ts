@@ -43,9 +43,11 @@ export function customModelSuggestions(connection: CloudCpCustomModelConnection)
 }
 
 export function useCloudCustomModels(orgId: string | undefined, enabled = true) {
-	const { client, ready, baseUrl } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
 	const queryClient = useQueryClient();
-	const queryKey = [...cloudCustomModelsQueryKey, baseUrl, orgId ?? ""] as const;
+	// The connections are the signed-in user's own, so another user in the same
+	// organization never reads them from the cache.
+	const queryKey = [...cloudCustomModelsQueryKey, baseUrl, userId, orgId ?? ""] as const;
 	const query = useQuery({
 		queryKey,
 		enabled: ready && enabled && Boolean(orgId),
@@ -95,12 +97,13 @@ export function harnessConnection(connections: readonly CloudCpCustomModelConnec
 	return protocol ? connections?.find((connection) => connection.name === agentId && connection.protocol === protocol) : undefined;
 }
 
-/** A harness's own endpoint when a session can run on it: not blocked, with
- * at least one model, and listing the harness (Codex on an OpenAI endpoint,
- * which the control plane lists without any check). */
+/** A harness's own endpoint when a session can run on it: not blocked, its
+ * key not refused, with at least one model, and listing the harness (Codex on
+ * an OpenAI endpoint, which the control plane lists without any check). */
 export function usableHarnessConnection(connections: readonly CloudCpCustomModelConnection[] | undefined, agentId: string): CloudCpCustomModelConnection | undefined {
 	const connection = harnessConnection(connections, agentId);
-	return connection && connection.listStatus !== "blocked" && connection.harnesses.includes(agentId as never) &&
+	return connection && connection.listStatus !== "blocked" && connection.listStatus !== "auth_failed" &&
+		connection.harnesses.includes(agentId as never) &&
 		customConnectionModels(connection).length > 0
 		? connection
 		: undefined;

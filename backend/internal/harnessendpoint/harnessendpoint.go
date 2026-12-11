@@ -65,6 +65,21 @@ type Spec struct {
 	ModelsPath string
 	// ModelsHeaders are sent with the model listing beside the key.
 	ModelsHeaders map[string]string
+	// ReservedModelIDs are names the harness resolves as its own model
+	// aliases, compared without case. One can never name an endpoint model:
+	// the harness would pick its own model for it, so a save refuses it and
+	// ModelList leaves it out, as the harness's launch does.
+	ReservedModelIDs []string
+}
+
+// reservedModel reports whether id is one of the harness's own model aliases.
+func (s Spec) reservedModel(id string) bool {
+	for _, reserved := range s.ReservedModelIDs {
+		if strings.EqualFold(id, reserved) {
+			return true
+		}
+	}
+	return false
 }
 
 // apiVersionSegment is the leading path segment the harness puts before every
@@ -130,6 +145,8 @@ var specs = map[string]Spec{
 		// Claude Code's gateway check lists models the same way.
 		ModelsPath:    "/v1/models",
 		ModelsHeaders: map[string]string{"anthropic-version": "2023-06-01"},
+		// Claude Code's model aliases, as its chat driver lists them.
+		ReservedModelIDs: []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]"},
 	},
 	"codex": {
 		AgentID:    "codex",
@@ -567,13 +584,14 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 
 // ModelList returns the model IDs an endpoint offers when it lists none of
 // its own: the default model first, then the IDs the user added, without
-// duplicates. env is the endpoint's launch environment.
+// duplicates or the harness's own aliases. env is the endpoint's launch
+// environment.
 func (s Spec) ModelList(env map[string]string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(id string) {
 		id = strings.TrimSpace(id)
-		if id == "" || seen[id] {
+		if id == "" || seen[id] || s.reservedModel(id) {
 			return
 		}
 		seen[id] = true
@@ -659,6 +677,11 @@ func (s *Store) ProjectEnv(agentID string, projectEnv map[string]string, caseIns
 		if spec.ModelListEnv != "" {
 			delete(env, spec.ModelListEnv)
 		}
+	}
+	// The added model IDs name models of the saved base URL, so another path
+	// on the same host drops them too, as Save does; the key may still go there.
+	if urlSet && spec.ModelListEnv != "" && strings.TrimRight(strings.TrimSpace(projectURL), "/") != strings.TrimRight(env[spec.BaseURLEnv], "/") {
+		delete(env, spec.ModelListEnv)
 	}
 	for name, value := range keys {
 		env[name] = value
@@ -797,6 +820,9 @@ func normalizeModels(spec Spec, in []string) ([]string, error) {
 		}
 		if len(id) > 256 {
 			return nil, &ValidationError{Message: "A model ID must be at most 256 characters."}
+		}
+		if spec.reservedModel(id) {
+			return nil, &ValidationError{Message: fmt.Sprintf("%q is the harness's own model alias. Add the endpoint's model ID instead.", id)}
 		}
 		seen[id] = true
 		out = append(out, id)

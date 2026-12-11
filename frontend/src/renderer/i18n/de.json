@@ -1865,6 +1865,7 @@
 	"settings.cloudCustomModels.status.blocked": "Blockiert: keine öffentliche Adresse",
 	"settings.cloudCustomModels.status.invalidResponse": "Modellliste nicht lesbar",
 	"settings.cloudCustomModels.storageNote": "Verschlüsselt in AO Cloud gespeichert, nur für dein Konto. Der Schlüssel wird nie wieder angezeigt.",
+	"settings.cloudCustomModels.savedNotInSessions": "Gespeichert. Cloud-Sitzungen in dieser Organisation laufen noch nicht über eigene Endpunkte.",
 	"settings.cloudProvider": "Cloud-Sandbox-Anbieter",
 	"settings.cloudProvider.label": "Anbieter",
 	"settings.cloudProvider.description": "Auf welchem Sandbox-Anbieter deine neuen Cloud-Sitzungen laufen. Die Steuerungsebene prüft die Auswahl anhand der angebotenen Anbieter.",

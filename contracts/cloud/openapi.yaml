@@ -1457,7 +1457,8 @@ paths:
         unless the request also sends manualModels or defaultModelId. A harness
         default on the connection (harnessDefaults) stays saved when the
         change drops its agent from harnesses; new sessions skip it while
-        the agent is not in harnesses and use it again once it is
+        the agent is not in harnesses or the connection has no
+        defaultModelId, and use it again once both hold
         (setCustomModelHarnessDefault). Sessions running on the connection
         use the new key or address from their next model request.
       requestBody:

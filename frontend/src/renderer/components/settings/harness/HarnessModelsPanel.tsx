@@ -171,7 +171,13 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const data = catalog.data;
 	const acceptsDirectModel = acceptsLocalModelID(agentId, data);
 	// Claude uses the New Task family order, with older models included in the same paginated list.
-	const catalogModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
+	const listedModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
+	// An unlisted endpoint offers its saved IDs: one saved but not yet in the
+	// catalog (its refresh failed) still gets a row, to make it the default or remove it.
+	const savedOnly = endpointUnlisted ? endpointModelIds.filter((id) => !listedModels.some((model) => model.id === id)) : [];
+	const catalogModels: typeof listedModels = savedOnly.length
+		? [...listedModels, ...savedOnly.map((id) => ({ id, label: id, isDefault: id === customEndpoint?.model } as (typeof listedModels)[number]))]
+		: listedModels;
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
 	// Cursor lists one id per model setting; each model shows once and switches all its variants.
 	const families = listsModelVariants(agentId) ? collapseModelVariants(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;

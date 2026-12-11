@@ -22,6 +22,10 @@ vi.mock("../../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cloud.example.test" }),
 }));
 
+// The organization's offering: sessions run on endpoints unless a test says otherwise.
+const offering = vi.hoisted(() => ({ features: ["custom-model-endpoints", "custom-model-sessions"] as string[] }));
+vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features }) }));
+
 // Claude Code's endpoint: the connection named after the harness, speaking its API.
 const connection = (overrides: Partial<CloudCpCustomModelConnection> = {}): CloudCpCustomModelConnection => ({
 	id: "c-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
@@ -54,6 +58,26 @@ describe("Cloud custom base URL in the Account tab", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
+		offering.features = ["custom-model-endpoints", "custom-model-sessions"];
+	});
+
+	it("does not say sessions use the endpoint where the organization runs none on it", async () => {
+		offering.features = ["custom-model-endpoints"];
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection()], harnessDefaults: [] });
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		expect(await screen.findByText("Saved. Cloud sessions in this organization don't run on custom endpoints yet.")).toBeInTheDocument();
+		expect(screen.queryByText("Every Claude Code session uses this endpoint.")).not.toBeInTheDocument();
+	});
+
+	it("saves a first endpoint without a key, which AO Cloud allows", async () => {
+		cloud.createCustomModelConnection.mockResolvedValue({ connection: connection({ hasApiKey: false }) });
+		renderWith(<EndpointHarness agentId="claude-code" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Custom base URL" }));
+		await userEvent.type(screen.getByLabelText("Base URL"), "https://gateway.example.test");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(cloud.createCustomModelConnection).toHaveBeenCalledWith("org-1", {
+			name: "claude-code", baseUrl: "https://gateway.example.test", protocol: "anthropic", authStyle: "auto",
+		}));
 	});
 
 	it("shows the local Custom base URL row and saves the first endpoint with the harness's API", async () => {
@@ -247,9 +271,10 @@ describe("CloudEndpointModels", () => {
 		expect(document.querySelector("[data-cloud-endpoint-models]")).toBeNull();
 	});
 
-	it("says why listing failed", async () => {
+	it("says why listing failed, without calling the endpoint unlisted", async () => {
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ listStatus: "unreachable", listError: "timed out" })], harnessDefaults: [] });
 		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		expect(await screen.findByRole("alert")).toHaveTextContent("Unreachable: timed out");
+		expect(screen.queryByText(appI18n.t("settings.harness.models.endpointUnlisted"))).not.toBeInTheDocument();
 	});
 });

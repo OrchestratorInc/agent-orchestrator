@@ -333,7 +333,8 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 						})}
 						{group.id === "keys" && endpoint && org?.id ? <CloudEndpointMethod agentId={agent} orgId={org.id} open={endpointOpen} disabled={busy}
 							onToggle={() => { setOpenMethod(null); setSecret(""); setError(null); setEndpointOpen((value) => !value); }}
-							onChanged={onClose} /> : null}
+							// A save that ends after this panel left closes nothing, as finish does.
+							onChanged={() => { if (!unmountedRef.current) onClose(); }} /> : null}
 					</div>
 				</div>)}
 			</fieldset>

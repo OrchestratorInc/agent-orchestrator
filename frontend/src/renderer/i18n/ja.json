@@ -1865,6 +1865,7 @@
 	"settings.cloudCustomModels.status.blocked": "ブロック: 公開アドレスではありません",
 	"settings.cloudCustomModels.status.invalidResponse": "モデル一覧を読み取れません",
 	"settings.cloudCustomModels.storageNote": "AO Cloud に暗号化して保存され、あなたのアカウントだけが使えます。キーが再び表示されることはありません。",
+	"settings.cloudCustomModels.savedNotInSessions": "保存しました。この組織の Cloud セッションは、まだカスタムエンドポイントでは実行されません。",
 	"settings.cloudProvider": "クラウドサンドボックスプロバイダー",
 	"settings.cloudProvider.label": "プロバイダー",
 	"settings.cloudProvider.description": "新しいクラウドセッションを実行するサンドボックスプロバイダー。コントロールプレーンが提供するプロバイダーに照らして選択を検証します。",

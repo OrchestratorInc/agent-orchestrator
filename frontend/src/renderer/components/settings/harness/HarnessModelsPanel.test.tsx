@@ -184,6 +184,19 @@ describe("HarnessModelsPanel", () => {
 			{ baseUrl: "https://gateway.example.com", models: ["gateway-large", "gateway-small", "gateway-tiny"] }, "host-a"));
 	});
 
+	it("lists a saved model ID the catalog does not show yet, to make it the default or remove it", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		endpoint.set.mockResolvedValueOnce({ model: "gateway-large", models: ["gateway-small"] });
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "gateway-small");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		// The mocked refresh changes nothing, as a failed one would.
+		expect(await screen.findByRole("button", { name: "Make gateway-small the default model" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove gateway-small" })).toBeInTheDocument();
+	});
+
 	it("shows a failed model lookup instead of reporting a missing listing", async () => {
 		h.fail = "connection refused";
 		render(

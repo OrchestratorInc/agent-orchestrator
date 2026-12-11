@@ -15,6 +15,8 @@ describe("custom model sessions", () => {
 		// No model yet, blocked, or named after another harness: not usable.
 		expect(usableHarnessConnection([connection({ manualModels: [] })], "claude-code")).toBeUndefined();
 		expect(usableHarnessConnection([connection({ listStatus: "blocked" })], "claude-code")).toBeUndefined();
+		// A key the endpoint refused needs a new one before a session runs on it.
+		expect(usableHarnessConnection([connection({ listStatus: "auth_failed" })], "claude-code")).toBeUndefined();
 		expect(usableHarnessConnection([connection({ name: "Kimi" })], "claude-code")).toBeUndefined();
 		// Codex needs the endpoint to have served the Responses API.
 		const openai = connection({ id: "c-2", name: "codex", protocol: "openai", harnesses: ["opencode"] });

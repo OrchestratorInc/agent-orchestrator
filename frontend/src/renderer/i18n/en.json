@@ -2231,6 +2231,7 @@
 	"settings.cloudCustomModels.status.blocked": "Blocked: not a public address",
 	"settings.cloudCustomModels.status.invalidResponse": "Model list unreadable",
 	"settings.cloudCustomModels.storageNote": "Stored encrypted in AO Cloud, for your account only. The key is never shown again.",
+	"settings.cloudCustomModels.savedNotInSessions": "Saved. Cloud sessions in this organization don't run on custom endpoints yet.",
 	"settings.cloudProvider": "Cloud sandbox provider",
 	"settings.cloudProvider.label": "Provider",
 	"settings.cloudProvider.description": "Which sandbox provider your new cloud sessions run on. The control plane validates the choice against the providers it offers.",
