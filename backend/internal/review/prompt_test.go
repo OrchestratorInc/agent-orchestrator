@@ -95,7 +95,7 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
-		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})
+		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"}, "linux")
 		wantPost := "gh api"
 		switch harness {
 		case domain.ReviewerOpenCodeV2:
@@ -119,19 +119,38 @@ func TestSingleLineSubmitExamples(t *testing.T) {
 }
 
 func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
-	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
-	for _, want := range []string{
-		`"runId":"<run-id>"`,
-		" | ao review post-github --session worker-1",
-		"Use only ao review post-github for step 1, never gh api directly",
-		"the run is not active, skip that task without posting or recording",
-		"check review run before posting",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("Codex review prompt missing %q", want)
-		}
-	}
-	if strings.Contains(prompt, " | gh api --method POST") {
-		t.Fatal("Codex review prompt bypasses the run check")
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			prompt, _ := reviewTextsForOS(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"}, goos)
+			for _, want := range []string{
+				`"runId":"<run-id>"`,
+				" | ao review post-github --session worker-1",
+				"Use only ao review post-github for step 1, never gh api directly",
+				"the run is not active, skip that task without posting or recording",
+				"check review run before posting",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("Codex review prompt missing %q", want)
+				}
+			}
+			if strings.Contains(prompt, " | gh api --method POST") {
+				t.Fatal("Codex review prompt bypasses the run check")
+			}
+			if goos != "windows" {
+				return
+			}
+			for _, want := range []string{
+				"~~~powershell\n& {\n    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n@'\n{",
+				"\n'@ | ao review post-github --session worker-1\n}",
+				"\n@'\n<one-paragraph review Markdown>\n'@ | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body -\n}",
+			} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("Windows review prompt missing %q", want)
+				}
+			}
+			if strings.Contains(prompt, "printf") || strings.Contains(prompt, "~~~sh\n") {
+				t.Error("Windows Codex review prompt contains POSIX instructions")
+			}
+		})
 	}
 }
