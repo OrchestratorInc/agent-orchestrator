@@ -63,12 +63,12 @@ describe("ComposerSuggestMenu", () => {
 		);
 		const glyph = (row: HTMLElement) => row.querySelector("span[aria-hidden]")!.className;
 		const [skills, browser, createArtifact, artifacts, plugin, skill] = screen.getAllByRole("option");
-		expect(glyph(skills)).toContain("[&_svg]:text-(--icon-tone-violet)!");
-		expect(glyph(browser)).toContain("[&_svg]:text-(--icon-tone-teal)!");
+		expect(glyph(skills)).toContain("[--icon-tone-hue:295]");
+		expect(glyph(browser)).toContain("[--icon-tone-hue:185]");
 		// One thing keeps one color: creating an artifact and the Artifacts group match.
-		expect(glyph(createArtifact)).toContain("[&_svg]:text-(--icon-tone-orange)!");
-		expect(glyph(artifacts)).toContain("[&_svg]:text-(--icon-tone-orange)!");
-		expect(glyph(plugin)).not.toContain("--icon-tone");
-		expect(glyph(skill)).not.toContain("--icon-tone");
+		expect(glyph(createArtifact)).toContain("[--icon-tone-hue:55]");
+		expect(glyph(artifacts)).toContain("[--icon-tone-hue:55]");
+		expect(glyph(plugin)).not.toContain("icon-tone");
+		expect(glyph(skill)).not.toContain("icon-tone");
 	});
 });

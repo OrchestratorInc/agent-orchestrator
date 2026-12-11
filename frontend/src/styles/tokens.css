@@ -172,17 +172,12 @@
 	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
 	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
 
-	/* Menu icon palette: the account hues as glyphs on a menu (the top level of the / and @
-	   menus and the sidebar + menu), at a lightness that holds >= 4.5:1 on the menu surface: 5.5:1 on the popover, 4.7:1 on the translucent float fill. */
-	--icon-tone-lightness: 0.75;
-	--icon-tone-red: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 25);
-	--icon-tone-orange: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 55);
-	--icon-tone-amber: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 85);
-	--icon-tone-green: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 145);
-	--icon-tone-teal: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 185);
-	--icon-tone-blue: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 250);
-	--icon-tone-violet: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 295);
-	--icon-tone-pink: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 350);
+	/* Menu icon tones: the account hues as glyphs on a menu (the top level of the / and @
+	   menus and the sidebar + menu). styles.css draws each glyph relative to the menu's own
+	   surface, this far lighter at rest and on the highlighted row, so it holds >= 4.9:1 in
+	   every theme and on the translucent float fill. */
+	--icon-tone-offset: 0.44;
+	--icon-tone-offset-highlight: 0.5;
 	--account-badge-foreground: oklch(0.12 0.02 270);
 
 	/* Interactive overlays */
@@ -863,17 +858,12 @@
 	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
 	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
 
-	/* Menu icon palette: the account hues as glyphs on a menu (the top level of the / and @
-	   menus and the sidebar + menu), at a lightness that holds >= 4.5:1 on the menu surface: 5.2:1 on the white popover. */
-	--icon-tone-lightness: 0.52;
-	--icon-tone-red: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 25);
-	--icon-tone-orange: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 55);
-	--icon-tone-amber: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 85);
-	--icon-tone-green: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 145);
-	--icon-tone-teal: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 185);
-	--icon-tone-blue: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 250);
-	--icon-tone-violet: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 295);
-	--icon-tone-pink: oklch(var(--icon-tone-lightness) var(--agent-tone-chroma) 350);
+	/* Menu icon tones: the account hues as glyphs on a menu (the top level of the / and @
+	   menus and the sidebar + menu). styles.css draws each glyph relative to the menu's own
+	   surface, this far darker at rest and on the highlighted row, so it holds >= 4.9:1 in
+	   every theme and on the translucent float fill. */
+	--icon-tone-offset: -0.48;
+	--icon-tone-offset-highlight: -0.54;
 	--account-badge-foreground: oklch(0.12 0.02 270);
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);
