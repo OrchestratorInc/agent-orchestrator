@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -180,9 +181,23 @@ func (s *GLabTokenSource) ttl() time.Duration {
 // Transient failures (timeouts, network/CLI errors) fall back to a bounded
 // local glab config lookup and otherwise return a non-ErrNoToken error so the
 // observer retries instead of permanently disabling.
+func normalizeGLabHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			return strings.ToLower(u.Host)
+		}
+	}
+	host, _, _ := strings.Cut(raw, "/")
+	return strings.ToLower(strings.TrimSpace(host))
+}
+
 func glabTargetHost() string {
 	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
-		if host := strings.TrimSpace(os.Getenv(envKey)); host != "" {
+		if host := normalizeGLabHost(os.Getenv(envKey)); host != "" {
 			return host
 		}
 	}
@@ -238,6 +253,7 @@ func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
 		"no gitlab instances",
 		"none of the git hosts",
 		"not authenticated",
+		"has not been authenticated",
 	} {
 		if strings.Contains(lower, marker) {
 			return true
@@ -310,12 +326,7 @@ func readGLabConfigToken(path string) string {
 		return strings.TrimSpace(entry.OAuthToken)
 	}
 
-	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
-		if host := strings.TrimSpace(os.Getenv(envKey)); host != "" {
-			return pick(host)
-		}
-	}
-	return pick("gitlab.com")
+	return pick(glabTargetHost())
 }
 
 // parseGLabTokenLine extracts the token value from `glab auth status --show-token`
