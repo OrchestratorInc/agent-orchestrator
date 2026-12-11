@@ -964,7 +964,7 @@ export function WorkspaceReviewPane({
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
-			{files.length === 0 ? (
+			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
 					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
 					description={settledEmpty ? emptyLine : undefined}

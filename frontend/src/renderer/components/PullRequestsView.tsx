@@ -128,7 +128,7 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 							title={t("pullRequests.emptyState.title")}
 						/>
 					) : (
-						<p className="flex flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
+						<p className="mx-auto flex max-w-xs flex-1 items-center justify-center px-3 pb-empty-offset-y text-center text-control text-muted-foreground" data-pull-requests-empty="">{empty[status]}</p>
 					)
 				) : (
 					<ul className="flex flex-col gap-0.5" role="list">
