@@ -1332,14 +1332,21 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	// idle devices are shut down: a running one costs nothing more, a new
 	// boot its platform's weight. A pick that fails (the named device is
 	// taken) says why below, so it does not count as a full machine.
-	platform := pickPlatform(in)
-	if a := availability(in.Local, platform); !a.Available && a.Phones && req.DeviceID != "" {
-		// No emulator tools, but a phone needs only adb: a named one that is
-		// listed opens (or says what it needs), whatever else is missing.
-		if listed, err := s.cfg.Provider.List(ctx); err == nil && namesPhone(listed, platform, req.DeviceID) {
-			in.Local = phonesUsable(in.Local, platform)
+	// No emulator tools, but a phone needs only adb: a named one that is
+	// listed opens (or says what it needs) on its own platform, whatever the
+	// project would have picked and whatever else is missing.
+	if req.DeviceID != "" && slices.ContainsFunc(in.Local, func(a ports.DevicePlatformAvailability) bool {
+		return !a.Available && a.Phones && (req.Platform == "" || a.Platform == req.Platform)
+	}) {
+		if listed, err := s.cfg.Provider.List(ctx); err == nil {
+			if phone, ok := namedPhone(listed, req.Platform, req.DeviceID); ok {
+				if a := availability(in.Local, phone); !a.Available && a.Phones {
+					in.Requested, in.Local = phone, phonesUsable(in.Local, phone)
+				}
+			}
 		}
 	}
+	platform := pickPlatform(in)
 	in.LocalSlotFree = true
 	var roomErr error
 	var devices []ports.DeviceInfo
@@ -1722,15 +1729,15 @@ func (s *Service) ownerOfLocked(key string) (slot, bool) {
 	return slot{}, false
 }
 
-// namesPhone reports whether id names a connected phone of platform in
-// devices, as pickDevice matches a name.
-func namesPhone(devices []ports.DeviceInfo, platform ports.DevicePlatform, id string) bool {
+// namedPhone is the platform of the connected phone id names in devices, as
+// pickDevice matches a name; platform, when set, limits the search to it.
+func namedPhone(devices []ports.DeviceInfo, platform ports.DevicePlatform, id string) (ports.DevicePlatform, bool) {
 	for _, d := range devices {
-		if d.Physical && d.Platform == platform && (d.ID == id || d.Name == id) {
-			return true
+		if d.Physical && (platform == "" || d.Platform == platform) && (d.ID == id || d.Name == id) {
+			return d.Platform, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // phonesUsable is platforms with platform available, for opening a phone on a

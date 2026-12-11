@@ -118,16 +118,6 @@ export function openDeviceInput(cfg: ServerConfig, url: string): WebSocket {
 
 export { emptyFrameLayers, frameFailed, frameLoaded, withFrame, type FrameLayers } from "./frameLayers";
 
-/**
- * What to do so a connected phone can be used, when it cannot be yet: a
- * short form for a list row and the full one for its screen. A held phone that
- * is off without a reason is no longer connected.
- */
-/**
- * A held phone the daemon has no word on yet (it just started and has not
- * listed devices): it is being connected to. The daemon says a phone is
- * unplugged once it knows.
- */
 export function phoneConnecting(device: { physical?: boolean; booted: boolean; problem?: string }): boolean {
 	return device.physical === true && !device.booted && !device.problem;
 }
@@ -146,21 +136,6 @@ export function phoneProblem(device: { physical?: boolean; booted: boolean; prob
 		default:
 			return undefined;
 	}
-}
-
-/**
- * Whether the machine can open any device: a platform it runs, or Android
- * phones over adb without the emulator tools (phones).
- */
-export function canOpenDevices(platforms: readonly { available: boolean; phones?: boolean }[]): boolean {
-	return platforms.some((platform) => platform.available || platform.phones === true);
-}
-
-/**
- * Whether only connected phones can open: no platform runs virtual devices.
- */
-export function phonesOnly(platforms: readonly { available: boolean; phones?: boolean }[]): boolean {
-	return !platforms.some((platform) => platform.available) && platforms.some((platform) => platform.phones === true);
 }
 
 /**

@@ -1418,6 +1418,7 @@
 	"device.guideSdkAt": "已找到 Android SDK：{{path}}。",
 	"device.noIosDevices": "未找到 iOS 模拟器。请在 Xcode → Window → Devices and Simulators 中添加。",
 	"device.noAndroidDevices": "未找到 Android 模拟器。请在 Android Studio → Device Manager 中创建。",
+	"device.noPhones": "未连接手机。请开启 USB 调试后连接手机。",
 	"device.pickHint": "为此会话打开一个设备，或让智能体打开一个。",
 	"device.inUse": "正被 {{session}} 使用",
 	"device.running": "运行中",

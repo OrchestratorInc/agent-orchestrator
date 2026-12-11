@@ -1414,6 +1414,7 @@
 	"device.guideSdkAt": "Android SDK konumu: {{path}}.",
 	"device.noIosDevices": "iOS simülatörü bulunamadı. Xcode → Window → Devices and Simulators'tan ekleyin.",
 	"device.noAndroidDevices": "Android emülatörü bulunamadı. Android Studio → Device Manager'dan oluşturun.",
+	"device.noPhones": "Bağlı telefon yok. USB hata ayıklaması açık bir telefon takın.",
 	"device.pickHint": "Bu oturum için bir cihaz açın ya da ajandan bir tane açmasını isteyin.",
 	"device.inUse": "{{session}} tarafından kullanılıyor",
 	"device.running": "Çalışıyor",

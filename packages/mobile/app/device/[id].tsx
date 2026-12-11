@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleS
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
-import { canOpenDevices, clampPoint, missingPlatforms, phoneConnecting, phoneProblem, phonesOnly, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { clampPoint, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
@@ -172,20 +172,18 @@ function DevicePicker({ config, sessionID, onOpened }: {
 		</View>;
 	}
 	const missing = missingPlatforms(status.platforms);
-	if (!canOpenDevices(status.platforms)) return <View style={styles.center}><EmptyState icon="smartphone" title="This machine can't run a simulator yet" message={missing} /></View>;
+	if (!status.platforms.some((platform) => platform.available || platform.phones)) return <View style={styles.center}><EmptyState icon="smartphone" title="This machine can't run a simulator yet" message={missing} /></View>;
 	if (!status.enabled || status.state === "off") return <View style={styles.center}><EmptyState icon="smartphone" title="Device support is off" message="Turn it on from a session's Device tab on the desktop." /></View>;
 	if (status.state === "installing") return <View style={styles.center}><EmptyState icon="smartphone" title="Installing device tools…" busy /></View>;
 	if (status.state === "error") return <View style={styles.center}><EmptyState icon="alert-triangle" title="Device support could not start." message={status.error} /></View>;
 	if (status.devices.length === 0) {
-		return <View style={styles.center}>{phonesOnly(status.platforms)
+		return <View style={styles.center}>{!status.platforms.some((platform) => platform.available)
 			? <EmptyState icon="smartphone" title="No phones connected" message={["Plug in an Android phone with USB debugging on.", missing].filter(Boolean).join("\n\n")} />
 			: <EmptyState icon="smartphone" title="No simulators or emulators found" message={["Create one in Xcode or Android Studio.", missing].filter(Boolean).join("\n\n")} />}</View>;
 	}
 
 	const heldBy = new Map(status.leases.map((held) => [held.device.id, held.sessionId]));
 	const devices = [...status.devices].sort((a, b) => Number(b.booted) - Number(a.booted) || a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
-	// Phones plugged into the desktop are a section of their own: a phone and an
-	// emulator can share a name.
 	const phones = devices.filter((device) => device.physical);
 	const virtual = devices.filter((device) => !device.physical);
 	const row = (device: DeviceSummary) => {
