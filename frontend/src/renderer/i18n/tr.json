@@ -5231,6 +5231,7 @@
 	"settings.agentAccounts.refresh": "Sınırları yenile",
 	"settings.agentAccounts.signedOut": "Oturum kapalı",
 	"settings.agentAccounts.problem.slow": "{{provider}} sınırlarını çok geç bildiriyor. Birazdan yeniden denenecek.",
+	"settings.agentAccounts.problem.refreshSlow": "{{provider}} sınırlarını çok geç bildiriyor. Yeniden yenilemeyi deneyin.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}}, sınırlarının ne sıklıkta denetlenebileceğini kısıtlıyor. Daha sonra yeniden denenecek.",
 	"settings.agentAccounts.problem.unavailable": "Sınırlar şu anda denetlenemedi. Birazdan yeniden denenecek.",
 	"settings.agentAccounts.problem.cliMissing": "{{provider}} yüklü olmadığı için sınırları denetlenemiyor.",

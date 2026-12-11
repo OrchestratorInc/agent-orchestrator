@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudAgentAccountName, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
-import { CLOUD_LIMIT_GRID, CloudLimitWindowRow, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
+import { CLOUD_LIMIT_GRID, CloudLimitWindowRow, CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { formatPlanName } from "../AgentAccountsSection";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
+import { useNow } from "../../../hooks/useNow";
 import { cn } from "../../../lib/utils";
 import { CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { HarnessDetailGroup } from "./harness-ui";
@@ -41,6 +42,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	const showLimits = isCloudLimitAgent(agent);
 	const limits = useCloudAgentAccountLimits(showLimits);
 	const readings = new Map((limits.data ?? []).map((reading) => [reading.accountId, reading]));
+	const now = useNow(30_000);
 	// Opens on adding one only once the list shows there is none: a harness with
 	// an account lists it, as the local Accounts card does, without a login open.
 	const addFirstHandled = useRef(false);
@@ -87,6 +89,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 				<CloudAccountRow
 					account={account}
 					reading={showLimits ? readings.get(account.id) : undefined}
+					now={now}
 					busy={busy !== null || login !== null}
 					onMakeDefault={() => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
 					onSignInAgain={() => { setError(""); setLogin(account.id); }}
@@ -107,9 +110,10 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	</>;
 }
 
-function CloudAccountRow({ account, reading, busy, onMakeDefault, onSignInAgain, onRemove }: {
+function CloudAccountRow({ account, reading, now, busy, onMakeDefault, onSignInAgain, onRemove }: {
 	account: CloudCpAgentAccount;
 	reading?: CloudCpAgentAccountLimits;
+	now: Date;
 	busy: boolean;
 	onMakeDefault: () => void;
 	onSignInAgain: () => void;
@@ -140,8 +144,11 @@ function CloudAccountRow({ account, reading, busy, onMakeDefault, onSignInAgain,
 			</div>
 		</div>
 		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
-		{!invalid && reading && reading.windows.length > 0 ? <div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
-			{reading.windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={new Date()} />)}
-		</div> : null}
+		{!invalid && reading && reading.windows.length > 0 ? <>
+			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
+			<div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
+				{reading.windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
+			</div>
+		</> : null}
 	</div>;
 }

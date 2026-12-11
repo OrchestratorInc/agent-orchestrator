@@ -130,7 +130,7 @@ export function useCloudAgentAccountActions() {
 			let readings: CloudCpAgentAccountLimits[] | null = null;
 			let failure: unknown = null;
 			const deadline = new AbortController();
-			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.slow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
+			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
 			try {
 				readings = (await client.listAgentAccountLimits({ refresh: true }, { signal: deadline.signal })).agentAccountLimits;
 			} catch (error) {
@@ -146,9 +146,9 @@ export function useCloudAgentAccountActions() {
 				if (refreshIdentity.current !== identity) return;
 				queryClient.setQueryData(key, readings);
 			}
-			// Exact, so the limits reading just written is not fetched again.
+			// Everything but the limits reading just written, which is not fetched again.
 			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true }),
+				queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: (query) => query.queryKey[1] !== "limits" }),
 				queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
 			]);
 			if (failure !== null) throw failure;

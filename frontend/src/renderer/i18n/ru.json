@@ -5464,6 +5464,7 @@
 	"settings.agentAccounts.refresh": "Обновить лимиты",
 	"settings.agentAccounts.signedOut": "Вход не выполнен",
 	"settings.agentAccounts.problem.slow": "{{provider}} слишком долго сообщал свои лимиты. Скоро попробуем снова.",
+	"settings.agentAccounts.problem.refreshSlow": "{{provider}} слишком долго сообщал свои лимиты. Попробуйте обновить ещё раз.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} ограничивает частоту проверки лимитов. Попробуем позже.",
 	"settings.agentAccounts.problem.unavailable": "Сейчас не удалось проверить лимиты. Скоро попробуем снова.",
 	"settings.agentAccounts.problem.cliMissing": "{{provider}} не установлен, поэтому его лимиты нельзя проверить.",

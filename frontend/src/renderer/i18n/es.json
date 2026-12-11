@@ -5396,6 +5396,7 @@
 	"settings.agentAccounts.refresh": "Actualizar límites",
 	"settings.agentAccounts.signedOut": "Sesión cerrada",
 	"settings.agentAccounts.problem.slow": "{{provider}} tardó demasiado en informar de sus límites. Se volverá a intentar en breve.",
+	"settings.agentAccounts.problem.refreshSlow": "{{provider}} tardó demasiado en informar de sus límites. Vuelve a actualizar.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} está limitando la frecuencia con la que se pueden comprobar sus límites. Se volverá a intentar más tarde.",
 	"settings.agentAccounts.problem.unavailable": "No se pudieron comprobar los límites ahora. Se volverá a intentar en breve.",
 	"settings.agentAccounts.problem.cliMissing": "{{provider}} no está instalado, así que no se pueden comprobar sus límites.",

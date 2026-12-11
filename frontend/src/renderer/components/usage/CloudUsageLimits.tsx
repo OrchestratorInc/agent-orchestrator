@@ -102,40 +102,70 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 	const windows = reading?.windows ?? [];
 	const plan = formatPlanName(account.plan);
 	const signedOut = account.validationState === "invalid";
-	const observedAt = reading?.observedAt;
-	const stale = observedAt !== undefined && now.getTime() - new Date(observedAt).getTime() > CLOUD_LIMITS_STALE_AFTER_MS;
+	const { checked, stale, issue } = cloudReadingStatus(reading, signedOut, now, t, i18n.language);
 	const meta = [
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		account.isDefault ? t("settings.agentAccounts.default") : null,
-		observedAt && !signedOut ? t("usage.limits.checked", { value: formatRelativeTime(observedAt, now, i18n.language) }) : null,
-		stale && !signedOut ? t("usage.cloudLimits.stale") : null,
+		checked,
+		stale ? t("usage.cloudLimits.stale") : null,
 	].filter(Boolean).join(" · ");
-	const limited = limitedUntil(reading, now);
-	let issue: string | null = null;
-	if (signedOut) {
-		issue = observedAt && windows.length > 0
-			? `${t("usage.limits.signedOut")} · ${t("usage.limits.staleFrom", { value: formatRelativeTime(observedAt, now, i18n.language) })}`
-			: t("usage.limits.signedOut");
-	} else if (limited) {
-		const until = limited === true ? null : formatResetTime(limited, now, i18n.language);
-		issue = until ? t("usage.cloudLimits.limitReachedUntil", { value: until }) : t("usage.cloudLimits.limitReached");
-	}
 	return (
 		<>
 			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-cloud-account={account.id}>
 				<span className="truncate text-control font-medium text-foreground">{cloudAgentAccountName(account, t)}</span>
-				{meta ? <span className={cn("text-xs", stale && !signedOut ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
-				{issue ? (
-					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-						<TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" />
-						{issue}
-					</span>
-				) : null}
+				{meta ? <span className={cn("text-xs", stale ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
+				{issue ? <CloudReadingIssue issue={issue} /> : null}
 			</div>
 			{windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
 			{!reading && !signedOut ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.cloudLimits.noReading")}</p> : null}
 			{reading && windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		</>
+	);
+}
+
+/**
+ * How current a Cloud account's reading is, as Usage → Cloud shows it: when it
+ * was checked, whether it is older than CLOUD_LIMITS_STALE_AFTER_MS (a reading
+ * only arrives with the account's own Cloud use, and the login may be used
+ * elsewhere), and a signed-out login or a reached limit.
+ */
+export function cloudReadingStatus(reading: CloudCpAgentAccountLimits | undefined, signedOut: boolean, now: Date, t: TFunction, language: string) {
+	const observedAt = reading?.observedAt;
+	const stale = !signedOut && observedAt !== undefined && now.getTime() - new Date(observedAt).getTime() > CLOUD_LIMITS_STALE_AFTER_MS;
+	const checked = observedAt && !signedOut ? t("usage.limits.checked", { value: formatRelativeTime(observedAt, now, language) }) : null;
+	const limited = limitedUntil(reading, now);
+	let issue: string | null = null;
+	if (signedOut) {
+		issue = observedAt && (reading?.windows ?? []).length > 0
+			? `${t("usage.limits.signedOut")} · ${t("usage.limits.staleFrom", { value: formatRelativeTime(observedAt, now, language) })}`
+			: t("usage.limits.signedOut");
+	} else if (limited) {
+		const until = limited === true ? null : formatResetTime(limited, now, language);
+		issue = until ? t("usage.cloudLimits.limitReachedUntil", { value: until }) : t("usage.cloudLimits.limitReached");
+	}
+	return { checked, stale, issue };
+}
+
+function CloudReadingIssue({ issue }: { issue: string }) {
+	return (
+		<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+			<TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" />
+			{issue}
+		</span>
+	);
+}
+
+/** A signed-in account's reading status on its own line, for a screen that names the account elsewhere. */
+export function CloudReadingStatusLine({ reading, now, className }: { reading: CloudCpAgentAccountLimits; now: Date; className?: string }) {
+	const { t, i18n } = useTranslation();
+	const { checked, stale, issue } = cloudReadingStatus(reading, false, now, t, i18n.language);
+	const meta = [checked, stale ? t("usage.cloudLimits.stale") : null].filter(Boolean).join(" · ");
+	if (!meta && !issue) return null;
+	return (
+		<div className={cn("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", className)}>
+			{meta ? <span className={cn("text-xs", stale ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
+			{issue ? <CloudReadingIssue issue={issue} /> : null}
+		</div>
 	);
 }
 
