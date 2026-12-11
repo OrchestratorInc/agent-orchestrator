@@ -243,6 +243,7 @@ type AutomationRun struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {
@@ -497,6 +498,7 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 	ReleasedAfterSequence sql.NullInt64
 	ReleasedRank          sql.NullInt64
+	ProviderSwitchJson    string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -729,6 +731,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	TargetSessionID        string
 }
 
 type ReportOutput struct {
@@ -893,6 +896,8 @@ type Session struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
 }
 
 type SessionAgentAccount struct {
@@ -1136,6 +1141,13 @@ type UsageBinding struct {
 	LastErrorCode  string
 	UpdatedAt      time.Time
 	ProviderHint   string
+}
+
+type UsageBrowserToolCount struct {
+	SessionID string
+	Family    string
+	Count     int64
+	FirstAt   time.Time
 }
 
 type UsageCodexPendingChild struct {

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -21,9 +20,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
+
+// OfficialBuild is set from the CLI release stamp before any exporter starts.
+var OfficialBuild bool
 
 const postHogBufferSize = 128
 const maxCommandShapeLength = 48
@@ -57,51 +61,138 @@ var legacyEventNames = map[string][]string{
 }
 
 var remoteCommandTokens = map[string]struct{}{
+	"accept":           {},
+	"act":              {},
+	"actions":          {},
 	"add":              {},
+	"advise":           {},
 	"agent":            {},
 	"agent-process":    {},
+	"artifact":         {},
+	"automation":       {},
+	"batch":            {},
+	"browser":          {},
+	"browser-host":     {},
+	"call":             {},
 	"cancel":           {},
+	"check":            {},
+	"chrome":           {},
 	"claim-pr":         {},
 	"cleanup":          {},
 	"clear":            {},
+	"click":            {},
+	"close":            {},
+	"cloud":            {},
 	"completion":       {},
+	"connect":          {},
+	"connector":        {},
+	"console":          {},
+	"create":           {},
 	"daemon":           {},
+	"dblclick":         {},
 	"delete":           {},
 	"dev":              {},
+	"device":           {},
+	"devtools":         {},
+	"dialog":           {},
+	"disable":          {},
+	"disconnect":       {},
+	"dismiss":          {},
 	"doctor":           {},
+	"drag":             {},
+	"enable":           {},
+	"errors":           {},
+	"eval":             {},
 	"execute":          {},
+	"exit-agent":       {},
+	"fill":             {},
+	"fill-secret":      {},
+	"focus":            {},
+	"fork":             {},
+	"frame":            {},
 	"get":              {},
 	"help":             {},
+	"highlight":        {},
+	"history":          {},
 	"hooks":            {},
+	"hosts":            {},
+	"hover":            {},
 	"import":           {},
 	"import-projects":  {},
+	"install":          {},
+	"interrupt":        {},
 	"kill":             {},
 	"launch":           {},
 	"list":             {},
+	"login":            {},
+	"logout":           {},
 	"ls":               {},
+	"mcp":              {},
 	"merge":            {},
+	"network":          {},
+	"new":              {},
+	"off":              {},
+	"on":               {},
+	"open":             {},
 	"orchestrator":     {},
+	"pane":             {},
+	"post-github":      {},
+	"press":            {},
 	"preview":          {},
 	"pr":               {},
 	"project":          {},
+	"read":             {},
+	"record":           {},
+	"remote":           {},
 	"remove":           {},
 	"rename":           {},
+	"render":           {},
+	"report":           {},
 	"resolve-comments": {},
 	"restart":          {},
 	"restore":          {},
+	"resume-agent":     {},
 	"review":           {},
+	"revoke":           {},
 	"rm":               {},
+	"run":              {},
+	"runs":             {},
+	"screenshot":       {},
+	"scroll":           {},
+	"scrollintoview":   {},
+	"search":           {},
+	"select":           {},
 	"send":             {},
 	"session":          {},
 	"set-config":       {},
+	"setup":            {},
+	"show":             {},
+	"skills":           {},
+	"snapshot":         {},
 	"spawn":            {},
+	"split":            {},
 	"start":            {},
 	"status":           {},
 	"stop":             {},
 	"submit":           {},
+	"suggest":          {},
 	"supervise":        {},
+	"switch":           {},
+	"tab":              {},
+	"tabs":             {},
+	"target":           {},
+	"task":             {},
+	"test":             {},
+	"token":            {},
 	"trigger":          {},
+	"type":             {},
+	"uncheck":          {},
+	"ungroup":          {},
+	"unhighlight":      {},
+	"update":           {},
 	"version":          {},
+	"wait":             {},
+	"whoami":           {},
 }
 
 var remotePayloadAllowlist = map[string]map[string]struct{}{
@@ -127,6 +218,13 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cli_count":            {},
 		"kind":                 {},
 		"harness":              {},
+	},
+	// Browser tools an agent used besides Orchestrator's own browser, per
+	// session and family from a fixed list. Never a tool name, server,
+	// command or URL.
+	"ao.usage.browser_tool_switch": {
+		"project_telemetry_id": {}, "session_telemetry_id": {}, "kind": {}, "harness": {},
+		"family": {}, "count": {}, "after_ao_browser": {},
 	},
 	// Historical backfill is grouped; new outcomes are one per PR with detail.
 	"ao.usage.worker_pr_associated": {
@@ -179,8 +277,15 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.cli.invoked": {
 		"actor_type":   {},
+		"caller":       {},
 		"command":      {},
 		"command_path": {},
+	},
+	"ao.mcp_tools.called": {
+		"actor_type": {},
+		"caller":     {},
+		"outcome":    {},
+		"tool":       {},
 	},
 	"ao.usage.cli_usage_errors": {
 		"component":    {},
@@ -350,6 +455,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.sessions.spawned": {
 		"created_by":        {},
+		"requested_output":  {},
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"first_for_install": {},
@@ -378,6 +484,36 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"kind":                 {},
 		"outcome":              {},
 		"waiting_input_count":  {},
+	},
+	// SCM feedback latency (internal/deliverytelemetry/feedback.go): how long
+	// after a CI failure, review or merge conflict happened on GitHub AO told
+	// the worker, and for Chat sessions when the agent picked it up.
+	"ao.pr_feedback.delivered": {
+		"feedback_kind":         {},
+		"harness":               {},
+		"mode":                  {},
+		"trigger":               {},
+		"event_to_delivered_ms": {},
+		"event_to_observed_ms":  {},
+		"observed_to_sent_ms":   {},
+		"held_ms":               {},
+		"hold_reason":           {},
+		"clock_skew_suspect":    {},
+		"project_telemetry_id":  {},
+		"session_telemetry_id":  {},
+	},
+	"ao.pr_feedback.picked_up": {
+		"feedback_kind":        {},
+		"harness":              {},
+		"pickup_ms":            {},
+		"project_telemetry_id": {},
+		"session_telemetry_id": {},
+	},
+	// SCM observer health (internal/observe/scm/telemetry.go): one event per
+	// rate-limit cooldown. Its poll summary's keys are added in init.
+	"ao.scm_providers.rate_limited": {
+		"provider":    {},
+		"cooldown_ms": {},
 	},
 	"ao.sessions.input_wait_started": {
 		"state": {},
@@ -430,6 +566,7 @@ func init() {
 	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
+	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
 }
 
 type postHogClient interface {
@@ -438,6 +575,7 @@ type postHogClient interface {
 
 // PostHogSink exports allowlisted telemetry events to PostHog.
 type PostHogSink struct {
+	officialBuild    bool
 	apiKey           string
 	host             string
 	defaultAgent     string
@@ -446,6 +584,7 @@ type PostHogSink struct {
 	// env and install carry the segmentation context (OS, arch, CI, install
 	// source, release channel) stamped on every event. See environment.go.
 	env     staticEnvironment
+	machine machineKey
 	install *installContext
 	// experimentCohort is this install's fixed 0-99 bucket (cohort.go). Unset
 	// when it could not be read or assigned, which omits the property.
@@ -494,10 +633,10 @@ func (s *PostHogSink) SetLifetimeSessions(read func(context.Context) (int64, err
 // NewPostHogSink starts a buffered PostHog exporter with a stable install ID.
 func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, client postHogClient, log *slog.Logger) (*PostHogSink, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		return nil, fmt.Errorf("posthog api key is required")
+		return nil, errors.Errorf("posthog api key is required")
 	}
 	if strings.TrimSpace(host) == "" {
-		return nil, fmt.Errorf("posthog host is required")
+		return nil, errors.Errorf("posthog host is required")
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -508,25 +647,33 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &PostHogSink{
-		apiKey:       apiKey,
-		host:         strings.TrimRight(host, "/"),
-		ident:        ident,
-		defaultAgent: safeAgentSlug(defaultAgent),
-		tenure:       newTenureTracker(dataDir, time.Now),
-		env:          detectStaticEnvironment(),
-		install:      newInstallContext("", time.Now),
-		client:       client,
-		log:          telemetryLogger(log),
-		appVersion:   strings.TrimSpace(appVersion),
-		ch:           make(chan queuedPostHogEvent, postHogBufferSize),
-		ctx:          ctx,
-		cancel:       cancel,
+		officialBuild: OfficialBuild,
+		apiKey:        apiKey,
+		host:          strings.TrimRight(host, "/"),
+		ident:         ident,
+		defaultAgent:  safeAgentSlug(defaultAgent),
+		tenure:        newTenureTracker(dataDir, time.Now),
+		env:           detectStaticEnvironment(),
+		install:       newInstallContext("", time.Now),
+		client:        client,
+		log:           telemetryLogger(log),
+		appVersion:    strings.TrimSpace(appVersion),
+		ch:            make(chan queuedPostHogEvent, postHogBufferSize),
+		ctx:           ctx,
+		cancel:        cancel,
 	}
+	s.machine.load(s.env.isContainer, readMachineID)
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
 	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
+}
+
+// SetExecutionEnvironment restores facts captured before daemon env scrubbing.
+// Call only during wiring, before any events are emitted.
+func (s *PostHogSink) SetExecutionEnvironment(isCI, isContainer bool) {
+	s.env.isCI, s.env.isContainer = isCI, isContainer
 }
 
 // SetInstallStateDir points the sink at the directory holding the desktop
@@ -722,20 +869,20 @@ func (s *PostHogSink) sendQueued(ctx context.Context, entry queuedPostHogEvent) 
 func (s *PostHogSink) sendOnce(ctx context.Context, payload []byte) (retryable bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.host+"/capture/", bytes.NewReader(payload))
 	if err != nil {
-		return false, fmt.Errorf("build request: %w", err)
+		return false, errors.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return true, fmt.Errorf("do request: %w", err)
+		return true, errors.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return false, nil
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	rejected := fmt.Errorf("rejected status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(b)))
+	rejected := errors.Errorf("rejected status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(b)))
 	return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, rejected
 }
 
@@ -762,6 +909,9 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	// Without this, every daemon event lands with no version at all, so a
 	// failure rate cannot be attributed to a release. Renderer events already
 	// carry app_version; these are the matching daemon-side values.
+	if s.officialBuild {
+		props["official_build"] = true
+	}
 	if s.appVersion != "" {
 		props["app_version"] = s.appVersion
 		props["ao_version"] = s.appVersion
@@ -789,6 +939,7 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		props["active_days"] = activeDays
 		props["tenure"] = string(bucket)
 	}
+	s.machine.stamp(props)
 	if s.env.platform != "" {
 		s.env.stamp(props)
 	}
@@ -1049,6 +1200,9 @@ func safeAgentSlug(agent string) string {
 // versionChannel derives stable/nightly from the version string, matching the
 // renderer's versionChannelFrom.
 func versionChannel(appVersion string) string {
+	if strings.Contains(strings.ToLower(appVersion), "-rc.") {
+		return "rc"
+	}
 	if strings.Contains(strings.ToLower(appVersion), "-nightly.") {
 		return "nightly"
 	}
@@ -1065,22 +1219,22 @@ func loadOrCreateInstallID(dataDir string) (string, error) {
 			}
 			return recoverEmptyInstallID(dataDir, path)
 		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("read telemetry install id: %w", err)
+			return "", errors.Errorf("read telemetry install id: %w", err)
 		}
 
 		id := "ins_" + uuid.NewString()
 		tmp, err := os.CreateTemp(dataDir, ".telemetry_install_id_*")
 		if err != nil {
-			return "", fmt.Errorf("create telemetry install id: %w", err)
+			return "", errors.Errorf("create telemetry install id: %w", err)
 		}
 		if _, err := tmp.WriteString(id + "\n"); err != nil {
 			_ = tmp.Close()
 			_ = os.Remove(tmp.Name())
-			return "", fmt.Errorf("write telemetry install id: %w", err)
+			return "", errors.Errorf("write telemetry install id: %w", err)
 		}
 		if err := tmp.Close(); err != nil {
 			_ = os.Remove(tmp.Name())
-			return "", fmt.Errorf("close telemetry install id: %w", err)
+			return "", errors.Errorf("close telemetry install id: %w", err)
 		}
 		err = os.Link(tmp.Name(), path)
 		_ = os.Remove(tmp.Name())
@@ -1088,10 +1242,10 @@ func loadOrCreateInstallID(dataDir string) (string, error) {
 			return id, nil
 		}
 		if !os.IsExist(err) {
-			return "", fmt.Errorf("publish telemetry install id: %w", err)
+			return "", errors.Errorf("publish telemetry install id: %w", err)
 		}
 	}
-	return "", fmt.Errorf("telemetry install id creation did not settle")
+	return "", errors.Errorf("telemetry install id creation did not settle")
 }
 
 // recoverEmptyInstallID serializes repair of a legacy empty file with the
@@ -1106,21 +1260,21 @@ func recoverEmptyInstallID(dataDir, path string) (string, error) {
 			break
 		}
 		if !os.IsExist(err) {
-			return "", fmt.Errorf("lock telemetry install id recovery: %w", err)
+			return "", errors.Errorf("lock telemetry install id recovery: %w", err)
 		}
 		info, err := os.Stat(lockPath)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("inspect telemetry install id recovery: %w", err)
+			return "", errors.Errorf("inspect telemetry install id recovery: %w", err)
 		}
 		if time.Since(info.ModTime()) > 10*time.Second {
 			_ = os.Remove(lockPath)
 			continue
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("timed out waiting for telemetry install id recovery")
+			return "", errors.Errorf("timed out waiting for telemetry install id recovery")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -1131,10 +1285,10 @@ func recoverEmptyInstallID(dataDir, path string) (string, error) {
 			return id, nil
 		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", fmt.Errorf("remove empty telemetry install id: %w", err)
+			return "", errors.Errorf("remove empty telemetry install id: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("read telemetry install id during recovery: %w", err)
+		return "", errors.Errorf("read telemetry install id during recovery: %w", err)
 	}
 	return loadOrCreateInstallID(dataDir)
 }

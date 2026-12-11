@@ -3,7 +3,7 @@ import { create } from "zustand";
 import type { HostUpdateView } from "../../main/remote-request";
 import { aoBridge } from "../lib/bridge";
 import { isNightlyBuild } from "../lib/build-channel";
-import { useAppVersion } from "./useCommandPaletteEnabled";
+import { useAppVersion } from "./useAppVersion";
 import { useUiStore } from "../stores/ui-store";
 import { requestRemoteHostsRefresh, type RemoteHost } from "./useRemoteHosts";
 

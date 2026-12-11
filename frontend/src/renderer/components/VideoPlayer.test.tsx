@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { Profiler } from "react";
+import { Activity, Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
@@ -373,6 +373,92 @@ describe("VideoPlayer", () => {
 		const video = renderPlayer({ onError });
 		fireEvent.error(video);
 		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
+	it("pauses when a hidden <Activity> keeps the session's view, and its controls follow", () => {
+		const player = (mode: "visible" | "hidden") => (
+			<Activity mode={mode}>
+				<VideoPlayer label="clips/demo.mp4" src="http://127.0.0.1:3001/demo.mp4" />
+			</Activity>
+		);
+		const view = render(player("visible"));
+		const video = screen.getByLabelText("clips/demo.mp4") as HTMLVideoElement;
+		fireEvent.play(video);
+		Object.defineProperty(video, "paused", { configurable: true, value: false });
+		// Another session is shown: React hides this one (and detaches its refs) without unmounting it.
+		view.rerender(player("hidden"));
+		expect(pause).toHaveBeenCalledTimes(1);
+		Object.defineProperty(video, "paused", { configurable: true, value: true });
+		Object.defineProperty(video, "played", { configurable: true, value: { length: 1 } });
+		view.rerender(player("visible"));
+		// Back on this session: paused where it was, with a Play button, not stuck showing Pause.
+		expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+		expect(play).not.toHaveBeenCalled();
+		// Hiding paused it, not the person: a new version would still start.
+		expect(video).toHaveAttribute("autoplay");
+	});
+
+	it("steps a frame with , and . and jumps with Home, End and the number keys", () => {
+		const video = renderPlayer();
+		loadMetadata(video, 30);
+		fireEvent.keyDown(video, { key: "5" });
+		expect(video.currentTime).toBe(15);
+		fireEvent.keyDown(video, { key: "." });
+		expect(video.currentTime).toBeCloseTo(15 + 1 / 30);
+		fireEvent.keyDown(video, { key: "," });
+		fireEvent.keyDown(video, { key: "," });
+		expect(video.currentTime).toBeCloseTo(15 - 1 / 30);
+		fireEvent.keyDown(video, { key: "End" });
+		expect(video.currentTime).toBe(30);
+		fireEvent.keyDown(video, { key: "Home" });
+		expect(video.currentTime).toBe(0);
+	});
+
+	it("shows where the pointer is on the seek bar, and that moment's time, without re-rendering", () => {
+		let commits = 0;
+		render(
+			<Profiler id="player" onRender={() => { commits++; }}>
+				<VideoPlayer label="clips/demo.mp4" src="http://127.0.0.1:3001/demo.mp4" />
+			</Profiler>,
+		);
+		const video = screen.getByLabelText("clips/demo.mp4") as HTMLVideoElement;
+		loadMetadata(video, 30);
+		const bar = screen.getByRole("slider", { name: "Seek" }).closest("[data-video-seek]") as HTMLElement;
+		// 212 px wide: a 200 px track inside its 6 px insets.
+		vi.spyOn(bar, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 212, height: 20, right: 212, bottom: 20, x: 0, y: 0, toJSON() {} } as DOMRect);
+		const rendered = commits;
+		fireEvent.pointerEnter(bar);
+		fireEvent.pointerMove(bar, { clientX: 106 });
+		expect(bar).toHaveAttribute("data-hovering");
+		expect(bar.style.getPropertyValue("--seek-hover")).toBe("50%");
+		expect(bar).toHaveTextContent("0:15");
+		expect(commits).toBe(rendered);
+		fireEvent.pointerLeave(bar);
+		expect(bar).not.toHaveAttribute("data-hovering");
+		// Hovering only peeks: the playhead stays put.
+		expect(video.currentTime).toBe(0);
+	});
+
+	it("marks a paused video in the middle of the frame, and a stall while playing", () => {
+		const video = renderPlayer({ autoPlay: false });
+		// Not autoplaying: paused from the start.
+		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+		fireEvent.play(video);
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
+		// Waiting for data while playing shows the spinner instead.
+		Object.defineProperty(video, "paused", { configurable: true, value: false });
+		fireEvent.waiting(video);
+		expect(document.querySelector('[data-video-status="waiting"]')).toBeInTheDocument();
+		fireEvent.playing(video);
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
+		// Paused again by the person: marked again.
+		fireEvent.pause(video);
+		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+	});
+
+	it("shows no paused mark on a video about to autoplay", () => {
+		renderPlayer();
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
 	});
 
 	it("formats times as m:ss and h:mm:ss", () => {

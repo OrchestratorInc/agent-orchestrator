@@ -205,6 +205,15 @@ describe("SessionArtifactsView for a cloud session", () => {
 		expect(screen.getAllByTitle("No preview available")).toHaveLength(2);
 	});
 
+	it("gives a cloud session's videos no live preview slot", async () => {
+		const current = cloudSession();
+		current.artifactFiles = ["a.mp4", "b.mp4", "c.mp4", "d.mp4", "page.html"].map((name, index) => ({ kind: name.endsWith(".html") ? "html" : "file", name, path: name, size: 20, updatedAt: `2026-09-23T00:0${9 - index}:00Z` }));
+		const { container } = renderView(<SessionArtifactsView session={current} />);
+
+		expect(await screen.findAllByTestId("cloud-frame")).toHaveLength(1);
+		expect(container.querySelector("video")).toBeNull();
+	});
+
 	it("sends feedback on an html artifact to the worker through the control plane", async () => {
 		renderView(<SessionArtifactsView session={cloudSession()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
@@ -558,6 +567,31 @@ describe("SessionArtifactsView", () => {
 			expect.stringContaining("notes.md"),
 			expect.stringContaining("plan.md"),
 		]);
+	});
+
+	it("shares the sidebar gallery's four live previews between pages and local videos, and unloads them while hidden", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+		const names = ["no-url.mp4", "clip-0.mp4", "page.html", "clip-1.webm", "clip-2.mov", "clip-3.mp4"];
+		const files: SessionArtifact[] = names.map((name, index) => ({
+			kind: name.endsWith(".html") ? "html" : "file",
+			name,
+			path: name,
+			inlineUrl: name.endsWith(".html") ? `http://ao-inline-artifact.sess-1.localhost/${name}` : undefined,
+			rawUrl: name === "no-url.mp4" ? undefined : `http://127.0.0.1:3002/${name}?raw=true`,
+			size: 20,
+			updatedAt: `2026-09-23T00:0${9 - index}:00Z`,
+		}));
+		vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<h1>Page</h1>")));
+		const { container, rerender, unmount } = renderView(<SessionArtifactsView active session={session(files)} />);
+
+		await vi.waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(1));
+		expect(screen.getAllByRole("listitem")).toHaveLength(6);
+		expect([...container.querySelectorAll("video")].map((video) => new URL(video.src).pathname)).toEqual(["/clip-0.mp4", "/clip-1.webm", "/clip-2.mov"]);
+
+		rerender(<SessionArtifactsView active={false} session={session(files)} />);
+		expect(container.querySelector("video")).toBeNull();
+		unmount();
+		vi.restoreAllMocks();
 	});
 
 	it("caps the sidebar gallery at four live HTML previews", async () => {

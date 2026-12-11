@@ -91,6 +91,17 @@ export interface CloudCpOffering {
 	 */
 	coderWorkerWorkingFolder?: boolean;
 	/**
+	 * When the desktop suggests Orchestrator Cloud, and the Add Project tile's
+	 * copy experiment. Every field is optional; absent fields (and an absent
+	 * object, from older control planes) take the client defaults.
+	 */
+	cloudSuggestions?: CloudCpCloudSuggestions;
+	/**
+	 * The desktop's in-app nudges (lib/nudges): sent only while the
+	 * deployment has them on. Absent, no nudge shows.
+	 */
+	nudges?: CloudCpNudges;
+	/**
 	 * The compute provider types the org may connect its own account of, sent
 	 * with "byo_compute" in features (bring-your-own compute). Absent otherwise.
 	 */
@@ -102,6 +113,22 @@ export interface CloudCpOffering {
 	 */
 	defaultComputeConnectionId?: string | null;
 }
+
+/**
+ * `offering.nudges`, typed from the cloud contract: every field is optional
+ * and a client applies the default named on each one (lib/nudges/config.ts).
+ */
+export type CloudCpNudges = OfferingNudges;
+
+/** The billing summary's `nudgeSignals`: days with a limit reached and the last cloud session. */
+export type CloudCpNudgeSignals = BillingNudgeSignals;
+
+/**
+ * `offering.cloudSuggestions`, typed from the cloud contract: every field is
+ * optional and a client applies the default named on each one when it is
+ * absent (lib/cloud-suggestions/config.ts and lib/cloud-tile-experiment.ts).
+ */
+export type CloudCpCloudSuggestions = OfferingCloudSuggestions;
 
 /** GET /me */
 export interface CloudCpMeResponse {
@@ -573,7 +600,8 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { CreateCustomModelConnectionInput, CustomModelCheck, CustomModelCheckResult, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput, VerifyCustomModelInput } from "../../../../../packages/cloud-client/src/types";
 import type { ComputeConnection, ComputeProvider, ComputeProviderField, CreateComputeConnectionInput, SessionCompute, SessionFailureOwner, UpdateComputeConnectionInput } from "../../../../../packages/cloud-client/src/types";
 
 // ---------------------------------------------------------------------------
@@ -592,7 +620,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -607,6 +635,30 @@ export type CloudCpAutomationList = AutomationList;
 export type CloudCpAutomationRunList = AutomationRunList;
 export type CloudCpCreateAutomationRequest = CreateAutomationInput;
 export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
+/** An organization key a script, CI job or bot calls AO Cloud with. */
+export type CloudCpServiceKey = ServiceKey;
+export type CloudCpServiceKeyLevel = ServiceKeyLevel;
+export type CloudCpServiceKeyList = ServiceKeyList;
+export type CloudCpServiceKeyComputer = ServiceKeyComputer;
+export type CloudCpSetServiceKeyComputersInput = SetServiceKeyComputersInput;
+export type CloudCpCreateServiceKeyRequest = CreateServiceKeyInput;
+export type CloudCpCreatedServiceKey = CreatedServiceKey;
+/** A model endpoint the user saved for Cloud (custom-model-endpoints). */
+export type CloudCpCustomModelConnection = CustomModelConnection;
+export type CloudCpCustomModelConnectionList = CustomModelConnectionList;
+export type CloudCpCustomModelProtocol = CustomModelProtocol;
+export type CloudCpCustomModelCheck = CustomModelCheck;
+export type CloudCpCreateCustomModelConnectionRequest = CreateCustomModelConnectionInput;
+export type CloudCpUpdateCustomModelConnectionRequest = UpdateCustomModelConnectionInput;
+export type CloudCpVerifyCustomModelRequest = VerifyCustomModelInput;
+export type CloudCpCustomModelCheckResult = CustomModelCheckResult;
+export interface CloudCpCustomModelConnectionResponse {
+	connection: CloudCpCustomModelConnection;
+}
+export interface CloudCpVerifyCustomModelResponse {
+	connection: CloudCpCustomModelConnection;
+	result: CloudCpCustomModelCheckResult;
+}
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
@@ -801,6 +853,12 @@ export interface CloudCpCreateSessionRequest {
 	 * omitted uses the harness default.
 	 */
 	model?: string;
+	/**
+	 * One of the caller's custom model endpoints the session runs on, with
+	 * model one of its models (its default when omitted). Sent only when the
+	 * organization's offering lists custom-model-sessions.
+	 */
+	modelConnectionId?: string;
 	reasoningEffort?: string;
 	/**
 	 * Approval mode the opening prompt's turn runs with, for a session that
@@ -1036,6 +1094,10 @@ export interface CloudCpSession {
 	kind: string;
 	harness: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model; absent inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort; absent inherits the project's reviewer. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	displayName: string;
 	branch: string;
@@ -1060,6 +1122,12 @@ export interface CloudCpSession {
 	observedState?: string;
 	runtimeState?: string;
 	runtimeError?: string;
+	/**
+	 * Why the control plane paused the sandbox, other than for being idle:
+	 * "free_cloud_used" while the org's free first hour is used (work kept;
+	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 */
+	pausedReason?: string;
 	/**
 	 * Why the session's worker has not started yet. Set while AO is retrying
 	 * startup and kept once it gives up (`runtimeState === "terminated"`);
@@ -1100,6 +1168,8 @@ export interface CloudCpSession {
 	requestedBy?: CloudCpPersonRef;
 	/** The person who started the session; only they share its files as public links. Absent when none is on record. */
 	createdByUserId?: string;
+	/** The bot (Cloud key) that owns the session. */
+	ownerName?: string;
 	/** The automation run the session was started for; such a session is shared only to watch, with teams and by link. */
 	automationRunId?: string;
 	/** What the session owns. Absent from older control planes. */
@@ -1369,6 +1439,10 @@ export interface CloudCpSessionResponse {
 
 export interface CloudCpUpdateSessionPreferencesRequest {
 	reviewerHarness?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerModel?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	autoInjectCI?: boolean;
 	autoInjectReview?: boolean;
@@ -1875,6 +1949,14 @@ export interface CloudCpSessionReviewState {
 	sessionId: string;
 	reviewerHandleId?: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerEffort?: string;
+	/** What an empty reviewerModel runs with; empty is the agent's default. Absent from older control planes. */
+	inheritedReviewerModel?: string;
+	/** What an empty reviewerEffort runs with; empty is the model's default. Absent from older control planes. */
+	inheritedReviewerEffort?: string;
 	availableReviewerHarnesses: string[];
 	reviews: CloudCpPRReviewState[];
 	runs: CloudCpAOReviewRun[];
@@ -1883,7 +1965,7 @@ export interface CloudCpSessionReviewState {
 }
 
 export interface CloudCpHarnessStatus {
-	harness: "claude-code" | "codex" | "cursor";
+	harness: import("../../../../../packages/cloud-client/src/schema").components["schemas"]["CloudReviewerHarness"];
 	status: "missing" | "ready" | "failed";
 	version?: string;
 	error?: string;
@@ -2288,7 +2370,7 @@ export interface CloudCpTerminalTicketResponse {
 // ---------------------------------------------------------------------------
 
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
-export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode";
+export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode" | "agy";
 
 /**
  * Credential types by provider (`validAgentCredentialType`):
@@ -2337,6 +2419,35 @@ export type CloudCpSessionAgentAccount = SessionAgentAccount;
 /** GET /me/agent-accounts */
 export interface CloudCpAgentAccountsResponse {
 	agentAccounts: CloudCpAgentAccount[];
+}
+
+export type CloudCpTokenCounts = CloudTokenCounts;
+export type CloudCpTokenUsageByModel = CloudTokenUsageByModel;
+export type CloudCpAgentAccountTokenUsage = CloudAgentAccountTokenUsage;
+
+/** GET /me/agent-accounts/token-usage: each account's model tokens in [since, until), by the hour. */
+export interface CloudCpAgentAccountTokenUsageResponse {
+	since: string;
+	until: string;
+	agentAccountTokenUsage: CloudCpAgentAccountTokenUsage[];
+}
+
+export type CloudCpTokenUsageHour = CloudTokenUsageHour;
+
+/** GET /me/token-usage/hours: every hourly row of the caller's accounts' usage in [since, until), per session and model. */
+export interface CloudCpTokenUsageHoursResponse {
+	since: string;
+	until: string;
+	tokenUsageHours: CloudCpTokenUsageHour[];
+}
+
+/** A subscription account's plan usage, as its latest reading reported it. */
+export type CloudCpAgentAccountLimits = CloudAgentAccountLimits;
+export type CloudCpAgentAccountLimitWindow = CloudAgentAccountLimitWindow;
+
+/** GET /me/agent-accounts/limits */
+export interface CloudCpAgentAccountLimitsResponse {
+	agentAccountLimits: CloudCpAgentAccountLimits[];
 }
 
 /** POST /me/agent-accounts and the account's own routes. */
@@ -2506,6 +2617,20 @@ export interface CloudCpBillingUsage {
 	runningWorkers: number;
 }
 
+/** One local day of an org's session hours. */
+export interface CloudCpDailySessionHours {
+	/** The local day, YYYY-MM-DD. */
+	date: string;
+	sessionHours: number;
+}
+
+/** GET /orgs/{orgId}/billing/usage/daily */
+export interface CloudCpDailyBillingUsage {
+	timeZone: string;
+	/** One entry per local day, oldest first, today last, zero for a day nothing ran. */
+	days: CloudCpDailySessionHours[];
+}
+
 /** GET /orgs/{orgId}/billing */
 export interface CloudCpBillingSummary {
 	/** Stripe is configured on this deployment. */
@@ -2525,6 +2650,16 @@ export interface CloudCpBillingSummary {
 	usage?: CloudCpBillingUsage;
 	/** Plans available for checkout, cheapest first. */
 	plans?: CloudCpPlanOffer[];
+	/**
+	 * The free first hour of Orchestrator Cloud, once per person. Absent when
+	 * the server has no allowance configured, and from older control planes.
+	 */
+	freeCloud?: CloudCpFreeCloud;
+	/**
+	 * What the upgrade suggestion and the quiet-cloud reminder are decided
+	 * from; sent only while offering.nudges is on, for a self-serve org.
+	 */
+	nudgeSignals?: CloudCpNudgeSignals;
 	/** The account's usage credits; absent from a control plane without them. */
 	credits?: CloudCpCreditSummary;
 }
@@ -2550,6 +2685,30 @@ export interface CloudCpCreditTopUpOffer {
 	maxCredits: number;
 	unitAmount: number;
 	currency: string;
+}
+
+/** GET /public/free-cloud: the deployment's free first hour, read without signing in. */
+export interface CloudCpPublicFreeCloud {
+	/** The deployment offers the free first hour. */
+	enabled: boolean;
+	/** Working minutes it gives each person; 0 when it is not offered. */
+	minutesTotal: number;
+	/** A signed-out client may show Try Cloud (offering.nudges on, with tryCloud); absent when it may not. */
+	tryCloud?: boolean;
+}
+
+/** `freeCloud` on the billing summary: the one-time free working minutes. */
+export interface CloudCpFreeCloud {
+	/** The allowance is configured and this org's kind can use it. */
+	enabled: boolean;
+	/** This org can use free minutes right now: not entitled, and the person has not used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
 }
 
 export interface CloudCpCreditEntry {

@@ -756,6 +756,28 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	return s.accountLaunchEnv(s.providers[p], account)
 }
 
+// DefaultAccountEnv is the environment of the account marked default for p's
+// harness, signed in or not, with the computer's shared settings brought into
+// its folder first.
+func (s *Service) DefaultAccountEnv(ctx context.Context, harness domain.AgentHarness) (map[string]string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return nil, nil
+	}
+	def, err := s.defaultID(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.find(ctx, def)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.prepare(s.providers[p], account.Home); err != nil {
+		return nil, err
+	}
+	return s.accountLaunchEnv(s.providers[p], account)
+}
+
 // SetDefaultChanged late-binds what must hear that the account new sessions of
 // a provider start on, or its sign-in, may have changed (agent readiness).
 func (s *Service) SetDefaultChanged(changed func(domain.AgentAccountProvider)) {

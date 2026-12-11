@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ProjectConfig is the typed per-project configuration — the SQLite twin of the
@@ -271,28 +272,28 @@ func (c ProjectConfig) Validate() error {
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {
 		if !validEnvName(key) || strings.ContainsRune(value, '\x00') {
-			return fmt.Errorf("env %q: invalid variable name or value", key)
+			return errors.Errorf("env %q: invalid variable name or value", key)
 		}
 		folded := strings.ToUpper(key)
 		if strings.HasPrefix(folded, "AO_") {
-			return fmt.Errorf("env %q: AO_ prefix is reserved", key)
+			return errors.Errorf("env %q: AO_ prefix is reserved", key)
 		}
 		if seenEnv[folded] {
-			return fmt.Errorf("env %q: duplicate variable name", key)
+			return errors.Errorf("env %q: duplicate variable name", key)
 		}
 		seenEnv[folded] = true
 	}
 	for role, ro := range map[string]RoleOverride{"worker": c.Worker, "orchestrator": c.Orchestrator} {
 		if ro.Harness != "" && !ro.Harness.IsKnown() {
-			return fmt.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
+			return errors.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
 		}
 		if err := ro.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("%s.%w", role, err)
+			return errors.Errorf("%s.%w", role, err)
 		}
 	}
 	for _, s := range c.Symlinks {
 		if err := validateRepoRelative(s); err != nil {
-			return fmt.Errorf("symlink %q: %w", s, err)
+			return errors.Errorf("symlink %q: %w", s, err)
 		}
 	}
 	if err := validateScriptSteps("postCreate", c.PostCreate); err != nil {
@@ -302,17 +303,17 @@ func (c ProjectConfig) Validate() error {
 		return err
 	}
 	if err := validateRepoRelative(c.AgentRulesFile); err != nil {
-		return fmt.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
+		return errors.Errorf("agentRulesFile %q: %w", c.AgentRulesFile, err)
 	}
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
-		return fmt.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
-			return fmt.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
+			return errors.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
 		}
 		if err := rv.AgentConfig.Validate(); err != nil {
-			return fmt.Errorf("reviewers[%d].agentConfig: %w", i, err)
+			return errors.Errorf("reviewers[%d].agentConfig: %w", i, err)
 		}
 	}
 	if err := c.TrackerIntake.Validate(); err != nil {
@@ -339,7 +340,7 @@ func validateNoWhitespaceField(name, value string) error {
 		return nil
 	}
 	if strings.TrimSpace(value) != value {
-		return fmt.Errorf("%s: must not have leading or trailing whitespace", name)
+		return errors.Errorf("%s: must not have leading or trailing whitespace", name)
 	}
 	return nil
 }
@@ -350,7 +351,7 @@ func validateNameComponent(name, value string) error {
 		return nil
 	}
 	if strings.ContainsAny(trimmed, `/\`) || trimmed == "." || trimmed == ".." {
-		return fmt.Errorf("%s: must not contain path separators or traversal components", name)
+		return errors.Errorf("%s: must not contain path separators or traversal components", name)
 	}
 	return nil
 }
@@ -365,15 +366,15 @@ func validateRepoRelative(p string) error {
 		return nil
 	}
 	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	clean := filepath.Clean(trimmed)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		return errors.Errorf("path must be repo-relative and must not escape the project root")
 	}
 	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
 		if seg == ".." {
-			return fmt.Errorf("path must be repo-relative and must not escape the project root")
+			return errors.Errorf("path must be repo-relative and must not escape the project root")
 		}
 	}
 	return nil

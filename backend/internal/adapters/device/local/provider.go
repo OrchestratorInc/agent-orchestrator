@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -83,6 +83,10 @@ type Provider struct {
 	// in the hub, so a restarted hub would stream at full size (~90 Mbit/s for
 	// a simulator) until something asked again; they are put back instead.
 	tuned map[string]tunedStream
+	// streamLocks orders the quality changes of each device (by id): a put
+	// back after a boot or hub restart reads the quality to apply under it,
+	// so it cannot undo a change that landed while it waited.
+	streamLocks map[string]*sync.Mutex
 	// bootIDs holds the boot each leased simulator was on when last seen
 	// running, and ownBoots the simulators this provider is booting, whose
 	// next boot is expected (see NoteBooted). replacingHub guards against a
@@ -113,8 +117,9 @@ type hubProcess struct {
 }
 
 var (
-	_ ports.DeviceProvider      = (*Provider)(nil)
-	_ ports.DeviceAgentActivity = (*Provider)(nil)
+	_ ports.DeviceProvider       = (*Provider)(nil)
+	_ ports.DeviceAgentActivity  = (*Provider)(nil)
+	_ ports.DeviceStreamRestorer = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -237,7 +242,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 	}
 	agentState := filepath.Join(p.stateRoot(), "agent-device")
 	if err := os.MkdirAll(agentState, 0o750); err != nil {
-		return fmt.Errorf("create agent-device state dir: %w", err)
+		return errors.Errorf("create agent-device state dir: %w", err)
 	}
 	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(root), agentState); err != nil {
 		return err
@@ -282,7 +287,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 func (p *Provider) retune(streams []tunedStream) {
 	for _, t := range streams {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if err := p.SetStreamQuality(ctx, t.device, t.quality); err != nil {
+		if err := p.putBackStreamQuality(ctx, t.device); err != nil {
 			p.log.Debug("restore device stream quality", "device", t.device.ID, "err", err)
 		}
 		cancel()
@@ -298,17 +303,17 @@ func (p *Provider) startHub(ctx context.Context, nodePath, entry string) (*hubPr
 	}
 	hubState := filepath.Join(p.stateRoot(), "hub")
 	if err := os.MkdirAll(hubState, 0o750); err != nil {
-		return nil, fmt.Errorf("create device hub state dir: %w", err)
+		return nil, errors.Errorf("create device hub state dir: %w", err)
 	}
 	tmp := filepath.Join(hubState, "tmp")
 	if err := os.MkdirAll(tmp, 0o750); err != nil {
-		return nil, fmt.Errorf("create device hub temp dir: %w", err)
+		return nil, errors.Errorf("create device hub temp dir: %w", err)
 	}
 	// Appended, not truncated: a failed start's own output is what the error
 	// sends the user to read, and a restart must not wipe it.
 	logFile, err := os.OpenFile(filepath.Join(p.stateRoot(), "hub.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open device hub log: %w", err)
+		return nil, errors.Errorf("open device hub log: %w", err)
 	}
 	_, _ = fmt.Fprintf(logFile, "\n--- device hub starting %s ---\n", time.Now().Format(time.RFC3339))
 	hubCtx, cancel := context.WithCancel(context.Background())
@@ -339,7 +344,7 @@ func (p *Provider) startHub(ctx context.Context, nodePath, entry string) (*hubPr
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = logFile.Close()
-		return nil, fmt.Errorf("start device hub: %w", err)
+		return nil, errors.Errorf("start device hub: %w", err)
 	}
 	hub := &hubProcess{token: token, cancel: cancel, done: make(chan struct{})}
 	pid := cmd.Process.Pid
@@ -465,6 +470,45 @@ var (
 
 // SetStreamQuality retunes the device's stream through the hub.
 func (p *Provider) SetStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// putBackStreamQuality applies the device's last set quality again (high
+// when none was set), read under the device's stream lock.
+func (p *Provider) putBackStreamQuality(ctx context.Context, device ports.DeviceInfo) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	quality := ports.DeviceQualityHigh
+	p.mu.Lock()
+	if t, ok := p.tuned[device.ID]; ok {
+		quality = t.quality
+	}
+	p.mu.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// streamLock returns the lock ordering the device's quality changes.
+func (p *Provider) streamLock(deviceID string) *sync.Mutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.streamLocks == nil {
+		p.streamLocks = map[string]*sync.Mutex{}
+	}
+	lock := p.streamLocks[deviceID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		p.streamLocks[deviceID] = lock
+	}
+	return lock
+}
+
+// applyStreamQuality sends the preset to the hub and keeps it to put back.
+// Callers hold the device's stream lock.
+func (p *Provider) applyStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
 	var path string
 	var preset map[string]any
 	switch device.Platform {
@@ -474,7 +518,7 @@ func (p *Provider) SetStreamQuality(ctx context.Context, device ports.DeviceInfo
 		path, preset = "/vendor/serve-emu/api/stream-settings?device="+url.QueryEscape(device.ID), androidQuality[quality]
 	}
 	if preset == nil {
-		return fmt.Errorf("no %q stream preset for %s", quality, device.Platform)
+		return errors.Errorf("no %q stream preset for %s", quality, device.Platform)
 	}
 	var applied map[string]any
 	if err := p.hubJSON(ctx, http.MethodPatch, path, preset, &applied); err != nil {
@@ -631,7 +675,7 @@ func (p *Provider) ListPlatform(ctx context.Context, platform ports.DevicePlatfo
 		return nil, err
 	}
 	if why := failed[platform]; why != "" {
-		return nil, fmt.Errorf("list %s devices: %s", platform, why)
+		return nil, errors.Errorf("list %s devices: %s", platform, why)
 	}
 	out := make([]ports.DeviceInfo, 0, len(devices))
 	for _, d := range devices {
@@ -691,7 +735,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 	// Nothing listed and the hub says why (no avdmanager, simctl failing):
 	// that is an error to show, not an empty machine.
 	if len(out) == 0 && len(body.Errors) > 0 {
-		return nil, nil, fmt.Errorf("list devices: %s", body.Errors)
+		return nil, nil, errors.Errorf("list devices: %s", body.Errors)
 	}
 	return out, failed, nil
 }
@@ -707,7 +751,7 @@ func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.Device
 	}
 	out, err := p.run(ctx, "xcrun", "simctl", "list", "devices", "available", "-j")
 	if err != nil {
-		return nil, nil, fmt.Errorf("simctl list devices: %w", err)
+		return nil, nil, errors.Errorf("simctl list devices: %w", err)
 	}
 	var parsed struct {
 		Devices map[string][]struct {
@@ -719,7 +763,7 @@ func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.Device
 		} `json:"devices"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil, nil, fmt.Errorf("simctl list devices: %w", err)
+		return nil, nil, errors.Errorf("simctl list devices: %w", err)
 	}
 	bootIDs := map[string]string{}
 	known := make(map[string]bool, len(listed))
@@ -759,7 +803,7 @@ func (p *Provider) unlistedEmulators(ctx context.Context, listed []ports.DeviceI
 	}
 	avds, err := p.run(ctx, emulator, "-list-avds")
 	if err != nil {
-		return nil, fmt.Errorf("emulator -list-avds: %w", err)
+		return nil, errors.Errorf("emulator -list-avds: %w", err)
 	}
 	known := make(map[string]bool, len(listed))
 	for _, d := range listed {
@@ -1038,7 +1082,7 @@ func (r hubActionResult) err(action string) error {
 	if msg == "" {
 		msg = "unknown error"
 	}
-	return fmt.Errorf("%s device: %s", action, msg)
+	return errors.Errorf("%s device: %s", action, msg)
 }
 
 // Boot boots through the hub so its device list and the stream helper both
@@ -1134,7 +1178,6 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		}
 		p.awaitLiveStream(ctx, device)
 	}
-	p.restoreQuality(ctx, device)
 	// Storing the helper's boot and clearing the expected-boot mark happen
 	// together: a newer boot seen between the two would be recorded while
 	// still excused by the mark, and never acted on.
@@ -1340,17 +1383,12 @@ func (p *Provider) resetSimulatorHelper(ctx context.Context, device ports.Device
 	}
 }
 
-// restoreQuality gives a freshly booted device's stream its quality again: a
-// boot restarts the hub's stream helper, which comes back at full size (~90
-// Mbit/s for a scrolling simulator). Best effort.
-func (p *Provider) restoreQuality(ctx context.Context, device ports.DeviceInfo) {
-	quality := ports.DeviceQualityHigh
-	p.mu.Lock()
-	if t, ok := p.tuned[device.ID]; ok {
-		quality = t.quality
-	}
-	p.mu.Unlock()
-	if err := p.SetStreamQuality(ctx, device, quality); err != nil {
+// RestoreStreamQuality gives a freshly booted device's stream its quality
+// again: a boot restarts the hub's stream helper, which comes back at full
+// size (~90 Mbit/s for a scrolling simulator). Best effort; the device service
+// calls it after Boot (ports.DeviceStreamRestorer).
+func (p *Provider) RestoreStreamQuality(ctx context.Context, device ports.DeviceInfo) {
+	if err := p.putBackStreamQuality(ctx, device); err != nil {
 		p.log.Debug("restore stream quality after boot", "device", device.ID, "err", err)
 	}
 }
@@ -1375,7 +1413,7 @@ func (p *Provider) Install(ctx context.Context, device ports.DeviceInfo, artifac
 	case ports.DevicePlatformAndroid:
 		return p.runTool(ctx, adbPath(), "-s", device.ID, "install", "-r", artifactPath)
 	}
-	return fmt.Errorf("unsupported platform %q", device.Platform)
+	return errors.Errorf("unsupported platform %q", device.Platform)
 }
 
 // Launch starts an installed app by bundle id (iOS) or package (Android).
@@ -1387,13 +1425,13 @@ func (p *Provider) Launch(ctx context.Context, device ports.DeviceInfo, appID st
 		// simctl's own error for an app that is not there is an opaque
 		// FBSOpenApplicationServiceErrorDomain code; say what is wrong.
 		if _, err := p.run(ctx, "xcrun", "simctl", "get_app_container", device.ID, appID); err != nil {
-			return fmt.Errorf("%s is not installed on %s", appID, device.Name)
+			return errors.Errorf("%s is not installed on %s", appID, device.Name)
 		}
 		return p.runTool(ctx, "xcrun", "simctl", "launch", device.ID, appID)
 	case ports.DevicePlatformAndroid:
 		return p.launchAndroid(ctx, device, appID)
 	}
-	return fmt.Errorf("unsupported platform %q", device.Platform)
+	return errors.Errorf("unsupported platform %q", device.Platform)
 }
 
 // launchAndroid resolves the package's launcher activity and starts it.
@@ -1401,11 +1439,11 @@ func (p *Provider) Launch(ctx context.Context, device ports.DeviceInfo, appID st
 // activity is named explicitly and the command's own error text is checked.
 func (p *Provider) launchAndroid(ctx context.Context, device ports.DeviceInfo, pkg string) error {
 	if !androidPackagePattern.MatchString(pkg) {
-		return fmt.Errorf("%q is not an Android package name", pkg)
+		return errors.Errorf("%q is not an Android package name", pkg)
 	}
 	out, err := p.run(ctx, adbPath(), "-s", device.ID, "shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", pkg)
 	if err != nil {
-		return fmt.Errorf("resolve %s launcher: %w: %s", pkg, err, lastLines(string(out), 3))
+		return errors.Errorf("resolve %s launcher: %w: %s", pkg, err, lastLines(string(out), 3))
 	}
 	component := ""
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -1414,14 +1452,14 @@ func (p *Provider) launchAndroid(ctx context.Context, device ports.DeviceInfo, p
 		}
 	}
 	if component == "" {
-		return fmt.Errorf("%s is not installed on %s or has no launcher activity", pkg, device.Name)
+		return errors.Errorf("%s is not installed on %s or has no launcher activity", pkg, device.Name)
 	}
 	started, err := p.run(ctx, adbPath(), "-s", device.ID, "shell", "am", "start", "-n", component)
 	if err != nil {
-		return fmt.Errorf("start %s: %w: %s", component, err, lastLines(string(started), 3))
+		return errors.Errorf("start %s: %w: %s", component, err, lastLines(string(started), 3))
 	}
 	if strings.Contains(string(started), "Error") {
-		return fmt.Errorf("start %s: %s", component, lastLines(string(started), 3))
+		return errors.Errorf("start %s: %s", component, lastLines(string(started), 3))
 	}
 	return nil
 }
@@ -1437,11 +1475,11 @@ func (p *Provider) Screenshot(ctx context.Context, device ports.DeviceInfo) ([]b
 	case ports.DevicePlatformAndroid:
 		out, err := p.run(ctx, adbPath(), "-s", device.ID, "exec-out", "screencap", "-p")
 		if err != nil {
-			return nil, fmt.Errorf("adb screencap: %w", err)
+			return nil, errors.Errorf("adb screencap: %w", err)
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("unsupported platform %q", device.Platform)
+	return nil, errors.Errorf("unsupported platform %q", device.Platform)
 }
 
 // AgentControl writes the agent-device command bound to this device and
@@ -1456,38 +1494,100 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	case ports.DevicePlatformAndroid:
 		selector = "--serial"
 	default:
-		return ports.DeviceAgentControl{}, fmt.Errorf("unsupported platform %q", device.Platform)
+		return ports.DeviceAgentControl{}, errors.Errorf("unsupported platform %q", device.Platform)
 	}
 	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(device.ID) {
-		return ports.DeviceAgentControl{}, fmt.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
+		return ports.DeviceAgentControl{}, errors.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
-	aoCommand := p.cfg.AOCommand
-	if aoCommand == "" {
-		aoCommand = "ao"
-	}
-	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}, aoCommand, sessionID); err != nil {
+	path := filepath.Join(p.leaseDir(sessionID, device.Platform), "agent-device")
+	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", driverSession(sessionID, device.Platform)}, p.aoCommand(), sessionID, device.Platform); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
+	p.adoptSessionUse(sessionID, device.Platform)
 	return ports.DeviceAgentControl{Command: path}, nil
+}
+
+// adoptSessionUse moves the last run a session's command recorded before a
+// session could hold a device per platform (the used file in the session's
+// folder, beside that command) to the platform's own record, so a device the
+// agent drove just before an upgrade does not count as unused after it. A
+// newer platform record is kept. Best effort: losing it costs one idle window.
+func (p *Provider) adoptSessionUse(sessionID string, platform ports.DevicePlatform) {
+	legacy := filepath.Join(p.sessionDir(sessionID), leaseUsedFile)
+	old, err := os.Stat(legacy)
+	if err != nil {
+		return
+	}
+	used := filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile)
+	if mine, err := os.Stat(used); err != nil || mine.ModTime().Before(old.ModTime()) {
+		if f, err := os.OpenFile(used, os.O_CREATE|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // A path under AO's own lease folder.
+			_ = f.Close()
+			_ = os.Chtimes(used, old.ModTime(), old.ModTime())
+		}
+	}
+	_ = os.Remove(legacy)
+}
+
+// aoCommand is the ao executable lease commands call to wake their device.
+func (p *Provider) aoCommand() string {
+	if p.cfg.AOCommand == "" {
+		return "ao"
+	}
+	return p.cfg.AOCommand
+}
+
+// driverSession names the agent driver's session for one lease: one per
+// session and platform, since a driver session holds one device.
+func driverSession(sessionID string, platform ports.DevicePlatform) string {
+	return "ao-" + sessionID + "-" + string(platform)
+}
+
+// BindSessionCommand writes the session-wide agent-device command: with one
+// device it runs that device's command; with two it refuses and names each
+// platform's; with none it says there is no lease. Agents told this path
+// before a session could hold two devices keep working with one.
+func (p *Provider) BindSessionCommand(sessionID string, commands map[ports.DevicePlatform]string) error {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return errors.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	path := filepath.Join(p.sessionDir(sessionID), "agent-device")
+	if len(commands) == 0 {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		}
+		return writeRevokedWrapper(path)
+	}
+	for platform, command := range commands {
+		// A lease whose command could not move to its platform's folder still
+		// runs this path (a daemon from before kept it here): writing the
+		// session-wide command over it would make it run itself. It stays
+		// until every command has moved.
+		if filepath.Clean(command) == path {
+			return errors.Errorf("the %s device's command is still the session-wide one", platform)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return errors.Errorf("create lease dir: %w", err)
+	}
+	return writeSessionWrapper(path, commands)
 }
 
 // RevokeControl replaces the session's bound agent-device command with one
 // that refuses: the lease it was written for has ended, and run again it would
 // open a new driver session on a device another session may now hold.
-func (p *Provider) RevokeControl(sessionID string) error {
-	if !safeLeaseToken.MatchString(sessionID) {
-		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+func (p *Provider) RevokeControl(sessionID string, platform ports.DevicePlatform) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
+		return errors.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
+	path := filepath.Join(p.leaseDir(sessionID, platform), "agent-device")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
 	// The command is revoked whatever happens to the marker: a released lease's
 	// command must not wake or drive the device again.
 	var markerErr error
-	if err := os.Remove(filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
-		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
+	if err := os.Remove(filepath.Join(p.leaseDir(sessionID, platform), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
+		markerErr = errors.Errorf("remove the asleep marker: %w", err)
 	}
 	return errors.Join(writeRevokedWrapper(path), markerErr)
 }
@@ -1609,38 +1709,46 @@ func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) boo
 	return false
 }
 
-// leaseDir holds one session's agent command and its activity files.
-func (p *Provider) leaseDir(sessionID string) string {
+// sessionDir holds a session's session-wide agent command and, one folder per
+// platform, each of its leases' command and activity files.
+func (p *Provider) sessionDir(sessionID string) string {
 	return filepath.Join(p.stateRoot(), "leases", sessionID)
 }
 
-// AgentLastUsed is when the session's agent last ran its device command: the
-// command touches a file each run.
-func (p *Provider) AgentLastUsed(sessionID string) time.Time {
-	if !safeLeaseToken.MatchString(sessionID) {
+// leaseDir holds the agent command and activity files of the session's lease
+// of one platform.
+func (p *Provider) leaseDir(sessionID string, platform ports.DevicePlatform) string {
+	return filepath.Join(p.sessionDir(sessionID), string(platform))
+}
+
+// AgentLastUsed is when the session's agent last ran the command of its
+// device of that platform: the command touches a file each run.
+func (p *Provider) AgentLastUsed(sessionID string, platform ports.DevicePlatform) time.Time {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
 		return time.Time{}
 	}
-	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID), leaseUsedFile))
+	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile))
 	if err != nil {
 		return time.Time{}
 	}
 	return info.ModTime()
 }
 
-// SetAgentAsleep marks the session's device asleep, so its command starts it
-// again before running, or awake.
-func (p *Provider) SetAgentAsleep(sessionID string, asleep bool) error {
-	if !safeLeaseToken.MatchString(sessionID) {
-		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+// SetAgentAsleep marks the session's device of that platform asleep, so its
+// command starts it again before running, or awake.
+func (p *Provider) SetAgentAsleep(sessionID string, platform ports.DevicePlatform, asleep bool) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
+		return errors.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	marker := filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)
+	dir := p.leaseDir(sessionID, platform)
+	marker := filepath.Join(dir, leaseAsleepFile)
 	if !asleep {
 		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	if err := os.MkdirAll(p.leaseDir(sessionID), 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	return os.WriteFile(marker, nil, 0o600)
@@ -1660,7 +1768,7 @@ func (p *Provider) ReleaseControl(ctx context.Context, device ports.DeviceInfo, 
 	defer cancel()
 	out, err := p.run(ctx, shim, "session", "list", "--json")
 	if err != nil {
-		return fmt.Errorf("list agent-device sessions: %w: %s", err, lastLines(string(out), 3))
+		return errors.Errorf("list agent-device sessions: %w: %s", err, lastLines(string(out), 3))
 	}
 	var listed struct {
 		Data struct {
@@ -1671,11 +1779,11 @@ func (p *Provider) ReleaseControl(ctx context.Context, device ports.DeviceInfo, 
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(out, &listed); err != nil {
-		return fmt.Errorf("decode agent-device sessions: %w", err)
+		return errors.Errorf("decode agent-device sessions: %w", err)
 	}
 	keep := ""
 	if keepSessionID != "" {
-		keep = "ao-" + keepSessionID
+		keep = driverSession(keepSessionID, device.Platform)
 	}
 	var errs []error
 	for _, session := range listed.Data.Sessions {
@@ -1683,7 +1791,7 @@ func (p *Provider) ReleaseControl(ctx context.Context, device ports.DeviceInfo, 
 			continue
 		}
 		if closeOut, closeErr := p.run(ctx, shim, "close", "--session", session.Name); closeErr != nil {
-			errs = append(errs, fmt.Errorf("close agent-device session %s: %w: %s", session.Name, closeErr, lastLines(string(closeOut), 3)))
+			errs = append(errs, errors.Errorf("close agent-device session %s: %w: %s", session.Name, closeErr, lastLines(string(closeOut), 3)))
 		}
 	}
 	return errors.Join(errs...)
@@ -1702,7 +1810,7 @@ func (p *Provider) Close() error {
 	if shim := p.ShimPath(); executable(shim) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		if out, stopErr := p.run(ctx, shim, "daemon", "stop"); stopErr != nil {
-			err = fmt.Errorf("stop agent-device daemon: %w: %s", stopErr, lastLines(string(out), 3))
+			err = errors.Errorf("stop agent-device daemon: %w: %s", stopErr, lastLines(string(out), 3))
 		}
 		cancel()
 	}
@@ -1720,7 +1828,7 @@ func (p *Provider) Close() error {
 func (p *Provider) runTool(ctx context.Context, name string, args ...string) error {
 	out, err := p.run(ctx, name, args...)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w: %s", filepath.Base(name), args[0], err, lastLines(string(out), 4))
+		return errors.Errorf("%s %s: %w: %s", filepath.Base(name), args[0], err, lastLines(string(out), 4))
 	}
 	return nil
 }
@@ -1738,7 +1846,7 @@ func (p *Provider) hubJSON(ctx context.Context, method, path string, in, out any
 		return err
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode device hub %s: %w", path, err)
+		return errors.Errorf("decode device hub %s: %w", path, err)
 	}
 	return nil
 }
@@ -1764,15 +1872,15 @@ func (p *Provider) hubRaw(ctx context.Context, method, path string, raw []byte) 
 	}
 	res, err := p.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("device hub %s: %w", path, err)
+		return nil, errors.Errorf("device hub %s: %w", path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 	if err != nil {
-		return nil, fmt.Errorf("read device hub %s: %w", path, err)
+		return nil, errors.Errorf("read device hub %s: %w", path, err)
 	}
 	if res.StatusCode >= 300 {
-		return nil, fmt.Errorf("device hub %s: %s: %s", path, res.Status, lastLines(string(body), 3))
+		return nil, errors.Errorf("device hub %s: %s: %s", path, res.Status, lastLines(string(body), 3))
 	}
 	return body, nil
 }
@@ -1827,7 +1935,7 @@ func executable(path string) bool {
 func randomToken() (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("mint device hub token: %w", err)
+		return "", errors.Errorf("mint device hub token: %w", err)
 	}
 	return hex.EncodeToString(b), nil
 }

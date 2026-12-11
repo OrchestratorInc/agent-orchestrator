@@ -6,6 +6,18 @@ on:
       windows:
         type: boolean
         required: true
+      core_packages:
+        type: string
+        required: false
+        default: all
+      core_shards:
+        type: string
+        required: false
+        default: '[0,1,2]'
+      storage_packages:
+        type: string
+        required: false
+        default: './internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store'
 
 permissions:
   contents: read
@@ -20,12 +32,13 @@ env:
 
 jobs:
   backend-core:
+    if: inputs.core_packages != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: ${{ fromJSON(inputs.core_shards) }}
     defaults:
       run:
         working-directory: backend
@@ -36,12 +49,63 @@ jobs:
         with:
           name: backend-core-${{ matrix.shard }}
 
+      - name: Select shard packages
+        id: select
+        env:
+          CORE_PACKAGES: ${{ inputs.core_packages }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+        run: |
+          mod=$(go list -m)
+          all_packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
+          if [ "$CORE_PACKAGES" = "all" ]; then
+            packages="$all_packages"
+          else
+            packages=$(printf '%s\n' "$all_packages" | awk -v mod="$mod" -v list="$CORE_PACKAGES" '
+              BEGIN { n = split(list, a, /[[:space:]]+/); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
+              {
+                if ($0 == mod) rel = "."
+                else if (index($0, mod "/") == 1) rel = "." substr($0, length(mod) + 1)
+                else next
+                if (rel in want) print $0
+              }
+            ')
+          fi
+          test -n "$packages"
+          selected=$(printf '%s\n' "$packages" | awk -v shard="$SHARD" -v total="$SHARD_COUNT" 'NF && ((NR - 1) % total) == shard')
+          if [ "$CORE_PACKAGES" = "all" ]; then
+            test -n "$selected"
+          fi
+          printf '%s\n' "$selected" > "$RUNNER_TEMP/go-core-selected.txt"
+          if printf '%s\n' "$selected" | grep -q '/internal/service/shellterm$'; then
+            echo "has_shellterm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_shellterm=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$selected" ]; then
+            echo "has_packages=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_packages=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install Cue test shells
+        if: steps.select.outputs.has_shellterm == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh fish
 
+      # Pre-build the content-addressed sqlitetest template once without -race
+      # (~3s) into an ephemeral directory shared across all packages in this
+      # shard that import sqlitetest (22 packages across backend-core).
+      - name: Pre-warm SQLite test template
+        if: steps.select.outputs.has_packages == 'true'
+        run: |
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+
       - name: Test
+        if: steps.select.outputs.has_packages == 'true'
         env:
           skip_global_compinit: "1"
         # -count=1 disables Go's test-result cache. The build cache restored
@@ -51,14 +115,14 @@ jobs:
         # tests actually touch — subprocesses, PATH contents, the network — so
         # a required check must still run every test. Compilation stays cached.
         run: |
-          packages=$(go list ./... | grep -v -e '/internal/storage/sqlite$' -e '/internal/service/chat$' -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$')
-          selected=$(printf '%s\n' "$packages" | awk -v shard=${{ matrix.shard }} '((NR - 1) % 3) == shard')
+          selected=$(cat "$RUNNER_TEMP/go-core-selected.txt")
           test -n "$selected"
           printf '%s\n' "$selected" | xargs go test -race -count=1 -timeout=10m
 
   # These packages run their tests serially inside one test binary, for minutes
   # each, so this job splits each across processes to use the runner's cores.
   storage-race:
+    if: inputs.storage_packages != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -71,8 +135,65 @@ jobs:
         with:
           name: storage-race
 
+      # Pre-build the immutable SQLite test snapshots once without -race into an
+      # ephemeral directory shared across all parallel test processes below, then
+      # run the 73 single-threaded historical migration test files (//go:build
+      # !race, enforced by TestNonRaceSQLiteTestsAreSingleThreaded) in ~30-45s
+      # instead of spending ~15 worker-minutes under modernc.org/sqlite -race.
+      # When ./internal/storage/sqlite is unaffected on a PR, only the lightweight
+      # sqlitetest template (~3s) is pre-warmed.
+      - name: Pre-warm SQLite snapshots and run historical migrations
+        env:
+          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+        run: |
+          set -euo pipefail
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          if ! printf '%s\n' "${storage_pkgs[@]}" | grep -qx './internal/storage/sqlite'; then
+            AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+            exit 0
+          fi
+          bindir="$(mktemp -d)"
+          trap 'rm -rf "$bindir"' EXIT
+          go test -c -o "$bindir/" ./internal/storage/sqlite ./internal/storage/sqlite/sqlitetest
+          (cd internal/storage/sqlite && AO_TEST_SQLITE_CACHE_DIR="$cache_dir" "$bindir/sqlite.test" -test.run '^TestMigrationSnapshotsMatchTheRequestedVersion$') &
+          pid_snap=$!
+          (cd internal/storage/sqlite/sqlitetest && AO_TEST_SQLITE_CACHE_DIR="$cache_dir" "$bindir/sqlitetest.test" -test.run '^TestOpenReturnsCurrentIsolatedStores$') &
+          pid_tmpl=$!
+          wait "$pid_snap"
+          wait "$pid_tmpl"
+          go test -race -c -o "$bindir/sqlite-race.test" ./internal/storage/sqlite
+          mapfile -t tests < <(comm -23 \
+            <("$bindir/sqlite.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort) \
+            <("$bindir/sqlite-race.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort))
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "no !race migration tests found" >&2
+            exit 1
+          fi
+          groups=()
+          for ((p = 0; p < 4; p++)); do
+            group=()
+            for ((i = p; i < ${#tests[@]}; i += 4)); do
+              group+=("${tests[i]}")
+            done
+            [ "${#group[@]}" -gt 0 ] || continue
+            groups+=("sqlite-migrations.$p $bindir/sqlite.test ^($(IFS='|'; echo "${group[*]}"))\$")
+          done
+          printf '%s\n' "${groups[@]}" | xargs -P 4 -L 1 bash -c '
+            set -o pipefail
+            label=$1 bin=$2 run=$3
+            cd internal/storage/sqlite && AO_TEST_SQLITE_CACHE_DIR="'"$cache_dir"'" "$bin" -test.timeout=5m -test.run "$run" 2>&1 | sed -u "s/^/[$label] /" && exit
+            echo "FAIL [$label]"
+            exit 1
+          ' _
+
       - name: Test SQLite, chat, session manager and SQLite store
-        run: ../.github/scripts/go-test-parallel.sh 4 ./internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store
+        env:
+          STORAGE_PACKAGES: ${{ inputs.storage_packages }}
+        run: |
+          read -ra storage_pkgs <<< "$STORAGE_PACKAGES"
+          ../.github/scripts/go-test-parallel.sh 4 "${storage_pkgs[@]}"
 
   # The suite above only ever runs on Linux, so the packages whose behaviour is
   # genuinely platform-specific have never been exercised on Windows: worktree
@@ -157,6 +278,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # golangci-lint type-checks against compiled dependencies, so a warm Go
       # build cache saves it most of its run.
@@ -164,8 +287,9 @@ jobs:
         with:
           name: lint
 
-      # Format, build and vet run here rather than in a test shard: the lint
-      # job finishes well inside the test jobs' time.
+      # Format, build and vet run across the full module so cross-package compile
+      # and vet regressions are always caught even when golangci-lint is scoped
+      # to affected packages on PRs.
       - name: Check formatting
         working-directory: backend
         run: |
@@ -184,6 +308,93 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
+      - name: Pick lint targets
+        id: lint-targets
+        env:
+          FULL_RUN: ${{ inputs.windows }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          out_path = os.environ["GITHUB_OUTPUT"]
+          def emit(val):
+              with open(out_path, "a") as f:
+                  f.write(f"args={val}\n")
+              sys.exit(0)
+
+          if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or os.environ.get("FULL_RUN") == "true":
+              emit("./...")
+          if subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD^1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+              emit("./...")
+
+          changed = subprocess.check_output(
+              ["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD"],
+              text=True,
+          ).splitlines()
+
+          if any(re.match(r"^(backend/(\.golangci\.yml|go\.mod|go\.sum)|go\.work(\.sum)?|\.github/workflows/go\.yml)$", p) for p in changed):
+              emit("./...")
+
+          mod = subprocess.check_output(["go", "list", "-m"], cwd="backend", text=True).strip()
+          raw = subprocess.check_output(["go", "list", "-json", "./..."], cwd="backend", text=True)
+          dec = json.JSONDecoder()
+          pkgs = []
+          idx = 0
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, idx = dec.raw_decode(raw, idx)
+              pkgs.append(obj)
+
+          known = {p["ImportPath"] for p in pkgs}
+          rev_prod = {}
+          rev_test = {}
+          for p in pkgs:
+              ip = p["ImportPath"]
+              for imp in p.get("Imports") or []:
+                  if imp in known and imp != ip:
+                      rev_prod.setdefault(imp, set()).add(ip)
+              for imp in (p.get("TestImports") or []) + (p.get("XTestImports") or []):
+                  if imp in known and imp != ip:
+                      rev_test.setdefault(imp, set()).add(ip)
+
+          prod_seeds = set()
+          test_seeds = set()
+          for path in changed:
+              if not (path.startswith("backend/") and path.endswith(".go")):
+                  continue
+              rel_dir = os.path.dirname(path[len("backend/"):])
+              ip = f"{mod}/{rel_dir}" if rel_dir else mod
+              if ip not in known:
+                  continue
+              if path.endswith("_test.go"):
+                  test_seeds.add(ip)
+              else:
+                  prod_seeds.add(ip)
+
+          prod_aff = set(prod_seeds)
+          stack = list(prod_seeds)
+          while stack:
+              cur = stack.pop()
+              for importer in rev_prod.get(cur, ()):
+                  if importer not in prod_aff:
+                      prod_aff.add(importer)
+                      stack.append(importer)
+
+          affected = set(prod_aff) | set(test_seeds)
+          for p in prod_aff:
+              affected.update(rev_test.get(p, ()))
+
+          if not affected or len(affected) > 80:
+              emit("./...")
+
+          rels = sorted("." if p == mod else f"./{p[len(mod) + 1:]}" for p in affected)
+          print(f"Linting {len(rels)} affected package(s): {' '.join(rels)}")
+          emit(" ".join(rels))
+          PY
+
       - name: golangci-lint
         # v8 of the action drives golangci-lint v2 (the schema this config uses);
         # the v6 action speaks v1 CLI flags and errors against a v2 binary.
@@ -196,6 +407,7 @@ jobs:
           # v2.13.2 cannot read packages compiled by Go 1.27.3 or later.
           version: v2.14.0
           working-directory: backend
+          args: ${{ steps.lint-targets.outputs.args }}
           # Blocking on the full ruleset: the tree is clean at zero findings, so
           # any new issue fails CI rather than being grandfathered.
 

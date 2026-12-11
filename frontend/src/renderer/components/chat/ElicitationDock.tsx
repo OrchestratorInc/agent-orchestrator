@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
+import { ChatMarkdown } from "./ChatMarkdown";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -10,6 +11,9 @@ import { Pressable } from "../ui/pressable";
 type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
 type PropertyEntry = [string, Record<string, unknown>];
+
+/** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
+const ANSWER = "input[data-elicitation-answer]";
 
 /**
  * Pending questions dock above the composer. After resolution, their prompt and
@@ -93,17 +97,15 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 				const question = group[0];
 				if (!question) return null;
 				return (
-					<div key={question[0]} className="space-y-1">
-						<p className="whitespace-pre-wrap break-words font-medium text-foreground">
-							{questionFormPrompt(form, question, activity.detail?.message)}
-						</p>
+					<div key={question[0]} data-history-question="" className="space-y-1">
+						<DockText text={questionFormPrompt(form, question, activity.detail?.message)} className="font-medium text-foreground" />
 						{showsAnswers ? <HistoryAnswers properties={group} content={content} /> : index === groups.length - 1 ? ending : null}
 					</div>
 				);
 			}) : (
-				<div className="space-y-1">
-					<p className="whitespace-pre-wrap break-words font-medium text-foreground">{message}</p>
-					{schema?.description ? <p className="whitespace-pre-wrap break-words">{schema.description}</p> : null}
+				<div data-history-question="" className="space-y-1">
+					<DockText text={message} className="font-medium text-foreground" />
+					{schema?.description ? <DockText text={schema.description} /> : null}
 					{activity.detail?.inputMode === "url" && activity.detail.url ? (
 						<p className="break-all text-muted-foreground">{activity.detail.url}</p>
 					) : null}
@@ -136,7 +138,7 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 		return (
 			<>
 				{answers.map(([name, property]) => (
-					<p key={name} className="whitespace-pre-wrap break-words text-muted-foreground">{answerText(property, content?.[name])}</p>
+					<DockText key={name} text={answerText(property, content?.[name])} className="text-muted-foreground" />
 				))}
 			</>
 		);
@@ -146,7 +148,7 @@ function HistoryAnswers({ properties, content, labelled = false }: {
 			{answers.map(([name, property]) => (
 				<div key={name} className="min-w-0">
 					<dt className="text-muted-foreground">{propertyLabel([name, property])}</dt>
-					<dd className="mt-0.5 whitespace-pre-wrap break-words text-foreground">{answerText(property, content?.[name])}</dd>
+					<dd className="mt-0.5"><DockText text={answerText(property, content?.[name])} className="text-foreground" /></dd>
 				</div>
 			))}
 		</dl>
@@ -192,13 +194,13 @@ function DockHeader({
 					Question{pager ? <span className="tabular-nums"> · {pager}</span> : null}
 				</p>
 				{/* A long question scrolls inside its own cap so the answers and actions below keep their room. */}
-				<p
+				<div
 					id={id}
 					data-testid="elicitation-question"
-					className="chat-composer-scrollbar mt-0.5 max-h-[min(25vh,8rem)] overflow-y-auto overscroll-contain whitespace-pre-wrap break-words text-sm font-medium leading-snug text-foreground"
+					className="chat-composer-scrollbar mt-0.5 max-h-[min(25vh,8rem)] overflow-y-auto overscroll-contain break-words text-sm font-medium leading-snug text-foreground"
 				>
-					{title}
-				</p>
+					<DockText text={title} size="var(--text-sm)" className="text-sm font-medium leading-snug text-foreground" />
+				</div>
 			</div>
 			{onToggleCollapsed ? (
 				<Pressable
@@ -208,7 +210,7 @@ function DockHeader({
 					onClick={onToggleCollapsed}
 					className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 				>
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", collapsed && "-rotate-90")} />
+					<ChevronDown aria-hidden="true" className={cn("size-icon-sm transition-transform", collapsed && "-rotate-90")} />
 				</Pressable>
 			) : null}
 			{onDismiss ? (
@@ -305,9 +307,9 @@ function URLRequest({
 					onClick={() => void consent()}
 				>
 					{opening ? (
-						<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 					) : (
-						<ExternalLink aria-hidden="true" className="size-3.5" />
+						<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					)}
 					Open {parsed?.hostname ?? "link"}
 				</Button>
@@ -352,7 +354,7 @@ function FormRequest({
 		shownQuestion.current = activeQuestion;
 		const form = formRef.current;
 		if (!form || form.contains(document.activeElement)) return;
-		(form.querySelector<HTMLInputElement>("input:checked") ?? form.querySelector<HTMLInputElement>("input"))?.focus();
+		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
 	// Claude puts a single prompt in message and each prompt of a multi-question
@@ -383,8 +385,8 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLInputElement>("input[type=text], input[type=number]")
-			: form.querySelectorAll<HTMLInputElement>("input[type=radio], input[type=checkbox]")[Number(event.key) - 1];
+			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
+			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
 		if (event.key === "0") target.focus();
@@ -464,7 +466,7 @@ function FormRequest({
 					className="chat-composer-scrollbar min-h-0 flex-1 scroll-py-2 overflow-y-auto overscroll-contain py-1"
 				>
 					{!questionGroups && schema?.description ? (
-						<p className="px-3 pb-1 text-caption leading-relaxed text-muted-foreground">{schema.description}</p>
+						<DockText text={schema.description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 					) : null}
 					<div className={cn(questionGroups ? "flex flex-col" : "flex flex-col gap-3 px-3")}>
 						{visibleProperties.map(([name, property], index) => (
@@ -519,7 +521,7 @@ function FormRequest({
 									setActiveQuestion((current) => current - 1);
 								}}
 							>
-								<ChevronLeft aria-hidden="true" className="size-4" />
+								<ChevronLeft aria-hidden="true" className="size-icon-md" />
 							</Button>
 						) : null}
 						{questionGroups && questionGroups.length > 1 ? (
@@ -568,13 +570,13 @@ function FormRequest({
 						disabled={disabled}
 					>
 						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-3.5 animate-spin" />
+							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
 						) : hasNextQuestion ? (
 							"Next"
 						) : (
 							<>
 								Continue
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							</>
 						)}
 					</Button>
@@ -632,7 +634,7 @@ function FormField({
 					</legend>
 				)}
 				{description && !labelledBy ? (
-					<p className="px-3 pb-1 text-caption leading-relaxed text-muted-foreground">{description}</p>
+					<DockText text={description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 				) : null}
 				<div className="flex flex-col gap-0.5 px-2">
 					{options.map((option, index) => {
@@ -643,11 +645,12 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"group relative flex min-w-0 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
 								<input
+									data-elicitation-answer=""
 									type={multi ? "checkbox" : "radio"}
 									name={name}
 									value={option.value}
@@ -657,13 +660,13 @@ function FormField({
 									}
 									// Invisible but laid over the whole row, so a pointer on the row
 									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full cursor-pointer opacity-0"
+									className="absolute inset-0 m-0 size-full opacity-0"
 								/>
 								{/* The number doubles as the keyboard shortcut and the selection mark. */}
 								<span
 									aria-hidden="true"
 									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors",
+										"mt-px grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors",
 										checked
 											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
 											: "border-border-strong text-muted-foreground group-hover:text-foreground",
@@ -697,11 +700,12 @@ function FormField({
 			<>
 				<label
 					className={cn(
-						"flex min-h-10 min-w-0 cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
+						"flex min-h-10 min-w-0 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "" : "rounded-lg",
 					)}
 				>
 					<input
+						data-elicitation-answer=""
 						type="checkbox"
 						checked={value === true}
 						disabled={disabled}
@@ -732,6 +736,7 @@ function FormField({
 	const numeric = property.type === "number" || property.type === "integer";
 	const control = (
 		<input
+			data-elicitation-answer=""
 			id={id}
 			type={numeric ? "number" : "text"}
 			placeholder={rows ? `${label}…` : undefined}			aria-required={required || undefined}
@@ -765,7 +770,7 @@ function FormField({
 				{/* The field itself is borderless here and global CSS strips rings from
 				    the focused element, so the row carries focus like a choice row does. */}
 				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
+					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
 						0
 					</span>
 					<label htmlFor={id} className="sr-only">
@@ -947,4 +952,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function humanize(value: string): string {
 	return value.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+/**
+ * An agent's words in the dock, as markdown like the reply around it: code,
+ * paths and links read as their chips. Sized by its spot, not the reply's.
+ */
+function DockText({ text, className, size = "var(--text-xs)" }: { text: string; className?: string; size?: string }) {
+	return (
+		<div style={{ "--chat-readable-font-size": size } as CSSProperties}>
+			{/* Pre-wrap: the agent's own line breaks ("Pick one:\nA) keep\nB) delete") stay.
+			    Safe origin: a question can come from an MCP server, not just the agent. */}
+			<ChatMarkdown safeOrigin text={text} className={cn("whitespace-pre-wrap text-xs leading-relaxed text-inherit break-words", size !== "var(--text-sm)" && "chat-md-small", className)} />
+		</div>
+	);
 }

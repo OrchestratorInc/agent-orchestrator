@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,9 +48,21 @@ func TestJSONErrorCarriesDaemonEnvelope(t *testing.T) {
 		t.Fatalf("exit code = %d, want 1 (err=%v)", ExitCode(err), err)
 	}
 	got := decodeErrorEnvelope(t, printed)
-	want := cliErrorBody{Code: "PROJECT_NOT_FOUND", Message: "project not found", RequestID: "req-7", Status: 404, ExitCode: 1}
-	if got != want {
+	want := cliErrorBody{Code: "PROJECT_NOT_FOUND", Message: "project not found", RequestID: "req-7", Status: 404, ExitCode: 1, Hint: "list project ids with `ao project ls`"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("envelope = %+v, want %+v", got, want)
+	}
+}
+
+func TestJSONErrorCarriesSuggestionsForUnknownSubcommand(t *testing.T) {
+	setConfigEnv(t)
+	printed, err := runCLIForError(t, Deps{}, "project", "lss", "--json")
+	if ExitCode(err) != 2 {
+		t.Fatalf("exit code = %d, want 2 (err=%v)", ExitCode(err), err)
+	}
+	got := decodeErrorEnvelope(t, printed)
+	if got.Code != errCodeUsage || got.Hint == "" || !slices.Contains(got.Suggestions, "ls") {
+		t.Fatalf("envelope = %+v, want USAGE with a hint and the suggestion ls", got)
 	}
 }
 

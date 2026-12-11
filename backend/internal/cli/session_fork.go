@@ -15,6 +15,7 @@ type sessionForkRequest struct {
 
 type sessionForkResponse struct {
 	SessionID   string `json:"sessionId"`
+	URL         string `json:"url,omitempty"`
 	DisplayName string `json:"displayName"`
 }
 

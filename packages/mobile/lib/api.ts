@@ -149,6 +149,12 @@ export type DashboardSession = {
 	autoInjectCI?: boolean;
 	/** Files in the session's artifact directory, newest first. */
 	artifacts?: SessionArtifact[];
+	/**
+	 * Set on an Orchestrator Cloud session someone in another organization
+	 * shared with this person: the organization it lives in, and what they may
+	 * do in it (once read) and the team it reached them through.
+	 */
+	cloudShare?: { orgId: string; role?: "viewer" | "editor"; via?: string };
 };
 
 export type OrchestratorLink = {
@@ -840,7 +846,38 @@ export type SessionDeviceLease = {
 	suspended?: boolean;
 	/** AO is booting the device now. */
 	starting?: boolean;
+	/** When the session opened it: of two, the newer is shown first. */
+	openedAt?: string;
 };
+
+/**
+ * The session's devices, at most one per platform: the one a viewer shows first
+ * (the only one, or the most recently opened) and every one, oldest first.
+ */
+export type SessionDevices = { lease: SessionDeviceLease | null; leases: SessionDeviceLease[] };
+
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest, which is the
+ * one the daemon answers as `lease`.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: SessionDeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	// A newer device of the platform, read while the open was on its way
+	// (opened elsewhere), stays: this answer is the older one.
+	if (at >= 0 && openedMs(leases[at]) > openedMs(opened)) return { lease: held?.lease ?? null, leases };
+	// Oldest first by when each was opened, as the daemon answers: a wake keeps
+	// its place, and a device opened in place of another is the newest.
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: SessionDeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
+}
 
 export type DeviceSummary = SessionDeviceLease["device"];
 
@@ -861,11 +898,30 @@ export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit
 	return (await res.json()) as DeviceStatus;
 }
 
+/**
+ * Whether device support is on, without platforms or the device list: the
+ * daemon answers it without asking the device tools (most of a second). A
+ * daemon from before the summary ignores it and sends the full status.
+ */
+export async function getDeviceSupport(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices?summary=true`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
 /** The simulator or emulator this session holds, or null. */
 export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
+}
+
+/** Every device the session holds; a daemon from before two per session reports its one. */
+export async function getSessionDevices(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDevices> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
+	const data = await res.json();
+	const lease = (data?.lease ?? null) as SessionDeviceLease | null;
+	const leases = Array.isArray(data?.leases) ? (data.leases as SessionDeviceLease[]) : lease ? [lease] : [];
+	return { lease, leases };
 }
 
 /** Leases (and boots, when it is off) a device for the session. */
@@ -875,9 +931,13 @@ export async function openSessionDevice(cfg: ServerConfig, id: string, device: {
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
 
-/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
-export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
+/**
+ * Releases the session's device; it keeps running unless `shutdown` powers it
+ * off too. `platform` names which of two; it is sent only then, so a daemon
+ * from before two devices per session never sees it.
+ */
+export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean; platform?: "ios" | "android" } = {}): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown), ...(options.platform ? { platform: options.platform } : {}) }) });
 }
 
 /**
@@ -885,9 +945,9 @@ export async function closeSessionDevice(cfg: ServerConfig, id: string, options:
  * provider leaves that button to the input socket (the daemon answers 409
  * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
  */
-export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
+export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents", platform?: "ios" | "android"): Promise<boolean> {
 	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
+		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify(platform ? { button, platform } : { button }) });
 		return true;
 	} catch (cause) {
 		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
@@ -898,8 +958,8 @@ export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, bu
 export type DeviceStreamQuality = "high" | "balanced" | "low";
 
 /** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
-export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
+export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality, platform?: "ios" | "android"): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify(platform ? { quality, platform } : { quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */
@@ -1057,6 +1117,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-files?path=${encodeURIComponent(path)}`, { method: "DELETE" });
 	const data = await res.json();
 	return mapSession(data?.session ?? data);
+}
+
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
 }
 
 function artifactVersionsPath(sessionId: string): string {

@@ -37,6 +37,10 @@ type cliErrorBody struct {
 	RequestID string `json:"requestId,omitempty"`
 	Status    int    `json:"status,omitempty"`
 	ExitCode  int    `json:"exitCode"`
+	// Hint and Suggestions carry what the plain error prints after the
+	// message ("hint: ...", "Did you mean this?").
+	Hint        string   `json:"hint,omitempty"`
+	Suggestions []string `json:"suggestions,omitempty"`
 }
 
 // CLI-side error codes. Daemon errors keep the daemon's own code.
@@ -119,14 +123,20 @@ func PrintError(w io.Writer, err error) {
 	}
 	var jm jsonModeError
 	if !errors.As(err, &jm) {
-		_, _ = fmt.Fprintln(w, err)
+		WriteError(w, err)
 		return
 	}
 	_ = writeJSONLine(w, cliErrorEnvelope{Error: errorBody(jm.err)})
 }
 
 func errorBody(err error) cliErrorBody {
-	body := cliErrorBody{Code: errCodeError, Message: err.Error(), ExitCode: ExitCode(err)}
+	body := cliErrorBody{
+		Code:        errCodeError,
+		Message:     err.Error(),
+		ExitCode:    ExitCode(err),
+		Hint:        hintFor(err),
+		Suggestions: suggestionsFor(err),
+	}
 	var api apiResponseError
 	var usage usageError
 	switch {

@@ -346,7 +346,7 @@ func (c *commandContext) printRemoteStatus(cmd *cobra.Command, status remoteHost
 
 func remoteHostDaemonError(err error) error {
 	if errors.Is(err, errDaemonNotRunning) {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — run `ao daemon` on this machine", cause: errDaemonNotRunning}
+		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: "run `ao daemon` on this machine"}
 	}
 	return err
 }

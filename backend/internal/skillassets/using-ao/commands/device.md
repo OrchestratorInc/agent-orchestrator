@@ -24,7 +24,8 @@ not run setup yourself unless the user asked for device support.
    ```
 
    Reopening returns this session's existing device. Other sessions' devices
-   are never handed out.
+   are never handed out. To test on both platforms, open the other one too;
+   see "Two devices" below.
 
 2. Build with the project's own tools and fix build errors yourself, aimed at
    this session's device (the `Device id:` line `ao device open` printed, or
@@ -92,6 +93,20 @@ count as use. This session keeps its device while it sleeps: `ao device open`,
 `install`, `launch`, `screenshot`, and the agent-device command all start it
 again first, which takes up to a minute. An emulator may come back under a new
 serial: use the `Device id:` the latest `ao device open` printed.
+
+## Two devices
+
+A session holds at most one device per platform. `ao device open --platform
+ios` and `ao device open --platform android` give it one of each; opening
+another device of a platform it already holds replaces that one.
+
+While it holds both, name the device on every command: `install`, `launch`
+and `close` take `--platform ios|android`, and without it they answer
+`DEVICE_PLATFORM_REQUIRED`. Each device has its own agent-device command,
+printed by its `ao device open --platform`; run the one for the device you
+mean. Each device sleeps on its own when unused, and opening the second on a
+full machine may put this session's idle first one to sleep. `ao device close
+--platform android` releases only that one.
 
 ## Other commands
 

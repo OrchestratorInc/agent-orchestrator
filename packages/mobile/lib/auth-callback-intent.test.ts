@@ -66,4 +66,13 @@ describe("shared artifact intent", () => {
 				.toBe(`/shared-artifact?url=${encodeURIComponent(viewer)}`);
 		}
 	});
+
+	it("opens a shared session's link on the page that redeems it", () => {
+		const code = "Ab3dEf6hIj9kLm2nOp5qRs";
+		const page = `/cloud/share?link=${encodeURIComponent(`ao-app://share/${code}`)}`;
+		expect(redirectSystemPath({ path: `ao-app://share/${code}`, initial: false })).toBe(page);
+		expect(redirectSystemPath({ path: `aomobile://share/${code}`, initial: true })).toBe(page);
+		expect(redirectSystemPath({ path: `/share/${code}`, initial: false })).toBe(page);
+		expect(redirectSystemPath({ path: "ao-app://share/nope", initial: false })).toBe("ao-app://share/nope");
+	});
 });

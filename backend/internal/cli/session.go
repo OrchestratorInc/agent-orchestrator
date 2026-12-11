@@ -75,6 +75,7 @@ type sessionRenameRequest struct {
 type sessionDTO struct {
 	ID            string               `json:"id"`
 	ProjectID     string               `json:"projectId"`
+	URL           string               `json:"url,omitempty"`
 	IssueID       string               `json:"issueId,omitempty"`
 	Kind          string               `json:"kind"`
 	Harness       string               `json:"harness,omitempty"`
@@ -110,9 +111,12 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind,omitempty"`
-	ShareURL string `json:"shareUrl,omitempty"`
+	Path      string    `json:"path"`
+	Name      string    `json:"name,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
+	Size      int64     `json:"size,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	ShareURL  string    `json:"shareUrl,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -152,6 +156,14 @@ type sessionPRSummaryDTO struct {
 
 type sessionResponse struct {
 	Session sessionDTO `json:"session"`
+}
+
+func (c *commandContext) sessionURL(ctx context.Context, id string) string {
+	var res sessionResponse
+	if c.getJSON(ctx, "sessions/"+url.PathEscape(id), &res) != nil {
+		return ""
+	}
+	return res.Session.URL
 }
 
 type deleteSessionResponse struct {
@@ -233,6 +245,7 @@ type claimPRResponse struct {
 type sessionListEntry struct {
 	ID             string          `json:"id"`
 	ProjectID      string          `json:"projectId"`
+	URL            string          `json:"url,omitempty"`
 	Role           string          `json:"role"`
 	DisplayName    string          `json:"displayName,omitempty"`
 	Status         string          `json:"status,omitempty"`
@@ -956,7 +969,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 		}
 		return err
 	}
-	view := buildTranscriptView(id, opts.project, req, snap)
+	view := buildTranscriptView(id, opts.project, c.hostFlags(), req, snap)
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
@@ -1369,6 +1382,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 		entries = append(entries, sessionListEntry{
 			ID:             sess.ID,
 			ProjectID:      sess.ProjectID,
+			URL:            sess.URL,
 			Role:           sessionRole(sess),
 			DisplayName:    sess.DisplayName,
 			Status:         sess.Status,

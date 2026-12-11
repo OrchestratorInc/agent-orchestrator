@@ -26,8 +26,10 @@ const (
 type catalogTool struct {
 	name, title, desc                  string
 	act, ungated, notSelf, destructive bool
+	session, noToken                   bool
 	props                              map[string]any
 	required                           []string
+	preserveEmpty                      []string
 	call                               func(ctx context.Context, s *server, args map[string]any) (any, error)
 	route                              *routeTool
 }
@@ -65,7 +67,11 @@ func (t catalogTool) definition() *mcp.Tool {
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
+	inSession, withToken := callerSession() != "", agentToken() != ""
 	for _, t := range catalog {
+		if t.session && !inSession || t.noToken && withToken {
+			continue
+		}
 		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return s.callCatalog(ctx, t, req.Params.Arguments), nil
 		})
@@ -97,7 +103,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		switch kind {
 		case "string":
 			var text string
-			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" {
+			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" && !slices.Contains(t.preserveEmpty, name) {
 				delete(args, name)
 				continue
 			}
@@ -287,8 +293,8 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
-		"isTerminated", "provisionState", "provisionError", "lastEventAt")
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
 	}
@@ -409,7 +415,7 @@ func routed(name, title, desc string, act bool, props map[string]any, required [
 }
 
 func ownSession(t catalogTool) catalogTool {
-	t.ungated = true
+	t.ungated, t.session = true, true
 	return t
 }
 
@@ -456,6 +462,27 @@ var catalog = []catalogTool{
 				return keep(p, "id", "name", "path", "kind", "orchestratorAgent")
 			})}
 		}}),
+	{
+		name: "project_instructions_get", title: "Get project instructions",
+		desc: "Reads a project's standing worker and orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules). " +
+			"Read these before making a partial edit.",
+		props: map[string]any{
+			"projectId": stringProp("Project id. Defaults to this session's project."),
+		},
+		call: callProjectInstructionsGet,
+	},
+	{
+		name: "project_instructions_update", title: "Update project instructions", act: true,
+		desc: "Updates a project's standing worker and/or orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules) while preserving all other project settings. " +
+			"Each provided field replaces its full text; omit a field to leave it unchanged, or pass an empty string to clear it.",
+		props: map[string]any{
+			"projectId":                stringProp("Project id. Defaults to this session's project."),
+			"workerInstructions":       stringProp("New standing instructions (rules) for worker sessions. Omit to leave unchanged; pass \"\" to clear."),
+			"orchestratorInstructions": stringProp("New standing instructions (rules) for orchestrator sessions. Omit to leave unchanged; pass \"\" to clear."),
+		},
+		preserveEmpty: []string{"workerInstructions", "orchestratorInstructions"},
+		call:          callProjectInstructionsUpdate,
+	},
 	routed("session_list", "List sessions",
 		"Lists sessions with status, agent, branch and project. Read it before you start new work, so you do not duplicate a session that exists.", false,
 		map[string]any{
@@ -469,7 +496,14 @@ var catalog = []catalogTool{
 			rename: map[string]string{"projectId": "project"}, defaults: map[string]any{"limit": 50},
 			pick: func(m map[string]any) any {
 				out := keep(m, "nextCursor", "total")
-				out["sessions"] = each(m["sessions"], sessionSummary)
+				out["sessions"] = each(m["sessions"], func(session map[string]any) map[string]any {
+					row := sessionSummary(session)
+					if row["isTerminated"] == true {
+						delete(row, "lastTurnError")
+						delete(row, "provisionError")
+					}
+					return row
+				})
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,
@@ -495,7 +529,21 @@ var catalog = []catalogTool{
 			"projectId": stringProp("Only sessions of this project."),
 			"limit":     intProp("Results to return.", 1, 50),
 		}, []string{"query"},
-		routeTool{method: http.MethodGet, path: "search/sessions", query: []string{"query", "projectId", "limit"}, rename: map[string]string{"query": "q"}}),
+		routeTool{method: http.MethodGet, path: "search/sessions", query: []string{"query", "projectId", "limit"}, rename: map[string]string{"query": "q"},
+			pick: func(m map[string]any) any {
+				out := keep(m, "total")
+				out["results"] = each(m["results"], func(hit map[string]any) map[string]any {
+					fields := []string{"sessionId", "sessionName", "projectId", "harness", "sessionState", "snippet", "createdAt", "reviewId"}
+					if hit["reviewId"] != nil {
+						fields = append(fields, "messageId")
+					}
+					return keep(hit, fields...)
+				})
+				if coverage, ok := m["coverage"].(map[string]any); ok && (coverage["state"] != "ready" || coverage["unsupportedSources"] != 0.0 || coverage["unavailableSources"] != 0.0) {
+					out["coverage"] = coverage
+				}
+				return out
+			}}),
 	{
 		name: "session_wait", title: "Wait for sessions",
 		desc: "Waits until every listed session stops working: it is idle, needs input, has exited, or failed to start. " +
@@ -570,15 +618,13 @@ var catalog = []catalogTool{
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }}))),
-	otherSession(routed("session_restore", "Restore a session", "Restores a terminated session, or resumes an agent that exited.", true,
-		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/restore", pick: func(m map[string]any) any {
-			out := keep(m, "ok", "restoreMode", "sessionId")
-			if session, ok := m["session"].(map[string]any); ok {
-				out["session"] = sessionSummary(session)
-			}
-			return out
-		}})),
+	{
+		name: "session_restore", title: "Restore a session", act: true, notSelf: true,
+		desc:     "Restores a terminated session, or resumes an agent that exited.",
+		props:    map[string]any{"sessionId": otherSessionProp},
+		required: []string{"sessionId"},
+		call:     callSessionRestore,
+	},
 	ownSession(routed("session_rename", "Rename this session", "Sets the name this session shows in the sidebar.", true,
 		map[string]any{"displayName": stringProp("The new name.")}, []string{"displayName"},
 		routeTool{method: http.MethodPatch, path: "sessions/{sessionId}"})),
@@ -619,7 +665,11 @@ var catalog = []catalogTool{
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
-		map[string]any{"sessionId": sessionProp, "rerun": map[string]any{"type": "boolean", "description": "Review the same commit again."}}, nil,
+		map[string]any{
+			"sessionId": sessionProp,
+			"rerun":     map[string]any{"type": "boolean", "description": "Review the same commit again."},
+			"prUrl":     stringProp("URL of the pull request to review, when Orchestrator does not track it yet."),
+		}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/trigger", body: reviewTriggerBody,
 			pick: func(m map[string]any) any { return keep(m, "created", "reviews", "runs") }}),
 	destructive(routed("review_cancel", "Cancel code reviews", "Cancels every running review of a worker session's pull request.", true,
@@ -653,7 +703,7 @@ var catalog = []catalogTool{
 		}, []string{"automationId"},
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
 	{
-		name: "report", title: "Report progress", act: true, ungated: true,
+		name: "report", title: "Report progress", act: true, ungated: true, session: true,
 		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
 		props: map[string]any{
 			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
