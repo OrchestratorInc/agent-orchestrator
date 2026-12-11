@@ -1478,7 +1478,7 @@
 	"device.pairConnected": "Pareado com {{name}}",
 	"device.pairExpired": "O código expirou.",
 	"device.pairFailed": "Não foi possível parear.",
-	"device.pairReplaced": "Um código mais recente substituiu este.",
+	"device.pairUnavailable": "Este código não está mais disponível.",
 	"device.pairNewCode": "Novo código",
 	"device.pairDone": "Concluído",
 	"inspector.computerUse": "Uso do computador",

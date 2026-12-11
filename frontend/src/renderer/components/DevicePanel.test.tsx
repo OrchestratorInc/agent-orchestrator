@@ -459,7 +459,7 @@ describe("DevicePanel", () => {
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-late" } } }));
 	});
 
-	it("ends a pairing another window replaced and offers a new code", async () => {
+	it("ends a pairing the daemon no longer has and offers a new code", async () => {
 		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
 		const first = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
 		const second = { ...first, id: "p-2", qr: "WIFI:T:ADB;S:ao-m4n8r2t6vb;P:c3d7f9h2jk;;" };
@@ -482,7 +482,7 @@ describe("DevicePanel", () => {
 		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
 
 		replaced = true;
-		expect(await within(dialog).findByText("A newer code replaced this one.", {}, { timeout: 3000 })).toBeInTheDocument();
+		expect(await within(dialog).findByText("This code is no longer available.", {}, { timeout: 3000 })).toBeInTheDocument();
 		await userEvent.click(within(dialog).getByRole("button", { name: "New code" }));
 		await waitFor(() => expect(dialog.querySelector(`[data-qr-value="${second.qr}"]`)).not.toBeNull());
 		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();

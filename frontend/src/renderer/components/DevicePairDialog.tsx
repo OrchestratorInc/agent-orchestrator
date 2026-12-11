@@ -73,9 +73,10 @@ export function DevicePairDialog({ onClose }: { onClose: () => void }) {
 		queryKey: ["device-pairing", started?.id],
 		queryFn: async (): Promise<WirelessPairing> => {
 			const { data, error } = await apiClient.GET("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: started!.id } } });
-			// A pairing started elsewhere replaced this one: its code is dead, so
-			// it ends here rather than retrying.
-			if (error?.code === "DEVICE_PAIRING_NOT_FOUND") return { ...started!, state: "failed", message: t("device.pairReplaced") };
+			// The daemon no longer has this pairing (a newer code replaced it, or
+			// the daemon restarted): its code is dead, so it ends here rather than
+			// retrying.
+			if (error?.code === "DEVICE_PAIRING_NOT_FOUND") return { ...started!, state: "failed", message: t("device.pairUnavailable") };
 			if (error) throw apiErrorException(error);
 			return data.pairing;
 		},

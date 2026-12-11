@@ -1447,7 +1447,7 @@
 	"device.pairConnected": "{{name}} ile eşlendi",
 	"device.pairExpired": "Kodun süresi doldu.",
 	"device.pairFailed": "Eşleme başarısız oldu.",
-	"device.pairReplaced": "Daha yeni bir kod bunun yerini aldı.",
+	"device.pairUnavailable": "Bu kod artık kullanılamıyor.",
 	"device.pairNewCode": "Yeni kod",
 	"device.pairDone": "Bitti",
 	"inspector.computerUse": "Bilgisayar kullanımı",
