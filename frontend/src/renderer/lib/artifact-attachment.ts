@@ -1,5 +1,6 @@
 import { artifactContentUrl } from "./artifact-content-url";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { fetchWithIdleTimeout, MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
 import type { ArtifactRow } from "./artifacts";
 import type { CloudCpArtifactAccessResponse } from "./cloud-cp/types";
 
@@ -84,8 +85,9 @@ export async function readArtifactAsFile(row: ArtifactRow, deps: ArtifactReadDep
 	}
 	const url = artifactContentUrl(row.sessionId, row.path, row.rawUrl, undefined, row.hostId);
 	if (!url) throw new AoError("ARTIFACT_ATTACH_UNREADABLE", "This artifact can't be read.");
-	const response = await deps.fetch(url, { signal: deps.signal, cache: "no-store" });
+	const response = await fetchWithIdleTimeout(deps.fetch, url, { signal: deps.signal, cache: "no-store" });
 	if (!response.ok) throw new AoError("ARTIFACT_ATTACH_READ_FAILED", `Couldn't read ${name} (${response.status}).`);
-	const bytes = await response.arrayBuffer();
-	return new File([bytes], name, { type: artifactMimeType(name, response.headers.get("content-type")) });
+	// Read in parts and refused past the cap, so a huge file never fills the renderer's memory.
+	const bytes = await readLimitedBody(response, MAX_READ_ARTIFACT_BYTES);
+	return new File([bytes as BlobPart], name, { type: artifactMimeType(name, response.headers.get("content-type")) });
 }

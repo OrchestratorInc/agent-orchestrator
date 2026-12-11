@@ -9,7 +9,7 @@ type WorkspaceEntryIconProps = {
 };
 
 export function WorkspaceEntryIcon({ kind, name, className, testId }: WorkspaceEntryIconProps) {
-	const iconClassName = cn("size-icon-md shrink-0", className);
+	const iconClassName = cn("size-icon-sm shrink-0", className);
 	if (kind === "dir") {
 		return (
 			<FolderIcon

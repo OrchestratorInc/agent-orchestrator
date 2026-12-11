@@ -1,3 +1,4 @@
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS, CLOUD_SIGN_IN_LINK_RESULTS as SHARED_CLOUD_SIGN_IN_LINK_RESULTS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { bindSessionReplay, stopSessionReplay, sanitizeReplaySnapshot } from "./session-replay";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
@@ -48,6 +49,10 @@ const TELEMETRY_SCHEMA_VERSION = 3;
 const ACTIVE_STORAGE_KEY = "ao.telemetry.activeSlotsByDate";
 const ROUTE_VIEW_STORAGE_KEY = "ao.telemetry.routeViewsByDate";
 const UPDATE_FAILURE_STORAGE_KEY = "ao.telemetry.updateFailures.v1";
+// Mirrors openOrchestratorOnProjectClickStorageKey in stores/ui-store.ts
+// without introducing a telemetry -> ui-store -> ui-usage-telemetry cycle.
+const PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY = "ao.openOrchestratorOnProjectClick";
+const PROJECT_CLICK_CHANGE_SOURCES = ["notice_modal", "settings", "cmdk"] as const;
 // session_management_summary keeps its shipped exported name; every other
 // event is exported under the name it is captured with.
 const POSTHOG_EVENT_NAME_ALIASES: Record<string, string> = {
@@ -345,6 +350,7 @@ export function buildTelemetryContext(
 					...(install.installedAt ? { installed_at: install.installedAt } : {}),
 					is_ci: install.isCi,
 					is_container: install.isContainer,
+					...(install.machineIdHash ? { machine_id_hash: install.machineIdHash } : {}),
 				}
 			: {}),
 		// Classifies this install as the desktop app across every event, so a
@@ -699,6 +705,24 @@ async function initialDaemonVersion(): Promise<boolean> {
 		]);
 	} finally {
 		clearTimeout(timer);
+	}
+}
+
+let liveProjectClickOpensOrchestrator: boolean | undefined;
+
+export function setProjectClickOpensOrchestratorSnapshot(value: boolean): void {
+	liveProjectClickOpensOrchestrator = value;
+}
+
+/** Reads whether clicking a project row opens its orchestrator (default on). */
+function readProjectClickOpensOrchestrator(storage: DailyActiveStorage | undefined): boolean {
+	if (typeof liveProjectClickOpensOrchestrator === "boolean") {
+		return liveProjectClickOpensOrchestrator;
+	}
+	try {
+		return storage?.getItem(PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY) !== "false";
+	} catch {
+		return true;
 	}
 }
 
@@ -1097,6 +1121,13 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			// Signing in again as the account already signed in; absent on events sent before it was counted.
 			if (typeof properties?.same_account === "boolean") safe.same_account = properties.same_account;
 			break;
+		case "ao.renderer.cloud_sign_in_failed":
+			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			safe.source = enumValue(properties?.source, CLOUD_SIGN_IN_LINK_SOURCES, "browser");
+			break;
+		case "ao.renderer.cloud_sign_in_link_submitted":
+			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
+			break;
 		case "ao.renderer.cloud_web_visitor_link_requested":
 			// The website's own pseudonymous PostHog id, never anything typed.
 			if (isWebDistinctId(properties?.website_distinct_id)) safe.website_distinct_id = properties.website_distinct_id;
@@ -1211,8 +1242,16 @@ function sanitizeComputeProperties(event: string, properties?: TelemetryProperti
 	return safe;
 }
 
+const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(SHARED_CLOUD_SIGN_IN_LINK_RESULTS);
+const CLOUD_SIGN_IN_LINK_SOURCES = new Set<string>(["browser", "paste"]);
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
+	"ao.renderer.cloud_sign_in_started",
+	"ao.renderer.cloud_sign_in_failed",
+	"ao.renderer.cloud_sign_in_link_prompt_shown",
+	"ao.renderer.cloud_sign_in_link_submitted",
 	"ao.renderer.cloud_web_visitor_link_requested",
 	"ao.renderer.cloud_offering_resolved",
 	"ao.renderer.cloud_project_created",
@@ -1345,6 +1384,9 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
 			// Live sessions per display status (ao.sessions.state_snapshot keys).
 			for (const key of SESSION_STATE_COUNT_KEYS) {
 				const value = nonNegativeNumber(properties?.[key]);
@@ -1357,7 +1399,18 @@ export async function sanitizeRendererProperties(
 			}
 			break;
 		case "ao.app.loaded":
+			if (typeof properties?.project_click_opens_orchestrator === "boolean") {
+				safe.project_click_opens_orchestrator = properties.project_click_opens_orchestrator;
+			}
 			break;
+		case "ao.projects.click_target_changed": {
+			if (typeof properties?.opens_orchestrator === "boolean") {
+				safe.opens_orchestrator = properties.opens_orchestrator;
+			}
+			const source = oneOf(properties?.source, PROJECT_CLICK_CHANGE_SOURCES);
+			if (source) safe.source = source;
+			break;
+		}
 		case "ao.app.highlight_shown":
 			if (typeof properties?.target === "string" && (APP_HIGHLIGHT_TARGETS as readonly string[]).includes(properties.target)) safe.target = properties.target;
 			if (properties?.source === "onboarding_chat" || properties?.source === "session") safe.source = properties.source;
@@ -1929,14 +1982,24 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
+						withTelemetryContext(
+							await sanitizeRendererProperties("ao.app.active", {
+								channel: "renderer",
+								project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+								...(await heartbeatSessionStates()),
+							}),
+						),
 					),
 				),
 		});
 		if (!isDeniedEvent("ao.app.loaded")) {
 			posthog.capture(
 				postHogEventName("ao.app.loaded"),
-				withTelemetryContext(await sanitizeRendererProperties("ao.app.loaded")),
+				withTelemetryContext(
+					await sanitizeRendererProperties("ao.app.loaded", {
+						project_click_opens_orchestrator: readProjectClickOpensOrchestrator(storage),
+					}),
+				),
 			);
 		}
 		// Launch timings are their own event, sent once the window is usable, so a

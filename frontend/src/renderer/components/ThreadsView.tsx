@@ -63,7 +63,7 @@ function ThreadsPage() {
 	const empty = unreadOnly ? t("threads.empty.unread") : status === "open" ? t("threads.empty.open") : t("threads.empty.resolved");
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="threads-view">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<MessagesSquare className="size-icon-md" aria-hidden="true" />}>{t("threads.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<MessagesSquare className="size-icon-sm" aria-hidden="true" />}>{t("threads.title")}</PageTopbarTitle>} />
 			<div className="flex min-h-0 flex-1">
 				<section aria-label={t("threads.list")} className="flex min-h-0 min-w-0 flex-1 flex-col">
 					<div className="flex min-h-control-md shrink-0 items-center gap-1 pt-3 pr-4 pl-(--space-4_5)">
@@ -85,7 +85,7 @@ function ThreadsPage() {
 						</div>
 						{/* A switch with its label, so its on and off states read as such (a pressed button looked like a label). */}
 						<div className="ms-auto flex items-center gap-2">
-							<label className="cursor-pointer text-control text-muted-foreground" htmlFor={unreadOnlyId}>
+							<label className="text-control text-muted-foreground" htmlFor={unreadOnlyId}>
 								{t("threads.unreadOnly")}
 								{unreadCount > 0 ? <>{" · "}<span className="tabular-nums" data-threads-unread-count="">{unreadCount}</span></> : null}
 							</label>
@@ -175,10 +175,10 @@ export function ThreadRow({ row, selected, onOpen }: { row: CloudCpCommentThread
 				<time className="text-caption tabular-nums text-muted-foreground" dateTime={row.lastActivityAt}>{formatTimeCompact(row.lastActivityAt)}</time>
 				{row.unread ? <span aria-label={t("threads.unread")} className="size-2 rounded-full bg-status-working" data-thread-unread="" role="img" /> : null}
 			</span>
-			<span className="col-span-2 truncate border-l-2 border-(--color-comment-quote-edge) pl-2 text-caption text-foreground/80" data-thread-anchor="">{anchor}</span>
+			<span className="col-span-2 truncate border-l-2 border-(--color-comment-quote-edge) pl-2 text-caption text-foreground" data-thread-anchor="">{anchor}</span>
 			{row.lastComment ? (
 				<span className="col-span-2 truncate text-control text-muted-foreground" data-thread-last="">
-					<span className="font-medium text-foreground/90">{row.lastComment.authorName}</span>
+					<span className="font-medium text-foreground">{row.lastComment.authorName}</span>
 					{": "}
 					{row.lastComment.preview}
 				</span>
@@ -188,12 +188,12 @@ export function ThreadRow({ row, selected, onOpen }: { row: CloudCpCommentThread
 					{row.participants.slice(0, 3).map((person) => <PersonAvatar className="ring-2 ring-background" key={person.userId} name={person.name} size="sm" />)}
 				</span>
 				<span className="tabular-nums">{t("comment.count", { count: row.commentCount })}</span>
-				{row.sentToAgentAt ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground/80" data-thread-sent="">{t("threads.sentToAgent")}</span> : null}
+				{row.sentToAgentAt ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-thread-sent="">{t("threads.sentToAgent")}</span> : null}
 				{/* An ended session's threads are read-only and list under Resolved even when nobody resolved them. */}
-				{row.sessionTerminated ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground/80" data-thread-ended="">{t("threads.sessionEnded")}</span> : null}
+				{row.sessionTerminated ? <span className="rounded-full bg-raised px-1.5 py-px text-foreground" data-thread-ended="">{t("threads.sessionEnded")}</span> : null}
 				{row.muted ? (
 					<span className="inline-flex items-center gap-1" data-thread-muted="">
-						<BellOff aria-hidden="true" className="size-3" />
+						<BellOff aria-hidden="true" className="size-icon-xs" />
 						{t("threads.muted")}
 					</span>
 				) : null}

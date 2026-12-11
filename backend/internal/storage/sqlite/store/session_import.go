@@ -4,13 +4,13 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -222,7 +222,7 @@ WHERE parent_branch_id IS NULL AND provider_conversation_id = ?
       SELECT 1 FROM conversation_turns AS t JOIN conversations AS c ON c.id = t.conversation_id
       WHERE c.session_id = ?
   )`, next.ResumeNativeID, previous, id, id, id); err != nil {
-				return fmt.Errorf("rebind imported conversation: %w", err)
+				return errors.Errorf("rebind imported conversation: %w", err)
 			}
 		}
 		rows, err := q.SetSessionImportWorkspace(ctx, importWorkspaceParams(id, next, workspace, now))
