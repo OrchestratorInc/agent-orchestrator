@@ -374,7 +374,12 @@ export function SplitPaneHeader({
 			title={t("splitPane.dragHint", { name: shown.label })}
 		>
 			<span
-				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
+				className={cn(
+					"pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4",
+					// While an unfocused pane's open and close show over the end, the title
+					// ends in an ellipsis clear of them (with the 4px spacer and 8px inset).
+					!focused && (member.onOpen || closable) && "group-hover:mr-9 focus-visible-in-group:mr-9 in-data-dragging:mr-9",
+				)}
 				data-pane-drag-chip
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
