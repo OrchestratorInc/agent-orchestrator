@@ -80,7 +80,7 @@ func (s *Service) StartWirelessPairing(ctx context.Context) (WirelessPairing, er
 	if !ok {
 		return WirelessPairing{}, apierr.Conflict("DEVICE_PAIRING_UNSUPPORTED", "This machine cannot pair phones over Wi-Fi.", nil)
 	}
-	if !androidAvailable(s.cfg.Provider.Platforms(ctx)) {
+	if !adbAvailable(s.cfg.Provider.Platforms(ctx)) {
 		return WirelessPairing{}, apierr.Conflict("DEVICE_PAIRING_UNSUPPORTED", "Pairing a phone over Wi-Fi needs the Android SDK's Platform-Tools.", nil)
 	}
 	name, code := "ao-"+randomText(10), randomText(10)
@@ -278,11 +278,12 @@ func onePerPhone(devices []ports.DeviceInfo, leases []Lease) []ports.DeviceInfo 
 	return out
 }
 
-// androidAvailable says whether Android devices can run here.
-func androidAvailable(platforms []ports.DevicePlatformAvailability) bool {
+// adbAvailable says whether adb runs here: Android fully, or its phones only.
+func adbAvailable(platforms []ports.DevicePlatformAvailability) bool {
 	for _, p := range platforms {
 		if p.Platform == ports.DevicePlatformAndroid {
-			return p.Available
+			// Pairing needs adb alone: emulator tools are for emulators.
+			return p.Available || p.Phones
 		}
 	}
 	return false
