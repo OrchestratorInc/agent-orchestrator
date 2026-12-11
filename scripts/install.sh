@@ -29,6 +29,8 @@
 #   AO_INSTALL_BASE_URL  release download base, for mirrors and tests
 #                        (default: https://github.com/OrchestratorInc/agent-orchestrator/releases)
 #   AO_INSTALL_API_URL   release API base (default: https://api.github.com/repos/OrchestratorInc/agent-orchestrator)
+#   AO_INSTALL_NIGHTLY_PROBE_TIMEOUT   seconds per nightly asset check (default: 15)
+#   AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT  seconds for all nightly asset checks (default: 60)
 
 set -eu
 
@@ -144,6 +146,15 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 	probe_rc=0
 	# shellcheck disable=SC2046 # as in fetch
 	run_child curl $(tls_only "$1") -sIL --connect-timeout "$connect_max" --max-time "$probe_max" -o /dev/null -w '%{http_code}' "$1" >"$stage/probe.code" || probe_rc=$?
+	case "$1" in
+		file://*)
+			case "$probe_rc" in
+				0) return 0 ;;
+				37) return 22 ;;
+				*) return "$probe_rc" ;;
+			esac
+			;;
+	esac
 	if [ "$probe_rc" -ne 0 ]; then
 		return "$probe_rc"
 	fi
@@ -265,6 +276,7 @@ newest_nightly() {
 			*)
 				probe_err="$rc"
 				last_http="$probe_http"
+				break
 				;;
 		esac
 	done
