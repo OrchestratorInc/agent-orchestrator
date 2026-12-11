@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
+import { canOpenDevices, clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem, phonesOnly } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -142,6 +142,16 @@ describe("missingPlatforms", () => {
 });
 
 
+describe("canOpenDevices", () => {
+	it("opens connected phones on a machine with adb but no emulator tools", () => {
+		const adbOnly = [{ platform: "ios" as const, available: false }, { platform: "android" as const, available: false, phones: true }];
+		expect(canOpenDevices(adbOnly)).toBe(true);
+		expect(phonesOnly(adbOnly)).toBe(true);
+		expect(canOpenDevices([{ available: false }, { available: false }])).toBe(false);
+		expect(phonesOnly([{ available: true }, { available: false, phones: true }])).toBe(false);
+	});
+});
+
 describe("phoneProblem", () => {
 	it("says nothing for a simulator, an emulator or a ready phone", () => {
 		expect(phoneProblem({ booted: false })).toBeUndefined();
@@ -152,6 +162,7 @@ describe("phoneProblem", () => {
 		expect(phoneProblem({ booted: false, physical: true, problem: "unauthorized" })?.short).toBe("Allow USB debugging");
 		expect(phoneProblem({ booted: false, physical: true, problem: "offline" })?.full).toMatch(/plug it back in/);
 		expect(phoneProblem({ booted: false, physical: true, problem: "disconnected" })?.short).toBe("Not connected");
+		expect(phoneProblem({ booted: false, physical: true, problem: "no_permission" })?.full).toMatch(/udev rule/);
 	});
 
 	it("takes a held phone the daemon has no word on yet as connecting, not unplugged", () => {

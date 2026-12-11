@@ -132,7 +132,7 @@ export function phoneConnecting(device: { physical?: boolean; booted: boolean; p
 	return device.physical === true && !device.booted && !device.problem;
 }
 
-export function phoneProblem(device: { physical?: boolean; booted: boolean; problem?: "unauthorized" | "offline" | "disconnected" }): { short: string; full: string } | undefined {
+export function phoneProblem(device: { physical?: boolean; booted: boolean; problem?: "unauthorized" | "offline" | "disconnected" | "no_permission" }): { short: string; full: string } | undefined {
 	if (!device.physical) return undefined;
 	switch (device.problem) {
 		case "unauthorized":
@@ -141,9 +141,26 @@ export function phoneProblem(device: { physical?: boolean; booted: boolean; prob
 			return { short: "Not responding", full: "Not responding. Unplug it and plug it back in." };
 		case "disconnected":
 			return { short: "Not connected", full: "Not connected. Plug it in to continue." };
+		case "no_permission":
+			return { short: "No USB permission", full: "Linux can't open it. Add a udev rule, then plug it in again." };
 		default:
 			return undefined;
 	}
+}
+
+/**
+ * Whether the machine can open any device: a platform it runs, or Android
+ * phones over adb without the emulator tools (phones).
+ */
+export function canOpenDevices(platforms: readonly { available: boolean; phones?: boolean }[]): boolean {
+	return platforms.some((platform) => platform.available || platform.phones === true);
+}
+
+/**
+ * Whether only connected phones can open: no platform runs virtual devices.
+ */
+export function phonesOnly(platforms: readonly { available: boolean; phones?: boolean }[]): boolean {
+	return !platforms.some((platform) => platform.available) && platforms.some((platform) => platform.phones === true);
 }
 
 /**
