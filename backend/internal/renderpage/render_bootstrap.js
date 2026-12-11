@@ -164,6 +164,97 @@
       : scrollable ? showScrollbar : "";
     wrap.textContent = wrapContent ? wrapCSS : "";
   }
+  // A page written for a browser's white canvas (the daemon marks it with
+  // #ao-recolor) fixes dark text and light panels of its own, which cannot be
+  // read on the dark theme. In dark theme every color it fixes is mirrored in
+  // lightness, keeping its hue: dark text turns light and light panels turn
+  // dark, on the theme background. Light theme puts the page's colors back.
+  var recolor = document.getElementById("ao-recolor"), recolorOn = false, recolored = [];
+  var recolorSeen = typeof WeakSet === "function" ? new WeakSet() : null, recolorProbe;
+  var recolorSkip = /^(?:inherit|initial|unset|revert|revert-layer|currentcolor|transparent|none|auto|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i;
+  function mirrorColor(value) {
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)$/.exec(value);
+    if (!m) return null;
+    var r = m[1] / 255, g = m[2] / 255, b = m[3] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, h = 0, s = 0;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    }
+    // White lands near the theme background and black near its text color.
+    l = 0.1 + (1 - l) * 0.84;
+    var c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h % 2) + 2) % 2 - 1)), base = l - c / 2;
+    var sector = Math.floor(((h % 6) + 6) % 6);
+    var rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][sector].map(function (v) {
+      return Math.round((v + base) * 255);
+    });
+    return "rgba(" + rgb.join(", ") + ", " + (m[4] === undefined ? 1 : m[4]) + ")";
+  }
+  function mirrorValue(prop, value) {
+    value = value.trim();
+    if (!value || value.indexOf("var(") >= 0) return null;
+    if (prop === "background-image") {
+      if (value.indexOf("gradient(") < 0) return null;
+      var next = value.replace(/rgba?\([^()]*\)/g, function (color) { return mirrorColor(color) || color; });
+      return next === value ? null : next;
+    }
+    // The page's own custom properties count when they hold a color.
+    if (!/color$|^fill$|^stroke$|^--/.test(prop) || recolorSkip.test(value)) return null;
+    recolorProbe.style.color = "";
+    recolorProbe.style.color = value;
+    return recolorProbe.style.color ? mirrorColor(getComputedStyle(recolorProbe).color) : null;
+  }
+  function mirrorStyle(style) {
+    if (!style || !recolorSeen || recolorSeen.has(style)) return;
+    recolorSeen.add(style);
+    var changes = [];
+    for (var i = 0; i < style.length; i++) {
+      var prop = style[i], value = style.getPropertyValue(prop), next = mirrorValue(prop, value);
+      if (next) changes.push([prop, value, style.getPropertyPriority(prop), next]);
+    }
+    if (!changes.length) return;
+    changes.forEach(function (change) { style.setProperty(change[0], change[3], change[2]); });
+    recolored.push([style, changes]);
+  }
+  function mirrorRules(rules) {
+    for (var i = 0; i < rules.length; i++) {
+      mirrorStyle(rules[i].style);
+      if (rules[i].cssRules) mirrorRules(rules[i].cssRules);
+    }
+  }
+  function syncRecolor() {
+    if (!recolor || !recolorSeen || !document.body) return;
+    var dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+    if (!dark) {
+      if (!recolorOn) return;
+      recolorOn = false;
+      recolored.forEach(function (entry) {
+        entry[1].forEach(function (change) { entry[0].setProperty(change[0], change[1], change[2]); });
+        recolorSeen.delete(entry[0]);
+      });
+      recolored = [];
+      return;
+    }
+    // Runs again as the page loads, for style sheets that arrived since.
+    recolorOn = true;
+    recolorProbe = document.createElement("span");
+    recolorProbe.style.display = "none";
+    document.documentElement.appendChild(recolorProbe);
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      var sheet = document.styleSheets[i], owner = sheet.ownerNode;
+      // AO's own sheets hold the theme, not the page's colors.
+      if (owner && (/^ao-/.test(owner.id || "") || owner.compareDocumentPosition(recolor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      try { mirrorRules(sheet.cssRules); } catch (e) {}
+    }
+    var inline = document.querySelectorAll("[style]");
+    for (var j = 0; j < inline.length; j++) if (inline[j] !== recolorProbe) mirrorStyle(inline[j].style);
+    recolorProbe.remove();
+  }
+  if (recolor) {
+    document.addEventListener("DOMContentLoaded", syncRecolor);
+    window.addEventListener("load", syncRecolor);
+    try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncRecolor); } catch (e) {}
+  }
   function applyTheme(context) {
     if (!theme || !context || typeof context.variables !== "object" || !context.variables) return;
     theme.textContent = ":root{}";
@@ -173,6 +264,7 @@
     Object.keys(context.variables).forEach(function (name) {
       if (/^--[a-z0-9-]+$/.test(name)) declarations.setProperty(name, String(context.variables[name]));
     });
+    syncRecolor();
   }
   try {
     var fragment = new URLSearchParams(location.hash.slice(1));

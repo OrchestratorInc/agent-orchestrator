@@ -198,8 +198,9 @@ func TestFileName(t *testing.T) {
 }
 
 // A page with dark text of its own and no background was written for a white
-// canvas; the theme's dark background would hide its text.
-func TestInjectKeepsAWhiteCanvasForAPageWrittenForOne(t *testing.T) {
+// canvas; on the theme's dark background its text cannot be read, so it is
+// marked for the bootstrap to recolor in dark theme.
+func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
 	for _, tc := range []struct {
 		name, page string
 		want       bool
@@ -219,17 +220,19 @@ func TestInjectKeepsAWhiteCanvasForAPageWrittenForOne(t *testing.T) {
 		{"handles dark itself", `<style>p{color:#111}@media (prefers-color-scheme: dark){p{color:#eee}}</style>`, false},
 	} {
 		got := inject("<!doctype html>" + tc.page)
-		if has := strings.Contains(got, lightCanvasCSS); has != tc.want {
-			t.Errorf("%s: light canvas = %v, want %v", tc.name, has, tc.want)
+		if has := strings.Contains(got, recolorMarker); has != tc.want {
+			t.Errorf("%s: marked = %v, want %v", tc.name, has, tc.want)
 		}
-		// The page's own styles must still follow, so they win.
 		if !strings.HasSuffix(got, tc.page) {
 			t.Errorf("%s: page content changed", tc.name)
 		}
 	}
-	// The light canvas follows the theme and base rules it overrides.
+	// The marker sits in the block Document replaces, ahead of the bootstrap that reads it.
 	got := inject(`<p style="color:#111">x</p>`)
-	if base, light := strings.Index(got, baseCSS), strings.Index(got, lightCanvasCSS); base < 0 || light < base {
-		t.Errorf("light canvas rule at %d, want after the base rule at %d", light, base)
+	if marker, script := strings.Index(got, recolorMarker), strings.Index(got, "<script>"); marker < 0 || marker > script {
+		t.Errorf("marker at %d, want before the bootstrap at %d", marker, script)
+	}
+	if once := Document([]byte(got)); !bytes.Equal(once, []byte(got)) {
+		t.Error("Document changed an already marked page")
 	}
 }

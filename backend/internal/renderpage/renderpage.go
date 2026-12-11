@@ -39,10 +39,10 @@ const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);bac
 	// This rule follows #ao-theme, so each alias resolves to the live host theme.
 	`:root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}`
 
-// A page written for a browser's white canvas keeps it (see wantsLightCanvas).
-// This rule follows #ao-theme and the base rule, so it wins over both in
-// either theme, and the page's own CSS still wins over it.
-const lightCanvasCSS = `:root{color-scheme:light}html{color:CanvasText;background:Canvas}`
+// recolorMarker marks a page written for a browser's white canvas (see
+// writtenForWhiteCanvas). In dark theme the bootstrap recolors what such a
+// page fixes, so it reads on the theme's dark background.
+const recolorMarker = `<style id="ao-recolor"></style>`
 
 // themeVariables are the names a page styles against to follow the theme.
 var themeVariables = func() map[string]bool {
@@ -68,12 +68,12 @@ var (
 	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
 )
 
-// wantsLightCanvas reports whether page was written for a browser's default
-// white canvas rather than for the theme: it fixes text colors of its own,
-// sets no page background, uses no theme variable, and does nothing about
+// writtenForWhiteCanvas reports whether page was written for a browser's
+// default white canvas rather than for the theme: it fixes text colors of its
+// own, sets no page background, uses no theme variable, and does nothing about
 // dark mode. On the theme's dark background such a page's dark text cannot be
-// read. A page that sets no colors at all still follows the theme.
-func wantsLightCanvas(page string) bool {
+// read. A page that sets no colors at all already follows the theme.
+func writtenForWhiteCanvas(page string) bool {
 	if pageColorScheme.MatchString(page) || pageCanvas.MatchString(page) {
 		return false
 	}
@@ -124,7 +124,7 @@ func FileName(title string) string {
 // Version names the bootstrap this build injects. The render route puts it in
 // the ETag, so a page fetched before a daemon upgrade is not reused after it.
 var Version = func() string {
-	sum := sha256.Sum256([]byte(inject("") + lightCanvasCSS))
+	sum := sha256.Sum256([]byte(inject("") + recolorMarker))
 	return hex.EncodeToString(sum[:])[:12]
 }()
 
@@ -169,11 +169,10 @@ func Document(stored []byte) []byte {
 func inject(page string) string {
 	var b strings.Builder
 	b.WriteString(themeStyleOpen + defaultThemeCSS + `</style>`)
-	b.WriteString(`<style>` + baseCSS)
-	if wantsLightCanvas(page) {
-		b.WriteString(lightCanvasCSS)
+	b.WriteString(`<style>` + baseCSS + `</style>`)
+	if writtenForWhiteCanvas(page) {
+		b.WriteString(recolorMarker)
 	}
-	b.WriteString(`</style>`)
 	b.WriteString(`<script>` + bootstrapScript + `</script>`)
 	if !pageViewport.MatchString(page) {
 		b.WriteString(viewportMeta)
