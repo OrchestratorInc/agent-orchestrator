@@ -2373,11 +2373,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A press in a pane (its transcript too, which takes no focus) or the caret
 	// arriving in it (a Tab, a click on its composer) focuses it, so the
 	// underline and Cmd-W follow the person, not an agent's `ao pane focus`.
+	// The latest request to put the caret in a pane; a later press, or the caret
+	// arriving in another pane, drops it so a pane that loads late never takes
+	// the caret back.
+	const paneFocusRequestRef = useRef<{ key: string } | null>(null);
 	useEffect(() => {
 		const onFocusMove = (event: Event) => {
 			const screen = splitScreenRef.current;
 			const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]") : null;
 			const key = screen && pane?.dataset.splitPane && screen.contains(pane) ? pane.dataset.splitPane : null;
+			if (event.type === "pointerdown" || key !== paneFocusRequestRef.current?.key) paneFocusRequestRef.current = null;
 			if (event.type === "focusin" || key) setCaretPaneKey(key);
 			if (key) focusPaneRef.current(key);
 		};
@@ -2386,16 +2391,22 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => {
 			document.removeEventListener("pointerdown", onFocusMove, true);
 			document.removeEventListener("focusin", onFocusMove, true);
+			paneFocusRequestRef.current = null;
 		};
 	}, []);
 	// Puts the caret in a pane's composer or terminal once it is on screen.
 	const focusPaneInput = useCallback((key: string) => {
+		const request = { key };
+		paneFocusRequestRef.current = request;
 		let frames = 0;
 		const attempt = () => {
+			if (paneFocusRequestRef.current !== request) return;
 			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
 			const input = pane ? queryShown<HTMLElement>(".xterm-helper-textarea, [contenteditable='true'][role='combobox']", pane) : null;
-			if (input) input.focus({ preventScroll: true });
-			else if (++frames < 60) requestAnimationFrame(attempt);
+			if (input) {
+				paneFocusRequestRef.current = null;
+				input.focus({ preventScroll: true });
+			} else if (++frames < 60) requestAnimationFrame(attempt);
 		};
 		requestAnimationFrame(attempt);
 	}, []);
