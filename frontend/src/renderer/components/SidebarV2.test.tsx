@@ -688,12 +688,22 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(fixingActivity?.querySelector("[data-session-spinner]")).toHaveClass("session-spinner", "text-status-validating");
 	});
 
+	it("leaves No project off a session's second line when the list is grouped by project", () => {
+		useSidebarViewStore.setState({ groupBy: "projects", density: "detailed" });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		// Its group's label already says No project.
+		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
+		expect(detail).not.toHaveTextContent("No project");
+		expect(detail?.querySelector("[data-projectless-mark]")).toBeNull();
+	});
+
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
 		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
 		renderSidebar({ workspaces: [project, adhoc] });
 
 		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).toHaveTextContent("Projectless");
+		expect(detail).toHaveTextContent("No project");
 		expect(detail?.querySelector("[data-projectless-mark]")).toBeInTheDocument();
 		// A session on this computer says nothing about where it runs.
 		expect(detail?.querySelector("[data-session-where]")).toBeNull();

@@ -2345,7 +2345,7 @@ const ProjectItem = memo(function ProjectItem({
 						"group/menu-item relative group-data-[collapsible=icon]:mb-0",
 						// An open group ends with room below it, so the next project's
 						// label reads as the start of a new group, not one more row.
-						expanded && sessions.length > 0 && "pb-4 group-data-[collapsible=icon]:pb-0",
+						expanded && sessions.length > 0 && "pb-2 group-data-[collapsible=icon]:pb-0",
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
@@ -2732,9 +2732,9 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 }
 
 /**
- * The Orchestrators list's only row while it is empty: an orchestrator row
- * whose avatar is a dashed empty tile with a plus, so it reads as the slot the
- * new orchestrator fills. The project it starts for is in the tooltip and the
+ * The Orchestrators list's only row while it is empty: a plain row with a plus
+ * where an orchestrator's avatar sits, so its label lines up with the names
+ * that follow. The project it starts for is in the tooltip and the
  * accessible name, and on the second line when Detailed.
  */
 function OrchestratorStarterRow({
@@ -2765,15 +2765,9 @@ function OrchestratorStarterRow({
 						type="button"
 					>
 						<NavRowHighlight active={false} />
-						{/* The avatar's size and corner, dashed and empty. */}
-						<span
-							aria-hidden="true"
-							className={cn(
-								"relative z-[1] grid shrink-0 place-items-center rounded-xs border border-dashed border-muted-foreground/50 group-hover/orch-starter:border-foreground/70",
-								detailed ? "size-7" : "size-5.5",
-							)}
-						>
-							<Plus className="size-icon-sm" />
+						{/* A plain plus in the avatar's slot. */}
+						<span aria-hidden="true" className={cn("relative z-[1] grid shrink-0 place-items-center", detailed ? "size-7" : "size-5.5")}>
+							<Plus className="size-icon-md" />
 						</span>
 						<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
 							<span className="truncate">{t("shell.newOrchestrator")}</span>
@@ -3451,7 +3445,7 @@ function ScratchpadSection({
 			className={cn(
 				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
 				// Open, it ends with the same room as an open project group.
-				!collapsed && listedSessions.length > 0 ? "mb-5" : "mb-1",
+				!collapsed && listedSessions.length > 0 ? "mb-2.5" : "mb-1",
 			)}
 			data-scratchpad-section=""
 		>
@@ -4255,7 +4249,14 @@ function ProjectlessMark({ className }: { className?: string }) {
  * session runs when that is not this computer (the cloud, or a remote machine
  * by name), and the agent's logo at the right end.
  */
-function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
+function SessionRowDetail({ session, project, cloud, grouped, hostLabel }: {
+	session: WorkspaceSession;
+	project?: SessionRowProject;
+	cloud: boolean;
+	/** Listed under its project's (or Projectless') label, which already says where it belongs. */
+	grouped: boolean;
+	hostLabel?: string;
+}) {
 	const { t } = useTranslation();
 	const prLine = sessionPRLine(session.prs ?? []);
 	let label: string;
@@ -4263,12 +4264,12 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 	else if (prLine) {
 		const line = t(prLine.key, { number: prLine.number });
 		label = prLine.total > 1 ? t("shell.prLine.withCount", { line, total: prLine.total }) : line;
-	} else label = project?.name ?? session.branch ?? t("shell.noProject");
+	} else label = project?.name ?? session.branch ?? (grouped ? "" : t("shell.noProject"));
 	return (
 		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-icon-sm shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch || prLine ? null : (
+			) : session.branch || prLine || grouped ? null : (
 				<ProjectlessMark className="size-icon-sm" />
 			)}
 			<span className="min-w-0 shrink truncate" data-session-detail-text="">{label}</span>
@@ -4899,7 +4900,7 @@ const SessionRow = memo(function SessionRow({
 										{titleLine}
 										{actionsMenuOpen || (session.isPinned && !indicator) ? null : <SessionActivityLabel pinned={session.isPinned === true} session={session} />}
 									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+									<SessionRowDetail cloud={cloud} grouped={!display.projectOf} hostLabel={hostLabel} project={project} session={session} />
 								</span>
 							) : (
 								<>
