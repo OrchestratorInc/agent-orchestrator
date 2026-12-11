@@ -126,8 +126,8 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentId, agentName, serv
 
 	return (
 		<>
-		<DropdownMenu open={open && !inventory.isLoading} onOpenChange={setOpen}>
-			<DropdownMenuTrigger asChild>
+		<DropdownMenu open={open} onOpenChange={setOpen}>
+			<DropdownMenuTrigger asChild disabled={inventory.isLoading}>
 				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
 					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
 					<span className="tabular-nums">{total}</span>

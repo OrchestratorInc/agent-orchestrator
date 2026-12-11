@@ -242,9 +242,12 @@ describe("ChatConnectorsMenu", () => {
 			</QueryClientProvider>,
 		);
 		const chip = await screen.findByRole("button", { name: "2 connectors in this chat" });
+		expect(chip).toBeDisabled();
 		await user.click(chip);
-		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 		answer({ data: { servers: [{ name: "repl", source: "plugin", status: "on" }, { name: "tracker", source: "user", status: "on" }] } });
+		await vi.waitFor(() => expect(chip).toBeEnabled());
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		await user.click(chip);
 		expect(within(await screen.findByRole("list", { name: "Codex · From plugins" })).getByRole("listitem")).toHaveTextContent("replFailed");
 		expect(within(screen.getByRole("list", { name: "Codex · Your servers" })).getByRole("listitem")).toHaveTextContent("trackerConnected");
 		expect(get).toHaveBeenCalledWith("/api/v1/agents/{agent}/mcp-servers", { params: { path: { agent: "codex" } } });
@@ -261,7 +264,9 @@ describe("ChatConnectorsMenu", () => {
 				<ChatConnectorsMenu sessionId="mer-1" hostId="air" agentId="codex" agentName="Codex" servers={[{ name: "repl", status: "ready" }]} />
 			</QueryClientProvider>,
 		);
-		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		const chip = await screen.findByRole("button", { name: "1 connector in this chat" });
+		await vi.waitFor(() => expect(chip).toBeEnabled());
+		await user.click(chip);
 		expect(within(await screen.findByRole("list", { name: "Codex · Your servers" })).getByRole("listitem")).toHaveTextContent("replConnected");
 	});
 
