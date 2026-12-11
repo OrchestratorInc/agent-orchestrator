@@ -1127,8 +1127,13 @@ func settledRowsDigest(messages []domain.ConversationMessage, activities []domai
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
 	hash := fnv.New64a()
+	// Reuse one encoding buffer across the settled prefix.
+	buf := make([]byte, 0, 96)
 	for _, entry := range rows {
-		_, _ = fmt.Fprintf(hash, "%s:%d:%d;", entry.id, entry.sequence, entry.revision)
+		buf = append(buf[:0], entry.id...)
+		buf = strconv.AppendInt(append(buf, ':'), entry.sequence, 10)
+		buf = strconv.AppendInt(append(buf, ':'), entry.revision, 10)
+		_, _ = hash.Write(append(buf, ';'))
 	}
 	return fmt.Sprintf("%d-%016x", len(rows), hash.Sum64())
 }
