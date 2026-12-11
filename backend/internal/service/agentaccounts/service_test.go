@@ -2082,3 +2082,42 @@ func TestDirectRefreshCallerCancellation(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedConcurrentRemovalKeepsCompletedInvalidation(t *testing.T) {
+	provider := &fakeClaude{}
+	root := t.TempDir()
+	account := domain.AgentAccount{ID: "saved", Provider: provider.Provider(), Home: filepath.Join(root, "claude", "saved"), Kind: domain.AgentAccountKindAPIKey}
+	store := &memStore{accounts: []domain.AgentAccount{account}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
+	stopping, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	svc.SetAgentStopper(func(context.Context, string) error {
+		if calls.Add(1) == 1 {
+			close(stopping)
+			<-release
+			return errors.New("stop failed")
+		}
+		return nil
+	})
+	failed := make(chan error, 1)
+	go func() { failed <- svc.Remove(context.Background(), account.ID) }()
+	waitRefreshSignal(t, stopping)
+	if err := svc.Remove(context.Background(), account.ID); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	select {
+	case err := <-failed:
+		if !errors.Is(err, ports.ErrAgentAccountInUse) {
+			t.Fatalf("failed removal = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("failed removal did not finish")
+	}
+	if r := svc.refreshReading(context.Background(), account, true); r != nil || svc.cachedReading(account.ID) != nil {
+		t.Fatal("failed removal cleared the completed invalidation")
+	}
+}
