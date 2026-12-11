@@ -645,6 +645,8 @@ export type WorkspaceShare = WorkspaceShareSource & {
 	/** Set when the whole project is shared, not only some of its sessions. */
 	wholeProject?: WorkspaceShareSource;
 	sessions?: Record<string, WorkspaceShareSource>;
+	/** The person's editor share needs a seat from the sharer's workspace, or a plan of their own. */
+	seatRequired?: boolean;
 };
 
 export type WorkspaceSummary = {

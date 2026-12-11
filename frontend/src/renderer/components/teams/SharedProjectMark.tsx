@@ -21,6 +21,7 @@ export function sharedProjectLines(share: WorkspaceShare, t: TFunction, locale: 
 	return [
 		names.length > 0 ? t("teams.sharedBy", { name: listNames(names, locale, more) }) : t("teams.sharedWithYou"),
 		teams.length > 0 ? t("teams.throughTeam", { team: listNames(teams, locale, more) }) : null,
+		share.seatRequired ? t("teams.seatRequired") : null,
 	].filter((line): line is string => line !== null);
 }
 
