@@ -145,6 +145,18 @@ function useSessionDevicesQuery<T>(sessionId: string, enabled: boolean, watching
  * with `ao device open`; the lease poll picks it up.
  */
 export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessionId: string }) {
+	// Above the views: a device opened mid-scan (by an agent) swaps the picker
+	// for the live device, and the pairing must not end with it.
+	const [pairing, setPairing] = useState(false);
+	return (
+		<>
+			<DevicePanelViews isActive={isActive} onPair={() => setPairing(true)} sessionId={sessionId} />
+			{pairing ? <DevicePairDialog onClose={() => setPairing(false)} /> : null}
+		</>
+	);
+}
+
+function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; onPair: () => void; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	// On screen, not just the selected tab: a minimized or covered window, or
@@ -266,6 +278,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				error={open.error?.message}
 				onBack={() => setAdding(undefined)}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={adding}
 				sessionId={sessionId}
@@ -326,6 +339,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				error={open.error?.message}
 				onBack={() => setView({ kind: "choose" })}
 				onOpen={(device) => open.mutate(device)}
+				onPair={onPair}
 				onSetup={platformOf(view.platform)?.available === false ? () => setView({ kind: "guide", platform: view.platform }) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={view.platform}
@@ -550,6 +564,7 @@ function DevicePicker({
 	error,
 	onBack,
 	onOpen,
+	onPair,
 	onSetup,
 	opening,
 	platform,
@@ -559,6 +574,7 @@ function DevicePicker({
 	error?: string;
 	onBack: () => void;
 	onOpen: (device: DeviceSummary) => void;
+	onPair: () => void;
 	/** Set when only connected phones can open here: the emulator setup guide. */
 	onSetup?: () => void;
 	opening?: string;
@@ -567,7 +583,6 @@ function DevicePicker({
 	status: DeviceStatus;
 }) {
 	const { t } = useTranslation();
-	const [pairing, setPairing] = useState(false);
 	const heldBy = new Map(status.leases.map((lease) => [lease.device.id, lease.sessionId]));
 	const devices = status.devices
 		.filter((device) => device.platform === platform)
@@ -626,12 +641,11 @@ function DevicePicker({
 				)}
 				{platform === "android" ? (
 					<div>
-						<Button onClick={() => setPairing(true)} size="sm" type="button" variant="ghost">
+						<Button onClick={onPair} size="sm" type="button" variant="ghost">
 							{t("device.pairWifi")}
 						</Button>
 					</div>
 				) : null}
-				{pairing ? <DevicePairDialog onClose={() => setPairing(false)} /> : null}
 				{onSetup ? (
 					<Button className="self-start" onClick={onSetup} size="sm" type="button" variant="secondary">
 						{t("device.setupEmulators")}

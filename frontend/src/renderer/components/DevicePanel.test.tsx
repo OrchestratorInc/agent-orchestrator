@@ -466,6 +466,38 @@ describe("DevicePanel", () => {
 		expect(deleteMock).not.toHaveBeenCalled();
 	});
 
+	it("keeps a pairing open while an agent opens a device for the session", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+			const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+			let lease: unknown = null;
+			getMock.mockImplementation(async (path: string) => {
+				if (path === "/api/v1/devices") return { data: androidReady };
+				if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+				return { data: { lease } };
+			});
+			postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+			deleteMock.mockResolvedValue({});
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+			await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+			const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+			expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+			lease = androidLease;
+			await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Pair over Wi-Fi" })).not.toBeInTheDocument());
+			expect(screen.getByRole("dialog", { name: "Pair a phone over Wi-Fi" })).toBeInTheDocument();
+			expect(deleteMock).not.toHaveBeenCalled();
+			await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("stops a pairing whose start answers after the dialog closed", async () => {
 		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
 		const pairing = { id: "p-late", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
