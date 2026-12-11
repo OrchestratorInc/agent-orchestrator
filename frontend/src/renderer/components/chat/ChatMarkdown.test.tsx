@@ -610,6 +610,7 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
 		const [own, other] = screen.getAllByRole("link");
 		expect(own).toHaveAttribute("href", url);
+		sessionPreview.mockClear();
 		fireEvent.pointerOver(own, { pointerType: "mouse" });
 		await waitFor(() => expect(sessionPreview).toHaveBeenCalledWith(expect.objectContaining({ href: "ao://sessions/project/session" })));
 		await userEvent.setup().click(own);
