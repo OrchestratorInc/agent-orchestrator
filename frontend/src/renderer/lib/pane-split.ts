@@ -17,6 +17,20 @@ export type TabGroup = { id: string; root: SplitNode; focus?: string };
 /** Drag key for the session's own tab (chat or agent terminal). */
 export const SESSION_TAB_KEY = "session";
 export const GROUP_KEY_PREFIX = "group:";
+/**
+ * Another session shown in a pane of this one's split, such as a worker beside
+ * its orchestrator. It is never a tab of its own: it lives only in a split.
+ */
+export const SESSION_PANE_PREFIX = "session:";
+
+export function sessionPaneKey(sessionId: string): string {
+	return `${SESSION_PANE_PREFIX}${sessionId}`;
+}
+
+/** The session a pane key shows, for a session pane; undefined for any other key. */
+export function sessionPaneId(key: string): string | undefined {
+	return key.startsWith(SESSION_PANE_PREFIX) ? key.slice(SESSION_PANE_PREFIX.length) || undefined : undefined;
+}
 /** Smallest pane, in pixels, a divider drag leaves on either side. */
 export const MIN_PANE_PX = 160;
 
@@ -107,7 +121,9 @@ export function reconcileGroups(
 		for (const key of leafKeys(group.root)) {
 			if (!available.has(key) && root) root = removeLeaf(root, key);
 		}
-		if (!root || root.type === "leaf") {
+		// Other sessions' panes only stand beside this session's own tabs; a
+		// split left with nothing else goes back to a plain tab.
+		if (!root || root.type === "leaf" || leafKeys(root).every((key) => sessionPaneId(key))) {
 			changed = true;
 			continue;
 		}

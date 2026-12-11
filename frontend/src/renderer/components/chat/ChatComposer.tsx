@@ -39,7 +39,9 @@ import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 
 import {
 	cloneElement,
+	createContext,
 	useCallback,
+	useContext,
 	useEffect,
 	useId,
 	useImperativeHandle,
@@ -343,6 +345,14 @@ function useDockEntrance(shown: string | null): boolean {
 
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
+
+/**
+ * Off where a composer sits beside others on screen, such as another session's
+ * chat in a split pane: it then never takes the caret on its own (opening, the
+ * window coming back), which would pull typing away from the chat in use. A
+ * click on it, or on its chat, still puts the caret in it.
+ */
+export const ComposerTakesFocusContext = createContext(true);
 
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
@@ -1524,10 +1534,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// enabled, the window coming back) leaves it in the aside pane's reply box:
 	// opening a mention or an aside reply focuses that box. A person clicking
 	// back into the conversation still moves it (the focus handle).
+	const takesFocus = useContext(ComposerTakesFocusContext);
 	const autoFocusEditor = useCallback(() => {
-		if (asideReplyBoxHasFocus()) return;
+		if (!takesFocus || asideReplyBoxHasFocus()) return;
 		focusEditor();
-	}, [focusEditor]);
+	}, [focusEditor, takesFocus]);
 
 	const previousAutoFocusKey = useRef(autoFocusKey);
 	useEffect(() => {

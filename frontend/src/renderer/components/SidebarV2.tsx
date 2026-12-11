@@ -93,6 +93,7 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
@@ -4866,6 +4867,13 @@ const SessionRow = memo(function SessionRow({
 								if (event.detail > 1) return;
 								if (suppressTouchOpenRef.current) {
 									suppressTouchOpenRef.current = false;
+									return;
+								}
+								// ⌘-click (Ctrl-click off macOS) shows the session beside the one
+								// on screen, while split panes are on; a plain click opens it.
+								const paneTarget = (isMac ? event.metaKey : event.ctrlKey) && !session.hostId && !session.cloud ? sessionPaneTargetFor(session.id) : null;
+								if (paneTarget) {
+									paneTarget.open(session.id, "right");
 									return;
 								}
 								if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));

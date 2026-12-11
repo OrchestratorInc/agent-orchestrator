@@ -80,7 +80,9 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Show or split the tabs of this session in the Orchestrator desktop window",
 		Long: "Show or change how this session's tabs are split in the Orchestrator desktop window.\n\n" +
 			"The window shows tabs side by side or stacked: the agent's own chat or\n" +
-			"terminal (key \"session\"), shell terminals, reviewers and open files.\n" +
+			"terminal (key \"session\"), shell terminals, reviewers and open files,\n" +
+			"and beside them other sessions on this computer (key \"session:<id>\"),\n" +
+			"such as an orchestrator's workers.\n" +
 			"Run `ao pane` to list the tabs, their keys and the current splits.\n" +
 			"Split panes are a Developer Mode preview; the window refuses changes\n" +
 			"while they are off, and only the session on screen can be changed.",
@@ -88,6 +90,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
   ao pane split terminal
   ao pane split terminal --side bottom
   ao pane split file:src/app.ts --beside session --side right
+  ao pane split session:<worker-session-id>
   ao pane split terminal --run "npm test"
   ao pane run <terminal-key> "ls -la"
   ao pane read <terminal-key>
@@ -117,7 +120,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 	var runWait runWaitFlags
 	split := &cobra.Command{
 		Use:   "split <tab>",
-		Short: "Show a tab beside another: a tab key, terminal (a new shell) or file:<path>",
+		Short: "Show a tab beside another: a tab key, terminal (a new shell), file:<path> or session:<id>",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := paneCommandAPIRequest{Action: "split", Tab: &args[0]}
@@ -135,7 +138,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			if runAfterSplit == "" {
 				return ctx.paneCommand(cmd.Context(), cmd.OutOrStdout(), req, asJSON)
 			}
-			if args[0] == "session" || strings.HasPrefix(args[0], "file:") || strings.HasPrefix(args[0], "reviewer") {
+			if args[0] == "session" || strings.HasPrefix(args[0], "session:") || strings.HasPrefix(args[0], "file:") || strings.HasPrefix(args[0], "reviewer") {
 				return usageError{fmt.Errorf("--run needs a terminal: split terminal, or an existing terminal tab")}
 			}
 			if err := runWait.validate(); err != nil {
