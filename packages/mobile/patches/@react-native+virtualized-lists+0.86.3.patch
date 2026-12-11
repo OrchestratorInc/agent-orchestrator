@@ -1,8 +1,8 @@
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-index 0fa5b41..81501c0 100644
+index 0fa5b41..1d5258b 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
 +++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
-@@ -53,13 +53,45 @@ export type CellMetricProps = {
+@@ -53,13 +53,57 @@ export type CellMetricProps = {
    ...
  };
  
@@ -14,12 +14,22 @@ index 0fa5b41..81501c0 100644
 +  keys: Array<string>,
 +};
 +
-+type ApproxLayout = {
-+  version: number,
++// The lengths of the cells laid out, summed by place (Fenwick trees), and
++// how many are laid out: a span's length is the two, with the average for
++// the rest, in log time, and a cell laying out changes one place.
++type LengthSums = {
 +  keys: Array<string>,
-+  lengths: Array<number>,
-+  offsets: Array<number>,
-+  prefix: Array<number>,
++  index: Map<string, number>,
++  unique: boolean,
++  measured: Float64Array,
++  counted: Float64Array,
++};
++
++// The places of the cells mounted where their metrics say, in order.
++type MountedCells = {
++  keys: Array<string>,
++  version: number,
++  at: Array<number>,
 +};
 +
  /**
@@ -40,15 +50,17 @@ index 0fa5b41..81501c0 100644
 +  // How far the rows measured before moved, until the list takes it.
 +  _shiftedBy: number = 0;
    _contentLength: ?number;
-+  // Bumped whenever a cell's metrics or the average change: the estimates
-+  // for cells not on screen (_approxLayout) are taken again after.
-+  _metricsVersion: number = 0;
-+  _approxLayout: ?ApproxLayout = null;
++  // Bumped whenever a cell mounts, unmounts or moves place: the mounted
++  // places (_mounted) are taken again after.
++  _mountedVersion: number = 0;
++  _mountedKeys: Set<string> = new Set();
++  _mounted: ?MountedCells = null;
++  _lengthSums: ?LengthSums = null;
 +  _cellKeys: ?CellKeys = null;
    _highestMeasuredCellIndex = 0;
    _measuredCellsLength = 0;
    _measuredCellsCount = 0;
-@@ -85,6 +117,12 @@ export default class ListMetricsAggregator {
+@@ -85,6 +129,12 @@ export default class ListMetricsAggregator {
      layout: LayoutRectangle,
    }): boolean {
      this._invalidateIfOrientationChanged(orientation);
@@ -61,15 +73,25 @@ index 0fa5b41..81501c0 100644
  
      const next: CellMetrics = {
        index: cellIndex,
-@@ -110,11 +148,112 @@ export default class ListMetricsAggregator {
-         this._highestMeasuredCellIndex,
-         cellIndex,
+@@ -95,6 +145,12 @@ export default class ListMetricsAggregator {
+     const curr = this._cellMetrics.get(cellKey);
+ 
+     if (!curr || next.offset !== curr.offset || next.length !== curr.length) {
++      if (shifted || !curr || !curr.isMounted || curr.index !== cellIndex) {
++        this._noteMounted(cellKey);
++      }
++      if (!curr || next.length !== curr.length) {
++        this._noteLength(cellKey, curr ? curr.length : null, next.length);
++      }
+       if (curr) {
+         const dLength = next.length - curr.length;
+         this._measuredCellsLength += dLength;
+@@ -112,9 +168,109 @@ export default class ListMetricsAggregator {
        );
-+      this._metricsVersion++;
        return true;
      } else {
 +      if (shifted || !curr.isMounted) {
-+        this._metricsVersion++;
++        this._noteMounted(cellKey);
 +      }
        curr.isMounted = true;
 +      return shifted;
@@ -131,8 +153,8 @@ index 0fa5b41..81501c0 100644
 +  ): boolean {
 +    this._expirePrepended();
 +    if (this._prependedPending <= 0) {
-       return false;
-     }
++      return false;
++    }
 +    const curr = this._cellMetrics.get(cellKey);
 +    if (
 +      curr == null ||
@@ -140,8 +162,8 @@ index 0fa5b41..81501c0 100644
 +      cellIndex - curr.index !== this._prependedPending
 +    ) {
 +      this._measuredSincePrepend.add(cellKey);
-+      return false;
-+    }
+       return false;
+     }
 +    const places = this._prependedPending;
 +    const distance = this.flowRelativeOffset(layout) - curr.offset;
 +    // Only cells on screen now: their place is from the current layout. A
@@ -174,15 +196,41 @@ index 0fa5b41..81501c0 100644
    }
  
    /**
-@@ -124,6 +263,7 @@ export default class ListMetricsAggregator {
+@@ -124,6 +280,33 @@ export default class ListMetricsAggregator {
      const curr = this._cellMetrics.get(cellKey);
      if (curr) {
        curr.isMounted = false;
-+      this._metricsVersion++;
++      this._mountedKeys.delete(cellKey);
++      this._mountedVersion++;
++    }
++  }
++
++  _noteMounted(cellKey: string): void {
++    this._mountedKeys.add(cellKey);
++    this._mountedVersion++;
++  }
++
++  _noteLength(cellKey: string, before: ?number, after: number): void {
++    const sums = this._lengthSums;
++    if (sums == null) {
++      return;
++    }
++    const at = sums.index.get(cellKey);
++    if (at == null) {
++      return;
++    }
++    if (!sums.unique) {
++      // The same key at more than one place: count it again in full.
++      this._lengthSums = null;
++      return;
++    }
++    fenwickAdd(sums.measured, at, after - (before ?? 0));
++    if (before == null) {
++      fenwickAdd(sums.counted, at, 1);
      }
    }
  
-@@ -162,47 +302,164 @@ export default class ListMetricsAggregator {
+@@ -162,47 +345,210 @@ export default class ListMetricsAggregator {
     * cells
     */
    getCellMetricsApprox(index: number, props: CellMetricProps): CellMetrics {
@@ -197,7 +245,32 @@ index 0fa5b41..81501c0 100644
 +    if (frame && frame.index === index && frame.isMounted) {
        return frame;
 -    } else {
--      let offset;
++    }
++    // Where a cell not on screen is, counted from the nearest cell that is:
++    // the lengths of the cells between, as last laid out or the average,
++    // which is how spacers stand for them. Only a mounted cell's offset is
++    // where it is now: one laid out before it unmounted kept its offset
++    // while rows above it changed size, and an estimate from the average
++    // times the index ignored long rows above it. Either way the window
++    // read cells to be where nothing stood for them, and left part of the
++    // screen empty.
++    if (!props.getItemLayout) {
++      const keys = this._cellKeysFor(props);
++      const own = this._cellMetrics.get(keys[index]);
++      const length = own ? own.length : this._averageCellLength;
++      const mounted = this._mountedFor(keys);
++      // The first mounted place at or after this one.
++      let lo = 0;
++      let hi = mounted.length;
++      while (lo < hi) {
++        const mid = (lo + hi) >> 1;
++        if (mounted[mid] < index) {
++          lo = mid + 1;
++        } else {
++          hi = mid;
++        }
++      }
+       let offset;
 -
 -      const highestMeasuredCellIndex = this.getHighestMeasuredCellIndex();
 -      if (highestMeasuredCellIndex < index) {
@@ -214,23 +287,29 @@ index 0fa5b41..81501c0 100644
 -            highestMeasuredCellFrame.offset +
 -            highestMeasuredCellFrame.length +
 -            this._averageCellLength * (index - highestMeasuredCellIndex - 1);
-+    }
-+    // Where a cell not on screen is, counted from the nearest cell that is:
-+    // the lengths of the cells between, as last laid out or the average,
-+    // which is how spacers stand for them. Only a mounted cell's offset is
-+    // where it is now: one laid out before it unmounted kept its offset
-+    // while rows above it changed size, and an estimate from the average
-+    // times the index ignored long rows above it. Either way the window
-+    // read cells to be where nothing stood for them, and left part of the
-+    // screen empty.
-+    if (!props.getItemLayout) {
-+      const layout = this._approxLayoutFor(props);
-+      return {
-+        length: layout.lengths[index],
-+        offset: layout.offsets[index],
-+        index,
-+        isMounted: false,
-+      };
++      if (lo > 0) {
++        // After a mounted cell: the lengths of the cells between.
++        const before = mounted[lo - 1];
++        const frame = this._cellMetrics.get(keys[before]);
++        invariant(frame != null, 'Mounted cell has metrics');
++        offset =
++          frame.offset +
++          frame.length +
++          this._lengthsBetween(before + 1, index - 1, props);
++      } else if (lo < mounted.length) {
++        // Before the first: back from it by the cells between.
++        const after = mounted[lo];
++        const frame = this._cellMetrics.get(keys[after]);
++        invariant(frame != null, 'Mounted cell has metrics');
++        offset = frame.offset - this._lengthsBetween(index, after - 1, props);
++      } else {
++        // None mounted: its own frame, or the average times the index.
++        offset =
++          own && own.index === index
++            ? own.offset
++            : this._averageCellLength * index;
++      }
++      return {length, offset, index, isMounted: false};
 +    }
 +    // With exact layout, the nearest cell before is next to this one.
 +    const length = this.getCellLengthApprox(index, props);
@@ -254,16 +333,14 @@ index 0fa5b41..81501c0 100644
 +          break;
          }
 +        between += this.getCellLengthApprox(after, props);
-       }
++      }
 +    }
 +    if (offset == null) {
 +      offset = frame != null ? frame.offset : this._averageCellLength * index;
 +    }
 +    return {length, offset, index, isMounted: false};
 +  }
- 
--      if (offset == null) {
--        offset = this._averageCellLength * index;
++
 +  /**
 +   * How long the cells from `first` to `last` are, as a spacer stands for
 +   * them: each as last laid out, or the average, summed. With exact layout,
@@ -279,68 +356,84 @@ index 0fa5b41..81501c0 100644
 +      const lastMetrics = this.getCellMetricsApprox(last, props);
 +      return lastMetrics.offset + lastMetrics.length - firstMetrics.offset;
 +    }
-+    const {prefix} = this._approxLayoutFor(props);
-+    return prefix[last + 1] - prefix[first];
++    return this._lengthsBetween(first, last, props);
 +  }
 +
-+  // Every cell's length and offset as estimated for cells not on screen, in
-+  // one pass, kept until the metrics or the data change: the window search
-+  // asks for many cells' places per scroll, and summing from the nearest
-+  // mounted cell for each walked the same cells again and again.
-+  _approxLayoutFor(props: CellMetricProps): ApproxLayout {
++  // The cells from `first` to `last`: each as last laid out, or the average.
++  // Taken from sums kept as cells lay out: the window search asks for many
++  // cells' places per scroll, and summing the cells between each time
++  // walked the same cells again and again; taking every cell's place again
++  // each time one laid out cost as much on a long list.
++  _lengthsBetween(first: number, last: number, props: CellMetricProps): number {
++    if (last < first) {
++      return 0;
++    }
++    const sums = this._lengthSumsFor(props);
++    const measured =
++      fenwickSum(sums.measured, last + 1) - fenwickSum(sums.measured, first);
++    const counted =
++      fenwickSum(sums.counted, last + 1) - fenwickSum(sums.counted, first);
++    return measured + (last - first + 1 - counted) * this._averageCellLength;
++  }
++
++  _lengthSumsFor(props: CellMetricProps): LengthSums {
 +    const keys = this._cellKeysFor(props);
-+    const cached = this._approxLayout;
-+    if (
-+      cached != null &&
-+      cached.version === this._metricsVersion &&
-+      cached.keys === keys
-+    ) {
++    const cached = this._lengthSums;
++    if (cached != null && cached.keys === keys) {
 +      return cached;
 +    }
 +    const count = keys.length;
-+    const lengths: Array<number> = new Array(count);
-+    const offsets: Array<number> = new Array(count);
-+    const prefix: Array<number> = new Array(count + 1);
-+    prefix[0] = 0;
-+    let firstMounted = -1;
-+    let end: ?number = null;
++    const index: Map<string, number> = new Map();
++    const measured = new Float64Array(count + 1);
++    const counted = new Float64Array(count + 1);
++    let unique = true;
 +    for (let ii = 0; ii < count; ii++) {
-+      const frame = this._cellMetrics.get(keys[ii]);
-+      const length = frame ? frame.length : this._averageCellLength;
-+      lengths[ii] = length;
-+      prefix[ii + 1] = prefix[ii] + length;
-+      if (frame && frame.index === ii && frame.isMounted) {
-+        // Only a mounted cell's offset is where it is now.
-+        offsets[ii] = frame.offset;
-+        end = frame.offset + length;
-+        if (firstMounted < 0) {
-+          firstMounted = ii;
-+        }
-+      } else if (end != null) {
-+        // After a mounted cell: the lengths of the cells between.
-+        offsets[ii] = end;
-+        end += length;
-+      } else {
-+        // Before any: its own frame, or the average times the index, until
-+        // a mounted cell below places it.
-+        offsets[ii] =
-+          frame && frame.index === ii
-+            ? frame.offset
-+            : this._averageCellLength * ii;
++      const key = keys[ii];
++      if (index.has(key)) {
++        unique = false;
+       }
++      index.set(key, ii);
++      const frame = this._cellMetrics.get(key);
++      if (frame) {
++        measured[ii + 1] = frame.length;
++        counted[ii + 1] = 1;
++      }
++    }
++    for (let ii = 1; ii <= count; ii++) {
++      const parent = ii + (ii & -ii);
++      if (parent <= count) {
++        measured[parent] += measured[ii];
++        counted[parent] += counted[ii];
++      }
++    }
++    const sums = {keys, index, unique, measured, counted};
++    this._lengthSums = sums;
++    return sums;
++  }
+ 
+-      if (offset == null) {
+-        offset = this._averageCellLength * index;
++  // The places where a cell is mounted where its metrics say, in order: only
++  // a mounted cell's offset is where it is now.
++  _mountedFor(keys: Array<string>): Array<number> {
++    const cached = this._mounted;
++    if (
++      cached != null &&
++      cached.keys === keys &&
++      cached.version === this._mountedVersion
++    ) {
++      return cached.at;
++    }
++    const at: Array<number> = [];
++    for (const key of this._mountedKeys) {
++      const frame = this._cellMetrics.get(key);
++      if (frame != null && frame.isMounted && keys[frame.index] === key) {
++        at.push(frame.index);
        }
 +    }
-+    for (let ii = firstMounted - 1; ii >= 0; ii--) {
-+      offsets[ii] = offsets[ii + 1] - lengths[ii];
-+    }
-+    const layout = {
-+      version: this._metricsVersion,
-+      keys,
-+      lengths,
-+      offsets,
-+      prefix,
-+    };
-+    this._approxLayout = layout;
-+    return layout;
++    at.sort((a, b) => a - b);
++    this._mounted = {keys, version: this._mountedVersion, at};
++    return at;
 +  }
  
 -      const {data, getItemCount} = props;
@@ -380,7 +473,7 @@ index 0fa5b41..81501c0 100644
    }
  
    /**
-@@ -232,6 +489,24 @@ export default class ListMetricsAggregator {
+@@ -232,6 +578,24 @@ export default class ListMetricsAggregator {
      return null;
    }
  
@@ -405,20 +498,41 @@ index 0fa5b41..81501c0 100644
    /**
     * Gets an approximate offset to an item at a given index. Supports
     * fractional indices.
-@@ -305,11 +580,13 @@ export default class ListMetricsAggregator {
+@@ -305,11 +669,15 @@ export default class ListMetricsAggregator {
    _invalidateIfOrientationChanged(orientation: ListOrientation): void {
      if (orientation.rtl !== this._orientation.rtl) {
        this._cellMetrics.clear();
-+      this._metricsVersion++;
++      this._mountedKeys.clear();
++      this._mountedVersion++;
++      this._lengthSums = null;
      }
  
      if (orientation.horizontal !== this._orientation.horizontal) {
        this._averageCellLength = 0;
        this._highestMeasuredCellIndex = 0;
-+      this._metricsVersion++;
++      this._lengthSums = null;
        this._measuredCellsLength = 0;
        this._measuredCellsCount = 0;
      }
+@@ -328,3 +696,18 @@ export default class ListMetricsAggregator {
+     return this._orientation.horizontal ? x : y;
+   }
+ }
++
++function fenwickAdd(tree: Float64Array, at: number, delta: number): void {
++  for (let ii = at + 1; ii < tree.length; ii += ii & -ii) {
++    tree[ii] += delta;
++  }
++}
++
++// The sum of the first `count` places.
++function fenwickSum(tree: Float64Array, count: number): number {
++  let sum = 0;
++  for (let ii = count; ii > 0; ii -= ii & -ii) {
++    sum += tree[ii];
++  }
++  return sum;
++}
 diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
 index 2264507..f1a0a65 100644
 --- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizeUtils.js
