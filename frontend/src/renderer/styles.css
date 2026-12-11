@@ -4183,6 +4183,13 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 @container composer-field (max-width: 400px) {
+	/* An empty narrow field is one line tall, as the compact composer's, so a
+	   split pane's conversation keeps the room; it still grows as you type. */
+	[contenteditable="true"][role="combobox"],
+	[data-composer-placeholder] {
+		min-height: calc(var(--spacing) * 9);
+	}
+
 	[data-placeholder-full] {
 		display: none;
 	}
