@@ -1933,6 +1933,66 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 	return items, nil
 }
 
+const listSubagentOutcomes = `-- name: ListSubagentOutcomes :many
+SELECT t.id, t.state, t.error_message,
+    CAST(COALESCE((
+        SELECT asked.origin = 'human' AND asked.sender_session_id = '' FROM conversation_messages asked
+        WHERE asked.turn_id = t.id AND asked.role = 'user'
+        ORDER BY asked.sequence LIMIT 1
+    ), 0) AS INTEGER) AS from_user,
+    CAST(COALESCE((
+        SELECT said.text FROM conversation_messages said
+        WHERE said.turn_id = t.id AND said.role = 'assistant' AND trim(said.text) <> ''
+        ORDER BY said.sequence DESC LIMIT 1
+    ), '') AS TEXT) AS final_message
+FROM conversations c
+JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
+JOIN conversation_turns t ON t.id = m.turn_id
+WHERE c.session_id = ?1
+  AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
+GROUP BY t.id
+ORDER BY MIN(m.sequence)
+`
+
+type ListSubagentOutcomesRow struct {
+	ID           string
+	State        domain.TurnState
+	ErrorMessage string
+	FromUser     int64
+	FinalMessage string
+}
+
+// A subagent's turns, oldest first, with who asked and the last thing it said in
+// each. A turn without messages is an agent's own nested one.
+func (q *Queries) ListSubagentOutcomes(ctx context.Context, sessionID *domain.SessionID) ([]ListSubagentOutcomesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSubagentOutcomes, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSubagentOutcomesRow{}
+	for rows.Next() {
+		var i ListSubagentOutcomesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.ErrorMessage,
+			&i.FromUser,
+			&i.FinalMessage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVisibleRunningTurnsForConversation = `-- name: ListVisibleRunningTurnsForConversation :many
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -6114,43 +6174,6 @@ type SettleStreamingConversationMessagesForTurnParams struct {
 func (q *Queries) SettleStreamingConversationMessagesForTurn(ctx context.Context, arg SettleStreamingConversationMessagesForTurnParams) error {
 	_, err := q.db.ExecContext(ctx, settleStreamingConversationMessagesForTurn, arg.UpdatedAt, arg.ConversationID, arg.TurnID)
 	return err
-}
-
-const subagentOutcome = `-- name: SubagentOutcome :one
-SELECT t.id, t.state, t.error_message,
-    CAST(COALESCE((
-        SELECT said.text FROM conversation_messages said
-        WHERE said.turn_id = t.id AND said.role = 'assistant' AND trim(said.text) <> ''
-        ORDER BY said.sequence DESC LIMIT 1
-    ), '') AS TEXT) AS final_message
-FROM conversations c
-JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
-JOIN conversation_turns t ON t.id = m.turn_id
-WHERE c.session_id = ?1
-  AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
-ORDER BY m.sequence DESC
-LIMIT 1
-`
-
-type SubagentOutcomeRow struct {
-	ID           string
-	State        domain.TurnState
-	ErrorMessage string
-	FinalMessage string
-}
-
-// The turn of a subagent's newest message, and the last thing it said in it. A
-// turn without messages is an agent's own nested one.
-func (q *Queries) SubagentOutcome(ctx context.Context, sessionID *domain.SessionID) (SubagentOutcomeRow, error) {
-	row := q.db.QueryRowContext(ctx, subagentOutcome, sessionID)
-	var i SubagentOutcomeRow
-	err := row.Scan(
-		&i.ID,
-		&i.State,
-		&i.ErrorMessage,
-		&i.FinalMessage,
-	)
-	return i, err
 }
 
 const updateConversationAccount = `-- name: UpdateConversationAccount :exec

@@ -17,7 +17,7 @@ import (
 type fake struct {
 	now         time.Time
 	sessions    map[domain.SessionID]domain.SessionRecord
-	outcomes    map[domain.SessionID]domain.SubagentOutcome
+	outcomes    map[domain.SessionID][]domain.SubagentOutcome
 	pending     []domain.PendingInteraction
 	awaits      map[domain.SessionID]bool
 	unsettled   map[domain.SessionID]bool
@@ -31,7 +31,7 @@ type fake struct {
 func newFake() *fake {
 	return &fake{
 		now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), sessions: map[domain.SessionID]domain.SessionRecord{},
-		outcomes: map[domain.SessionID]domain.SubagentOutcome{}, awaits: map[domain.SessionID]bool{},
+		outcomes: map[domain.SessionID][]domain.SubagentOutcome{}, awaits: map[domain.SessionID]bool{},
 		unsettled: map[domain.SessionID]bool{}, running: map[domain.SessionID]bool{}, filed: map[string]report.SubagentReport{},
 	}
 }
@@ -49,9 +49,8 @@ func (f *fake) ListAllSessions(context.Context) ([]domain.SessionRecord, error) 
 	return out, nil
 }
 
-func (f *fake) SubagentOutcome(_ context.Context, id domain.SessionID) (domain.SubagentOutcome, bool, error) {
-	outcome, ok := f.outcomes[id]
-	return outcome, ok, nil
+func (f *fake) SubagentOutcomes(_ context.Context, id domain.SessionID) ([]domain.SubagentOutcome, error) {
+	return f.outcomes[id], nil
 }
 
 func (f *fake) PendingInteractions(context.Context, domain.SessionID) ([]domain.PendingInteraction, error) {
@@ -129,7 +128,7 @@ func TestWatcherFilesTheFinalMessageOncePerTurn(t *testing.T) {
 		t.Fatalf("filed = %v while it works", f.filed)
 	}
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
-	f.outcomes["sub"] = domain.SubagentOutcome{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "the answer"}
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "the answer"}}
 	for range 3 {
 		f.event(w, "sub")
 		f.pass(w, 10*time.Second)
@@ -137,11 +136,35 @@ func TestWatcherFilesTheFinalMessageOncePerTurn(t *testing.T) {
 	if got := f.filed["subagent:t1"]; len(f.filed) != 1 || got.State != domain.ReportDone || got.Note != "the answer" || got.Silent {
 		t.Fatalf("filed = %+v", f.filed)
 	}
-	f.outcomes["sub"] = domain.SubagentOutcome{TurnID: "t2", State: domain.TurnStateFailed, ErrorMessage: "usage limit"}
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t2", State: domain.TurnStateFailed, ErrorMessage: "usage limit"}}
 	f.event(w, "sub")
 	f.pass(w, 10*time.Second)
 	if got := f.filed["subagent:t2"]; got.State != domain.ReportStuck || !strings.Contains(got.Note, "usage limit") {
 		t.Fatalf("filed = %+v", f.filed)
+	}
+}
+
+func TestWatcherKeepsAPersonsOwnQuestionsFromTheParent(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
+	// The hello was queued while the task ran, so it ended the newest turn.
+	f.outcomes["sub"] = []domain.SubagentOutcome{
+		{TurnID: "task", State: domain.TurnStateCompleted, FinalMessage: "two bugs", FromUser: true},
+		{TurnID: "hello", State: domain.TurnStateCompleted, FinalMessage: "Hi!", FromUser: true},
+		{TurnID: "follow-up", State: domain.TurnStateFailed},
+		{TurnID: "retry", State: domain.TurnStateCompleted, FinalMessage: "three bugs", FromUser: true},
+	}
+	w := f.watcher()
+	f.event(w, "sub")
+	f.pass(w, 10*time.Second)
+	for id, silent := range map[string]bool{"subagent:task": false, "subagent:hello": true, "subagent:retry": false} {
+		if got, ok := f.filed[id]; !ok || got.Silent != silent {
+			t.Errorf("%s = %+v, %t, want silent %t", id, got, ok, silent)
+		}
+	}
+	if len(f.filed) != 3 {
+		t.Errorf("filed = %+v", f.filed)
 	}
 }
 
@@ -150,7 +173,7 @@ func TestWatcherWaitsUntilNothingRunsUnderASubagent(t *testing.T) {
 	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
 	f.add("nested", "sub", domain.KindSubagent, domain.ActivityActive)
-	f.outcomes["sub"] = domain.SubagentOutcome{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "waiting for mine"}
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "waiting for mine"}}
 	f.awaits["sub"], f.unsettled["sub"] = true, true
 	w := f.watcher()
 	f.event(w, "sub")
@@ -220,8 +243,8 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	for _, id := range []domain.SessionID{"sub", "idle"} {
 		f.add(id, "parent", domain.KindSubagent, domain.ActivityIdle)
 	}
-	f.outcomes["sub"] = domain.SubagentOutcome{TurnID: "t1", State: domain.TurnStateInterrupted}
-	f.outcomes["idle"] = domain.SubagentOutcome{TurnID: "t2", State: domain.TurnStateCompleted, FinalMessage: "done"}
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateInterrupted}}
+	f.outcomes["idle"] = []domain.SubagentOutcome{{TurnID: "t2", State: domain.TurnStateCompleted, FinalMessage: "done"}}
 	f.event(w, "sub")
 	f.event(w, "idle")
 	f.pass(w, 10*time.Second)

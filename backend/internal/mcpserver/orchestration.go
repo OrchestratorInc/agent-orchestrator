@@ -91,7 +91,11 @@ func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, 
 			}
 		}
 	}
-	for perText := min(maxTurnTextChars, sessionReadBudget/(2*max(len(history.Turns), 1))); ; perText /= 2 {
+	perText := min(maxTurnTextChars, sessionReadBudget/(2*max(len(history.Turns), 1)))
+	if len(history.Turns) == 1 {
+		perText = maxToolResultChars
+	}
+	for ; ; perText /= 2 {
 		for i, turn := range history.Turns {
 			for key, text := range full[i] {
 				turn[key] = clip(text, perText)

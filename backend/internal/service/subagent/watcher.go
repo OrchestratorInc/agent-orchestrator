@@ -27,7 +27,7 @@ const (
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
-	SubagentOutcome(context.Context, domain.SessionID) (domain.SubagentOutcome, bool, error)
+	SubagentOutcomes(context.Context, domain.SessionID) ([]domain.SubagentOutcome, error)
 	PendingInteractions(context.Context, domain.SessionID) ([]domain.PendingInteraction, error)
 	AwaitsSubagents(context.Context, domain.SessionID) (bool, error)
 	AbandonSubagentReports(context.Context, domain.SessionID) error
@@ -223,7 +223,7 @@ func (w *Watcher) lookAtParent(rec domain.SessionRecord) {
 func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (time.Duration, error) {
 	switch {
 	case rec.ProvisionState == domain.SessionProvisionFailed:
-		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError)
+		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError, w.takeStopped(rec.ID))
 	case rec.ProvisionState.IsProvisioning():
 		return 0, nil
 	case rec.Activity.State == domain.ActivityActive:
@@ -238,14 +238,15 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 	if idle < settleDelay {
 		return settleDelay - idle, nil
 	}
-	outcome, found, err := w.store.SubagentOutcome(ctx, rec.ID)
-	if err != nil || !found {
+	outcomes, err := w.store.SubagentOutcomes(ctx, rec.ID)
+	if err != nil || len(outcomes) == 0 {
 		return 0, err
 	}
-	if !outcome.State.Terminal() {
+	newest := outcomes[len(outcomes)-1]
+	if !newest.State.Terminal() {
 		return recheck, nil
 	}
-	if outcome.State != domain.TurnStateInterrupted {
+	if newest.State != domain.TurnStateInterrupted {
 		if waits, err := w.store.AwaitsSubagents(ctx, rec.ID); err != nil || waits {
 			return recheck, err
 		}
@@ -253,11 +254,26 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 			return recheck, err
 		}
 	}
-	state, note := result(rec.ID, outcome)
-	if !rec.BorrowsWorkspace() {
-		note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
+	stopped, answered := w.takeStopped(rec.ID), false
+	for i, outcome := range outcomes {
+		// Once its task is done, what a person asks it is between the two of them.
+		aside := outcome.FromUser && answered
+		if !aside {
+			answered = outcome.State == domain.TurnStateCompleted
+		}
+		last := i == len(outcomes)-1
+		if !last && outcome.State != domain.TurnStateCompleted {
+			continue
+		}
+		state, note := result(rec.ID, outcome)
+		if !rec.BorrowsWorkspace() {
+			note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
+		}
+		if err := w.file(ctx, rec, outcome.TurnID, state, note, aside || (last && stopped)); err != nil {
+			return 0, err
+		}
 	}
-	return 0, w.file(ctx, rec, outcome.TurnID, state, note)
+	return 0, nil
 }
 
 // fileQuestions tells the parent what a subagent asks. A chat already shows the
@@ -281,21 +297,25 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 		if !chat {
 			note = "It waits for an answer: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
 		}
-		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note); err != nil {
+		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note, w.takeStopped(rec.ID)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *Watcher) file(ctx context.Context, rec domain.SessionRecord, id string, state domain.ReportState, note string) error {
-	w.mu.Lock()
-	silent := w.stopped[rec.ID]
-	delete(w.stopped, rec.ID)
-	w.mu.Unlock()
+func (w *Watcher) file(ctx context.Context, rec domain.SessionRecord, id string, state domain.ReportState, note string, silent bool) error {
 	return w.reports.FileForSubagent(ctx, rec, report.SubagentReport{
 		ID: "subagent:" + id, State: state, Note: clip(note, rec.ID), Silent: silent,
 	})
+}
+
+func (w *Watcher) takeStopped(id domain.SessionID) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	stopped := w.stopped[id]
+	delete(w.stopped, id)
+	return stopped
 }
 
 func result(id domain.SessionID, outcome domain.SubagentOutcome) (domain.ReportState, string) {
@@ -315,7 +335,7 @@ func clip(note string, id domain.SessionID) string {
 	if note = strings.TrimSpace(note); utf8.RuneCountInString(note) <= domain.MaxReportNoteCharacters {
 		return note
 	}
-	rest := "\n\n[Cut. Read the rest with session_read and sessionId " + string(id) + ".]"
+	rest := "\n\n[Cut. Read it all with session_read, sessionId " + string(id) + " and limit 1.]"
 	return strings.TrimSpace(string([]rune(note)[:domain.MaxReportNoteCharacters-utf8.RuneCountInString(rest)])) + rest
 }
 

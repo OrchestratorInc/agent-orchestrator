@@ -427,16 +427,19 @@ func (s *Store) AwaitsSubagents(ctx context.Context, id domain.SessionID) (bool,
 	return awaits.Bool, nil
 }
 
-// SubagentOutcome reads a subagent's newest turn.
-func (s *Store) SubagentOutcome(ctx context.Context, id domain.SessionID) (domain.SubagentOutcome, bool, error) {
-	row, err := s.qr.SubagentOutcome(ctx, &id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.SubagentOutcome{}, false, nil
-	}
+// SubagentOutcomes lists a subagent's turns, oldest first.
+func (s *Store) SubagentOutcomes(ctx context.Context, id domain.SessionID) ([]domain.SubagentOutcome, error) {
+	rows, err := s.qr.ListSubagentOutcomes(ctx, &id)
 	if err != nil {
-		return domain.SubagentOutcome{}, false, errors.Errorf("read outcome of %s: %w", id, err)
+		return nil, errors.Errorf("read outcomes of %s: %w", id, err)
 	}
-	return domain.SubagentOutcome{TurnID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FinalMessage: row.FinalMessage}, true, nil
+	out := make([]domain.SubagentOutcome, len(rows))
+	for i, row := range rows {
+		out[i] = domain.SubagentOutcome{
+			TurnID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FinalMessage: row.FinalMessage, FromUser: row.FromUser != 0,
+		}
+	}
+	return out, nil
 }
 
 // PendingInteractions lists the approvals and questions a chat waits on.

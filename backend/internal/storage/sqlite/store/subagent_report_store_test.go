@@ -39,9 +39,9 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 	if err := s.AdoptProviderTurn(ctx, "conv-sub", sub.ID, "gen-1", "nested", "provider-nested", histClock.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := s.SubagentOutcome(ctx, sub.ID)
-	if err != nil || !found || got.TurnID != "turn-1" || got.State != domain.TurnStateCompleted || got.FinalMessage != "two bugs" {
-		t.Fatalf("outcome = %+v, %v, %v", got, found, err)
+	want := domain.SubagentOutcome{TurnID: "turn-1", State: domain.TurnStateCompleted, FinalMessage: "two bugs", FromUser: true}
+	if got, err := s.SubagentOutcomes(ctx, sub.ID); err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("outcomes = %+v, %v", got, err)
 	}
 	awaits(true)
 

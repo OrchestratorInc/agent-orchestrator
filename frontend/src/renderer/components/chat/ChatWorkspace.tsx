@@ -7470,14 +7470,10 @@ const TurnGroup = memo(function TurnGroup({
 	// Questions, errors, and system warnings stay readable after the turn settles, and
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
-	// So does a subagent team while a child still works past the turn; once every
-	// child is done, the team folds into "Worked for" with the rest of the work.
-	const teamWorking = (run: TimelineRun) =>
-		run.kind === "subagents" &&
-		run.items.some((launch) => isUnfinished(readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped)));
+	// So does a subagent team, which says who did the work and opens each of them.
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || run.kind === "subagents" || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8311,7 +8307,7 @@ function foldBackground(groups: readonly TimelineGroup[], index: WorkerUpdateInd
 			? group.outcome ?? (queued?.has(group.turnId) || !known.has(group.turnId) ? { state: "completed" as const } : undefined)
 			: undefined;
 		const { steps, live, stopped } = groupSubagents(group);
-		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped).state === "working");
+		const teamWorking = group.items.some((item) => isSubagentLaunch(item) && isUnfinished(readSubagent(item, steps.get(item.id) ?? [], live.has(item.id), stopped)));
 		// A turn stays in view while a worker it spawned has not answered, as one does while
 		// a subagent it launched works: the worker's line is under the reply until then. One
 		// that ended before it answered keeps it until the next turn, since that line is where

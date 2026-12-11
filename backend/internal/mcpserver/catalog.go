@@ -571,7 +571,7 @@ var catalog = []catalogTool{
 		}}),
 	{
 		name: "session_read", title: "Read a session's turns",
-		desc: "Returns a session's turns, newest first: what was asked and what the agent answered. Use it to read a worker's result.",
+		desc: "Returns a session's turns, newest first: what was asked and what the agent answered. Use it to read a worker's result. With limit 1 it returns the whole answer; more turns are shortened.",
 		props: map[string]any{
 			"sessionId": otherSessionProp,
 			"limit":     intProp("Turns to return. Defaults to 5.", 1, 50),

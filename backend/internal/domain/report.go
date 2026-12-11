@@ -151,12 +151,14 @@ type ReportRecord struct {
 	FromSubagent bool
 }
 
-// SubagentOutcome is a subagent's newest turn and the last thing it said in it.
+// SubagentOutcome is one of a subagent's turns and the last thing it said in it.
 type SubagentOutcome struct {
 	TurnID       string
 	State        TurnState
 	ErrorMessage string
 	FinalMessage string
+	// FromUser is a turn a person asked for, or the task it was started with.
+	FromUser bool
 }
 
 // PendingInteraction is an approval or a question a chat waits on.

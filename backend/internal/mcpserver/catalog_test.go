@@ -592,10 +592,15 @@ func TestCapabilitiesLeavesOutAccountDetails(t *testing.T) {
 }
 
 func TestLongTurnsAreCutOnACharacterBoundary(t *testing.T) {
-	long := strings.Repeat("é", maxTurnTextChars)
+	long := strings.Repeat("é", maxToolResultChars)
+	whole := strings.Repeat("é", 2*maxTurnTextChars)
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2/history": fixed(200, `{"total":1,"turns":[{"agentResponse":"`+long+`"}]}`),
+		"GET /api/v1/sessions/ao-3/history": fixed(200, `{"total":1,"turns":[{"agentResponse":"`+whole+`"}]}`),
 	})
+	if text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-3"}); isError || !strings.Contains(text, whole) {
+		t.Fatalf("isError = %v, a single turn was cut", isError)
+	}
 	text, isError := callTool(t, "session_read", map[string]any{"sessionId": "ao-2"})
 	if isError || !strings.Contains(text, "[cut: ") || strings.Contains(text, "\ufffd") || strings.ContainsRune(text, '\uFFFD') {
 		t.Fatalf("isError = %v, text tail = %q", isError, text[len(text)-80:])

@@ -2560,10 +2560,15 @@ WHERE turn_id = sqlc.arg(turn_id)
 ORDER BY sequence DESC
 LIMIT 10;
 
--- name: SubagentOutcome :one
--- The turn of a subagent's newest message, and the last thing it said in it. A
--- turn without messages is an agent's own nested one.
+-- name: ListSubagentOutcomes :many
+-- A subagent's turns, oldest first, with who asked and the last thing it said in
+-- each. A turn without messages is an agent's own nested one.
 SELECT t.id, t.state, t.error_message,
+    CAST(COALESCE((
+        SELECT asked.origin = 'human' AND asked.sender_session_id = '' FROM conversation_messages asked
+        WHERE asked.turn_id = t.id AND asked.role = 'user'
+        ORDER BY asked.sequence LIMIT 1
+    ), 0) AS INTEGER) AS from_user,
     CAST(COALESCE((
         SELECT said.text FROM conversation_messages said
         WHERE said.turn_id = t.id AND said.role = 'assistant' AND trim(said.text) <> ''
@@ -2574,8 +2579,8 @@ JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.act
 JOIN conversation_turns t ON t.id = m.turn_id
 WHERE c.session_id = sqlc.arg(session_id)
   AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
-ORDER BY m.sequence DESC
-LIMIT 1;
+GROUP BY t.id
+ORDER BY MIN(m.sequence);
 
 -- name: ListPendingInteractions :many
 SELECT a.id, a.kind, a.summary FROM conversation_activities a

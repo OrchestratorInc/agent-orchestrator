@@ -155,29 +155,25 @@ describe("ChatWorkspace subagents", () => {
 		expect(await screen.findByRole("button", { name: /Searched for 1 pattern · Read 1 file/ })).toHaveAttribute("aria-expanded", "false");
 	});
 
-	it("folds a finished team into Worked for, where it opens onto its outcomes", async () => {
+	it("keeps a finished team in view, closed, under Worked for", async () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace snapshot={snapshot("completed")} />);
 
 		expect(screen.getByText("Both audits are summarized above.")).toBeInTheDocument();
-		const worked = screen.getByRole("button", { name: /Worked for/ });
-		expect(worked).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByRole("button", { name: /2 subagents/ })).not.toBeInTheDocument();
-
-		await user.click(worked);
-		const header = await screen.findByRole("button", { name: /2 subagents/ });
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		const header = screen.getByRole("button", { name: /2 subagents/ });
 		// The background child never handed back, so its outcome is unknown, not done,
 		// and the header's counts still add up to the team.
 		expect(within(header).getByText("1 done")).toBeInTheDocument();
 		expect(within(header).getByText("1 no report")).toBeInTheDocument();
-		// Like the turn's other folded work, the team starts closed; its header opens it.
+		// The team starts closed; its header opens it.
 		expect(header).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByRole("button", { name: /Audit: info pages/ })).not.toBeInTheDocument();
 		await user.click(header);
 		expect(within(await screen.findByRole("button", { name: /Audit: info pages/ })).getByText("No report")).toBeInTheDocument();
 	});
 
-	it("keeps a report the reader opened still open when the settled team folds into Worked for", async () => {
+	it("keeps a report the reader opened still open once the team settles", async () => {
 		const user = userEvent.setup();
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running")} />);
 		openTeam();
@@ -189,9 +185,6 @@ describe("ChatWorkspace subagents", () => {
 
 		rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
 
-		// Every child is done, so the team folds away under "Worked for" with the rest of
-		// the turn's work, and the reader's choices come along: the team and the report stay open.
-		await user.click(await screen.findByRole("button", { name: /Worked for/ }));
 		await waitFor(() => expect(screen.getAllByTestId("subagent-team")).toHaveLength(1));
 		expect(await screen.findByRole("button", { name: /Audit: testing gaps/ })).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByText("Report")).toBeInTheDocument();
@@ -235,9 +228,7 @@ describe("ChatWorkspace subagents", () => {
 
 		rerender(<ChatWorkspace snapshot={steered([firstCommand, handback("p2", 5, "tool-pages", "The FAQ never mentions shipping.")])} />);
 
-		// Done: the report reaches the launch before the steer, and the finished team
-		// folds into that part's "Worked for".
-		fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+		// Done: the report reaches the launch before the steer.
 		expect(within(screen.getByRole("button", { name: /1 subagent/ })).getByText("1 done")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /Audit: info pages/ })).toHaveTextContent("The FAQ never mentions shipping.");
 		expect(screen.queryByText("SubagentHandback")).not.toBeInTheDocument();
@@ -280,8 +271,6 @@ describe("ChatWorkspace subagents", () => {
 		rerender(<ChatWorkspace snapshot={pickedUp("completed", [command, report])} />);
 
 		// Done, with the report that arrived outside any turn, and nothing loose left behind.
-		// The finished team folds into its launch's turn's "Worked for".
-		fireEvent.click(screen.getAllByRole("button", { name: /Worked for/ })[0]!);
 		expect(within(screen.getByRole("button", { name: /1 subagent/ })).getByText("1 done")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /Audit: info pages/ })).toHaveTextContent("The FAQ never mentions shipping.");
 		expect(screen.queryByText("No report")).not.toBeInTheDocument();
@@ -368,7 +357,6 @@ describe("ChatWorkspace subagents", () => {
 
 		// The failure is the child's: its subagent says so, and the parent's turn does not
 		// read as failing.
-		fireEvent.click(screen.getAllByRole("button", { name: /Worked for/ })[0]!);
 		expect(within(screen.getByRole("button", { name: /1 subagent/ })).getByText("1 failed")).toBeInTheDocument();
 		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
 		expect(screen.queryByText(/Ran \d+ tool call/)).not.toBeInTheDocument();
@@ -569,8 +557,6 @@ describe("ChatWorkspace subagents", () => {
 
 		expect(screen.getByText("The agent stopped before this turn finished")).toBeInTheDocument();
 		expect(screen.queryByTestId("live-working-label")).not.toBeInTheDocument();
-		// No child is working, so the team folds into the turn's work like a finished one.
-		await user.click(screen.getByRole("button", { name: /Worked for/ }));
 		const header = await screen.findByRole("button", { name: /2 subagents/ });
 		expect(within(header).getByText("1 no report")).toBeInTheDocument();
 		await user.click(header);
@@ -639,7 +625,6 @@ describe("ChatWorkspace subagents", () => {
 		};
 		render(<ChatWorkspace snapshot={{ ...snapshot("completed", [switched]), harness: "opencode" }} />);
 
-		fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
 		openTeam();
 		const logo = screen.getByRole("button", { name: /Audit: info pages/ }).querySelector("img");
 		expect(logo).toHaveAttribute("src", claudeCodeLogo);
