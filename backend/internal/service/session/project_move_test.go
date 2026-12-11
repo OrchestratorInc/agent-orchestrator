@@ -45,7 +45,7 @@ func TestProjectMoveTakesAWorkerThatStartedMeanwhileThenHandsIntakeOver(t *testi
 	f.joins = &domain.Session{SessionRecord: domain.SessionRecord{ID: "web-3", DisplayName: "Plover", Kind: domain.KindWorker}}
 	st := f.moveProject()
 
-	if want := "here enabled=false|move web-orchestrator|move web-1|move web-2|move web-3"; strings.Join(f.calls, "|") != want {
+	if want := "here enabled=false|move web-orchestrator|move web-1|move web-2|move web-3|here enabled=false"; strings.Join(f.calls, "|") != want {
 		t.Fatalf("calls = %q, want %q", f.calls, want)
 	}
 	if st.State != "done" || st.Moved != 4 || st.Intake != "moved" || !strings.Contains(f.there, `"enabled":true`) {
@@ -71,9 +71,22 @@ func TestProjectMoveRunsIntakeHereAgainOnlyWhenItIsKnownToBeOffThere(t *testing.
 			st := f.moveProject()
 
 			// A lost answer to a write that landed leaves intake on there only.
-			if st.State != "done" || st.Intake != "failed" || f.intake.Enabled != (put == "refused") {
+			if st.State != "done" || (st.Intake == "moved") != (put == "lost") || f.intake.Enabled != (put == "refused") || f.intake.MoveHostID != "" {
 				t.Fatalf("status = %+v, intake here enabled=%v", st, f.intake.Enabled)
 			}
 		})
+	}
+}
+
+func TestProjectMoveRecoversIntakeAfterRestart(t *testing.T) {
+	f := newMoveFixture(t)
+	f.intake = domain.TrackerIntakeConfig{MoveHostID: "host-b", MoveProjectID: "other", Label: "ready"}
+	if st := f.moveProject(); st.Code != "INTAKE_MOVE_PENDING" || len(f.calls) != 0 || f.there != "" {
+		t.Fatalf("different target: %+v, calls %v, intake %s", st, f.calls, f.there)
+	}
+	f.intake.MoveProjectID = "web-b"
+	st := f.moveProject()
+	if st.Intake != "moved" || f.intake.Enabled || f.intake.MoveHostID != "" || !strings.Contains(f.there, `"label":"ready"`) || strings.Contains(f.there, "moveHostId") {
+		t.Fatalf("status = %+v, source %+v, destination %s", st, f.intake, f.there)
 	}
 }

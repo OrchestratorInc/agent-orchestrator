@@ -115,18 +115,26 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 		logger.Warn("project move stopped", "project", projectID, "destination", in.Destination.Label, "code", code, "error", message)
 	}
 	intake, err := intakes.TrackerIntake(ctx, projectID)
-	paused := err == nil && intake.Enabled
-	if paused {
+	resuming := !intake.Enabled && intake.MoveHostID != ""
+	if err == nil && resuming && (intake.MoveHostID != in.Destination.HostID || intake.MoveProjectID != in.ProjectID) {
+		fail("INTAKE_MOVE_PENDING", "Finish the pending issue intake move to its original destination first.")
+		return
+	}
+	if err == nil && intake.Enabled {
 		off := intake
 		off.Enabled = false
+		off.MoveHostID, off.MoveProjectID = in.Destination.HostID, in.ProjectID
 		err = intakes.SetTrackerIntake(ctx, projectID, off)
 	}
 	if err != nil {
 		fail("INTAKE_NOT_PAUSED", "Issue intake could not be turned off here, so no session moved.")
 		return
 	}
+	intake.Enabled = intake.Enabled || resuming
+	intake.MoveHostID, intake.MoveProjectID = "", ""
 	restore := func() {
-		if paused {
+		// After a restart the destination may already have enabled intake.
+		if intake.Enabled && !resuming {
 			_ = intakes.SetTrackerIntake(ctx, projectID, intake)
 		}
 	}
@@ -169,10 +177,15 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 		}
 	}
 	handedOver := ""
-	if paused {
+	if intake.Enabled {
 		handedOver = "moved"
 		if !intakeThere(ctx, intakes, projectID, in, intake) {
 			handedOver = "failed"
+		} else {
+			intake.Enabled = false
+			if err := intakes.SetTrackerIntake(ctx, projectID, intake); err != nil {
+				handedOver = "failed"
+			}
 		}
 	}
 	run.set(func(st *ProjectMoveStatus) { st.State, st.Current, st.Intake = "done", "", handedOver })
@@ -216,7 +229,14 @@ func intakeThere(ctx context.Context, intakes ProjectIntake, here domain.Project
 	// A write whose answer was lost may have landed: turn intake on here only when it is known to be off there.
 	if _, cfg, readErr := read(); readErr == nil {
 		var there domain.TrackerIntakeConfig
-		if json.Unmarshal(cfg["trackerIntake"], &there) != nil || !there.Enabled {
+		raw, present := cfg["trackerIntake"]
+		if present && json.Unmarshal(raw, &there) != nil {
+			return false
+		}
+		if there == intake {
+			return true
+		}
+		if !there.Enabled {
 			_ = intakes.SetTrackerIntake(ctx, here, intake)
 		}
 	}
