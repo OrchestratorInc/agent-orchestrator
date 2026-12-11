@@ -165,7 +165,9 @@ import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/ca
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
-import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import { isComposerShown, noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import { dragReferenceFor } from "../../lib/drag-references";
+import { registerPaneDropTarget } from "../../lib/pane-drag";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
@@ -3201,6 +3203,39 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!canAttach) return;
 		return registerComposerDropTarget(dropTarget);
 	}, [canAttach, dropTarget]);
+
+	// A session or pull request row dragged out of its list (see
+	// lib/drag-references) lands here as the chip the `@` menu puts in. It ranks
+	// above the split, so a row over a pane's composer mentions it there and
+	// anywhere else in the pane splits.
+	const chipDropRef = useRef({ open: false, ownSessionId: draftSessionId, label: "" });
+	chipDropRef.current = { open: !disabled && !typingLocked, ownSessionId: draftSessionId, label: t("composer.dropReference") };
+	useEffect(() => registerPaneDropTarget({
+		priority: 20,
+		canDrag: (key) => {
+			const reference = dragReferenceFor(key);
+			const { open, ownSessionId } = chipDropRef.current;
+			return Boolean(reference && open && !(reference.kind === "session" && reference.sessionId === ownSessionId));
+		},
+		resolve: (key, x, y) => {
+			const reference = dragReferenceFor(key);
+			const form = formRef.current;
+			if (!reference || !form || !isComposerShown(form)) return null;
+			const box = form.getBoundingClientRect();
+			if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+			return {
+				rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+				label: chipDropRef.current.label,
+				id: "composer",
+				commit: () => {
+					editor.current?.insertChip(reference.kind === "session"
+						? { kind: "session", href: reference.href, title: reference.title, provider: reference.provider }
+						: reference);
+					editor.current?.focus();
+				},
+			};
+		},
+	}), []);
 
 	// Only modifier transitions re-render: React bails out when the value is unchanged.
 	useEffect(() => {

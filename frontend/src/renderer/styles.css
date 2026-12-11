@@ -8112,6 +8112,7 @@ body.is-pane-dragging webview {
 
 [data-pane-drag-source] [data-terminal-tab-frame],
 [data-pane-drag-source] [data-pane-drag-chip],
+[data-pane-drag-source][data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
 	opacity: 0.4;
 	transition: opacity var(--duration-fast) var(--ease-out);
@@ -8153,6 +8154,11 @@ body.is-pane-dragging webview {
 
 .pane-drag-ghost.center-panel-shell--tab-pills > [data-terminal-tab-frame]::after {
 	content: none;
+}
+
+/* A list row (a sidebar session) lifts as the rounded row it is. */
+.pane-drag-ghost[data-row] {
+	border-radius: var(--radius-lg);
 }
 
 .pane-drag-ghost[data-lifted] {

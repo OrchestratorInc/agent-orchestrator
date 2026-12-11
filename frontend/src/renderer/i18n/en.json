@@ -3722,6 +3722,7 @@
 	"splitPane.dropJoin": "Release to show it next to this tab",
 	"splitPane.dropSplit": "Release to split here",
 	"splitPane.dropUnsplit": "Release to make it its own tab again",
+	"composer.dropReference": "Release to mention it in the message",
 	"splitPane.group": "Split: {{names}}",
 	"splitPane.label": "Split pane",
 	"splitPane.noRoom": "No room for another pane here",

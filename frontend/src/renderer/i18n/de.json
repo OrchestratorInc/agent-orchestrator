@@ -3178,6 +3178,7 @@
 	"splitPane.dropJoin": "Loslassen, um es neben diesem Tab anzuzeigen",
 	"splitPane.dropSplit": "Loslassen, um hier zu teilen",
 	"splitPane.dropUnsplit": "Loslassen, um daraus wieder einen eigenen Tab zu machen",
+	"composer.dropReference": "Loslassen, um es in der Nachricht zu erwähnen",
 	"splitPane.group": "Geteilt: {{names}}",
 	"splitPane.label": "Geteilter Bereich",
 	"splitPane.noRoom": "Kein Platz für einen weiteren Bereich",

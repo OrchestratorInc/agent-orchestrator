@@ -3245,6 +3245,7 @@
 	"splitPane.dropJoin": "Relâchez pour l’afficher à côté de cet onglet",
 	"splitPane.dropSplit": "Relâchez pour diviser ici",
 	"splitPane.dropUnsplit": "Relâchez pour en refaire un onglet à part",
+	"composer.dropReference": "Relâchez pour le mentionner dans le message",
 	"splitPane.group": "Scindé : {{names}}",
 	"splitPane.label": "Volet scindé",
 	"splitPane.noRoom": "Pas de place pour un autre volet ici",

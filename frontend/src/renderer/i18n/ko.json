@@ -3178,6 +3178,7 @@
 	"splitPane.dropJoin": "놓으면 이 탭 옆에 표시",
 	"splitPane.dropSplit": "놓으면 여기서 분할",
 	"splitPane.dropUnsplit": "놓으면 다시 독립된 탭으로 만들기",
+	"composer.dropReference": "놓으면 메시지에서 언급",
 	"splitPane.group": "분할: {{names}}",
 	"splitPane.label": "분할 창",
 	"splitPane.noRoom": "여기에는 창을 더 열 공간이 없습니다",

@@ -3245,6 +3245,7 @@
 	"splitPane.dropJoin": "Solte para mostrá-lo ao lado desta aba",
 	"splitPane.dropSplit": "Solte para dividir aqui",
 	"splitPane.dropUnsplit": "Solte para torná-lo uma aba própria de novo",
+	"composer.dropReference": "Solte para mencioná-lo na mensagem",
 	"splitPane.group": "Dividido: {{names}}",
 	"splitPane.label": "Painel dividido",
 	"splitPane.noRoom": "Não há espaço para outro painel aqui",

@@ -3237,6 +3237,7 @@
 	"splitPane.dropJoin": "松开后显示在此标签页旁边",
 	"splitPane.dropSplit": "松开后在此处拆分",
 	"splitPane.dropUnsplit": "松开后恢复为独立标签页",
+	"composer.dropReference": "松开后在消息中提及",
 	"splitPane.group": "拆分：{{names}}",
 	"splitPane.label": "拆分窗格",
 	"splitPane.noRoom": "这里没有空间再放一个窗格",

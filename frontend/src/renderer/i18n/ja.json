@@ -3178,6 +3178,7 @@
 	"splitPane.dropJoin": "離すとこのタブの隣に表示",
 	"splitPane.dropSplit": "離すとここで分割",
 	"splitPane.dropUnsplit": "離すと独立したタブに戻す",
+	"composer.dropReference": "離すとメッセージで言及",
 	"splitPane.group": "分割: {{names}}",
 	"splitPane.label": "分割ペイン",
 	"splitPane.noRoom": "ここにはこれ以上ペインを置けません",

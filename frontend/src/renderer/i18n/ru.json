@@ -3799,6 +3799,7 @@
 	"splitPane.dropJoin": "Отпустите, чтобы показать рядом с этой вкладкой",
 	"splitPane.dropSplit": "Отпустите, чтобы разделить здесь",
 	"splitPane.dropUnsplit": "Отпустите, чтобы снова сделать отдельной вкладкой",
+	"composer.dropReference": "Отпустите, чтобы упомянуть в сообщении",
 	"splitPane.group": "Разделено: {{names}}",
 	"splitPane.label": "Разделённая панель",
 	"splitPane.noRoom": "Здесь нет места для ещё одной панели",

@@ -3245,6 +3245,7 @@
 	"splitPane.dropJoin": "Suelta para mostrarlo junto a esta pestaña",
 	"splitPane.dropSplit": "Suelta para dividir aquí",
 	"splitPane.dropUnsplit": "Suelta para convertirlo de nuevo en su propia pestaña",
+	"composer.dropReference": "Suelta para mencionarlo en el mensaje",
 	"splitPane.group": "Dividido: {{names}}",
 	"splitPane.label": "Panel dividido",
 	"splitPane.noRoom": "No hay espacio para otro panel aquí",

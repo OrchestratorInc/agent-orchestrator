@@ -3722,6 +3722,7 @@
 	"splitPane.dropJoin": "Bu sekmenin yanında göstermek için bırakın",
 	"splitPane.dropSplit": "Burayı bölmek için bırakın",
 	"splitPane.dropUnsplit": "Yeniden ayrı bir sekme yapmak için bırakın",
+	"composer.dropReference": "Mesajda anmak için bırakın",
 	"splitPane.group": "Bölünmüş: {{names}}",
 	"splitPane.label": "Bölünmüş panel",
 	"splitPane.noRoom": "Burada başka bir bölmeye yer yok",
