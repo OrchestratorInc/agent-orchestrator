@@ -338,6 +338,24 @@ func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "Nope"}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
 		t.Fatalf("open of an unknown device err = %v, want NO_DEVICE_AVAILABLE", err)
 	}
+	// Named without a platform, where the project (or the default order)
+	// would pick iOS first: the phone's own platform wins.
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	for _, name := range []string{"69101XEA33V537", "Google Pixel 10a"} {
+		lease, err := svc.Open(ctx, "s-3", OpenRequest{DeviceID: name})
+		if err != nil || lease.Device.ID != "69101XEA33V537" {
+			t.Fatalf("open %q without a platform: lease %+v, err %v", name, lease.Device, err)
+		}
+		if err := svc.Close(ctx, "s-3", "", false); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+	}
+	// An explicit platform still holds.
+	if _, err := svc.Open(ctx, "s-4", OpenRequest{Platform: ports.DevicePlatformIOS, DeviceID: "69101XEA33V537"}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
+		t.Fatalf("open as iOS err = %v, want NO_DEVICE_AVAILABLE", err)
+	}
 }
 
 // An agent told there is no free emulator learns it can use the phone.
