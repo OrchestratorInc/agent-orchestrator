@@ -4,10 +4,14 @@ package browser
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -22,8 +26,16 @@ var actions = map[string]struct{}{
 	"network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {},
 	"devtools-open": {}, "devtools-close": {}, "target": {}, "profile": {},
-	"fill-secret": {}, "login": {},
+	"fill-secret": {}, "login": {}, "app-highlight": {},
 }
+
+// AppHighlightTargets are the parts of the desktop app `ao app highlight` can
+// outline. Named, not CSS selectors, so a redesign cannot break an agent's
+// prompt; each is a data-ao-target attribute in the renderer.
+var AppHighlightTargets = []string{"add-project", "new-session", "new-chat", "board", "settings-agents", "mobile-pair", "cloud-sign-in"}
+
+// AppHighlightNoteMax caps the note shown beside the outline, in characters.
+const AppHighlightNoteMax = 80
 
 type sessionReader interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
@@ -120,6 +132,19 @@ func (s *Service) Execute(
 	}
 	if action == "target" {
 		result, err := s.target(sessionID, args)
+		return result, action, err
+	}
+	if action == "app-highlight" {
+		if session.RequestedOutput != domain.RequestedOutputOnboarding {
+			return browserruntime.Result{}, action, apierr.Forbidden("APP_HIGHLIGHT_FORBIDDEN", "Only onboarding chat sessions can highlight the desktop app")
+		}
+		// Outlines part of the desktop app itself, never a page: always the
+		// desktop runtime, whichever browser the session drives, and nothing
+		// to approve since it only draws.
+		if err := validateAppHighlight(args); err != nil {
+			return browserruntime.Result{}, action, err
+		}
+		result, err := s.runtime.Execute(ctx, sessionID, action, args)
 		return result, action, err
 	}
 	target := s.targetFor(sessionID)
@@ -242,4 +267,18 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 		return domain.Session{}, apierr.Forbidden("BROWSER_CAPABILITY_INVALID", "Browser capability is invalid")
 	}
 	return session, nil
+}
+
+func validateAppHighlight(args map[string]interface{}) error {
+	target, _ := args["target"].(string)
+	if !slices.Contains(AppHighlightTargets, target) {
+		return apierr.Invalid("INVALID_ARGUMENT", "target must be one of: "+strings.Join(AppHighlightTargets, ", "), nil)
+	}
+	if note, ok := args["note"]; ok {
+		text, isString := note.(string)
+		if !isString || utf8.RuneCountInString(text) > AppHighlightNoteMax {
+			return apierr.Invalid("INVALID_ARGUMENT", fmt.Sprintf("note must be text of at most %d characters", AppHighlightNoteMax), nil)
+		}
+	}
+	return nil
 }

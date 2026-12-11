@@ -78,6 +78,8 @@ export type SpawnComposerControlsProps = {
 	onChooseFile: () => void;
 	/** Takes images pasted into the prompt field; null while they can't be attached. */
 	onPasteImages?: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null;
+	/** Attaching is off: the chosen target can't take files (Cloud on a plan without them, or outside Chat). */
+	attachDisabled?: boolean;
 	/** Dictation into the prompt: tap to start, tap again to finish. */
 	voice: SpawnComposerVoice;
 	/** The task's prompt, written in the composer's field. */

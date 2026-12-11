@@ -3,13 +3,13 @@ package lifecycle
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -395,6 +395,10 @@ func (m *Manager) reviewDoneMessage(ctx context.Context, run domain.ReviewRun) (
 	return msg, true, nil
 }
 
+// formatReviewDoneNotice writes the fixed line format that the chat renderer parses
+// in frontend/src/renderer/components/chat/AutomationMessage.tsx (readReviewDone).
+// Update that parser alongside any new or changed fields here (and in reviewDoneMessage)
+// so notices do not fall back to the raw automation card.
 func formatReviewDoneNotice(run domain.ReviewRun) string {
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "AO review done: %s\nPR: %s\nReviewed commit: %s\nRun: %s", reviewDoneVerdict(run), domain.SanitizeControlChars(run.PRURL), domain.SanitizeControlChars(run.TargetSHA), run.ID)
@@ -406,15 +410,25 @@ func formatReviewDoneNotice(run domain.ReviewRun) string {
 	}
 	if run.Status != domain.ReviewRunCompleted {
 		reason := strings.TrimSpace(domain.SanitizeControlChars(run.Body))
-		if reason == "" {
-			switch run.Status {
-			case domain.ReviewRunFailed:
-				reason = strings.ReplaceAll(string(run.FailureReason), "_", " ")
-			case domain.ReviewRunCancelled:
+		failureType := ""
+		switch run.Status {
+		case domain.ReviewRunFailed:
+			failureType = strings.ReplaceAll(string(run.FailureReason), "_", " ")
+		case domain.ReviewRunCancelled:
+			if reason == "" {
 				reason = string(run.CancelledBy)
-			case domain.ReviewRunSuperseded:
+			}
+		case domain.ReviewRunSuperseded:
+			if reason == "" {
 				reason = domain.ReviewRunSupersededReason
 			}
+		}
+		// Keep the failure type even when a body detail is available, so the
+		// worker always knows the reviewer never submitted (P3).
+		if failureType != "" && reason != "" && failureType != reason {
+			reason = failureType + ": " + reason
+		} else if reason == "" {
+			reason = failureType
 		}
 		if r := []rune(reason); len(r) > reviewNoticeBodyLimit {
 			reason = string(r[:reviewNoticeBodyLimit]) + "…"

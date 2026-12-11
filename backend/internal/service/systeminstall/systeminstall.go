@@ -10,7 +10,6 @@ package systeminstall
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -710,7 +711,7 @@ func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	if IsAgentTarget(target) {
 		return s.StartAgent(ctx, target, "")
@@ -792,7 +793,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, err
 	}
 	if !operation.valid() {
-		return Job{}, fmt.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
+		return Job{}, errors.Errorf("%w: unknown install operation %q", ErrInstallMethod, operation)
 	}
 	if expected != "" {
 		if _, ok := parseUpdateVersion(expected); !ok || operation != AgentOperationUpdate {
@@ -800,7 +801,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		}
 	}
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
 	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
@@ -1101,7 +1102,7 @@ func (s *Service) Status(ctx context.Context, target Target) (Job, error) {
 		return Job{}, err
 	}
 	if !Valid(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown target %q", target)
 	}
 	s.mu.Lock()
 	inMemory, ok := s.jobs[target]
@@ -1212,7 +1213,7 @@ func (s *Service) Recover(ctx context.Context) error {
 // Verify starts adapter-backed verification without rerunning an installer.
 func (s *Service) Verify(ctx context.Context, target Target) (Job, error) {
 	if !IsAgentTarget(target) {
-		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
+		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	s.mu.Lock()
 	if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {
@@ -1299,7 +1300,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("systeminstall: drain workers: %w", ctx.Err())
+		return errors.Errorf("systeminstall: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -1494,7 +1495,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			if err != nil {
 				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
 				if runErr == nil && ctx.Err() == nil {
-					runErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
+					runErr = errors.Errorf("%s: %w", strings.Join(argv, " "), err)
 				}
 			}
 		}
@@ -1741,7 +1742,7 @@ func (s *Service) persistJob(ctx context.Context, job Job) error {
 		return nil
 	}
 	if job.StartedAt == nil {
-		return fmt.Errorf("systeminstall: persist job without startedAt")
+		return errors.Errorf("systeminstall: persist job without startedAt")
 	}
 	updatedAt := *job.StartedAt
 	if job.UpdatedAt != nil {

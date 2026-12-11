@@ -9,7 +9,7 @@ const fixtures = vi.hoisted(() => ({
 	openGitHub: vi.fn(),
 }));
 vi.mock("react-native", () => ({
-	View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
+	View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Image: "Image",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
 vi.mock("expo-router", () => ({ router: { push: fixtures.push } }));
@@ -24,8 +24,9 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
-import { ConversationHarness, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
+import type { ConversationMessage } from "./types";
 
 const update = (key: string, sessionId: string): WorkerUpdate => ({ key, state: "done", name: sessionId, sessionId, projectId: "p", body: "Done.", createdAt: "2026-10-27T10:00:00Z" });
 
@@ -150,4 +151,96 @@ it("leaves settled rows alone when the store changes nothing they show", async (
 	fixtures.app.sessions = [{ id: "w-1", projectId: "p", harness: "opencode" }];
 	await act(async () => storeTick());
 	expect(logos()).toEqual(["opencode", "opencode"]);
+});
+
+const PR_URL = "https://github.com/o/r/pull/9342";
+const nudge = (id: string, author: string, path: string, at: string): ConversationMessage => ({
+	kind: "message", id, sequence: 1, revision: 0, role: "user", origin: "automation", streaming: false, createdAt: "2026-11-29T10:00:00.123Z",
+	text: [
+		`The following 1 unresolved review comment(s) are on PR #9342 "fix(mobile): end bounce" (a → main) as of just now. Newest comment posted at ${at}.`,
+		"",
+		`1. ${path} (@${author}):`,
+		`Comment by ${author}.`,
+		"",
+		"Address each comment and push fixes.",
+		`PR: ${PR_URL}`,
+	].join("\n"),
+});
+const ci: ConversationMessage = {
+	...nudge("ci", "x", "a.ts:1", "2026-11-29T09:00:00Z"),
+	text: ["CI is failing on PR #9342.", "", "Failed: lint (failed)", "", "Use the included log tail and failure URL first.", `PR: ${PR_URL}`].join("\n"),
+};
+
+async function drawLine(messages: ConversationMessage[], queued?: boolean) {
+	await act(async () => { renderer = create(<PullRequestFeedbackLine messages={messages} queued={queued} />); });
+}
+const line = () => renderer!.root.findByProps({ testID: "pull-request-feedback" });
+
+it("draws a PR's queued comments as one line: counts, reviewers people first, and when it goes", async () => {
+	await drawLine([
+		nudge("1", "coderabbitai[bot]", "b.ts:4", "2026-11-29T09:00:00Z"),
+		nudge("2", "Prasad-D-Ware", "a.ts:2", "2026-11-29T09:05:00Z"),
+		nudge("3", "coderabbitai[bot]", "a.ts:9", "2026-11-29T09:01:00Z"),
+		nudge("4", "coderabbitai[bot]", "c.ts:1", "2026-11-29T09:02:00Z"),
+	], true);
+	// "PC": the avatars' initials, drawn under the pictures until they load.
+	expect(textOf(line())).toBe("4 comments fromPCPrasad-D-Ware and coderabbitaion#9342·after this turn");
+	expect(renderer!.root.findAll((node) => (node.type as unknown) === "Image").map((node) => node.props.source.uri)).toEqual([
+		"https://github.com/Prasad-D-Ware.png?size=64",
+		"https://github.com/coderabbitai.png?size=64",
+	]);
+	expect(renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-comment")).toEqual([]);
+});
+
+it("opens onto every comment, file by file, then the failing checks", async () => {
+	await drawLine([nudge("1", "coderabbitai[bot]", "b.ts:4", "2026-11-29T09:00:00Z"), nudge("2", "Prasad-D-Ware", "a.ts:2", "2026-11-29T09:05:00Z"), ci]);
+	const toggle = line().findAll((node) => (node.type as unknown) === "Pressable")[0]!;
+	expect(toggle.props.accessibilityLabel).toMatch(/^2 comments from Prasad-D-Ware and coderabbitai and 1 failing check on #9342, \S/);
+	await act(async () => toggle.props.onPress());
+	expect(renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-comment" && (node.type as unknown) === "View")).toHaveLength(2);
+	const opened = textOf(line());
+	expect(opened.indexOf("a.ts:2")).toBeLessThan(opened.indexOf("b.ts:4"));
+	expect(opened.indexOf("b.ts:4")).toBeLessThan(opened.indexOf("lint"));
+	// With no Files here, a comment's file opens the PR's changed files.
+	const where = line().findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Open a.ts")[0]!;
+	await act(async () => where.props.onPress());
+	expect(fixtures.openGitHub).toHaveBeenCalledWith(`${PR_URL}/files`);
+});
+
+it("keeps an expanded comment expanded when a new comment sorts in above it", async () => {
+	const b = nudge("1", "coderabbitai[bot]", "b.ts:4", "2026-11-29T09:00:00Z");
+	await drawLine([b], true);
+	await act(async () => line().findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
+	const row = (file: string) => renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-comment" && (node.type as unknown) === "View" && textOf(node).includes(file))[0]!;
+	// Lay the comment out taller than its fold, then open the fold.
+	const [outer, inner] = row("b.ts:4").findAll((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
+	await act(async () => outer!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 100 } } }));
+	await act(async () => inner!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 600 } } }));
+	const fold = () => row("b.ts:4").findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityState?.expanded !== undefined)[0]!;
+	await act(async () => fold().props.onPress());
+	expect(textOf(row("b.ts:4"))).toContain("Show less");
+	await act(async () => renderer!.update(<PullRequestFeedbackLine messages={[b, nudge("2", "Prasad-D-Ware", "a.ts:2", "2026-11-29T09:05:00Z")]} queued />));
+	// a.ts now sorts first; the fold that was opened is still b.ts's.
+	expect(textOf(line()).indexOf("a.ts:2")).toBeLessThan(textOf(line()).indexOf("b.ts:4"));
+	expect(textOf(row("b.ts:4"))).toContain("Show less");
+	expect(textOf(row("a.ts:2"))).not.toContain("Show");
+});
+
+it("drops the dot before the time when the time wraps onto its own line", async () => {
+	await drawLine([nudge("1", "coderabbitai[bot]", "a.ts:1", "2026-11-29T09:00:00Z")], true);
+	const parts = line().findAll((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
+	const [pr, state] = parts;
+	const dot = () => state!.findAll((node) => (node.type as unknown) === "Text" && node.props.children === "·")[0]!;
+	const faded = () => [dot().props.style].flat(Infinity).some((style: { opacity?: number } | false) => style && style.opacity === 0);
+	const place = async (part: typeof pr, y: number) => act(async () => part!.props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 100, height: 17 } } }));
+	await place(pr, 0);
+	await place(state, 0);
+	expect(faded()).toBe(false);
+	await place(state, 19);
+	expect(faded()).toBe(true);
+});
+
+it("names a crowd of reviewers by count", async () => {
+	await drawLine(["a", "b", "c", "d"].map((author, index) => nudge(String(index), author, "a.ts:1", "2026-11-29T09:00:00Z")));
+	expect(textOf(line())).toContain("4 comments fromABC+14 reviewerson#9342");
 });

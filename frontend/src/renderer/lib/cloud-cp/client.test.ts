@@ -1,6 +1,24 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
 import { CloudCpAuthError, CloudCpError } from "./errors";
+import { CLOUD_RECOVERY_ENDPOINTS } from "../../../../../packages/shared/cloud/session-lifecycle";
+
+// Each startup recovery posts to the endpoint the shared session model names,
+// which the contract test checks against contracts/cloud/openapi.yaml.
+describe("Cloud startup recovery requests", () => {
+	it("post to the endpoints the shared model names", async () => {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ requested: true, session: { id: "s1" } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.requestWorkspaceCheckout("o", "s1");
+		await client.retrySessionStartup("o", "s1");
+		await client.restoreSession("o", "s1");
+		const url = (template: string) => `https://cloud.example.test/api/cloud/v1${template.replace("{orgId}", "o").replace("{sessionId}", "s1")}`;
+		expect((fetchImpl.mock.calls as unknown as Array<[string]>).map(([called]) => called)).toEqual([
+			url(CLOUD_RECOVERY_ENDPOINTS.workspace_checkout), url(CLOUD_RECOVERY_ENDPOINTS.startup_retry), url(CLOUD_RECOVERY_ENDPOINTS.restore),
+		]);
+	});
+});
 
 describe("Cloud control-plane interface transitions", () => {
 	it("preserves caller message ids for Cloud send retries and steering", async () => {
@@ -201,6 +219,36 @@ describe("cloud control-plane data retention", () => {
 	});
 });
 
+describe("cloud control-plane billing Checkout", () => {
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+	// A control plane decodes the Checkout body strictly: one without yearly billing refuses
+	// any interval field, so a monthly Checkout must send the plan alone, byte for byte.
+	it("sends the plan alone for monthly, and interval only for a yearly Checkout", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ url: "https://checkout.stripe.test/cs" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.createBillingCheckout("org-1", "starter");
+		await client.createBillingCheckout("org-1", "starter", { interval: "month" });
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		for (const [url, init] of calls) {
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/billing/checkout");
+			expect(init).toMatchObject({ method: "POST" });
+		}
+		expect(calls.map(([, init]) => init.body)).toEqual([
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "pro", interval: "year" }),
+		]);
+	});
+
+	it("surfaces a refused yearly Checkout with its code", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ error: "Unprocessable Entity", code: "UNKNOWN_PLAN", message: "This plan isn't sold yearly. Choose monthly billing." }, 422));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.createBillingCheckout("org-1", "starter", { interval: "year" })).rejects.toMatchObject({ status: 422, code: "UNKNOWN_PLAN" });
+	});
+});
+
 describe("cloud control-plane new-task model catalogs", () => {
 	it("loads the agent's catalog from the encoded organization route", async () => {
 		const catalog = { models: [{ id: "claude-sonnet-test", displayName: "Sonnet", default: true }], source: "release", cliVersion: "2.1.287" };
@@ -331,6 +379,10 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1");
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/settings");
 		expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH", body: JSON.stringify({ config: { autoReview: false } }) }));
+		const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+		expect(headers.get("X-AO-Client-Agents")).toBe("claude-code,codex,cursor,opencode,agy");
+		expect(headers.get("Authorization")).toBe("Bearer token");
+		expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-AO-Client-Agents")).toBe(false);
 	});
 	it("reads an organization's members from its encoded members route", async () => {
 		const members = [{ userId: "u-1", email: "asha@acme.dev", displayName: "Asha Rao", role: "owner", createdAt: "2026-11-01T00:00:00Z" }];
@@ -577,6 +629,67 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock).toHaveBeenNthCalledWith(7, expect.any(String), expect.objectContaining({ method: "PUT", body: JSON.stringify({
 			path: "src/App.tsx", content: "updated\n", expectedFileFingerprint: "fp1",
 		}) }));
+	});
+
+	it("calls the review view routes and threads a view through the existing review routes", async () => {
+		const fetchMock = vi.fn(async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		const tip = "a".repeat(40);
+		const base = "b".repeat(40);
+		const view = { prNumber: 12, sourceUrl: "https://github.com/acme/app/pull/12", expectedTipSha: tip, expectedBaseSha: base, commitShas: ["c1", "c2"] };
+
+		await client.getWorkspaceBranches("org", "s", { repository: "docs" });
+		await client.getWorkspaceHistory("org", "s", { branch: "origin/feat/x" });
+		await client.getWorkspaceHistory("org", "s", { prNumber: 12, sourceUrl: view.sourceUrl }, { repository: "docs" });
+		await client.getWorkspaceCommitSelection("org", "s", { branch: "feat/x", expectedTipSha: tip, commitShas: [] });
+		await client.getWorkspaceReviewDiffs("org", "s", { scope: "committed", paths: ["a.ts"], contextLines: 3, ignoreWhitespace: false, ...view });
+		await client.getWorkspaceReviewRevision("org", "s", { path: "a.ts", scope: "committed", side: "after", ...view });
+		await client.getWorkspaceReviewFile("org", "s", { path: "a.ts", scope: "committed", ...view });
+		await client.resolveFileReference("org", "s", { repository: "docs" } as Parameters<typeof client.resolveFileReference>[2]);
+
+		const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+		const prefix = "https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s";
+		const viewQuery = `prNumber=12&sourceUrl=${encodeURIComponent(view.sourceUrl).replace(/%20/g, "+")}&expectedTipSha=${tip}&expectedBaseSha=${base}&commitShas=c1&commitShas=c2`;
+		expect(calls.map(([url]) => url)).toEqual([
+			`${prefix}/workspace/branches?repository=docs`,
+			`${prefix}/workspace/history?branch=origin%2Ffeat%2Fx`,
+			`${prefix}/workspace/history?prNumber=12&sourceUrl=${encodeURIComponent(view.sourceUrl)}&repository=docs`,
+			`${prefix}/workspace/history/selection`,
+			`${prefix}/workspace/review/diffs`,
+			`${prefix}/workspace/review/revision?path=a.ts&scope=committed&side=after&${viewQuery}`,
+			`${prefix}/workspace/review/file?path=a.ts&scope=committed&${viewQuery}`,
+			`${prefix}/conversation/file-references/resolve`,
+		]);
+		expect(calls[3][1]).toMatchObject({ method: "POST" });
+		expect(JSON.parse(calls[3][1].body as string)).toEqual({ branch: "feat/x", expectedTipSha: tip, commitShas: [] });
+		expect(JSON.parse(calls[4][1].body as string)).toEqual({ scope: "committed", paths: ["a.ts"], contextLines: 3, ignoreWhitespace: false, ...view });
+		expect(calls[7][1]).toMatchObject({ method: "POST" });
+		expect(JSON.parse(calls[7][1].body as string)).toEqual({ repository: "docs" });
+	});
+
+	it("surfaces a worker without views as a typed 501", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_UNSUPPORTED", message: "unsupported" }), { status: 501, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceBranches("org", "s")).rejects.toMatchObject({ status: 501, code: "WORKSPACE_VIEW_UNSUPPORTED" });
+	});
+
+	// A first pull request fetch can outlast the load balancer: the control
+	// plane answers WORKSPACE_VIEW_PREPARING and keeps fetching, so the view is
+	// asked again after Retry-After.
+	it("asks again for a view the control plane is still preparing", async () => {
+		const preparing = () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } });
+		const history = { view: { kind: "pull_request", name: "#12", tipSha: "a", baseSha: "b", baseRef: "origin/main", rangeMode: "since_base" }, commits: [], commitsTruncated: false, rangeSummary: { files: 0, additions: 0, deletions: 0 } };
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(preparing())
+			.mockResolvedValueOnce(new Response(JSON.stringify(history), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceHistory("org", "s", { prNumber: 12 })).resolves.toEqual(history);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+
+		const stillPreparing = vi.fn(async () => preparing());
+		const giveUp = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: stillPreparing as typeof fetch });
+		await expect(giveUp.getWorkspaceBranches("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_VIEW_PREPARING" });
+		expect(stillPreparing).toHaveBeenCalledTimes(4);
 	});
 
 	it("posts restore intent for one deleted, encoded session", async () => {
@@ -873,6 +986,12 @@ describe("Cloud control-plane artifact share comments", () => {
 		await expect(client.markArtifactShareThreadSent("link", "t")).rejects.toMatchObject({ status: 403 });
 		expect(onForbidden).not.toHaveBeenCalled();
 	});
+
+	it("does not treat a link that is not shared with this person (403) as a stale organization", async () => {
+		const { client, onForbidden } = commentsClient(() => json({ code: "artifact_access_denied", message: "Not shared with you" }, 403));
+		await expect(client.viewArtifactShare("link")).rejects.toMatchObject({ status: 403, code: "artifact_access_denied" });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
 });
 
 describe("move export", () => {
@@ -903,5 +1022,90 @@ describe("move export", () => {
 		const error = await client.getSessionMoveExport("org", "s", "exp-1").catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(CloudCpError);
 		expect(error).toMatchObject({ status: 504, code: "MOVE_EXPORT_TIMED_OUT", details: { moveId: "exp-1", branchMayBePushed: true } });
+	});
+});
+
+describe("Cloud bring-your-own compute routes", () => {
+	it("call the org's compute routes, and a 403 there does not re-resolve the org", async () => {
+		const onForbidden = vi.fn();
+		const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+		const answers = [
+			json({ error: "forbidden", code: "ORG_ADMIN_REQUIRED", message: "admins only", requestId: "r" }, 403),
+			json({ providers: [] }),
+			json({ connections: [] }),
+			json({ id: "c-1" }),
+			json({ id: "c-1" }),
+			json({ id: "c-1" }, 202),
+			new Response(null, { status: 204 }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift()!);
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.createComputeConnection("o", { provider: "daytona", label: "D", config: {}, secrets: { apiKey: "k" } })).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(onForbidden).not.toHaveBeenCalled();
+		await client.listComputeProviders("o");
+		await client.listComputeConnections("o");
+		await client.updateComputeConnection("o", "c-1", { label: "D2" });
+		await client.validateComputeConnection("o", "c-1");
+		await client.prepareComputeConnection("o", "c-1");
+		await client.deleteComputeConnection("o", "c-1");
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		const base = "https://cloud.example.test/api/cloud/v1/orgs/o/compute";
+		expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+			`POST ${base}/connections`,
+			`GET ${base}/providers`,
+			`GET ${base}/connections`,
+			`PATCH ${base}/connections/c-1`,
+			`POST ${base}/connections/c-1/validate`,
+			`POST ${base}/connections/c-1/prepare`,
+			`DELETE ${base}/connections/c-1`,
+		]);
+	});
+
+	// Review 2026-12-05: the contract's force=true was unreachable from the app.
+	it("deletes with force when asked", async () => {
+		const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.deleteComputeConnection("o", "c-1", { force: true });
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+			"DELETE https://cloud.example.test/api/cloud/v1/orgs/o/compute/connections/c-1?force=true",
+		]);
+	});
+});
+
+describe("Cloud usage credits routes", () => {
+	// Review 2026-12-05: only owners and admins change running on credits; a
+	// member's 403 is the role's answer, not a stale org to re-resolve.
+	it("does not re-resolve the org on a refused change of running on credits", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: "Forbidden", code: "forbidden", message: "no", requestId: "r" }), {
+			status: 403, headers: { "Content-Type": "application/json" },
+		}));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.setCreditOverflow("o", true)).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/billing/credits/overflow");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ enabled: true }));
+	});
+});
+
+describe("the org's default cloud sandbox", () => {
+	// Bring-your-own compute follows the Coder flow: a connection is made the
+	// org's default through the same route, and a member's 403 is the role's.
+	it("makes a compute connection the default with defaultProvider byo, without re-resolving the org on a 403", async () => {
+		const onForbidden = vi.fn();
+		const answers = [
+			new Response(JSON.stringify({ providers: ["freestyle"], defaultProvider: "freestyle", defaultComputeConnectionId: "c-1" }), { status: 200, headers: { "Content-Type": "application/json" } }),
+			new Response(JSON.stringify({ error: "Forbidden", code: "ORG_ADMIN_REQUIRED", message: "admins", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }),
+		];
+		const fetchImpl = vi.fn(async () => answers.shift()!);
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).resolves.toMatchObject({ defaultComputeConnectionId: "c-1" });
+		await expect(client.putOrgDefaultComputeConnection("o", "c-1")).rejects.toMatchObject({ status: 403, code: "ORG_ADMIN_REQUIRED" });
+		expect(onForbidden).not.toHaveBeenCalled();
+		const calls = fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(`${calls[0]![1].method} ${calls[0]![0]}`).toBe("PUT https://cloud.example.test/api/cloud/v1/orgs/o/sandbox-provider");
+		expect(calls[0]![1].body).toBe(JSON.stringify({ defaultProvider: "byo", computeConnectionId: "c-1" }));
 	});
 });

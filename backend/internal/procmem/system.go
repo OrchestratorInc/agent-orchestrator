@@ -2,9 +2,10 @@ package procmem
 
 import (
 	"encoding/binary"
-	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // System is the host's memory and CPU headroom at one instant. It answers
@@ -193,7 +194,7 @@ func ParseVMStat(contents string) (VMStat, error) {
 		}
 	}
 	if stat.PageSize == 0 {
-		return VMStat{}, fmt.Errorf("procmem: vm_stat did not name a page size")
+		return VMStat{}, errors.Errorf("procmem: vm_stat did not name a page size")
 	}
 	return stat, nil
 }

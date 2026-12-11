@@ -33,6 +33,8 @@ export const settingsIcons = {
 	feature: { ios: "lightbulb", android: "lightbulb" },
 	// Orchestrator Cloud's page and its coding agents' pages.
 	organization: { ios: "building.2", android: "group" },
+	// Open a shared session, by the mark shared projects carry.
+	shared: symbols.shared,
 	// The organization's plan and its usage, on Orchestrator Cloud's page.
 	plan: { ios: "gauge.medium", android: "speed" },
 	usageWindow: { ios: "clock", android: "history" },
@@ -50,6 +52,11 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// An artifact's share link: publishing it, who can open it, and a page's files.
+	share: symbols.share,
+	notPublished: symbols.globe,
+	fileSize: symbols.file,
+	pageFiles: symbols.attach,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
@@ -95,6 +102,8 @@ export type SettingsValueRowProps = RowBase & {
 	tone?: SettingsTone;
 	/** Shows the platform's spinner in place of the value. */
 	loading?: boolean;
+	/** The value in full under the label, for a message too long for one line (Android always puts it there). */
+	wraps?: boolean;
 };
 
 /** An action that runs in place: a native button row. */
@@ -124,6 +133,11 @@ export type SettingsAccountRowProps = {
 	name: string;
 	email?: string;
 	avatar: ReactElement;
+	/** In place of the email: what is wrong with the account (a session that expired). */
+	status?: { label: string; tone?: SettingsTone };
+	/** The row's own action, named at its end; the whole row does it. */
+	action?: string;
+	onPress?: () => void;
 	loading?: boolean;
 	testID?: string;
 };
@@ -193,6 +207,8 @@ export type SettingsChoiceOption<T extends string> = SettingsOption<T> & {
 export type SettingsChoiceSectionProps<T extends string> = {
 	/** Names the choice for screen readers; the page title already shows it. */
 	label: string;
+	/** Heads the choices, on a page that holds more than this one choice. */
+	title?: string;
 	options: readonly SettingsChoiceOption<T>[];
 	selectedValue: T;
 	onValueChange(next: T): void;

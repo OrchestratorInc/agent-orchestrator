@@ -84,6 +84,47 @@ describe("useArtifactFrameEscape", () => {
 		expect(onEscape).not.toHaveBeenCalled();
 	});
 
+	it("dispatches one press once and calls back only the innermost surface holding the page", () => {
+		const outer = document.createElement("div"), inner = document.createElement("div");
+		outer.append(inner); document.body.append(outer);
+		const onOuter = vi.fn(), onInner = vi.fn();
+		render(<><Surface active container={() => outer} onEscape={onOuter} /><Surface active container={() => inner} onEscape={onInner} /></>);
+		expect(aoBridge.artifactEscape.onEscape).toHaveBeenCalledOnce();
+		focusFrameIn(inner);
+		const seen = vi.fn();
+		document.addEventListener("keydown", seen, true);
+		try { act(() => escape?.()); } finally { document.removeEventListener("keydown", seen, true); }
+		expect(seen).toHaveBeenCalledOnce();
+		expect(onInner).toHaveBeenCalledOnce(); expect(onOuter).not.toHaveBeenCalled();
+	});
+
+	it("calls back the enclosing surface when the page is outside the inner one", () => {
+		const outer = document.createElement("div"), inner = document.createElement("div");
+		outer.append(inner); document.body.append(outer);
+		const onOuter = vi.fn(), onInner = vi.fn();
+		render(<><Surface active container={() => outer} onEscape={onOuter} /><Surface active container={() => inner} onEscape={onInner} /></>);
+		focusFrameIn(outer);
+		act(() => escape?.());
+		expect(onOuter).toHaveBeenCalledOnce(); expect(onInner).not.toHaveBeenCalled();
+	});
+
+	it("dispatches nothing when the innermost surface leaves the Escape to the page", () => {
+		const outer = document.createElement("div"), inner = document.createElement("div");
+		outer.append(inner); document.body.append(outer);
+		const onOuter = vi.fn(), onInner = vi.fn(), leaves = vi.fn(() => true);
+		function Inner() {
+			useArtifactFrameEscape(true, () => inner, onInner, leaves);
+			return null;
+		}
+		render(<><Surface active container={() => outer} onEscape={onOuter} /><Inner /></>);
+		const page = focusFrameIn(inner);
+		const seen = vi.fn();
+		document.addEventListener("keydown", seen, true);
+		try { act(() => escape?.()); } finally { document.removeEventListener("keydown", seen, true); }
+		expect(leaves).toHaveBeenCalledWith(page);
+		expect(seen).not.toHaveBeenCalled(); expect(onInner).not.toHaveBeenCalled(); expect(onOuter).not.toHaveBeenCalled();
+	});
+
 	it("does not listen while inactive", () => {
 		const container = document.createElement("div");
 		document.body.append(container);

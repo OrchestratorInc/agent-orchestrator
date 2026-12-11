@@ -1,10 +1,21 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
+import type { ApprovalDecision, CloudApproval } from "../approvals/types";
+import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
 import type {
 	CloudArtifact,
 	CloudArtifactAccess,
+	CloudArtifactShareAccess,
+	CloudArtifactShareCompletedPart,
 	CloudArtifactShareList,
+	CloudArtifactSharePresignedPart,
+	CloudArtifactSharePublishResult,
+	CloudArtifactShareUpload,
+	CloudSessionPageFilesResult,
+	CloudSessionShareFile,
+	CloudArtifactShare,
 	CloudArtifactVersionSummary,
 	CloudAttachment,
 	CloudBillingSummary,
@@ -37,9 +48,24 @@ import type {
 	CloudWorkspaceTree,
 	CreateCloudSessionInput,
 	CreateCloudStandaloneAgentInput,
+	CloudComposerAnswer,
+	CloudMergeRequest,
+	CloudSessionChatSettings,
+	CloudSharedProject,
+	CloudSharedSessionParticipants,
+	CloudCreateShareGrantsRequest,
+	CloudTeamDetail,
+	CloudCreateShareLinkRequest,
+	CloudShareAccess,
+	CloudShareCandidate,
+	CloudShareEntry,
+	CloudShareLink,
+	CloudShareModeCap,
+	CloudShareRole,
 } from "./types";
 
-type Query = Record<string, string | number | boolean | undefined>;
+/** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
+type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
 	query?: Query;
@@ -63,13 +89,28 @@ export type CloudClientOptions = {
 	/** A fresh Idempotency-Key. Injected so tests need no native crypto. */
 	newKey: () => string;
 	/** A 403 usually means the selected organization is stale; the owner re-resolves it. */
-	onForbidden?: () => void;
+	onForbidden?: (url: string) => void;
 	/**
 	 * The organization's plan refused the request (402 PLAN_REQUIRED, a full
 	 * slot, a usage limit). Wherever it came from, the owner explains it once.
 	 */
-	onPlanRefused?: (error: CloudError) => void;
+	onPlanRefused?: (error: CloudError, url: string) => void;
 };
+
+/**
+ * The organization a request's address names (…/orgs/{id}/…), if any: a
+ * refusal from a session shared from another organization says nothing about
+ * the one the phone works in.
+ */
+export function requestOrgId(url: string): string | undefined {
+	const match = /\/api\/cloud\/v1\/orgs\/([^/?#]+)/.exec(url);
+	if (!match) return undefined;
+	try {
+		return decodeURIComponent(match[1]!);
+	} catch {
+		return match[1];
+	}
+}
 
 export type ListOptions = { cursor?: string; limit?: number; signal?: AbortSignal };
 
@@ -78,6 +119,19 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
 // The ticket route waits up to 8s for the agent terminal; the model list asks the live worker.
 const WORKER_TIMEOUT_MS = 45_000;
+/** Finalizing a link, or copying a Cloud session's file into one: Cloud may be moving a large file. */
+const SHARE_PUBLISH_TIMEOUT_MS = 15 * 60_000;
+// Until the event stream's headers arrive; the stream itself runs under its signal.
+const STREAM_OPEN_TIMEOUT_MS = 30_000;
+/**
+ * How long an attachment may take to go up: by its size, at a weak phone
+ * link's pace (about 400 kbit/s up) plus a minute to answer, never under two
+ * minutes, and at most the daemon's own upload limit. A fixed limit failed a
+ * large file on a slow link as "couldn't reach Orchestrator Cloud".
+ */
+export function uploadTimeoutMs(bytes: number): number {
+	return Math.min(11 * 60_000, Math.max(2 * 60_000, 60_000 + Math.ceil(bytes / 50_000) * 1_000));
+}
 
 function seg(value: string): string {
 	return encodeURIComponent(value);
@@ -85,7 +139,10 @@ function seg(value: string): string {
 
 function buildUrl(baseUrl: string, path: string, query?: Query): string {
 	let url = `${baseUrl}${CLOUD_API_PREFIX}${path}`;
-	const params = Object.entries(query ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== undefined && entry[1] !== "");
+	const params = Object.entries(query ?? {}).flatMap(([key, value]): Array<[string, string | number | boolean]> =>
+		value === undefined || value === "" ? []
+			: Array.isArray(value) ? value.map((item): [string, string] => [key, item])
+				: [[key, value as string | number | boolean]]);
 	if (params.length) url += `?${params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join("&")}`;
 	return url;
 }
@@ -97,6 +154,17 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
 	if (/^\d+$/.test(header)) return Number(header) * 1_000;
 	const at = Date.parse(header);
 	return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+/**
+ * A refusal whose body never finished: its status and retry-after came with
+ * the headers, so it is still that refusal (a 401 still the sign-in ending),
+ * only without the body's message and code.
+ */
+function refusalWithoutBody(response: Response): CloudError {
+	const message = `Orchestrator Cloud request failed (${response.status}).`;
+	if (response.status === 401) return new CloudAuthError(message, { status: 401 });
+	return new CloudError(message, { status: response.status, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
 
 async function errorFromResponse(response: Response): Promise<CloudError> {
@@ -131,7 +199,8 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
  */
 export function createCloudClient(options: CloudClientOptions) {
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
-	const doFetch: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+	// Unset, lib/request.ts sends with the global fetch.
+	const doFetch: typeof fetch | undefined = options.fetch;
 
 	// Checked once: the address is fixed for the client's life.
 	const addressSafe = cloudAddressIsSafe(baseUrl);
@@ -151,52 +220,54 @@ export function createCloudClient(options: CloudClientOptions) {
 		return token;
 	}
 
-	async function send(method: string, path: string, init: SendOptions = {}): Promise<Response> {
+	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
+	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
 		const token = await bearer();
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
-
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		if (init.signal?.aborted) controller.abort();
-		init.signal?.addEventListener("abort", abort);
-		const timer = setTimeout(abort, init.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-		let response: Response;
 		const startedAt = Date.now();
+		let answered = false;
+		let answer: Response | undefined;
+		const url = buildUrl(baseUrl, path, init.query);
 		try {
-			response = await doFetch(buildUrl(baseUrl, path, init.query), {
+			return await request(url, {
 				method,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
-				signal: controller.signal,
+				signal: init.signal,
+				timeoutMs: init.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+				fetch: doFetch,
+			}, async (response) => {
+				answered = true;
+				answer = response;
+				noteRequestAnswered(startedAt);
+				if (!response.ok) throw await refusal(response, url);
+				return read ? read(response) : response as unknown as T;
 			});
-			noteRequestAnswered(startedAt);
 		} catch (cause) {
 			if (init.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+			// A refusal, or an answer that didn't parse, is the control plane's word.
+			if (answered && !isTimeoutError(cause)) throw cause;
+			// A refusal's headers settle what it was, whatever became of its body.
+			if (answer && !answer.ok) throw refusalWithoutBody(answer);
 			throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
-		} finally {
-			clearTimeout(timer);
-			init.signal?.removeEventListener("abort", abort);
 		}
-		if (!response.ok) {
-			throw await refusal(response);
-		}
-		return response;
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
-	async function refusal(response: Response): Promise<CloudError> {
-		if (response.status === 403) options.onForbidden?.();
+	async function refusal(response: Response, url: string): Promise<CloudError> {
+		if (response.status === 403) options.onForbidden?.(url);
 		const error = await errorFromResponse(response);
-		if (isPlanRefusal(error)) options.onPlanRefused?.(error);
+		if (isPlanRefusal(error)) options.onPlanRefused?.(error, url);
 		return error;
 	}
 
-	async function json<T>(method: string, path: string, init?: SendOptions): Promise<T> {
-		const response = await send(method, path, init);
-		const text = await response.text();
-		return (text ? JSON.parse(text) : {}) as T;
+	function json<T>(method: string, path: string, init?: SendOptions): Promise<T> {
+		return send(method, path, init, async (response) => {
+			const text = await response.text();
+			return (text ? JSON.parse(text) : {}) as T;
+		});
 	}
 
 	const org = (orgId: string) => `/orgs/${seg(orgId)}`;
@@ -247,6 +318,86 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
+
+		// ---- Shared with the caller
+		/** Every project or session people in other organizations shared with the caller, by link, directly, or through a team. */
+		listSharedProjects: (signal?: AbortSignal) =>
+			json<{ shared: CloudSharedProject[] }>("GET", "/shared/projects", { signal }),
+		/** The sessions of a project shared with the caller that their grants reach. */
+		listSharedProjectSessions: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ sessions: CloudSession[] }>("GET", `${org(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal }),
+		/**
+		 * The people in each of these shared sessions, each with the role the
+		 * control plane enforces for them; a session nobody shared is left out.
+		 * At most MAX_PARTICIPANT_SESSIONS ids per call.
+		 */
+		listSessionParticipants: (orgId: string, sessionIds: readonly string[], signal?: AbortSignal) =>
+			json<{ sessions: CloudSharedSessionParticipants[] }>("GET", `${org(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal }),
+		/** Redeems a share link by its short code, or by the organization and token of a link from before codes. */
+		redeemShareLink: (target: { code: string } | { orgId: string; token: string }) =>
+			json<{ shared: CloudSharedProject }>("POST", "/share-links/redeem", { body: target }),
+
+		// ---- Sharing a session of one's own (the desktop's Share session)
+		/** Everyone with access to a session (sessionId) or a whole project: its owner and each grant. */
+		getShareAccess: (orgId: string, projectId: string, sessionId: string | undefined, signal?: AbortSignal) =>
+			json<CloudShareAccess>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares/access`, { query: { sessionId: sessionId || undefined }, signal }),
+		/** The workspace's teams and the people it knows that match what was typed. */
+		listShareCandidates: (orgId: string, query: string, signal?: AbortSignal) =>
+			json<{ candidates: CloudShareCandidate[] }>("GET", `${org(orgId)}/share-candidates`, { query: { q: query }, signal }),
+		/** Shares a session or a whole project directly with teams and people by email. */
+		createShareGrants: (orgId: string, projectId: string, body: CloudCreateShareGrantsRequest) =>
+			json<{ entries: CloudShareEntry[] }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/direct`, { body }),
+		/** Makes a team the caller owns, with people by email; those Cloud doesn't know join when they sign in. */
+		createTeam: (orgId: string, body: { name: string; members: Array<{ email: string }> }) =>
+			json<CloudTeamDetail>("POST", `${org(orgId)}/teams`, { body }),
+		updateShareEntry: (orgId: string, projectId: string, grantId: string, body: { role: CloudShareRole; modeCap?: CloudShareModeCap }) =>
+			json<{ entry: CloudShareEntry }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body }),
+		/** Stops a grant of any kind: a link redemption, a person, an email or a team. */
+		revokeShareGrant: (orgId: string, projectId: string, grantId: string) =>
+			send("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/grants/${seg(grantId)}/revoke`).then(() => undefined),
+		/** Makes a link; its URL is in this answer only (the control plane keeps a hash of its code). */
+		createShareLink: (orgId: string, projectId: string, body: CloudCreateShareLinkRequest) =>
+			json<{ link: CloudShareLink }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares`, { body }),
+		listShareLinks: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ links: CloudShareLink[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/shares`, { signal }),
+		/**
+		 * Turns a link off. With removeJoined, the people who joined by it lose
+		 * that access too, and the answer says how many grants that changed. A
+		 * plain revoke, or an older control plane, answers 204: removedGrants is absent.
+		 */
+		revokeShareLink: (orgId: string, projectId: string, linkId: string, removeJoined = false) =>
+			json<{ removedGrants?: unknown } | null>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/${seg(linkId)}/revoke`, removeJoined ? { body: { removeJoined: true } } : {})
+				.then((body): { removedGrants?: number } => (typeof body?.removedGrants === "number" ? { removedGrants: body.removedGrants } : {})),
+
+		// ---- A shared session's composer lease (only its holder may send or steer)
+		acquireComposer: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/acquire`),
+		/** Keeps the lease; `typing` says whether there was a keystroke since the last renewal. */
+		renewComposer: (orgId: string, sessionId: string, epoch: number, typing: boolean) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/renew`, { body: { epoch, typing } }),
+		releaseComposer: (orgId: string, sessionId: string, epoch: number) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/release`, { body: { epoch } }),
+		/** Gets in line for the lease. */
+		requestComposerTurn: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/queue`),
+		leaveComposerQueue: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("DELETE", `${session(orgId, sessionId)}/composer/queue`),
+		takeOverComposer: (orgId: string, sessionId: string) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/takeover`),
+		/** Shares the holder's draft and caret live; counts as a keystroke. */
+		publishComposerDraft: (orgId: string, sessionId: string, epoch: number, text: string, cursor: number) =>
+			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/draft`, { body: { epoch, text, cursor } }),
+		/** The owner's model and settings, which everyone's turns in the session run with. */
+		setSessionChatSettings: (orgId: string, sessionId: string, settings: CloudSessionChatSettings) =>
+			json<{ chatSettings: CloudSessionChatSettings }>("PUT", `${session(orgId, sessionId)}/chat-settings`, { body: settings }),
+
+		// ---- Merge requests: a guest asks a shared project's owner to merge
+		requestPullRequestMerge: (orgId: string, sessionId: string, number: number, prUrl: string) =>
+			json<{ mergeRequest: CloudMergeRequest }>("POST", `${session(orgId, sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, { body: { prUrl } }),
+		/** All of a project's merge requests for its owner; a guest's own for a guest. */
+		listProjectMergeRequests: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ mergeRequests: CloudMergeRequest[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/merge-requests`, { signal }),
+
 		createSession: (orgId: string, input: CreateCloudSessionInput, idempotencyKey = options.newKey()) =>
 			json<{ session: CloudSession }>("POST", `${org(orgId)}/sessions`, { body: input, idempotencyKey }),
 		/** One worker with no repository and no orchestrator; its own project comes back with it. */
@@ -258,24 +409,36 @@ export function createCloudClient(options: CloudClientOptions) {
 		 * holds after `after`, then each client event as it is committed. The body
 		 * streams until `signal` aborts or the control plane ends it.
 		 */
-		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal }): Promise<Response> => {
+		/** With `live`, the stream also carries session.live frames and lists the reader as present. */
+		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal; live?: boolean }): Promise<Response> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
+			let answer: Response | undefined;
+			const url = buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after), ...(input.live ? { live: "1" } : {}) });
 			try {
-				response = await nativeFetch(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
+				// Bounded until the stream opens, a refusal's body included; an
+				// accepted stream's body then runs until `signal` aborts.
+				return await request(url, {
 					method: "GET",
 					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
+					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
+					stream: true,
+					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					answer = response;
+					if (!response.ok) throw await refusal(response, url);
+					return response;
 				});
 			} catch (cause) {
 				if (input.signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
+				// A refusal's headers settle what it was, whatever became of its body.
+				if (answer && !answer.ok) throw refusalWithoutBody(answer);
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			return response;
 		},
 		/**
 		 * Uploads a file for a message to carry: its bytes, its plain file name,
@@ -284,23 +447,32 @@ export function createCloudClient(options: CloudClientOptions) {
 		uploadAttachment: async (orgId: string, sessionId: string, input: { name: string; bytes: Uint8Array; sha256: string; contentType: string; signal?: AbortSignal }): Promise<CloudAttachment> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
+			let answer: Response | undefined;
+			const url = buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name });
 			try {
-				response = await nativeFetch(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
+				// The answer, refusal or attachment, is read inside the upload's deadline.
+				return await request(url, {
 					method: "POST",
 					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
 					signal: input.signal,
+					timeoutMs: uploadTimeoutMs(input.bytes.byteLength),
+					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					answer = response;
+					if (!response.ok) throw await refusal(response, url);
+					const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
+					return attachment;
 				});
 			} catch (cause) {
 				if (input.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
+				// A refusal's headers settle what it was, whatever became of its body.
+				if (answer && !answer.ok) throw refusalWithoutBody(answer);
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
-			return attachment;
 		},
 		/** Where an attachment's bytes download from, with the header that reads them. */
 		attachmentRequest: async (orgId: string, sessionId: string, attachmentId: string): Promise<{ url: string; headers: Record<string, string> }> => ({
@@ -333,12 +505,22 @@ export function createCloudClient(options: CloudClientOptions) {
 		touchPresence: (orgId: string, sessionId: string) => send("POST", `${session(orgId, sessionId)}/presence`).then(() => undefined),
 		retryStartup: (orgId: string, sessionId: string) =>
 			json<{ session: CloudSession }>("POST", `${session(orgId, sessionId)}/startup-retry`),
+		/**
+		 * Ask the session's connected worker to prepare its workspace again: the
+		 * Retry for a checkout, Setup or agent start that failed after it checked
+		 * in. Refused with WORKER_UNAVAILABLE or WORKER_STARTING until a worker is up.
+		 */
+		requestWorkspaceCheckout: (orgId: string, sessionId: string) =>
+			json<{ requested: boolean }>("POST", `${session(orgId, sessionId)}/workspace/checkout`, { timeoutMs: WORKER_TIMEOUT_MS }),
 
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<CloudInterfaceTransitionStatus>("GET", `${session(orgId, sessionId)}/interface-transition`),
-		/** `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only). */
-		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string }, idempotencyKey = options.newKey()) =>
+		/**
+		 * `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only),
+		 * or the agent `targetHarness` names: that switches the session's agent, in `targetMode` (which may be its current one).
+		 */
+		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string; targetHarness?: string }, idempotencyKey = options.newKey()) =>
 			json<{ transition: CloudInterfaceTransition }>("POST", `${session(orgId, sessionId)}/interface-transition`, { body: input, idempotencyKey }),
 		cancelInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<{ ok: boolean }>("DELETE", `${session(orgId, sessionId)}/interface-transition`),
@@ -357,10 +539,15 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey }),
 		cancelTurn: (orgId: string, sessionId: string, turnId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/cancel`, { idempotencyKey: options.newKey() }),
-		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey()) =>
-			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text }, idempotencyKey }),
+		steerTurn: (orgId: string, sessionId: string, turnId: string, text: string, idempotencyKey = options.newKey(), composerEpoch?: number) =>
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/steer`, { body: { text, ...(composerEpoch !== undefined ? { composerEpoch } : {}) }, idempotencyKey }),
 		decideApproval: (orgId: string, sessionId: string, requestId: string, decisionId: string) =>
 			json<{ ok: boolean }>("POST", `${session(orgId, sessionId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId } }),
+		/** Agent browser actions waiting for a person's approval (#8601). */
+		listBrowserApprovals: (orgId: string, sessionId: string) =>
+			json<{ pending: CloudApproval[] }>("GET", `${session(orgId, sessionId)}/browser-approvals`),
+		decideBrowserApproval: (orgId: string, sessionId: string, approvalId: string, decision: ApprovalDecision) =>
+			json<{ id: string; decision: string }>("POST", `${session(orgId, sessionId)}/browser-approvals/${seg(approvalId)}/decide`, { body: { decision }, idempotencyKey: options.newKey() }),
 		listChatModels: (orgId: string, sessionId: string) =>
 			json<CloudChatModels>("GET", `${session(orgId, sessionId)}/chat-models`, { timeoutMs: WORKER_TIMEOUT_MS }),
 		/** The models a new task can pick for an agent, before any session exists. */
@@ -381,9 +568,10 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudSessionReviewState>("GET", `${session(orgId, sessionId)}/reviews`, { signal }),
 		/** Starts a review of every open pull request; `created` is false when each head was already reviewed. */
 		triggerSessionReviews: async (orgId: string, sessionId: string): Promise<CloudSessionReviewState & { created: boolean }> => {
-			const response = await send("POST", `${session(orgId, sessionId)}/reviews/trigger`, { timeoutMs: WORKER_TIMEOUT_MS });
-			const text = await response.text();
-			return { ...(JSON.parse(text || "{}") as CloudSessionReviewState), created: response.status === 201 };
+			return send("POST", `${session(orgId, sessionId)}/reviews/trigger`, { timeoutMs: WORKER_TIMEOUT_MS }, async (response) => {
+				const text = await response.text();
+				return { ...(JSON.parse(text || "{}") as CloudSessionReviewState), created: response.status === 201 };
+			});
 		},
 		cancelSessionReviews: (orgId: string, sessionId: string) =>
 			json<CloudSessionReviewState>("POST", `${session(orgId, sessionId)}/reviews/cancel`),
@@ -416,6 +604,36 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The person's public links to files; 404 where the control plane serves none. */
 		listArtifactShares: (signal?: AbortSignal) =>
 			json<CloudArtifactShareList>("GET", "/me/artifact-shares", { signal }),
+
+		// ---- Publishing a file as a share link. Only a person publishes: these
+		// run on a tap in the Share page, with the person's own sign-in. A
+		// machine's file is uploaded by its daemon to the presigned URLs these
+		// return (lib/artifactPublish.ts); the daemon never sees this token.
+		/** Starts a link's upload: a new document (project, feature, name) or an update of shareId. */
+		startArtifactShareUpload: (input: { name: string; size: number; sha256: string; project?: string; feature?: string; shareId?: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads", { body: input, signal }),
+		/** Starts one file an HTML page uses, under the page's upload. 404 where the control plane predates them. */
+		startArtifactShareFileUpload: (input: { uploadToken: string; path: string; size: number; sha256: string }, signal?: AbortSignal) =>
+			json<CloudArtifactShareUpload>("POST", "/me/artifact-shares/uploads/files", { body: input, signal }),
+		/** Presigns up to 100 parts; each URL signs its part's length and SHA-256. */
+		presignArtifactShareParts: (input: { uploadToken: string; parts: Array<{ partNumber: number; sha256: string }> }, signal?: AbortSignal) =>
+			json<{ parts: CloudArtifactSharePresignedPart[]; expiresAt: string }>("POST", "/me/artifact-shares/uploads/parts", { body: input, signal }),
+		completeArtifactShareFileUpload: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[] }, signal?: AbortSignal) =>
+			json<{ fileToken: string; path: string; expiresAt: string }>("POST", "/me/artifact-shares/uploads/files/complete", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Finishes the upload and publishes it: the link goes live here. */
+		finalizeArtifactShare: (input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[]; access?: CloudArtifactShareAccess; files?: Array<{ fileToken: string }> }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult>("POST", "/me/artifact-shares/finalize", { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		/** Discards an upload that was never finalized. */
+		abortArtifactShareUpload: (uploadToken: string) =>
+			send("POST", "/me/artifact-shares/uploads/abort", { body: { uploadToken } }).then(() => undefined),
+		/** Publishes a Cloud session's committed file: Cloud copies it, nothing is uploaded. Creator only. */
+		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
+			json<CloudArtifactSharePublishResult & { pageFiles?: CloudSessionPageFilesResult }>("POST", `${session(orgId, sessionId)}/artifacts/share`, { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
+		setArtifactShareAccess: (shareId: string, access: CloudArtifactShareAccess) =>
+			json<CloudArtifactShare>("PATCH", `/me/artifact-shares/${seg(shareId)}`, { body: { access } }),
+		/** Unpublishes a link: it stops serving at once. */
+		deleteArtifactShare: (shareId: string) =>
+			send("DELETE", `/me/artifact-shares/${seg(shareId)}`).then(() => undefined),
 		/** The signed prefix the session's artifact files load from, with no header. */
 		createArtifactAccess: (orgId: string, sessionId: string) =>
 			json<CloudArtifactAccess>("POST", `${session(orgId, sessionId)}/artifacts/access`),
@@ -447,6 +665,16 @@ export function createCloudClient(options: CloudClientOptions) {
 		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
 			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
+		/**
+		 * Finishes agy's Google sign-in, as the desktop does: the control plane
+		 * exchanges the loopback code with agy's OAuth client secret, which only it
+		 * holds, and answers with the google_oauth sign-in to save. Stores nothing.
+		 */
+		exchangeAgyGoogleSignIn: async (input: { code: string; codeVerifier: string; redirectUri: string }, signal?: AbortSignal) => {
+			const answer = await json<{ secret?: unknown }>("POST", "/me/providers/agy/google-sign-in", { body: input, signal, timeoutMs: 30_000 });
+			if (typeof answer.secret !== "string" || answer.secret === "") throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", "Orchestrator Cloud didn't return the Google sign-in. Try again.");
+			return answer.secret;
+		},
 
 		// ---- Notifications
 		listNotifications: (orgId: string, query: { status?: "unread" | "read" | "all"; cursor?: string; limit?: number } = {}) =>

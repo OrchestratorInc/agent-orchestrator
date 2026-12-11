@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -27,6 +29,33 @@ func (e adapterFailure) Error() string {
 }
 func (e adapterFailure) Unwrap() error        { return e.err }
 func (e adapterFailure) FailureCause() string { return e.cause }
+
+// A start error that leaks a configured env value is redacted; the adapter's
+// cause must survive that while the secret stays unreachable.
+func TestAgentStartCauseSurvivesRedaction(t *testing.T) {
+	env := map[string]string{"API_KEY": "sk-live-secret"}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"agent_error", adapterFailure{cause: "agent_error", err: errors.New(`ACP session/new: bad key sk-live-secret`)}, "agent_error"},
+		{"host_failed", adapterFailure{cause: "host_failed", err: errors.New("start chat host with sk-live-secret: connection refused")}, "host_failed"},
+		{"incompatible", adapterFailure{cause: "agent_error", err: fmt.Errorf("%w: ACP initialize: key sk-live-secret", ports.ErrChatDriverIncompatible)}, "incompatible"},
+	} {
+		redacted := agentlaunch.RedactError(tc.err, env)
+		if got := agentStartCause(redacted); got != tc.want {
+			t.Errorf("%s: agentStartCause(redacted) = %q, want %q", tc.name, got, tc.want)
+		}
+		if strings.Contains(redacted.Error(), "sk-live-secret") {
+			t.Errorf("%s: redacted message %q leaks the secret", tc.name, redacted.Error())
+		}
+		var original adapterFailure
+		if errors.As(redacted, &original) || errors.Unwrap(redacted) != nil {
+			t.Errorf("%s: original error is reachable through the redacted copy", tc.name)
+		}
+	}
+}
 
 // The worktree and agent-start buckets used to collapse into cause=other.
 // Each case is a failure the daemon can hit; the cause is from a closed list.

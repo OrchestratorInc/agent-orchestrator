@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PostHog } from "posthog-js/dist/module.full.no-external";
+import { autocapturePropertiesForElement } from "posthog-js/lib/src/autocapture";
 import {
 	automationPromptLengthBucket,
 	buildPostHogConfig,
@@ -23,6 +24,7 @@ import {
 	startDailyActiveHeartbeat,
 	withTelemetryContext,
 	releaseChannelFrom,
+	setDisabledEventsForTest,
 	versionChannelFrom,
 } from "./telemetry";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
@@ -135,9 +137,7 @@ describe("telemetry sanitizers", () => {
 
 		expect(config.persistence).toBe("memory");
 		expect(config.person_profiles).toBe("identified_only");
-		expect(config.autocapture).toBe(false);
 		expect(config.capture_performance).toBe(false);
-		expect(config.disable_session_recording).toBe(true);
 		expect(config.bootstrap).toEqual({
 			distinctID: "ins_stable-install-id",
 			isIdentifiedID: false,
@@ -313,21 +313,129 @@ describe("telemetry sanitizers", () => {
 	it("disables every billable PostHog product AO does not consume", () => {
 		const config = buildPostHogConfig("ins_stable-install-id");
 
-		// Replay is billed per recording, so it escapes the per-name rate limits
-		// in this module entirely. Disabling it client-side means the project-side
-		// toggle cannot switch it back on for shipped builds.
-		expect(config.disable_session_recording).toBe(true);
 		// Feature flags load (experiments); AO ships no surveys.
 		// Left out so an in-session opt-out can turn flags off through set_config.
 		expect(config).not.toHaveProperty("advanced_disable_flags");
 		expect(config.disable_surveys).toBe(true);
-		// Already-disabled capture paths that would otherwise autocapture volume.
-		expect(config.autocapture).toBe(false);
+		expect(config.capture_dead_clicks).toBe(false);
 		expect(config.capture_pageview).toBe(false);
 		expect(config.capture_exceptions).toBe(false);
 		expect(config.capture_performance).toBe(false);
 		// No window-wide scroll listener measuring scroll depth for pageviews AO never sends.
 		expect(config.disable_scroll_properties).toBe(true);
+	});
+
+	it("autocaptures masked clicks and configures replay safely while defaulting it off", () => {
+		const config = buildPostHogConfig("ins_stable-install-id");
+
+		expect(config.autocapture).toEqual({
+			dom_event_allowlist: ["click", "submit", "change"],
+			capture_copied_text: false,
+		});
+		expect(config.mask_all_text).toBe(true);
+		expect(config.mask_all_element_attributes).toBe(true);
+
+		expect(config.disable_session_recording).toBe(true);
+		expect(config.enable_recording_console_log).toBe(false);
+		expect(config.session_recording).toMatchObject({
+			sampleRate: 0.1,
+			maskAllInputs: true,
+			maskTextSelector: "*",
+			maskAllElementAttributes: true,
+			recordHeaders: false,
+			recordBody: false,
+			recordCrossOriginIframes: false,
+			captureCanvas: { recordCanvas: false },
+		});
+	});
+
+	it.each([true, false])("never sends a clicked link's URL through autocapture (chain as string: %s)", (elementsChainAsString) => {
+		const link = document.createElement("a");
+		link.href = "https://github.com/acme/private-roadmap/pull/42";
+		link.textContent = "private-pr-title";
+		document.body.append(link);
+		const config = buildPostHogConfig("ins_test");
+		const { props } = autocapturePropertiesForElement(link, {
+			e: new MouseEvent("click"),
+			maskAllElementAttributes: config.mask_all_element_attributes!,
+			maskAllText: config.mask_all_text!,
+			elementsChainAsString, disableCaptureUrlHashes: true,
+		});
+		link.remove();
+		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
+		const captured = send({ event: "$autocapture", properties: props });
+		expect(JSON.stringify(captured)).not.toContain("private-");
+		expect(JSON.stringify(captured)).not.toContain("acme");
+	});
+
+	it("never sends the value of a changed input through autocapture", () => {
+		const input = document.createElement("input");
+		input.value = "private-typed-value";
+		input.setAttribute("value", "private-attribute-value");
+		const config = buildPostHogConfig("ins_test");
+		const { props } = autocapturePropertiesForElement(input, {
+			e: new Event("change"),
+			maskAllElementAttributes: config.mask_all_element_attributes!,
+			maskAllText: config.mask_all_text!,
+			elementsChainAsString: true, disableCaptureUrlHashes: true,
+		});
+		const send = config.before_send as (event: unknown) => unknown;
+		expect(JSON.stringify(send({ event: "$autocapture", properties: props }))).not.toContain("private-");
+	});
+
+	it("labels an autocaptured click with the control's data-telemetry-id and nothing else from it", () => {
+		const button = document.createElement("button");
+		button.setAttribute("data-telemetry-id", "sidebar.home");
+		button.setAttribute("title", "private-project-name");
+		button.textContent = "private-label";
+		const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		button.append(icon);
+		const unknown = document.createElement("button");
+		unknown.setAttribute("data-telemetry-id", "private-made-up-id");
+		const area = document.createElement("div");
+		area.setAttribute("data-telemetry-surface", "settings_billing");
+		area.append(button);
+		const madeUpArea = document.createElement("div");
+		madeUpArea.setAttribute("data-telemetry-surface", "private-made-up-area");
+		madeUpArea.append(unknown);
+		document.body.append(area, madeUpArea);
+		const config = buildPostHogConfig("ins_test");
+		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
+		const captured: { properties: Record<string, unknown> }[] = [];
+		// before_send runs inside the click, as it does under the SDK's autocapture.
+		const onClick = (e: Event) => {
+			const { props } = autocapturePropertiesForElement(e.target as Element, {
+				e, maskAllElementAttributes: config.mask_all_element_attributes!, maskAllText: config.mask_all_text!, elementsChainAsString: true, disableCaptureUrlHashes: true,
+			});
+			captured.push(send({ event: "$autocapture", properties: props }));
+		};
+		document.addEventListener("click", onClick, true);
+		try {
+			icon.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			unknown.click();
+		} finally {
+			document.removeEventListener("click", onClick, true);
+			area.remove();
+			madeUpArea.remove();
+		}
+		expect(captured[0].properties.control_id).toBe("sidebar.home");
+		expect(captured[0].properties.surface).toBe("settings_billing");
+		expect(captured[1].properties.control_id).toBeUndefined();
+		expect(captured[1].properties.surface).toBeUndefined();
+		expect(JSON.stringify(captured)).not.toContain("private-");
+	});
+
+	it("drops SDK-generated events silenced by the kill switch", () => {
+		const { before_send } = buildPostHogConfig("ins_stable-install-id");
+		const send = before_send as (event: unknown) => unknown;
+		setDisabledEventsForTest(["$snapshot", "$autocapture"]);
+		try {
+			expect(send({ event: "$snapshot", properties: {} })).toBeNull();
+			expect(send({ event: "$autocapture", properties: {} })).toBeNull();
+			expect(send({ event: "$rageclick", properties: {} })).not.toBeNull();
+		} finally {
+			setDisabledEventsForTest([]);
+		}
 	});
 
 	it("emits the stable AO installation id without creating a person profile", () => {
@@ -526,6 +634,58 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "cli" })).toEqual({});
 	});
 
+	it("keeps only boolean project-click preference on app lifecycle and click-target events", async () => {
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: false,
+				project_id: "secret",
+			}),
+		).toEqual({ channel: "renderer", project_click_opens_orchestrator: false });
+		expect(
+			await sanitizeRendererProperties("ao.app.active", {
+				channel: "renderer",
+				project_click_opens_orchestrator: "false",
+			}),
+		).toEqual({ channel: "renderer" });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: true,
+				project_id: "secret",
+			}),
+		).toEqual({ project_click_opens_orchestrator: true });
+		expect(
+			await sanitizeRendererProperties("ao.app.loaded", {
+				project_click_opens_orchestrator: "true",
+			}),
+		).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "notice_modal",
+				project_id: "secret",
+			}),
+		).toEqual({ opens_orchestrator: false, source: "notice_modal" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "settings",
+			}),
+		).toEqual({ opens_orchestrator: true, source: "settings" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: "yes",
+				source: "cmdk",
+			}),
+		).toEqual({ source: "cmdk" });
+		expect(
+			await sanitizeRendererProperties("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "other",
+			}),
+		).toEqual({ opens_orchestrator: true });
+	});
+
 	it("keeps only bounded session-state fallback diagnostics", async () => {
 		expect(
 			await sanitizeRendererProperties("ao.renderer.session_state_unknown", {
@@ -696,6 +856,18 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.unpublished", leaks)).toEqual({});
 	});
 
+	it("keeps only enums, a flag and a count on Recently opened", async () => {
+		const leaks = { link_id: "roadmap", name: "roadmap.md", url: "https://orchestrator.inc/artifact/roadmap", content_url: "https://x.test/?vt=token", title: "Q3 plan" };
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { ...leaks, source: "link", access: "restricted", evicted: true }))
+			.toEqual({ source: "link", access: "restricted", evicted: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { source: "browser", access: "public", evicted: "yes" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { ...leaks, owner: "shared" })).toEqual({ owner: "shared" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { owner: "alice" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_open_failed", { ...leaks, reason: "not_found", message: "gone" })).toEqual({ reason: "not_found" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { ...leaks, action: "clear", count: 7 })).toEqual({ action: "clear", count: 7 });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { action: "delete", count: 1.5 })).toEqual({});
+	});
+
 	it("drops artifact funnel values outside their vocabulary, and properties on events they do not belong to", async () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_clicked", { already_published: "yes", signed_in: 1 })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { reason: "Token expired for bob@example.com" })).toEqual({});
@@ -759,6 +931,25 @@ describe("telemetry sanitizers", () => {
 		}
 	});
 
+	it("hashes the notification ID on sent and opened, matching the daemon's hash", async () => {
+		// sha256("ntf_1"), the value the daemon's notifytelemetry test pins.
+		const hash = "70a8ef0b19bf42bbf38c366410f5effd688c1b7af484a54ea55e1d5bbf2aefad";
+		expect(await sanitizeRendererProperties("ao.notifications.opened", {
+			target: "session", type: "needs_input", channel: "desktop_os", notification_id: "ntf_1", ms_since_sent: 1234.4, title: "secret",
+		})).toEqual({ target: "session", type: "needs_input", channel: "desktop_os", notification_id_hash: hash, ms_since_sent: 1234 });
+		expect(await sanitizeRendererProperties("ao.notifications.sent", {
+			type: "pr_merged", channel: "desktop_os", notification_id: "ntf_1", held_out: false, body: "secret",
+		})).toEqual({ type: "pr_merged", channel: "desktop_os", notification_id_hash: hash, held_out: false });
+		// The daemon owns in_app and mobile_push; unknown types are dropped.
+		expect(await sanitizeRendererProperties("ao.notifications.sent", { type: "bogus", channel: "in_app" })).toEqual({});
+	});
+
+	it("keeps only live-session counts on the desktop heartbeat", async () => {
+		expect(await sanitizeRendererProperties("ao.app.active", {
+			channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000, sessions_terminated: 4, repo: "x",
+		})).toEqual({ channel: "renderer", sessions_needs_input: 2, workers_live: 3, oldest_needs_input_age_ms: 90_000 });
+	});
+
 	it("keeps only enum values on notification events", async () => {
 		expect(await sanitizeRendererProperties("ao.notifications.opened", { target: "pr" })).toEqual({
 			target: "pr",
@@ -777,8 +968,8 @@ describe("telemetry sanitizers", () => {
 
 	it("keeps only known action and view values on topbar clicks", async () => {
 		expect(
-			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "run_cue", view: "worker" }),
-		).toEqual({ action: "run_cue", view: "worker" });
+			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "open_orchestrator", view: "worker" }),
+		).toEqual({ action: "open_orchestrator", view: "worker" });
 		expect(
 			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "/Users/me/repo", view: "settings", extra: 1 }),
 		).toEqual({});
@@ -932,9 +1123,9 @@ describe("daily active heartbeat", () => {
 		expect(versionChannelFrom("0.12.0-NIGHTLY.1")).toBe("nightly");
 		// A pinned feature build is not nightly, and an absent version is unknown.
 		expect(versionChannelFrom("0.11.3-feature.42")).toBe("stable");
-		// A release candidate reports as stable; only its version differs.
-		expect(versionChannelFrom("0.15.8-rc.1")).toBe("stable");
-		expect(versionChannelFrom("0.15.8-rc.12")).toBe("stable");
+		// Release candidates have their own PostHog channel.
+		expect(versionChannelFrom("0.15.8-rc.1")).toBe("rc");
+		expect(versionChannelFrom("0.15.8-rc.12")).toBe("rc");
 		expect(versionChannelFrom("")).toBe("unknown");
 		expect(versionChannelFrom("unknown")).toBe("unknown");
 	});
@@ -1140,4 +1331,12 @@ describe("feature flag requests carry no page route", () => {
 			vi.useRealTimers();
 		}
 	});
+});
+
+it("stamps renderer context only for an official build", () => {
+	vi.stubEnv("VITE_AO_OFFICIAL_BUILD", "");
+	expect(buildTelemetryContext("1.2.3", "darwin")).not.toHaveProperty("official_build");
+	vi.stubEnv("VITE_AO_OFFICIAL_BUILD", "true");
+	expect(buildTelemetryContext("1.2.3", "darwin")).toHaveProperty("official_build", true);
+	vi.unstubAllEnvs();
 });

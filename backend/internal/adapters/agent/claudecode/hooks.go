@@ -12,8 +12,12 @@ const (
 	claudeSettingsDirName   = ".claude"
 	claudeSettingsFileName  = "settings.local.json"
 	claudeHookCommandPrefix = "ao hooks claude-code "
-	claudeHookTimeout       = 30
 )
+
+// HookTimeoutSeconds is the timeout AO installs on every Claude Code hook.
+// Claude Code kills a hook that runs longer, so `ao hooks claude-code` keeps
+// its own deadline under it.
+const HookTimeoutSeconds = 30
 
 // claudeSessionStartMatcher is referenced by pointer so SessionStart serializes
 // with Claude's documented source matcher. "startup" alone misses --resume
@@ -64,7 +68,7 @@ var claudeHooks = hooksjson.Manager{
 	Label:                 "claude-code",
 	CommandPrefix:         claudeHookCommandPrefix,
 	LegacyCommandPrefixes: []string{"ao hooks continue "},
-	Timeout:               claudeHookTimeout,
+	Timeout:               HookTimeoutSeconds,
 	Path:                  claudeSettingsPath,
 	Managed:               claudeManagedHooks,
 }

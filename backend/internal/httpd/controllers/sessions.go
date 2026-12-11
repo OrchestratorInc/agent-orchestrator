@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,8 +29,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -96,7 +98,7 @@ type SessionService interface {
 	SpawnOrchestrator(ctx context.Context, projectID domain.ProjectID, clean bool, requestedMode domain.SessionMode, approval domain.PermissionMode) (domain.Session, error)
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
-	Restore(ctx context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error)
+	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error)
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
@@ -129,6 +131,8 @@ type SessionService interface {
 	GetWorkspaceFile(ctx context.Context, id domain.SessionID, path string, section sessionsvc.WorkspaceFileSection) (sessionsvc.WorkspaceFileDetail, error)
 	GetWorkspaceFileAtCommit(ctx context.Context, id domain.SessionID, path, commitSHA string) (sessionsvc.WorkspaceFileDetail, error)
 	UpdateWorkspaceFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error)
+	GetMemoryFile(ctx context.Context, id domain.SessionID, path, rootID string) (sessionsvc.WorkspaceFileDetail, error)
+	UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, rootID string) (sessionsvc.WorkspaceFileDetail, error)
 	ListPRFiles(ctx context.Context, id domain.SessionID, number int, sourceURL string) (sessionsvc.PRFiles, error)
 	GetPRFile(ctx context.Context, id domain.SessionID, number int, sourceURL, path string, previousPath *string) (sessionsvc.WorkspaceFileDetail, error)
 	GetPRFileAtCommit(ctx context.Context, id domain.SessionID, number int, sourceURL, path, commitSHA string) (sessionsvc.WorkspaceFileDetail, error)
@@ -171,6 +175,13 @@ type PRRefresher interface {
 	RequestSessionRefresh(id domain.SessionID)
 }
 
+// CreatedPRClaimer attaches the pull requests an agent's finished command
+// opened to its session. It claims in the background, and never takes a PR
+// from another active session.
+type CreatedPRClaimer interface {
+	ClaimCreatedPRs(id domain.SessionID, urls []string)
+}
+
 // ManagedPreviewServer is the deterministic server lifecycle attached to a
 // worker. It is separate from static file rendering and browser automation.
 type ManagedPreviewServer interface {
@@ -206,6 +217,7 @@ type SessionsController struct {
 	}
 	Activity                 ActivityRecorder
 	PRRefresh                PRRefresher
+	CreatedPRs               CreatedPRClaimer
 	NativeSessions           ports.AgentNativeSessionResolver
 	TerminalReplies          ports.AgentResolver // adapters whose Stop hook omits the reply
 	DataDir                  string
@@ -220,6 +232,12 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
+	Canvas *canvas.Store
+	// Snapshots prepares artifacts for a client publishing them elsewhere;
+	// nil leaves the artifact-snapshots routes unimplemented.
+	Snapshots *artifactsnapshot.Store
+	HostID    string
 }
 
 // Register mounts the session routes on the supplied router.
@@ -234,12 +252,16 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/preview/server", c.previewServerStatus)
 	r.Post("/sessions/{sessionId}/preview/server", c.startPreviewServer)
 	r.Delete("/sessions/{sessionId}/preview/server", c.stopPreviewServer)
-	r.Get("/sessions/{sessionId}/preview/files/*", c.previewFile)
-	r.Get("/sessions/{sessionId}/preview/artifacts/*", c.previewArtifactFile)
-	r.Get("/sessions/{sessionId}/artifact-files/*", c.artifactFile)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		r.Method(method, "/sessions/{sessionId}/preview/files/*", http.HandlerFunc(c.previewFile))
+		r.Method(method, "/sessions/{sessionId}/preview/artifacts/*", http.HandlerFunc(c.previewArtifactFile))
+		r.Method(method, "/sessions/{sessionId}/artifact-files/*", http.HandlerFunc(c.artifactFile))
+	}
 	r.Get("/kept-artifacts", c.listKeptArtifacts)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
+	c.registerCanvasRoutes(r)
+	c.registerArtifactSnapshotRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -263,6 +285,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/paths", c.listWorkspaceFilePaths)
 	r.Get("/sessions/{sessionId}/workspace/file", c.getWorkspaceFile)
 	r.Put("/sessions/{sessionId}/workspace/file", c.updateWorkspaceFile)
+	r.Get("/sessions/{sessionId}/memory/file", c.getMemoryFile)
+	r.Put("/sessions/{sessionId}/memory/file", c.updateMemoryFile)
 	r.Get("/sessions/{sessionId}/workspace/file/blob", c.getWorkspaceFileBlob)
 	r.Post("/sessions/{sessionId}/workspace/diffs", c.getWorkspaceDiffs)
 	r.Get("/sessions/{sessionId}/workspace/file/revision", c.getWorkspaceFileRevision)
@@ -310,6 +334,7 @@ func (c *SessionsController) Register(r chi.Router) {
 func (c *SessionsController) RegisterStreams(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/events", c.streamWorkspaceChanges)
 	r.Get("/sessions/{sessionId}/artifact-events", c.streamArtifactChanges)
+	r.Get("/sessions/{sessionId}/canvas/events", c.streamCanvasChanges)
 }
 
 func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +353,7 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
-		Sessions:   sessionViews(r, page.Sessions),
+		Sessions:   sessionViews(r, c.HostID, page.Sessions),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
 		PRState:    filter.PRState,
@@ -378,12 +403,15 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.RequestedOutput.Valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\" or omitted", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\", \"onboarding\" or omitted", nil)
 		return
 	}
 	if len(in.Prompt) > maxPromptLen {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PROMPT_TOO_LONG", "Prompt must be 100 KiB or fewer", nil)
 		return
+	}
+	if text, token := relayed(r, in.Prompt); token {
+		in.Prompt, in.ParentSessionID = text, ""
 	}
 	// displayName is optional at the API (the desktop new-task dialog omits it
 	// and the read model falls back to the session id). `ao spawn` makes it
@@ -396,6 +424,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
+	}
+	if in.RequestedOutput == domain.RequestedOutputOnboarding && (in.ProjectID != "" || in.Kind != domain.KindWorker) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput \"onboarding\" is only for a standalone worker", nil)
+		return
 	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
@@ -416,7 +448,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
+	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }
 
 // attachmentError carries a client-facing API error code + message for a
@@ -560,7 +592,7 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ATTACHMENT_DATA", "attachment is empty", nil)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("store attachment upload: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("store attachment upload: %w", err))
 		return
 	}
 	envelope.WriteJSON(w, http.StatusCreated, AttachmentUploadResponse{UploadID: id, Bytes: size})
@@ -601,7 +633,7 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
@@ -647,10 +679,10 @@ func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
 // scripts, and images cannot fall back to same-named workspace files.
 func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/artifacts/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/artifacts/*")
 		return
 	}
-	sess, _, err := c.artifactSession(r.Context(), sessionID(r))
+	rec, _, err := c.artifactRecord(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -662,12 +694,12 @@ func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 }
 
 func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/files/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/files/*")
 		return
 	}
 	// Only artifact files outlive their session; workspace previews need it.
@@ -695,12 +727,20 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if fromArtifacts {
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), sessionID(r))
-	} else {
-		sess, err = c.Svc.Get(r.Context(), sessionID(r))
+	case fromArtifacts:
+		rec, _, err = c.artifactRecord(r.Context(), sessionID(r))
+	default:
+		rec, err = c.previewRecord(r.Context(), sessionID(r))
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -711,16 +751,16 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return
 	}
+	if version != "" {
+		c.serveArtifactVersionFile(w, r, sess, assetPath, version)
+		return
+	}
 	if fromArtifacts {
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
-			c.serveArtifactVersionFile(w, r, sess, assetPath, version)
-			return
-		}
-		serveArtifactPreviewFile(w, r, sess.Metadata.ArtifactDir, assetPath)
+		serveArtifactPreviewFile(w, r, rec.Metadata.ArtifactDir, assetPath)
 		return
 	}
 	if name, ok := attachmentstore.NameFromWorkspacePath(assetPath); ok && c.Attachments != nil {
-		file, info, openErr := c.Attachments.Open(r.Context(), sess.ID, name)
+		file, info, openErr := c.Attachments.Open(r.Context(), rec.ID, name)
 		if openErr == nil {
 			defer func() { _ = file.Close() }()
 			serveOpenedPreviewFile(w, r, file, info, assetPath)
@@ -733,12 +773,12 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	// workspace file at that exact path must keep winning, so only route to
 	// the artifact directory when no such workspace file actually exists.
 	if rel, ok := previewutil.ArtifactEntryRelative(assetPath); ok {
-		if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
-			c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, rel)
+		if _, existsInWorkspace := previewutil.EntryAtPath(rec.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
+			c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, rel)
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, assetPath)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, assetPath)
 }
 
 // previewGzipWriters reuses compressors: each holds about 800 KB of state, and
@@ -953,7 +993,7 @@ func previewServedContentType(h http.Header, name string, content io.ReadSeeker)
 		}
 		return values[0], nil
 	}
-	if contentType := mime.TypeByExtension(filepath.Ext(name)); contentType != "" {
+	if contentType := fileContentType(filepath.Ext(name)); contentType != "" {
 		return contentType, nil
 	}
 	var head [512]byte
@@ -1002,15 +1042,13 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	// The session read fills in the default artifact directory for a row
-	// stored without one.
-	sess, _, err := c.artifactSession(r.Context(), id)
+	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, sess.Metadata.ArtifactDir, asset)
+	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
 }
 
 func isPreviewLoopback(host string) bool {
@@ -1052,13 +1090,21 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return true
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if artifactOrigin {
-		// A deleted session's kept artifacts are still served here.
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), id)
-	} else {
-		sess, err = c.Svc.Get(r.Context(), id)
+	case artifactOrigin:
+		// A deleted session's kept artifacts are still served here.
+		rec, _, err = c.artifactRecord(r.Context(), id)
+	default:
+		rec, err = c.previewRecord(r.Context(), id)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1069,14 +1115,14 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		// is served verbatim from ArtifactDir: there is no marker to strip
 		// and nothing a real workspace path could collide with.
 		asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		if version != "" {
 			c.serveArtifactVersionFile(w, r, sess, asset, version)
 			return true
 		}
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 		return true
 	}
-	entry, ok := previewOriginEntry(sess, r.URL.Path)
+	entry, ok := previewOriginEntry(rec, r.URL.Path)
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
 		return true
@@ -1084,15 +1130,15 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 	switch entry.Scope {
 	case previewutil.StoredEntryScopeArtifact:
 		asset := previewOriginArtifactAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 	default:
 		asset := previewOriginAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, asset)
 	}
 	return true
 }
 
-func previewOriginEntry(sess domain.Session, requestPath string) (previewutil.StoredEntry, bool) {
+func previewOriginEntry(sess domain.SessionRecord, requestPath string) (previewutil.StoredEntry, bool) {
 	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
 	if rel, ok := previewutil.ArtifactEntryRelative(requested); ok {
 		// __ao_artifacts__/ is a reserved marker AO itself prepends when it
@@ -1198,12 +1244,12 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 	if !previewutil.IsMarkdownPath(clean) || previewRawRequested(r) {
 		// Last-Modified alone cannot distinguish replacements within one second.
 		w.Header().Set("ETag", fmt.Sprintf(`"%d-%d"`, info.Size(), info.ModTime().UnixNano()))
-		w.Header().Set("Access-Control-Expose-Headers", "ETag")
+		w.Header().Set("Access-Control-Expose-Headers", fileExposedHeaders)
 		// Decide on the type ServeContent sends, sniffed HTML included, and hand
 		// it that type so the policy and the response cannot disagree.
 		contentType, err := previewServedContentType(w.Header(), info.Name(), file)
 		if err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("read preview file: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("read preview file: %w", err))
 			return
 		}
 		cacheControl := "private, no-cache"
@@ -1387,8 +1433,9 @@ func (c *SessionsController) getWorkspaceFile(w http.ResponseWriter, r *http.Req
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/workspace/file")
 		return
 	}
-	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if relPath == "" {
+	// Spaces at either end are part of a real file name; only a blank path is rejected.
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
@@ -1416,8 +1463,67 @@ func (c *SessionsController) getWorkspaceFile(w http.ResponseWriter, r *http.Req
 }
 
 func (c *SessionsController) updateWorkspaceFile(w http.ResponseWriter, r *http.Request) {
+	c.updateSessionTextFile(w, r, "/api/v1/sessions/{sessionId}/workspace/file", func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error) {
+		return c.Svc.UpdateWorkspaceFile(ctx, id, input)
+	})
+}
+
+func (c *SessionsController) getMemoryFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/workspace/file")
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/memory/file")
+		return
+	}
+	// Spaces at either end are part of a real file name; only a blank path is rejected.
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
+		return
+	}
+	rootID := strings.TrimSpace(r.URL.Query().Get("rootId"))
+	file, err := c.Svc.GetMemoryFile(r.Context(), sessionID(r), relPath, rootID)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, workspaceFileResponse(file))
+}
+
+func (c *SessionsController) updateMemoryFile(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/memory/file")
+		return
+	}
+	var in struct {
+		Path                    string  `json:"path"`
+		Content                 *string `json:"content"`
+		ExpectedFileFingerprint string  `json:"expectedFileFingerprint"`
+		RootID                  string  `json:"rootId"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.Content == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_CONTENT_REQUIRED", "content is required", nil)
+		return
+	}
+	c.writeUpdatedSessionFile(w, r, in.Path, func() (sessionsvc.WorkspaceFileDetail, error) {
+		return c.Svc.UpdateMemoryFile(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
+			Path:                    in.Path,
+			Content:                 *in.Content,
+			ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
+		}, strings.TrimSpace(in.RootID))
+	})
+}
+
+func (c *SessionsController) updateSessionTextFile(
+	w http.ResponseWriter,
+	r *http.Request,
+	route string,
+	update func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error),
+) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", route)
 		return
 	}
 	var in UpdateWorkspaceFileRequest
@@ -1425,15 +1531,21 @@ func (c *SessionsController) updateWorkspaceFile(w http.ResponseWriter, r *http.
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if strings.TrimSpace(in.Path) == "" {
+	c.writeUpdatedSessionFile(w, r, in.Path, func() (sessionsvc.WorkspaceFileDetail, error) {
+		return update(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
+			Path:                    in.Path,
+			Content:                 in.Content,
+			ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
+		})
+	})
+}
+
+func (c *SessionsController) writeUpdatedSessionFile(w http.ResponseWriter, r *http.Request, relPath string, run func() (sessionsvc.WorkspaceFileDetail, error)) {
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
-	file, err := c.Svc.UpdateWorkspaceFile(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
-		Path:                    in.Path,
-		Content:                 in.Content,
-		ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
-	})
+	file, err := run()
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1469,15 +1581,16 @@ func (c *SessionsController) getPRFile(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR_NUMBER", "prNumber must be a positive integer", nil)
 		return
 	}
-	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if relPath == "" {
+	// Spaces at either end are part of a real file name; only a blank path is rejected.
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
 	query := r.URL.Query()
 	var previousPath *string
 	if query.Has("previousPath") {
-		value := strings.TrimSpace(query.Get("previousPath"))
+		value := query.Get("previousPath")
 		previousPath = &value
 	}
 	var file sessionsvc.WorkspaceFileDetail
@@ -1504,8 +1617,8 @@ func (c *SessionsController) getPRFileRevision(w http.ResponseWriter, r *http.Re
 		return
 	}
 	query := r.URL.Query()
-	relPath := strings.TrimSpace(query.Get("path"))
-	if relPath == "" {
+	relPath := query.Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
@@ -1561,8 +1674,8 @@ func (c *SessionsController) getWorkspaceFileRevision(w http.ResponseWriter, r *
 		return
 	}
 	query := r.URL.Query()
-	relPath := strings.TrimSpace(query.Get("path"))
-	if relPath == "" {
+	relPath := query.Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
@@ -1661,6 +1774,7 @@ func (c *SessionsController) resolveWorkspacePath(w http.ResponseWriter, r *http
 		SessionID: result.SessionID,
 		Kind:      result.Kind,
 		Path:      result.Path,
+		RootID:    result.RootID,
 	})
 }
 
@@ -1673,7 +1787,10 @@ func (c *SessionsController) listWorkspaceTree(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/workspace/tree")
 		return
 	}
-	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
+		relPath = ""
+	}
 	var tree sessionsvc.WorkspaceTree
 	var err error
 	if workspaceSnapshotRequested(r.URL.Query()) || r.URL.Query().Has("commitSha") {
@@ -1701,8 +1818,9 @@ func (c *SessionsController) getWorkspaceFileBlob(w http.ResponseWriter, r *http
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/workspace/file/blob")
 		return
 	}
-	relPath := strings.TrimSpace(r.URL.Query().Get("path"))
-	if relPath == "" {
+	// Spaces at either end are part of a real file name; only a blank path is rejected.
+	relPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
@@ -1900,7 +2018,7 @@ func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
 // clearPreview resets a session's browser preview to empty (`ao preview
@@ -1918,7 +2036,7 @@ func (c *SessionsController) clearPreview(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }
 
 func (c *SessionsController) previewServerStatus(w http.ResponseWriter, r *http.Request) {
@@ -2197,7 +2315,7 @@ func (c *SessionsController) setMergePolicy(w http.ResponseWriter, r *http.Reque
 		OK:                 true,
 		SessionID:          sessionID(r),
 		TerminateOnPRMerge: in.TerminateOnPRMerge,
-		Session:            sessionView(r, sess),
+		Session:            sessionView(r, c.HostID, sess),
 	})
 }
 
@@ -2220,7 +2338,7 @@ func (c *SessionsController) setAutoInjectReviewPolicy(w http.ResponseWriter, r 
 		OK:               true,
 		SessionID:        sessionID(r),
 		AutoInjectReview: in.AutoInjectReview,
-		Session:          sessionView(r, sess),
+		Session:          sessionView(r, c.HostID, sess),
 	})
 }
 
@@ -2254,7 +2372,7 @@ func (c *SessionsController) setAutoInjectCIPolicy(w http.ResponseWriter, r *htt
 		OK:           true,
 		SessionID:    sessionID(r),
 		AutoInjectCI: autoInjectCI,
-		Session:      sessionView(r, sess),
+		Session:      sessionView(r, c.HostID, sess),
 	})
 }
 
@@ -2273,7 +2391,7 @@ func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request)
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) setAutoReview(w http.ResponseWriter, r *http.Request) {
@@ -2295,7 +2413,7 @@ func (c *SessionsController) setAutoReview(w http.ResponseWriter, r *http.Reques
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
@@ -2303,12 +2421,25 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/restore")
 		return
 	}
-	out, err := c.Svc.Restore(r.Context(), sessionID(r))
+	var in RestoreSessionRequest
+	if !decodeOptionalJSON(w, r, &in) {
+		return
+	}
+	picks := sessionsvc.RestoreSettings{
+		Model:  strings.TrimSpace(domain.SanitizeControlChars(in.Model)),
+		Effort: strings.TrimSpace(domain.SanitizeControlChars(in.Effort)),
+	}
+	// An oversized pick is refused, not dropped: dropping it would restore on the saved model.
+	if capActivityMeta(picks.Model) != picks.Model || capActivityMeta(picks.Effort) != picks.Effort {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RESTORE_PICK_TOO_LONG", "model and effort must be at most 256 bytes", nil)
+		return
+	}
+	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: out.Mode, Session: sessionView(r, out.Session)})
+	envelope.WriteJSON(w, http.StatusOK, RestoreSessionResponse{OK: true, SessionID: sessionID(r), RestoreMode: out.Mode, Session: sessionView(r, c.HostID, out.Session)})
 }
 
 func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
@@ -2321,7 +2452,7 @@ func (c *SessionsController) pin(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
@@ -2334,7 +2465,7 @@ func (c *SessionsController) unpin(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request) {
@@ -2351,7 +2482,7 @@ func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request)
 		OK:         true,
 		SessionID:  sessionID(r),
 		ResumeMode: out.Mode,
-		Session:    sessionView(r, out.Session),
+		Session:    sessionView(r, c.HostID, out.Session),
 	})
 }
 
@@ -2368,7 +2499,7 @@ func (c *SessionsController) exitAgent(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ExitAgentResponse{
 		OK:        true,
 		SessionID: sessionID(r),
-		Session:   sessionView(r, out.Session),
+		Session:   sessionView(r, c.HostID, out.Session),
 	})
 }
 
@@ -2497,6 +2628,9 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MESSAGE_TOO_LONG", "Message is too long", nil)
 		return
 	}
+	if text, token := relayed(r, in.Message); token {
+		in.Message, in.SenderSessionID = text, ""
+	}
 	var attachment *ports.SpawnAttachment
 	if in.Attachment != nil {
 		decoded, attachErr := decodeAttachment(*in.Attachment, 0)
@@ -2507,14 +2641,15 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		attachment = &decoded
 	}
 	message := domain.SanitizeControlChars(in.Message)
+	name := senderName(r, in.SenderName, in.SenderSessionID)
 	var err error
-	if in.UserAuthored || in.SenderSessionID != "" {
+	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
 		sender, ok := c.Svc.(sessionMessageOptionsSender)
 		if !ok {
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID})
+		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
@@ -2537,7 +2672,11 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	envelope.WriteJSON(w, http.StatusOK, SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message})
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
+		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
 func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request) {
@@ -2562,6 +2701,9 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	if len(in.Brief) > maxPromptLen {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "TASK_TOO_LONG", "Task must be 100 KiB or fewer", nil)
 		return
+	}
+	if text, token := relayed(r, in.Brief); token {
+		in.Brief = text
 	}
 	if utf8.RuneCountInString(strings.TrimSpace(in.Model)) > maxModelLen {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MODEL_TOO_LONG", "Model must be 256 characters or fewer", nil)
@@ -2800,7 +2942,29 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 	if in.PRMayHaveChanged && c.PRRefresh != nil {
 		c.PRRefresh.RequestSessionRefresh(sessionID(r))
 	}
+	if urls := createdPRURLs(in.CreatedPRs); len(urls) > 0 && c.CreatedPRs != nil {
+		c.CreatedPRs.ClaimCreatedPRs(sessionID(r), urls)
+	}
 	envelope.WriteJSON(w, http.StatusOK, SetActivityResponse{OK: true, SessionID: sessionID(r), State: in.State})
+}
+
+// maxCreatedPRs and maxCreatedPRURLLen bound the created pull requests one
+// hook may report. The session service validates each URL when it claims.
+const (
+	maxCreatedPRs      = 16
+	maxCreatedPRURLLen = 2048
+)
+
+func createdPRURLs(reported []string) []string {
+	var urls []string
+	for _, raw := range reported {
+		prURL := strings.TrimSpace(raw)
+		if prURL == "" || len(prURL) > maxCreatedPRURLLen || len(urls) == maxCreatedPRs {
+			continue
+		}
+		urls = append(urls, prURL)
+	}
+	return urls
 }
 
 // codewhaleActivity translates Codewhale's v0.10 lifecycle outbox webhook into
@@ -2994,7 +3158,7 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, sessions)})
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, c.HostID, sessions)})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3011,7 +3175,7 @@ func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Requ
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SESSION_NOT_FOUND", "Unknown session", nil)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
 }
 
 func sessionID(r *http.Request) domain.SessionID {
@@ -3024,7 +3188,11 @@ func orchestratorID(r *http.Request) domain.SessionID {
 
 func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	q := r.URL.Query()
-	filter := sessionsvc.ListFilter{ProjectID: domain.ProjectID(q.Get("project"))}
+	filter := sessionsvc.ListFilter{
+		ProjectID:       domain.ProjectID(q.Get("project")),
+		BotID:           domain.BotID(q.Get("botId")),
+		ParentSessionID: domain.SessionID(q.Get("parentSessionId")),
+	}
 	if raw := q.Get("active"); raw != "" {
 		active, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -3056,7 +3224,7 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	if raw := q.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > sessionsvc.MaxListLimit {
-			return sessionsvc.ListFilter{}, fmt.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
+			return sessionsvc.ListFilter{}, errors.Errorf("limit must be an integer from 1 to %d", sessionsvc.MaxListLimit)
 		}
 		filter.Limit = limit
 	}
@@ -3289,10 +3457,23 @@ func previewFileURL(r *http.Request, id domain.SessionID, entry string) (string,
 	return previewutil.FileURL("http://"+r.Host, id, entry)
 }
 
-func sessionView(r *http.Request, s domain.Session) SessionView {
+func sessionLinkURL(hostID string, projectID domain.ProjectID, id domain.SessionID) string {
+	project := string(projectID)
+	if project == "" {
+		project = "__standalone__"
+	}
+	link := "https://orchestrator.inc/open/session/" + url.PathEscape(project) + "/" + url.PathEscape(string(id))
+	if hostID != "" {
+		link += "?host=" + url.QueryEscape(hostID)
+	}
+	return link
+}
+
+func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
 		Session:            s,
+		URL:                sessionLinkURL(hostID, s.ProjectID, s.ID),
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
 		PreviewURL:         s.Metadata.PreviewURL,
@@ -3327,10 +3508,10 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	return view
 }
 
-func sessionViews(r *http.Request, sessions []domain.Session) []SessionView {
+func sessionViews(r *http.Request, hostID string, sessions []domain.Session) []SessionView {
 	out := make([]SessionView, 0, len(sessions))
 	for _, s := range sessions {
-		out = append(out, sessionView(r, s))
+		out = append(out, sessionView(r, hostID, s))
 	}
 	return out
 }
@@ -3659,6 +3840,14 @@ type artifactSessionService interface {
 	ArtifactSession(ctx context.Context, id domain.SessionID) (domain.Session, bool, error)
 }
 
+// artifactRecordService is artifactSessionService for a request that only
+// reads a file, without the session's read model.
+type artifactRecordService interface {
+	ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+var _ artifactRecordService = (*sessionsvc.Service)(nil)
+
 type attachmentSessionService interface {
 	GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
 }
@@ -3678,6 +3867,24 @@ func (c *SessionsController) artifactSession(ctx context.Context, id domain.Sess
 	}
 	sess, err := c.Svc.Get(ctx, id)
 	return sess, false, err
+}
+
+// artifactRecord is artifactSession for a request that only reads a file.
+func (c *SessionsController) artifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if svc, ok := c.Svc.(artifactRecordService); ok {
+		return svc.ArtifactRecord(ctx, id)
+	}
+	sess, kept, err := c.artifactSession(ctx, id)
+	return sess.SessionRecord, kept, err
+}
+
+// previewRecord is the record of a session that still has a workspace to preview.
+func (c *SessionsController) previewRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, kept, err := c.artifactRecord(ctx, id)
+	if err == nil && kept {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return rec, err
 }
 
 // listKeptArtifacts lists the artifacts no session or project lists: those of

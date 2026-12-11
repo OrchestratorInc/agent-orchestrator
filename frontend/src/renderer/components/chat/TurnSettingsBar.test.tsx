@@ -1171,6 +1171,88 @@ describe("remember project permissions", () => {
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
 	});
 
+	// Regression: for an ACP session where the AO tier is auto/bypass-permissions but the
+	// provider's current ACP choice maps to accept-edits (many-to-one echo), "Remember for
+	// this project" must save the effective AO tier, not the catalog label.
+	it.each([
+		{ approvalMode: "auto" as const, label: "auto" },
+		{ approvalMode: "bypass-permissions" as const, label: "bypass-permissions" },
+	])("remembers the effective AO tier ($label) rather than the echoed accept-edits choice", async ({ approvalMode }) => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith(approvalMode);
+	});
+
+	it("shows Remember checked when the saved mode matches the effective AO tier for an echoed accept-edits choice", async () => {
+		const user = userEvent.setup();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={vi.fn()}
+			rememberedPermissionMode="auto" />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
+	});
+
+	it("saves accept-edits when the user explicitly selects it in an ACP session", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		// settings.approvalMode is accept-edits: an explicit selection, not a passive echo.
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("accept-edits");
+	});
+
+	it("saves the provider's accept-edits choice for non-agy harnesses", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{ approvalMode: "auto" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Permission mode" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("accept-edits");
+	});
+
 });
 
 describe("native model selection", () => {
@@ -1852,6 +1934,29 @@ describe("agent picker effort names", () => {
 		const { rows, shown } = efforts([{ value: "default", name: "Default" }, { value: "high", name: "High" }, { value: "xhigh", name: "Xhigh" }]);
 		expect(rows.map((effort) => effort.label)).toEqual(["High", "Xhigh"]);
 		expect(shown).toBe("Xhigh");
+	});
+});
+
+
+describe("fixed provider agents", () => {
+	it.each(["kilocode", "kiro"])("keeps AO approvals available for %s", async (harness) => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const onChangeConfigOption = vi.fn();
+		const agent: ChatConfigOption = {
+			id: "mode", name: "Agent", category: "agent", type: "select", currentValue: "ao",
+			choices: [{ value: "ao", name: "AO" }, { value: "code", name: "Code" }],
+		};
+		expect(hasProviderPermissionMode([agent])).toBe(false);
+		render(
+			<TurnSettingsBar harness={harness} models={[]} settings={{ approvalMode: "default" }}
+				configOptions={[agent]} onChange={onChange} onChangeConfigOption={onChangeConfigOption} />,
+		);
+		expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: "Auto-approve" }));
+		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
 	});
 });
 

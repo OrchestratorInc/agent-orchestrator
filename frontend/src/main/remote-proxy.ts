@@ -24,6 +24,7 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, createWebSocketStream } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
+import { isUnreachableFetchError } from "./network-unreachable";
 import { previewCertificate } from "./preview-certificate";
 import { IncompatibleRemoteVersionError, readRemoteIdentity } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
@@ -80,13 +81,9 @@ class UpstreamHttp2Unavailable extends Error {
 	readonly code: string = "UPSTREAM_HTTP2_UNAVAILABLE_ERROR";
 }
 
-// fetch found no host to ask who it is (no connection, or no answer in time),
-// which does not make it another host. Anything that did answer (a redirect, a
-// TLS certificate) stays an identity failure.
-const UNREACHABLE_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"]);
-const unreachable = (error: unknown): boolean =>
-	(error as Error | undefined)?.name === "TimeoutError" ||
-	(error instanceof TypeError && UNREACHABLE_CODES.has(String((error.cause as { code?: unknown } | undefined)?.code)));
+// fetch found no host to ask who it is, which does not make it another host.
+// Anything that did answer (a redirect, a TLS certificate) stays an identity failure.
+const unreachable = isUnreachableFetchError;
 
 // fetch says only "fetch failed"; its cause says what failed.
 const failureText = (error: Error): string => {
@@ -159,8 +156,11 @@ const STRIP_REQUEST_HEADERS = [
 	"x-ao-preview-app-authorization",
 	"x-ao-preview-app-origin",
 	"x-ao-expected-host-id",
+	"x-ao-event-stream-compression",
 	...HOP_BY_HOP_HEADERS,
 ];
+
+const EVENT_STREAM_PATH = /^\/api\/v1\/events(?:\?|$)/;
 
 // Nothing in this file may log a secret. Not the connection password, not the
 // proxy token, and not `req.url` (its first segment IS the token) — only the
@@ -285,6 +285,12 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		out.authorization = `Bearer ${entry.password}`;
 		if (entry.hostId) out["x-ao-expected-host-id"] = entry.hostId;
 		return out;
+	};
+
+	// Ask only where the host's bytes reach this proxy unchanged: a LAN address or the tunnel's WebSocket.
+	const askForCompressedEvents = (headers: OutgoingHttpHeaders, path: string, kind: PreviewTarget["kind"] | undefined, direct: boolean): OutgoingHttpHeaders => {
+		if (direct && kind === undefined && EVENT_STREAM_PATH.test(path.slice(prefix.length))) headers["x-ao-event-stream-compression"] = "1";
+		return headers;
 	};
 
 	// A token authenticates the local native client, not arbitrary pages that
@@ -430,6 +436,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		const opened = Promise.race([
 			new Promise<ClientHttp2Session>((resolve, reject) => {
 				session.once("connect", () => {
+					// Node emits "connect" even for a session that the frames read
+					// with the tunnel's upgrade already ended, and setting that one's
+					// window throws, uncaught. Its "error" or "close" rejects below.
+					if (session.destroyed) return;
 					session.setLocalWindowSize(UPSTREAM_SESSION_WINDOW);
 					keepAlive(session);
 					resolve(session);
@@ -691,7 +701,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				port: upstreamPort,
 				method: req.method,
 				path,
-				headers: forwardHeaders(req.headers, kind),
+				headers: askForCompressedEvents(forwardHeaders(req.headers, kind), path, kind, !secure),
 			},
 			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req.method, path, kind),
 		);
@@ -731,7 +741,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			pending = false;
 			releaseStream();
 		};
-		const headers = forwardHeaders(req.headers, kind);
+		const headers = askForCompressedEvents(forwardHeaders(req.headers, kind), path, kind, !secure || tunneled.has(session));
 		delete headers.host; // HTTP/2 names the host in :authority
 		const method = req.method ?? "GET";
 		try {

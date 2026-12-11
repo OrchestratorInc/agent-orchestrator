@@ -19,6 +19,8 @@ export type FileAnnotationTarget = {
 	lineText?: string;
 	/** Text selected in a rendered view (an artifact preview), the comment's subject. */
 	quote?: string;
+	/** An element of a rendered view picked in comment mode that has no text (an image, a chart), in words: the comment's subject. */
+	element?: string;
 	scope?: string;
 	workspaceVersion?: string;
 	fileFingerprint?: string;
@@ -82,6 +84,8 @@ function commentLines(target: FileAnnotationTarget, feedback: string): string[] 
 	const location =
 		target.quote != null
 			? "Selected text"
+			: target.element != null
+			? `Element: ${compactText(target.element, MAX_QUOTE_LENGTH)}`
 			: target.side === "file"
 			? "Entire file"
 			: `${target.side === "old" ? "Old" : "New"} side, line ${target.line ?? "unknown"}`;

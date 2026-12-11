@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -23,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
+	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
@@ -41,6 +44,14 @@ type doctorCheck struct {
 	Section string      `json:"section,omitempty"`
 	Name    string      `json:"name"`
 	Message string      `json:"message"`
+	// notInstalled marks an agent harness whose CLI is not on PATH and that
+	// the daemon does not report installed. Text output folds these into one
+	// summary line unless --verbose; --json keeps every check.
+	notInstalled bool
+	// pathOnly marks a not-installed check made without the daemon's agent
+	// list (daemon down or its list unreadable), so agents only the daemon
+	// finds are not counted.
+	pathOnly bool
 }
 
 type doctorReport struct {
@@ -61,6 +72,13 @@ const (
 	defaultDoctorGitHubRESTBase = "https://api.github.com"
 	defaultDoctorGitLabRESTBase = "https://gitlab.com/api/v4"
 )
+
+// defaultDoctorGitLabHostRESTBase derives a self-managed instance's API base
+// exactly as the SCM provider's clientForHost does, preserving any port in the
+// configured host (e.g. "gitlab.internal:8443").
+func defaultDoctorGitLabHostRESTBase(host string) string {
+	return "https://" + host + "/api/v4"
+}
 
 type harnessProbe struct {
 	Name                  string
@@ -115,7 +133,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
-	var asJSON bool
+	var asJSON, verbose bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Run local Orchestrator health checks",
@@ -136,7 +154,7 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			} else {
-				if err := writeDoctorText(cmd, checks); err != nil {
+				if err := writeDoctorText(cmd, checks, verbose); err != nil {
 					return err
 				}
 			}
@@ -148,10 +166,14 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output health checks as JSON")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List every agent harness, including the ones that are not installed")
 	return cmd
 }
 
-func writeDoctorText(cmd *cobra.Command, checks []doctorCheck) error {
+func writeDoctorText(cmd *cobra.Command, checks []doctorCheck, verbose bool) error {
+	if !verbose {
+		checks = collapseNotInstalledAgents(checks)
+	}
 	var lastSection string
 	for _, check := range checks {
 		if check.Section != "" && check.Section != lastSection {
@@ -170,6 +192,59 @@ func writeDoctorText(cmd *cobra.Command, checks []doctorCheck) error {
 		}
 	}
 	return nil
+}
+
+// collapseNotInstalledAgents replaces the per-agent "not found in PATH" lines
+// with one summary line at the end of the agent section, so a machine with one
+// or two agents installed does not bury the real results under dozens of
+// warnings for agents nobody installed. With no agent installed at all the
+// summary stays a WARN.
+func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
+	var missing []string
+	installed, pathOnly := 0, false
+	lastAgent := -1
+	for i, check := range checks {
+		if check.Section != doctorSectionAgents {
+			continue
+		}
+		lastAgent = i
+		switch {
+		case check.notInstalled:
+			missing = append(missing, check.Name)
+			pathOnly = pathOnly || check.pathOnly
+		case check.Name == "codex-launch-flags", check.Name == "agent-inventory":
+			// Diagnostics about agents, not agents themselves.
+		default:
+			// Found, even when its version probe warned.
+			installed++
+		}
+	}
+	if len(missing) == 0 {
+		return checks
+	}
+	summary := doctorCheck{
+		Level: doctorLevel("INFO"), Section: doctorSectionAgents, Name: "not-installed",
+		Message: fmt.Sprintf("%d agent CLI%s not found in PATH (%s); run `ao doctor --verbose` to list each one", len(missing), pluralS(len(missing)), strings.Join(missing, ", ")),
+	}
+	if installed == 0 {
+		summary.Level = doctorWarn
+		summary.Message = fmt.Sprintf("no agent CLI found in PATH (checked %d: %s); install a coding agent (`ao agent ls` lists the supported ones), then run `ao doctor` again", len(missing), strings.Join(missing, ", "))
+		if pathOnly {
+			// The daemon's list also finds agents outside this PATH and the
+			// app's built-in agent; without it the count may be short.
+			summary.Message += "; the daemon's agent list could not be read (is the daemon running? see `ao status`), so agents only it can find, such as a built-in agent, are not counted"
+		}
+	}
+	out := make([]doctorCheck, 0, len(checks)-len(missing)+1)
+	for i, check := range checks {
+		if !check.notInstalled {
+			out = append(out, check)
+		}
+		if i == lastAgent {
+			out = append(out, summary)
+		}
+	}
+	return out
 }
 
 func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
@@ -232,6 +307,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 	// it finds agents outside this shell's PATH, and a built-in agent has no
 	// binary to find.
 	daemonInstalled := map[string]bool{}
+	inventoryRead := false
 	if err == nil && st.State == stateReady {
 		// The daemon re-probes agents whose cached state has expired, which
 		// takes longer than a health probe.
@@ -244,6 +320,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 				Message: fmt.Sprintf("could not read the running daemon's agent list (%v); the lines below reflect this shell's PATH only", err),
 			})
 		}
+		inventoryRead = err == nil
 		for _, agent := range inventory.Installed {
 			daemonInstalled[agent.ID] = true
 		}
@@ -255,16 +332,19 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		if binaryName == "" {
 			binaryName = id
 		}
-		checks = append(checks, c.checkHarness(ctx, harnessProbe{
+		check := c.checkHarness(ctx, harnessProbe{
 			Name:                  id,
 			BinaryName:            binaryName,
 			VersionArg:            spec.VersionArg,
 			VersionCheck:          spec.VersionCheck,
 			ExpectedVersionPrefix: spec.ExpectedVersionPrefix,
 			DaemonInstalled:       daemonInstalled[id],
-		}))
+		})
+		check.pathOnly = check.notInstalled && !inventoryRead
+		checks = append(checks, check)
 	}
-	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx), c.checkGitLabToken(ctx))
+	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx))
+	checks = append(checks, c.checkGitLabTokens(ctx, cfg.GitLab)...)
 	return checks
 }
 
@@ -590,7 +670,8 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 		}
 		return doctorCheck{
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
-			Message: fmt.Sprintf("%s not found in PATH", harness.BinaryName),
+			Message:      fmt.Sprintf("%s not found in PATH", harness.BinaryName),
+			notInstalled: true,
 		}
 	}
 	if harness.VersionArg == "" {
@@ -732,24 +813,172 @@ func (c *commandContext) githubToken(ctx context.Context) (token, source string,
 	return token, "gh", nil
 }
 
-func (c *commandContext) checkGitLabToken(ctx context.Context) doctorCheck {
-	token, source, err := c.gitlabToken(ctx)
-	if err != nil {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: "gitlab-token", Message: err.Error()}
-	}
+// gitlabProbe describes one GitLab instance doctor validates a token against.
+type gitlabProbe struct {
+	// name is the doctor check name: "gitlab-token" for the default instance,
+	// "gitlab-token:<host>" for an allowlisted self-managed host.
+	name string
+	// host is the self-managed host, empty for the default instance. It makes
+	// an unreachable self-managed instance a warning (it may simply be off-VPN)
+	// rather than a credential failure.
+	host string
+	// restBase is the API base the /user probe is issued against.
+	restBase string
+}
 
+// checkGitLabTokens probes every GitLab instance AO is configured to talk to,
+// not just gitlab.com. A self-managed deployment (AO_GITLAB_ALLOWED_HOSTS)
+// never reaches gitlab.com, so a gitlab.com-only probe reports a token verdict
+// about a host AO will never call.
+//
+// The default instance keeps its existing probe and token chain. Each
+// allowlisted host gets its own check, probing https://<host>/api/v4/user with
+// the AO_GITLAB_HOST_TOKENS override when present and the default token
+// otherwise. gitlab.com and www.gitlab.com collapse into the default check.
+func (c *commandContext) checkGitLabTokens(ctx context.Context, gitlabCfg config.GitLabConfig) []doctorCheck {
+	hosts, includesDotCom := gitlabDoctorHosts(gitlabCfg.AllowedHosts)
+	hostTokens := gitlabDoctorHostTokens(gitlabCfg.HostTokens)
+	downgradeDefaultAuthRejection := len(hosts) > 0 && !includesDotCom
+
+	token, source, tokenErr := c.gitlabToken(ctx)
+
+	var (
+		wg           sync.WaitGroup
+		defaultCheck doctorCheck
+		hostChecks   = make([]doctorCheck, len(hosts))
+	)
+	defaultProbe := gitlabProbe{name: "gitlab-token", restBase: c.deps.DoctorGitLabRESTBase}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if tokenErr != nil {
+			defaultCheck = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: defaultProbe.name, Message: tokenErr.Error()}
+			return
+		}
+		defaultCheck = c.checkGitLabToken(ctx, defaultProbe, token, source, downgradeDefaultAuthRejection)
+	}()
+
+	for i, host := range hosts {
+		wg.Add(1)
+		go func(idx int, host string) {
+			defer wg.Done()
+			probe := gitlabProbe{
+				name:     "gitlab-token:" + host,
+				host:     host,
+				restBase: c.deps.DoctorGitLabHostRESTBase(host),
+			}
+			if hostToken, hasOverride := hostTokens[host]; hasOverride {
+				if hostToken == "" {
+					hostChecks[idx] = doctorCheck{
+						Level:   doctorWarn,
+						Section: doctorSectionGitLab,
+						Name:    probe.name,
+						Message: fmt.Sprintf("AO_GITLAB_HOST_TOKENS override for %s is empty", host),
+					}
+					return
+				}
+				hostChecks[idx] = c.checkGitLabToken(ctx, probe, hostToken, "AO_GITLAB_HOST_TOKENS", downgradeDefaultAuthRejection)
+				return
+			}
+			if tokenErr != nil {
+				hostChecks[idx] = doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: probe.name, Message: tokenErr.Error()}
+				return
+			}
+			hostChecks[idx] = c.checkGitLabToken(ctx, probe, token, source, downgradeDefaultAuthRejection)
+		}(i, host)
+	}
+	wg.Wait()
+
+	checks := make([]doctorCheck, 0, len(hosts)+1)
+	checks = append(checks, defaultCheck)
+	checks = append(checks, hostChecks...)
+	return checks
+}
+
+// gitlabDoctorHosts normalizes and de-duplicates the configured allowlist,
+// preserving configuration order so doctor output is stable. The default
+// instance is dropped from hosts (it is covered by the default check), while
+// includesDotCom reports whether gitlab.com or www.gitlab.com was explicitly
+// listed.
+func gitlabDoctorHosts(allowed []string) (hosts []string, includesDotCom bool) {
+	hosts = make([]string, 0, len(allowed))
+	seen := make(map[string]bool, len(allowed))
+	for _, raw := range allowed {
+		host := scmgitlab.NormalizeHost(raw)
+		if host == "" {
+			continue
+		}
+		if scmgitlab.IsGitLabDotCom(host) {
+			includesDotCom = true
+			continue
+		}
+		if seen[host] {
+			continue
+		}
+		seen[host] = true
+		hosts = append(hosts, host)
+	}
+	return hosts, includesDotCom
+}
+
+// gitlabDoctorHostTokens re-keys the configured per-host token overrides by
+// normalized host. config.Load stores the keys exactly as written in
+// AO_GITLAB_HOST_TOKENS, while the provider normalizes them before lookup;
+// doctor must match the provider or it validates a different credential than
+// the daemon uses. Blank values are preserved as empty strings so doctor warns
+// instead of falling back to the default token (the daemon returns ErrNoToken).
+func gitlabDoctorHostTokens(hostTokens map[string]string) map[string]string {
+	normalized := make(map[string]string, len(hostTokens))
+	for _, rawHost := range slices.Sorted(maps.Keys(hostTokens)) {
+		host := scmgitlab.NormalizeHost(rawHost)
+		if host == "" {
+			continue
+		}
+		normalized[host] = strings.TrimSpace(hostTokens[rawHost])
+	}
+	return normalized
+}
+
+func isUnreachableHostError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// checkGitLabToken probes one GitLab instance described by probe, using the
+// already-selected token and its source.
+func (c *commandContext) checkGitLabToken(ctx context.Context, probe gitlabProbe, token, source string, downgradeDefaultAuthRejection bool) doctorCheck {
+	name, restBase := probe.name, probe.restBase
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(c.deps.DoctorGitLabRESTBase, "/")+"/user", http.NoBody)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(restBase, "/")+"/user", http.NoBody)
 	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: err.Error()}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: err.Error()}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", gitlabDoctorUserAgent)
-	req.Header.Set("PRIVATE-TOKEN", token)
+	// Bearer works for both OAuth2 tokens and personal access tokens, matching
+	// the SCM provider. PRIVATE-TOKEN only accepts personal access tokens.
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.deps.HTTPClient.Do(req)
 	if err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token validation failed: %v", source, err)}
+		// A self-managed instance is routinely unreachable from wherever the
+		// user happens to be (VPN down, split DNS). Downgrade only DNS, dial,
+		// and timeout failures; TLS and other transport errors still fail.
+		if probe.host != "" && isUnreachableHostError(err) {
+			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token not validated: %s is unreachable from this machine (%v)", source, probe.host, err)}
+		}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token validation failed: %v", source, err)}
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -757,23 +986,26 @@ func (c *commandContext) checkGitLabToken(ctx context.Context) doctorCheck {
 	}()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
+		if probe.host == "" && downgradeDefaultAuthRejection {
+			return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
+		}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token rejected by GitLab (HTTP %d)", source, resp.StatusCode)}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token probe returned HTTP %d", source, resp.StatusCode)}
+		return doctorCheck{Level: doctorWarn, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token probe returned HTTP %d", source, resp.StatusCode)}
 	}
 
 	var user struct {
 		Username string `json:"username"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
-		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token probe decode failed: %v", source, err)}
+		return doctorCheck{Level: doctorFail, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token probe decode failed: %v", source, err)}
 	}
 	login := user.Username
 	if login == "" {
 		login = "unknown user"
 	}
-	return doctorCheck{Level: doctorPass, Section: doctorSectionGitLab, Name: "gitlab-token", Message: fmt.Sprintf("%s token valid for %s", source, login)}
+	return doctorCheck{Level: doctorPass, Section: doctorSectionGitLab, Name: name, Message: fmt.Sprintf("%s token valid for %s", source, login)}
 }
 
 func (c *commandContext) gitlabToken(ctx context.Context) (token, source string, err error) {

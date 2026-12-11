@@ -115,8 +115,72 @@ func TestAgyLoginMethodsListGoogleAccountAndCloudProject(t *testing.T) {
 	}
 }
 
-func TestAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns(t *testing.T) {
+// agyCloudFirstMenuScreen is Agy 1.5's login menu: Google Cloud first, with
+// Google OAuth moved into the "Other sign-in options" submenu.
+const agyCloudFirstMenuScreen = "Welcome back! You are currently not signed in.\n" +
+	"Select login method:\n> 1. Continue with Google Cloud\n  2. Other sign-in options\n↑/↓ Navigate · enter Select\n"
+
+const agyOtherSignInScreen = "Welcome back! You are currently not signed in.\n" +
+	"Select login method:\n> 1. Google OAuth\n  2. Use a Google Cloud project\n· esc Back\n"
+
+// A Google account sign-in must not take the Google Cloud entry Agy 1.5 puts
+// first: that path ends at a billing model choice.
+// TestGuidedLoginDarwin pins currentGOOS to "darwin" once and runs all
+// darwin-only guided login scenarios in parallel so their real poll/settle
+// timers overlap instead of accumulating serially.
+func TestGuidedLoginDarwin(t *testing.T) {
 	onPlatform(t, "darwin")
+	fastGuidedDelays(t)
+	for _, tc := range []struct {
+		name string
+		fn   func(*testing.T)
+	}{
+		{"AgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst", testAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst},
+		{"AgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns", testAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns},
+		{"AgyCloudProjectLoginWalksBothMenus", testAgyCloudProjectLoginWalksBothMenus},
+		{"GuidedLoginFinishesOnlyAfterItsStepsAreSent", testGuidedLoginFinishesOnlyAfterItsStepsAreSent},
+		{"GuidedLoginThatExitsWithStepsUnsentFails", testGuidedLoginThatExitsWithStepsUnsentFails},
+		{"GuidedLoginReplacesAnExistingSignIn", testGuidedLoginReplacesAnExistingSignIn},
+		{"GuidedLoginFailsWhenAgyRestartsStillSignedIn", testGuidedLoginFailsWhenAgyRestartsStillSignedIn},
+		{"GuidedLoginSkipsTrustWhenAgyOpensItsChat", testGuidedLoginSkipsTrustWhenAgyOpensItsChat},
+		{"GuidedLoginDoesNotSignOutAfterAFreshSignIn", testGuidedLoginDoesNotSignOutAfterAFreshSignIn},
+		{"AgyLoginTakesTheAuthorizationCodeFromThePanel", testAgyLoginTakesTheAuthorizationCodeFromThePanel},
+		{"AgyLoginFailsWhenAgyRejectsTheCode", testAgyLoginFailsWhenAgyRejectsTheCode},
+		{"AgyLoginFailsAtTheBillingModelMenu", testAgyLoginFailsAtTheBillingModelMenu},
+		{"AgyLoginIgnoresARejectionPrintedBeforeTheCode", testAgyLoginIgnoresARejectionPrintedBeforeTheCode},
+		{"GuidedLoginIgnoresAStaleSignIn", testGuidedLoginIgnoresAStaleSignIn},
+		{"GuidedLoginWaitsForItsMenu", testGuidedLoginWaitsForItsMenu},
+		{"GuidedLoginRefusesCredentials", testGuidedLoginRefusesCredentials},
+		{"AgyNativeSignInIsNotEndedByAnExistingSignIn", testAgyNativeSignInIsNotEndedByAnExistingSignIn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.fn(t)
+		})
+	}
+}
+
+func testAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst(t *testing.T) {
+
+	pty := &guidedTerminalFake{output: agyCloudFirstMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	if _, err := svc.StartLogin(t.Context(), "agy", "browser", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the submenu to be opened", 5*time.Second, func() bool { return len(pty.pressed()) >= 2 })
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"next", "select"}) {
+		t.Fatalf("keys = %v, want [next select] onto Other sign-in options", got)
+	}
+	pty.setOutput(agyOtherSignInScreen)
+	waitFor(t, "Google OAuth to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 3 })
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"next", "select", "select"}) {
+		t.Fatalf("keys = %v, want [next select select] ending on Google OAuth", got)
+	}
+}
+
+func testAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationUnknown}
@@ -165,8 +229,7 @@ func TestAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns(t *testing.T) 
 	}
 }
 
-func TestAgyCloudProjectLoginWalksBothMenus(t *testing.T) {
-	onPlatform(t, "darwin")
+func testAgyCloudProjectLoginWalksBothMenus(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
@@ -191,8 +254,7 @@ func TestAgyCloudProjectLoginWalksBothMenus(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginFinishesOnlyAfterItsStepsAreSent(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginFinishesOnlyAfterItsStepsAreSent(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationUnknown}
@@ -232,8 +294,7 @@ func TestGuidedLoginFinishesOnlyAfterItsStepsAreSent(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginThatExitsWithStepsUnsentFails(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginThatExitsWithStepsUnsentFails(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationUnknown}
@@ -265,9 +326,7 @@ const agyTrustScreen = "Accessing workspace:\n/tmp/x\nDo you trust the contents 
 
 const agyChatScreen = "Antigravity CLI 1.5.18\n> \n? for shortcuts                auto · Gemini · high\n"
 
-func TestGuidedLoginReplacesAnExistingSignIn(t *testing.T) {
-	onPlatform(t, "darwin")
-	fastGuidedDelays(t)
+func testGuidedLoginReplacesAnExistingSignIn(t *testing.T) {
 
 	// Signed in, Agy skips its menu and asks about the fresh folder.
 	pty := &guidedTerminalFake{output: agyTrustScreen}
@@ -316,9 +375,7 @@ func TestGuidedLoginReplacesAnExistingSignIn(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginFailsWhenAgyRestartsStillSignedIn(t *testing.T) {
-	onPlatform(t, "darwin")
-	fastGuidedDelays(t)
+func testGuidedLoginFailsWhenAgyRestartsStillSignedIn(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyTrustScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationAuthorized}
@@ -350,9 +407,7 @@ func TestGuidedLoginFailsWhenAgyRestartsStillSignedIn(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginSkipsTrustWhenAgyOpensItsChat(t *testing.T) {
-	onPlatform(t, "darwin")
-	fastGuidedDelays(t)
+func testGuidedLoginSkipsTrustWhenAgyOpensItsChat(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyChatScreen}
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
@@ -374,8 +429,7 @@ func TestGuidedLoginSkipsTrustWhenAgyOpensItsChat(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginDoesNotSignOutAfterAFreshSignIn(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginDoesNotSignOutAfterAFreshSignIn(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
@@ -406,11 +460,7 @@ const agySignedInChat = "Signed in with Google\n> \n? for shortcuts\n"
 const agyCodePrompt = "Your browser should open automatically. If not:\nhttps://accounts.google.com/o/oauth2/auth?client_id=x\n" +
 	"If you aren't automatically redirected, paste the authorization code below:\nauthorization code...\n"
 
-func TestAgyLoginTakesTheAuthorizationCodeFromThePanel(t *testing.T) {
-	onPlatform(t, "darwin")
-	previous := commandSettleDelay
-	commandSettleDelay = 10 * time.Millisecond
-	t.Cleanup(func() { commandSettleDelay = previous })
+func testAgyLoginTakesTheAuthorizationCodeFromThePanel(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationUnknown}
@@ -448,11 +498,7 @@ func TestAgyLoginTakesTheAuthorizationCodeFromThePanel(t *testing.T) {
 	}
 }
 
-func TestAgyLoginFailsWhenAgyRejectsTheCode(t *testing.T) {
-	onPlatform(t, "darwin")
-	previous := commandSettleDelay
-	commandSettleDelay = 10 * time.Millisecond
-	t.Cleanup(func() { commandSettleDelay = previous })
+func testAgyLoginFailsWhenAgyRejectsTheCode(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
@@ -482,11 +528,39 @@ func TestAgyLoginFailsWhenAgyRejectsTheCode(t *testing.T) {
 	}
 }
 
-func TestAgyLoginIgnoresARejectionPrintedBeforeTheCode(t *testing.T) {
-	onPlatform(t, "darwin")
-	previous := commandSettleDelay
-	commandSettleDelay = 10 * time.Millisecond
-	t.Cleanup(func() { commandSettleDelay = previous })
+// Agy asks for a billing model after a Google Cloud sign-in; the hidden
+// terminal cannot answer it, so the login fails instead of waiting it out.
+func testAgyLoginFailsAtTheBillingModelMenu(t *testing.T) {
+
+	pty := &guidedTerminalFake{output: agyMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "agy", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Google OAuth to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 1 })
+	pty.setOutput(agyCodePrompt)
+	waitFor(t, "the code box", 5*time.Second, func() bool {
+		current, err := svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.AcceptsCode
+	})
+	if _, err := svc.SubmitLoginCode(t.Context(), "agy", started.ID, "4/0AbC_def-123"); err != nil {
+		t.Fatal(err)
+	}
+	pty.setOutput("Select billing model:\n> 1. Gemini subscription\n  2. Pay As You Go\n")
+	var current LoginSnapshot
+	waitFor(t, "the login to end", 5*time.Second, func() bool {
+		current, err = svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.Status != "running"
+	})
+	if current.Status != "failed" {
+		t.Fatalf("status = %q, want failed at the billing model menu", current.Status)
+	}
+}
+
+func testAgyLoginIgnoresARejectionPrintedBeforeTheCode(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: agyMenuScreen}
 	prober := &switchableProberFake{state: domain.AgentAuthenticationUnknown}
@@ -540,8 +614,7 @@ func (f *staleProberFake) EnsureAgentReadiness(context.Context, string, domain.A
 	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationAuthorized, Freshness: domain.AgentReadinessStale}}, nil
 }
 
-func TestGuidedLoginIgnoresAStaleSignIn(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginIgnoresAStaleSignIn(t *testing.T) {
 
 	// After /logout Agy's probe is inconclusive, and readiness keeps the old
 	// "authorized" state marked stale: that must not finish the login.
@@ -583,8 +656,7 @@ func (f *guidedTerminalFake) SendAuthTerminalCommand(_ context.Context, _ string
 	return nil
 }
 
-func TestGuidedLoginWaitsForItsMenu(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginWaitsForItsMenu(t *testing.T) {
 
 	pty := &guidedTerminalFake{output: "⣷  Signing in...\n"}
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
@@ -603,8 +675,7 @@ func TestGuidedLoginWaitsForItsMenu(t *testing.T) {
 	}
 }
 
-func TestGuidedLoginRefusesCredentials(t *testing.T) {
-	onPlatform(t, "darwin")
+func testGuidedLoginRefusesCredentials(t *testing.T) {
 
 	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{}, &guidedTerminalFake{}, "")
 	t.Cleanup(svc.Close)
@@ -686,8 +757,7 @@ func TestGuidedLoginIgnoresAStoredSignInAgyNoLongerAccepts(t *testing.T) {
 	}
 }
 
-func TestAgyNativeSignInIsNotEndedByAnExistingSignIn(t *testing.T) {
-	onPlatform(t, "darwin")
+func testAgyNativeSignInIsNotEndedByAnExistingSignIn(t *testing.T) {
 
 	// Agy is already signed in. "Other native sign-in" must stay open for the
 	// user to use Agy's own menu (to switch accounts, say), not finish once

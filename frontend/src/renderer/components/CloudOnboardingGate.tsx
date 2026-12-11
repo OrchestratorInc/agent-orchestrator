@@ -7,6 +7,8 @@ import { cloudBillingQueryKey } from "../hooks/useCloudOffering";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { cloudAgentAccountsQueryKey } from "../hooks/useCloudAgentAccounts";
+import { cloudCustomModelsQueryKey } from "../hooks/useCloudCustomModels";
 import { CloudLocalSignInDialog } from "./CloudLocalSignInDialog";
 import { clearCloudChatCaches } from "../lib/cloud-chat-history";
 
@@ -29,6 +31,10 @@ export function CloudOnboardingGate() {
 		queryClient.removeQueries({ queryKey: cloudMeQueryKey });
 		queryClient.removeQueries({ queryKey: cloudBillingQueryKey });
 		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
+		// The person's Cloud coding-agent accounts and their plan-usage readings.
+		queryClient.removeQueries({ queryKey: cloudAgentAccountsQueryKey });
+		// The person's own custom model endpoints: their URLs and model lists.
+		queryClient.removeQueries({ queryKey: cloudCustomModelsQueryKey });
 		// A chat's events (kept an hour after it closes) and what they hold of
 		// its history: the next account must read its own, which the control
 		// plane may serve differently (a guest gets Setup output stripped).

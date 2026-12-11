@@ -4,7 +4,6 @@ package cursoracp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -36,7 +36,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		ClientExtensionAliases: map[string]string{
 			askQuestionMethod: "_cursor/ask_question",
 			createPlanMethod:  "_cursor/create_plan",
+			taskMethod:        "_cursor/task",
 		},
+		// Subagents are announced over ACP; see subagents.go.
+		SpawnedSubagents:     spawnedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
 		VersionProbe:         versionProbe,
 		// Cursor has no session/close and ignores stdin closing; it exits on
@@ -58,7 +61,7 @@ func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnS
 		return nil
 	}
 	if cursorProcessPermissionMode(initial) || cursorProcessPermissionMode(requested) {
-		return fmt.Errorf(
+		return errors.Errorf(
 			"cursor ACP permission mode change from %q to %q requires restarting Chat",
 			initial, requested,
 		)
@@ -70,7 +73,7 @@ func validateCursorFastParam(model string) error {
 	_, params, _ := cursorModelParams(model)
 	value, ok := params["fast"]
 	if ok && value != "true" && value != "false" {
-		return fmt.Errorf("cursor model parameter \"fast\" must be true or false, got %q", value)
+		return errors.Errorf("cursor model parameter \"fast\" must be true or false, got %q", value)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
+import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { peekSessionSearchReveal, resetSessionSearchReveals } from "../lib/session-search-reveal";
 import { sessionUiKey } from "../lib/hosts";
@@ -100,7 +101,6 @@ const ctx = vi.hoisted(() => {
 	];
 	return {
 		params: {} as { hostId?: string; projectId?: string; sessionId?: string },
-		enabled: true,
 		workspaces,
 		// The mocked route and workspace hooks subscribe here, as the real ones
 		// subscribe to the router and the query cache, so the memoized palette
@@ -133,11 +133,6 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.enabled,
-	useAppVersion: () => "0.0.0-test",
-}));
-
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		client: { searchWorkspaceReview: cloudSearchMock, searchChats: cloudChatSearchMock },
@@ -145,6 +140,14 @@ vi.mock("../hooks/useCloudCp", () => ({
 		baseUrl: "https://cloud.example.test",
 		userId: "user-1",
 	}),
+}));
+
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[] }));
+vi.mock("../hooks/useAllArtifacts", () => ({
+	useAllArtifacts: (options?: { enabled?: boolean }) => {
+		artifactGroups.enabled.push(options?.enabled !== false);
+		return { groups: artifactGroups.current };
+	},
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -279,7 +282,6 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 
 beforeEach(() => {
 	ctx.params = {};
-	ctx.enabled = true;
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
 	delete ctx.workspaces[0].kind;
@@ -385,19 +387,72 @@ describe("CommandPalette gating", () => {
 
 	it("subscribes to workspace updates only while open", () => {
 		renderPalette();
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: false });
+		expect(workspaceSubscriptionMock).not.toHaveBeenCalled();
 
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
 	});
 
-	it("renders nothing and binds no shortcut on a disabled (stable) build", () => {
-		ctx.enabled = false;
+	it("opens the root command palette on Cmd+K after Quick Open closes and unmounts", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([]);
 		renderPalette();
-		pressKey({ key: "k", metaKey: true });
-		expect(paletteInput()).toBeNull();
-		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
+
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		await screen.findByPlaceholderText("Search files");
+
+		act(() => useUiStore.getState().setCommandPaletteOpen(false));
+		await new Promise((resolve) => window.setTimeout(resolve, 350));
+
+		act(() => appShortcutBus.emit({ id: "command-palette" }));
+		await screen.findByPlaceholderText(/search sessions/i);
+		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
 	});
+
+	it("finds artifacts by name while searching and opens the picked one's preview", async () => {
+		artifactGroups.current = [{
+			id: "proj-1",
+			name: "app",
+			isScratchpad: false,
+			cloud: false,
+			rows: [
+				{ path: "out/pricing-analysis.html", name: "pricing-analysis.html", kind: "html", updatedAt: "2026-12-01T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-notes", sessionTitle: "Notes", projectId: "proj-1" },
+				{ path: "out/report.md", name: "report.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-acme", sessionTitle: "Quarterly review", projectId: "proj-1", hostId: "studio" },
+				{ path: "pricing-site/index.html", name: "pricing-site", kind: "html", updatedAt: "2026-12-03T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1", bundle: { path: "pricing-site", fileCount: 3 } },
+			],
+		}];
+		artifactGroups.enabled = [];
+		renderPalette();
+		// Closed, the palette reads no artifacts.
+		expect(artifactGroups.enabled.every((enabled) => !enabled)).toBe(true);
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+		// Nothing typed lists no artifacts.
+		expect(screen.queryByText(rowTitle("pricing-analysis.html"))).toBeNull();
+
+		fireEvent.change(input, { target: { value: "pricing" } });
+		const row = await screen.findByText(rowTitle("pricing-analysis.html"));
+		expect(artifactGroups.enabled.at(-1)).toBe(true);
+		// A bundle opens on the Artifacts page, so it is offered here though it can't be attached.
+		expect(screen.getByText(rowTitle("pricing-site"))).toBeTruthy();
+		expect(screen.getByText("Artifacts")).toBeTruthy();
+		expect(screen.queryByText(rowTitle("notes.md"))).toBeNull();
+
+		fireEvent.click(row);
+		await waitFor(() => expect(useUiStore.getState().isCommandPaletteOpen).toBe(false));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/artifacts" });
+		expect(useArtifactsViewStore.getState().openArtifact).toMatchObject({ row: { name: "pricing-analysis.html" }, projectName: "app" });
+		useArtifactsViewStore.getState().requestOpenArtifact(null);
+
+		// A session title matches too, inside a word, and a remote host's row names its machine.
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "uarterl" } });
+		expect(await screen.findByText(rowTitle("report.md"))).toBeTruthy();
+		expect(screen.getByText("studio")).toBeTruthy();
+		artifactGroups.current = [];
+	});
+
 });
 
 /** Answers the palette's searches: file names, file contents and chats. */
@@ -415,8 +470,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/components/App.tsx", status: "modified", size: 42, binary: false, fileFingerprint: "v1" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "App" } });
 
 		const file = await screen.findByText(rowTitle("App.tsx"), {}, { timeout: 2_000 });
@@ -441,8 +496,8 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("zqx1.ts"), {}, { timeout: 2_000 });
 
@@ -474,8 +529,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/77.ts" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "77" } });
 		await screen.findByText(rowTitle("77.ts"), {}, { timeout: 2_000 });
 
@@ -500,16 +555,20 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		const { rerenderPalette } = renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("local-only.ts"), {}, { timeout: 2_000 });
 
 		// The same session id, now on a remote host.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
 		ctx.workspaces[0].hostId = "host-a";
 		for (const session of ctx.workspaces[0].sessions) session.hostId = "host-a";
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix", hostId: "host-a" };
 		rerenderPalette();
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const remoteInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(remoteInput, { target: { value: "zqx1" } });
 		await waitFor(() => expect(fileSearches).toBe(2));
 		expect(screen.queryByText(rowTitle("local-only.ts"))).not.toBeInTheDocument();
 	});
@@ -552,8 +611,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		getMock.mockResolvedValue({ data: { query: "", results: [], truncated: false } });
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "A" } });
 		await new Promise((resolve) => window.setTimeout(resolve, 250));
 		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
@@ -575,8 +634,8 @@ describe("CommandPalette workspace file search", () => {
 			truncated: false,
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "cloud" } });
 
 		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
@@ -731,15 +790,20 @@ describe("CommandPalette content search", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("leaves text inside files to Go to file", async () => {
+	it("leaves file name and content search to Go to file", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
-		mockSearch([], [{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }]);
+		mockSearch(
+			[{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }],
+			[{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }],
+		);
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "hide sidebar" } });
 		expect(await screen.findByText(rowTitle("Toggle sidebar"), {}, { timeout: 2_000 })).toBeInTheDocument();
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
 		expect(screen.queryByText(rowTitle("Sidebar.tsx:3"))).not.toBeInTheDocument();
-		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search/content", expect.anything());
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
 	});
 });
 
@@ -847,15 +911,31 @@ describe("CommandPalette drill-in + Enter", () => {
 		});
 	});
 
-	it("opens the highest-scoring match, not the first category", async () => {
+	it("places the highest-scoring match at the top of the list and opens it on Enter", async () => {
 		ctx.params = {};
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 
-		// "app" is the exact project title but also a keyword hit on the Needs
-		// attention rows, which render above Projects by default.
+		// "app" is the exact project title and also a weaker hit on sessions/general;
+		// the selected match should be promoted to the very first row.
 		fireEvent.change(input, { target: { value: "app" } });
+		await waitFor(() => {
+			const items = document.querySelectorAll("[cmdk-item]");
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
+			expect(items[0]?.getAttribute("data-value")).toBe("project:proj-1");
+		});
+		const orderBeforeArrow = Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"));
+		// Moving selection with ArrowDown must not reorder the list.
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		await waitFor(() => {
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe(orderBeforeArrow[1]);
+		});
+		expect(Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"))).toEqual(orderBeforeArrow);
+
+		fireEvent.keyDown(input, { key: "ArrowUp" });
 		await waitFor(() => {
 			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
 			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
@@ -863,6 +943,33 @@ describe("CommandPalette drill-in + Enter", () => {
 		fireEvent.keyDown(input, { key: "Enter" });
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("keeps workspace files out of root Cmd+K and searches them in Cmd+P instead", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }]);
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+
+		fireEvent.change(input, { target: { value: "sidebar" } });
+		await waitFor(() => {
+			const first = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value") ?? null;
+			expect(first).toBe("shortcut:toggle-sidebar");
+			expect(selected).toBe("shortcut:toggle-sidebar");
+		});
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
+
+		// Cmd+P (quick-open-file) still searches workspace files and selects the match at row 1.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const fileInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(fileInput, { target: { value: "sidebar" } });
+		await screen.findByText(rowTitle("Sidebar.tsx"), {}, { timeout: 2_000 });
+		expect(document.querySelector('[cmdk-item][data-selected="true"]')?.textContent).toContain("Sidebar.tsx");
 	});
 
 	it("jumps to an archived (terminated) session via search + Enter", async () => {

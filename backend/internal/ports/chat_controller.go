@@ -2,8 +2,17 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const (
+	// ChatStartHandshakeLimit bounds each request that starts a chat agent:
+	// initialize, and the load that replays a resumed conversation.
+	ChatStartHandshakeLimit = 5 * time.Minute
+	// ChatStartLimit bounds a whole chat start: launching the agent, then its handshake.
+	ChatStartLimit = ChatStartHandshakeLimit + 45*time.Second
 )
 
 // ChatHistoryMode makes required replay and deferred import mutually exclusive.
@@ -27,10 +36,13 @@ type ChatControllerStart struct {
 	SessionID            domain.SessionID
 	// Owner distinguishes worker and review conversations that share a worker
 	// session. Empty preserves the existing worker-session owner.
-	Owner         domain.ConversationOwner
-	ProjectID     domain.ProjectID
-	Kind          domain.SessionKind
-	Harness       domain.AgentHarness
+	Owner     domain.ConversationOwner
+	ProjectID domain.ProjectID
+	Kind      domain.SessionKind
+	Harness   domain.AgentHarness
+	// CreatedBy is who started the session, when the caller knows it; empty means
+	// read it from the store.
+	CreatedBy     domain.SessionCreator
 	DataDir       string
 	WorkspacePath string
 	Env           map[string]string

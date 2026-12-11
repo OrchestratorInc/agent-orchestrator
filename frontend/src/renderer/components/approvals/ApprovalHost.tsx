@@ -62,7 +62,7 @@ export function SessionApprovalDock({ sessionId, hostId }: { sessionId: string; 
 	if (!request) return null;
 	return (
 		<div className="relative z-chrome shrink-0 px-3 pt-2" data-testid="session-approval-dock">
-			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-200 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
+			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
 				<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
 			</div>
 		</div>
@@ -79,7 +79,7 @@ export function SessionChatApprovalCard({ sessionId, hostId }: { sessionId: stri
 	const { decide, busy, error } = useDecide(request);
 	if (!request) return null;
 	return (
-		<div className="animate-in fade-in-0 duration-200" data-testid="session-approval-card">
+		<div className="animate-in fade-in-0 duration-moderate" data-testid="session-approval-card">
 			<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
 		</div>
 	);
@@ -121,13 +121,29 @@ function GlobalApprovalCardContent() {
 	// Self-hosted remote hosts gate their agent browsers the same way.
 	const remote = useRemotePendingApprovals({ live: true });
 	const routed = useRoutedSessionKey();
-	const workspaces = useWorkspaceQuery();
-	const navigateToSession = useNavigateToSession();
 	const elsewhere = [...(pending.data ?? []), ...remote].filter((request) => requestKey(request) !== routed);
 	const request = elsewhere[0];
-	const { decide, busy, error } = useDecide(request);
-	const placement = useCornerPlacement();
+	const decision = useDecide(request);
 	if (!request) return null;
+	return <GlobalApprovalCardVisible request={request} more={elsewhere.length - 1} {...decision} />;
+}
+
+function GlobalApprovalCardVisible({
+	request,
+	more,
+	decide,
+	busy,
+	error,
+}: {
+	request: PendingApproval;
+	more: number;
+	decide: ReturnType<typeof useDecide>["decide"];
+	busy: boolean;
+	error?: string;
+}) {
+	const workspaces = useWorkspaceQuery();
+	const navigateToSession = useNavigateToSession();
+	const placement = useCornerPlacement();
 	let projectId: string | undefined;
 	let title: string | undefined;
 	let provider: AgentAvatarProps["provider"] | undefined;
@@ -151,7 +167,7 @@ function GlobalApprovalCardContent() {
 				sessionLabel={title || request.sessionId}
 				provider={provider}
 				onOpenSession={() => navigateToSession(projectId, request.sessionId, request.hostId)}
-				more={elsewhere.length - 1}
+				more={more}
 			/>
 		</div>
 	);

@@ -94,7 +94,7 @@ func TestAPIKeyAccountLaunchesWithItsKeyAndHasNoLimits(t *testing.T) {
 	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, account.ID); err != nil {
 		t.Fatalf("bind to the API key account: %v", err)
 	}
-	env, err := svc.SessionLaunchEnv(ctx, "s1")
+	env, err := svc.SessionLaunchEnv(ctx, "s1", domain.HarnessClaudeCode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestAPIKeyAccountLaunchesWithItsKeyAndHasNoLimits(t *testing.T) {
 	if replaced.Account.KeyHint != "wxyz" || claude.approved[account.Home] != otherKey {
 		t.Fatalf("replaced = %+v, approved %q", replaced.Account, claude.approved[account.Home])
 	}
-	if env, _ := svc.SessionLaunchEnv(ctx, "s1"); env["ANTHROPIC_API_KEY"] != otherKey {
+	if env, _ := svc.SessionLaunchEnv(ctx, "s1", domain.HarnessClaudeCode); env["ANTHROPIC_API_KEY"] != otherKey {
 		t.Fatalf("launch env after replace = %v", env)
 	}
 }

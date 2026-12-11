@@ -57,7 +57,8 @@ export function threadBanner(status: string | undefined): BannerCopy | undefined
 	return undefined;
 }
 
-export function controllerStoppedBanner(terminated: boolean, error?: string): BannerCopy {
+export function controllerStoppedBanner(terminated: boolean, error?: string, restorable = true): BannerCopy {
+	if (terminated && !restorable) return { key: "stopped:unrestorable", title: "This session is terminated" };
 	return terminated
 		? { key: "stopped:terminated", title: "This session is terminated", body: "Its conversation and worktree are preserved." }
 		: { key: `stopped:${error ?? ""}`, title: "The agent is stopped", body: error };

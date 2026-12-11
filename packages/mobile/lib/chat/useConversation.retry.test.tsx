@@ -1,0 +1,580 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ServerConfig } from "../config";
+import { UnreachableError } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
+import type { ChatImage } from "./types";
+
+const { request, storage, stored, ApiError } = vi.hoisted(() => {
+	const stored = new Map<string, string>();
+	class ApiError extends Error {
+		constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
+	}
+	return { request: vi.fn(), stored, ApiError, storage: {
+		getItem: vi.fn(async (key: string) => stored.get(key) ?? null),
+		setItem: vi.fn(async (key: string, value: string) => { stored.set(key, value); }),
+		removeItem: vi.fn(async (key: string) => { stored.delete(key); }),
+	} };
+});
+vi.mock("../api", () => ({ apiRequest: request, ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
+const hashing = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => { await hashing.hold; return createHash("sha256").update(data).digest("hex"); } }; });
+vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
+vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
+vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
+import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
+
+const config = {} as ServerConfig;
+const images: ChatImage[] = [{ mimeType: "image/png", data: "aGVsbG8=" }];
+const key = pendingSendKey("qa-host", "qa-session");
+const stagedText = "Look at this\n\n.ao/attachments/old.png";
+let renderer: ReactTestRenderer | undefined;
+let conversation: MobileConversation;
+/** What the machine answers a recovery check with: a status code, or "sent". */
+let recovery: "sent" | "CHAT_MESSAGE_NOT_RECEIVED" | "CHAT_STEER_UNCERTAIN";
+function Harness() { conversation = useMobileConversation(config, "qa-host", "qa-session"); return null; }
+
+const posts = (suffix: string) => request.mock.calls.filter((call) => call[2]?.method === "POST" && String(call[1]).endsWith(suffix));
+
+async function mountWithFailedSend(record: Record<string, unknown>) {
+	stored.set(key, JSON.stringify(record));
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ id: record.id, state: "failed", restored: true }]);
+	request.mockClear();
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	stored.clear(); vi.clearAllMocks(); recovery = "CHAT_MESSAGE_NOT_RECEIVED";
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send")) {
+			if (recovery !== "sent") throw new ApiError(recovery === "CHAT_MESSAGE_NOT_RECEIVED" ? 404 : 409, "recovery", recovery);
+			return { json: async () => ({ outcome: "sent" }) };
+		}
+		return { json: async () => path.endsWith("/attachments")
+			? { paths: [".ao/attachments/new.png"] }
+			: init?.method === "POST" ? { turnId: "qa-turn", duplicate: false }
+			: { controller: "ready", capabilities: ["images"], messages: [] } };
+	});
+});
+afterEach(async () => { hashing.hold = null; vi.useRealTimers(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("resends a restored image message that never reached the machine, under its own id", async () => {
+	await mountWithFailedSend({ id: "lost-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await conversation.retrySend("lost-1"); });
+	const sent = posts("/messages");
+	expect(sent).toHaveLength(1);
+	expect(JSON.parse(String(sent[0][2].body))).toMatchObject({ clientMessageId: "lost-1", text: stagedText });
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps the old refusal when the machine cannot say whether it has the message", async () => {
+	recovery = "CHAT_STEER_UNCERTAIN";
+	await mountWithFailedSend({ id: "lost-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await expect(conversation.retrySend("lost-2")).rejects.toThrow("This attachment message was not found"); });
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not resend a record from before staging was saved: its files may not be named in the text", async () => {
+	await mountWithFailedSend({ id: "lost-3", draftText: "Look at this", text: "Look at this", hasAttachments: true, kind: "send" });
+	await act(async () => { await expect(conversation.retrySend("lost-3")).rejects.toThrow("This attachment message was not found"); });
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("sends a new image message from the composer once the failed one is known to be missing", async () => {
+	await mountWithFailedSend({ id: "lost-4", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", images); });
+	expect(id).not.toBe("lost-4");
+	expect(posts("/attachments")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body))).toMatchObject({ clientMessageId: id });
+	expect(conversation.pendingSends.find((item) => item.id === "lost-4")).toBeUndefined();
+});
+
+it("does not send the same message twice when the machine already has it", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", images); });
+	expect(id).toBe("landed-1");
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("refuses before uploading anything when the machine cannot say", async () => {
+	recovery = "CHAT_STEER_UNCERTAIN";
+	await mountWithFailedSend({ id: "lost-5", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await expect(conversation.send("Look at this", images)).rejects.toThrow("Resolve the previous message first"); });
+	expect(posts("/attachments")).toEqual([]);
+	expect(conversation.pendingSends).toMatchObject([{ id: "lost-5", state: "failed" }]);
+});
+
+it("saves that an image message's files are on the machine, and says a dropped connection is the cause", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/attachments")) return { json: async () => ({ paths: [".ao/attachments/new.png"] }) };
+		if (init?.method === "POST") throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS + 10_000); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(JSON.parse(stored.get(key)!)).toMatchObject({ hasAttachments: true, attachmentsStaged: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+	// Sent again by itself while the connection stayed gone (at 0, 1, 4, 10, then
+	// every 10 s up to the window's end at 60 s), then given up on.
+	expect(posts("/messages")).toHaveLength(9);
+});
+
+/** Each POST /messages answered in turn: a thrown error, or accepted. */
+async function sendWithAnswers(answers: (Error | "ok")[]) {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			const answer = answers.shift() ?? "ok";
+			if (answer !== "ok") throw answer;
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	return outcome;
+}
+
+it("sends a text message again by itself when its connection dropped, under the same id", async () => {
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new UnreachableError("timeout"), "ok"]);
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(ids).toHaveLength(3);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("does not send again when the machine answered with an error", async () => {
+	const outcome = await sendWithAnswers([new ApiError(400, "bad", "CHAT_BAD_REQUEST")]);
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(posts("/messages")).toHaveLength(1);
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+});
+
+it("sends other images with the same text, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", [{ mimeType: "image/png", data: "b3RoZXI=" }]); });
+	expect(id).not.toBe("landed-2");
+	expect(posts("/attachments")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body))).toMatchObject({ clientMessageId: id });
+});
+
+it("sends the same text to another agent, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-3", draftText: "Look at this", text: "Look at this", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "codex" } });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", undefined, undefined, undefined, { targetHarness: "claude-code" }); });
+	expect(id).not.toBe("landed-3");
+	const switched = posts("/provider-switch");
+	expect(switched).toHaveLength(1);
+	expect(JSON.parse(String(switched[0][2].body))).toMatchObject({ targetHarness: "claude-code" });
+});
+
+function RouteHarness({ cfg, id = "qa-session", wait }: { cfg: ServerConfig | null; id?: string; wait: () => Promise<ServerConfig> }) {
+	conversation = useMobileConversation(cfg, "qa-host", id, { waitForConnection: wait });
+	return null;
+}
+
+it("does not send again when the chat was left while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	// The route is gone, so the resend waits for one.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Left for another chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
+});
+
+it("does not send again when the chat was left and opened again while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Away and back to the same chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
+});
+
+it("does not upload or send when the chat was left while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	// Away and back while the files hash.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not upload or send when the chat closed while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.unmount());
+	renderer = undefined;
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not send or reserve when the chat was left while the files uploaded", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	const base = request.getMockImplementation()!;
+	let finishUpload!: () => void;
+	const uploading = new Promise<void>((resolve) => { finishUpload = resolve; });
+	request.mockImplementation(async (...args: Parameters<typeof base>) => {
+		if (String(args[1]).endsWith("/attachments")) await uploading;
+		return base(...args);
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	expect(posts("/attachments")).toHaveLength(1);
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishUpload(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps a send reserved as the chat was left, to retry, instead of sending it", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let finishWrite!: () => void;
+	const writing = new Promise<void>((resolve) => { finishWrite = resolve; });
+	storage.setItem.mockImplementationOnce(async (name: string, value: string) => { await writing; stored.set(name, value); });
+	let failed: unknown;
+	await act(async () => { void conversation.send("Hello").catch((cause) => { failed = cause; }); });
+	// Away and back while the record is written: the return reads no record yet.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishWrite(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(true);
+	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
+});
+
+/** Whether the board still hears the machine, for a caller that shows its status. */
+let boardHearsMachine = false;
+/** The session chat: it shows the machine's status line, so unanswered reads stay quiet. */
+function QuietHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { quietUnanswered: { machineAnswering: boardHearsMachine } });
+	return null;
+}
+/** The reviewer chat: its only outage signal is the error. */
+function ReviewerHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { reviewId: "review-1" });
+	return null;
+}
+
+/** A shown conversation whose machine then stops answering, or answers each read with `readFailure`. */
+async function mountThenLoseMachine(readFailure: Error = new UnreachableError("offline"), Shown: () => null = QuietHarness) {
+	boardHearsMachine = false;
+	await act(async () => { renderer = create(<Shown />); });
+	expect(conversation.snapshot).toBeTruthy();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		throw readFailure;
+	});
+}
+
+it("keeps the conversation quiet when a read fails because the machine did not answer while a dropped send waits to go again", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] / 2); });
+	// The turn's events ask for a read inside the outage.
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+it("keeps a shown conversation quiet when a read fails because the machine did not answer", async () => {
+	await mountThenLoseMachine();
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// No banner, and no event may follow (an agent's last reply): the quiet read
+// must not leave the transcript behind with nothing that reads again.
+it("reads a shown conversation again on its own after a quiet failure, until one lands", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
+	await act(async () => { await conversation.refresh(); });
+	const afterFailure = reads();
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
+	expect(reads()).toBe(afterFailure + 1);
+	expect(conversation.error).toBeUndefined();
+});
+
+// The reviewer chat has no machine status line: the error is all it shows.
+it("still reports a read the machine did not answer on a screen that does not show the machine's status", async () => {
+	await mountThenLoseMachine(new UnreachableError("offline"), ReviewerHarness);
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// A page that times out every time (a large one over a slow tunnel) while the
+// board polls fine: no status line shows, so the chat must say it is stuck.
+it("reports reads that keep going unanswered while the board still hears the machine, and keeps reading", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	for (let failed = 1; failed < QUIET_READ_FAILURES_BEFORE_ERROR; failed++) {
+		expect(conversation.error).toBeUndefined();
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	}
+	expect(conversation.error).toBeTruthy();
+	// It still reads by itself, and a read that lands clears the error.
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Reads made through an outage the board saw are not this chat's problem: once
+// the machine is back, one stray timeout must not raise the error.
+it("counts only reads made while the board hears the machine toward reporting the error", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * QUIET_READ_FAILURES_BEFORE_ERROR); });
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Once the board loses the machine too, its status line says so: the error the
+// chat raised for reads it could not explain is no longer the chat's to show.
+it("clears the error it raised for unanswered reads once the board loses the machine too", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR - 1)); });
+	expect(conversation.error).toBeTruthy();
+	const readsBefore = request.mock.calls.length;
+	boardHearsMachine = false;
+	await act(async () => renderer!.update(<QuietHarness />));
+	// At the change itself, not at the next read up to QUIET_READ_RETRY_MS later.
+	expect(request.mock.calls.length).toBe(readsBefore);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// With nothing shown the error drives the full-screen offline states: the
+// board losing the machine must not clear it.
+it("keeps a first load the machine did not answer marked when the board loses the machine", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	let answering = true;
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown-quiet", { quietUnanswered: { machineAnswering: answering } }); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	answering = false;
+	await act(async () => renderer!.update(<Fresh />));
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR + 2)); });
+	expect(conversation.error).toBeUndefined();
+});
+
+it("still says so when the machine answered a read with an error", async () => {
+	await mountThenLoseMachine(new ApiError(500, "boom", "INTERNAL"));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+});
+
+it("still reports a first load the machine did not answer: the offline states and the reconnect retry need it", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	// A conversation never shown on this phone: nothing cached to show instead.
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.snapshot).toBeUndefined();
+	expect(conversation.error).toBeTruthy();
+	// The screen says the machine is not answering, not that the chat failed.
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("marks a first load the machine answered with an error as a load failure", async () => {
+	request.mockImplementation(async () => { throw new ApiError(500, "boom", "INTERNAL"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "answered-error"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// The screen reads an unanswered first load again on its own: a chat found
+// gone must stop that.
+it("stops marking a first load unanswered once the machine says the chat is gone", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "gone-later"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	request.mockImplementation(async () => { throw new ApiError(404, "gone", "SESSION_NOT_FOUND"); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.unavailable).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+/**
+ * A send whose answer is lost as the machine goes away for `outageMs`: every
+ * POST in that time reaches nothing, and with `knownDown` the app has dropped
+ * the route, so each reconnect race fails until the machine is back.
+ */
+async function sendThroughOutage(outageMs: number, knownDown: boolean) {
+	const wait = vi.fn(async () => {
+		if (Date.now() - startedAt < outageMs) throw new MachineUnreachableError("Studio Mac");
+		return config;
+	});
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < outageMs) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	if (knownDown) await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	return { outcome, wait };
+}
+
+it("keeps sending a lost message through a 30 s outage, under the same id", async () => {
+	const { outcome } = await sendThroughOutage(30_000, false);
+	await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps waiting while the machine is known down instead of failing on the first reconnect that finds nothing", async () => {
+	const { outcome, wait } = await sendThroughOutage(30_000, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+	expect(wait).toHaveBeenCalled();
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toEqual([]);
+	expect(new Set(posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId))).toEqual(new Set([outcome.id]));
+});
+
+it("says the connection dropped once a known-down machine stays away past the window", async () => {
+	const { outcome } = await sendThroughOutage(Infinity, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS - 5_000); });
+	expect(outcome.failed).toBeUndefined();
+	await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("does not send late when the wait for a route ends past the window", async () => {
+	const backAt = LOST_SEND_RESEND_WINDOW_MS + 15_000;
+	// The route wait started inside the window answers only once the machine is back.
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { setTimeout(() => resolve(config), Math.max(0, startedAt + backAt - Date.now())); }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < backAt) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	const triedInWindow = posts("/messages").length;
+	await act(async () => { await vi.advanceTimersByTimeAsync(backAt + 5_000); });
+	expect(posts("/messages")).toHaveLength(triedInWindow);
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("still fails at once when the reconnect finds an incompatible machine", async () => {
+	const wait = vi.fn(async (): Promise<ServerConfig> => { throw Object.assign(new Error("Update Orchestrator on this machine."), { code: "HOST_INCOMPATIBLE" }); });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] + 100); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(wait).toHaveBeenCalledTimes(1);
+});
