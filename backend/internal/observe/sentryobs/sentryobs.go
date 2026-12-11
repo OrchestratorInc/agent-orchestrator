@@ -582,11 +582,30 @@ func safeSentryTag(key, value string) bool {
 		return ok
 	case "cause":
 		return telemetrymeta.IsSpawnFailureCause(value)
+	case "request_id":
+		return safeRequestID.MatchString(value)
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
 	}
 	return false
+}
+
+// safeRequestID is the random-counter suffix of a chi request id. The
+// hostname prefix and client-supplied ids never pass.
+var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)
+
+// RequestIDTag returns the part of a daemon request id that may be sent to
+// Sentry, or "" when the id did not come from the daemon. The desktop app tags
+// its API-error events with the same value, so the two can be linked.
+func RequestIDTag(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	if !safeRequestID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func safeErrorCode(code string) bool {

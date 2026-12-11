@@ -4125,6 +4125,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The machine asks whether a bot may still get its sessions' events,
+         *     before it sends one to the bot's webhook. A deployment that predates
+         *     this route answers 404 without an error envelope.
+         *      */
+        get: operations["getRemoteHostBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -4488,6 +4513,10 @@ export interface components {
         RemoteHostTunnelRequest: {
             /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
             repair?: boolean;
+        };
+        RemoteHostBot: {
+            /** @description False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed. */
+            active: boolean;
         };
         RemoteHostTunnel: {
             /** @description The fixed address's host name. */
@@ -5600,7 +5629,7 @@ export interface components {
          * @description Harnesses an automation can run: those with a Chat controller, whose opening turn tells the control plane the run finished.
          * @enum {string}
          */
-        AutomationHarness: "claude-code" | "codex" | "cursor";
+        AutomationHarness: "claude-code" | "codex" | "cursor" | "agy";
         /** @enum {string} */
         AutomationMode: "standard" | "trusted";
         /**
@@ -7242,6 +7271,8 @@ export interface components {
                 userId: string;
                 name: string;
             };
+            /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
+            ownerName?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;
@@ -7987,7 +8018,7 @@ export interface components {
             terminateOnPrMerge?: boolean;
         };
         /** @enum {string} */
-        CloudReviewerHarness: "claude-code" | "codex" | "cursor";
+        CloudReviewerHarness: "claude-code" | "codex" | "cursor" | "agy";
         HarnessStatus: {
             harness: components["schemas"]["CloudReviewerHarness"];
             /** @enum {string} */
@@ -17302,6 +17333,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRemoteHostBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the bot may. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostBot"];
+                };
             };
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
