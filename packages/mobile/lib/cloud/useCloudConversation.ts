@@ -31,6 +31,18 @@ const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "work
 const PRESENCE_MS = 60_000;
 /** A queued message's request or wait the chat's closing ended: no failure to report. */
 const chatClosed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
+/** Waits `ms`, or less once `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		}
+		signal.addEventListener("abort", done);
+	});
+}
 /** How soon an owner's settings the server refused to take are offered again. */
 export const SETTINGS_SHARE_RETRY_MS = 5_000;
 
@@ -767,22 +779,15 @@ export function useCloudConversation(input: {
 		const deadline = Date.now() + QUEUED_STEER_STALE_MS;
 		while (Date.now() < deadline) {
 			if (signal.aborted) throw chatClosed();
-			await loadEvents();
+			// A slow read gets only the time left: it carries on for the chat, not for this wait.
+			await Promise.race([loadEvents(), pause(Math.max(0, deadline - Date.now()), signal)]);
 			if (signal.aborted) throw chatClosed();
 			for (const event of eventsRef.current) {
 				if (event.sequence <= after) continue;
 				const outcome = outcomeOf(event);
 				if (outcome !== undefined) return outcome;
 			}
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(done, QUEUED_OUTCOME_POLL_MS);
-				function done() {
-					clearTimeout(timer);
-					signal.removeEventListener("abort", done);
-					resolve();
-				}
-				signal.addEventListener("abort", done);
-			});
+			await pause(QUEUED_OUTCOME_POLL_MS, signal);
 		}
 		// A chat closed during the last pause ends the wait as closed, not as unconfirmed.
 		if (signal.aborted) throw chatClosed();
