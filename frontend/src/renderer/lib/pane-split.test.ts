@@ -255,6 +255,10 @@ describe("splitBeside", () => {
 		// A worker that ended goes the same way.
 		const [ended] = reconcileGroups([{ id: "g", root }], new Set(["session", "session:a", "session:c"]));
 		for (const key of ["session", "session:a", "session:c"]) expect(layoutBoxes(ended!.root).leaves.get(key)!.w).toBeCloseTo(1 / 3);
+		// The last session pane ending evens out the row too.
+		const dragged: SplitNode = { type: "split", dir: "row", ratio: 0.25, a: leaf("session"), b: { type: "split", dir: "row", ratio: 0.5, a: leaf("sh-1"), b: leaf("session:w") } };
+		const [lastEnded] = reconcileGroups([{ id: "g", root: dragged }], new Set(["session", "sh-1"]));
+		for (const key of ["session", "sh-1"]) expect(layoutBoxes(lastEnded!.root).leaves.get(key)!.w).toBeCloseTo(1 / 2);
 	});
 
 	it("evens the row the closed pane was in, not a row nested past a column", () => {

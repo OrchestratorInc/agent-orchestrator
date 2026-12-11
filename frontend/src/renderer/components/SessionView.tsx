@@ -1453,20 +1453,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => new Set(groupedKeysSignature ? groupedKeysSignature.split("\n") : []),
 		[groupedKeysSignature],
 	);
-	// Other sessions' chats mounted in this view's splits keep their own draft
-	// risks; quitting asks about them as it does about this session's.
-	const paneDraftSignature = useSyncExternalStore(subscribeChatDraftBoundaries, () =>
-		[...groupedKeySet].flatMap((key) => {
-			const id = sessionPaneId(key);
-			return id ? getChatDraftBoundaries(id) : [];
-		}).join(","),
-	);
-	const quitDraftBoundaries = useMemo<readonly ChatDraftBoundaryKind[]>(
-		() => (paneDraftSignature
-			? (parseChatDraftBoundaryKinds([...chatDraftBoundaries, ...paneDraftSignature.split(",")]) ?? chatDraftBoundaries)
-			: chatDraftBoundaries),
-		[chatDraftBoundaries, paneDraftSignature],
-	);
 	// The tab the selection points at. A grouped tab shows its whole group,
 	// with its own pane focused.
 	const selectedTabKey = activePRUrl
@@ -1491,6 +1477,35 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// screen without taking either).
 	const [caretPaneKey, setCaretPaneKey] = useState<string | null>(null);
 	const shownLeafKeys = shownGroup ? leafKeys(shownGroup.root) : [];
+	// Other sessions' chats mounted in this view's splits keep their own draft
+	// risks; quitting asks about them as it does about this session's. A pane
+	// in a split off screen sits in a hidden Activity, whose composer lets its
+	// boundary go while keeping the text, so its last risk is held until it is
+	// shown again (and reports afresh) or leaves the split.
+	const paneSessionIdsSignature = [...groupedKeySet].flatMap((key) => sessionPaneId(key) ?? []).join(" ");
+	const shownPaneSessionIdsSignature = shownLeafKeys.flatMap((key) => sessionPaneId(key) ?? []).join(" ");
+	const livePaneDraftSignature = useSyncExternalStore(subscribeChatDraftBoundaries, () =>
+		(shownPaneSessionIdsSignature ? shownPaneSessionIdsSignature.split(" ") : [])
+			.map((id) => `${id}=${getChatDraftBoundaries(id).join("+")}`)
+			.join(" "),
+	);
+	const heldPaneDraftRisksRef = useRef(new Map<string, string>());
+	const paneDraftSignature = useMemo(() => {
+		const held = heldPaneDraftRisksRef.current;
+		const mounted = new Set(paneSessionIdsSignature ? paneSessionIdsSignature.split(" ") : []);
+		for (const id of [...held.keys()]) if (!mounted.has(id)) held.delete(id);
+		for (const entry of livePaneDraftSignature ? livePaneDraftSignature.split(" ") : []) {
+			const at = entry.lastIndexOf("=");
+			held.set(entry.slice(0, at), entry.slice(at + 1));
+		}
+		return [...held.values()].flatMap((kinds) => (kinds ? kinds.split("+") : [])).join(",");
+	}, [livePaneDraftSignature, paneSessionIdsSignature]);
+	const quitDraftBoundaries = useMemo<readonly ChatDraftBoundaryKind[]>(
+		() => (paneDraftSignature
+			? (parseChatDraftBoundaryKinds([...chatDraftBoundaries, ...paneDraftSignature.split(",")]) ?? chatDraftBoundaries)
+			: chatDraftBoundaries),
+		[chatDraftBoundaries, paneDraftSignature],
+	);
 	const focusedPaneKey = caretPaneKey && shownLeafKeys.includes(caretPaneKey)
 		? caretPaneKey
 		: sessionPaneFocus && sessionPaneFocus.sessionId === sessionId && sessionPaneFocus.under === selectedTabKey && shownLeafKeys.includes(sessionPaneFocus.key)
@@ -1837,9 +1852,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => (cloudDirtyPaths.length > 0 ? [...quitDraftBoundaries, "unsaved-files"] : quitDraftBoundaries),
 		[quitDraftBoundaries, cloudDirtyPaths.length],
 	);
+	// Runs after the session-change reset above, so a switch that leaves the
+	// risks the same still publishes them again.
 	useEffect(() => {
 		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
-	}, [draftRisks, t]);
+	}, [draftRisks, sessionId, t]);
 	// Leaving this session for another page asks about its own draft, as
 	// before; a reload or quit asks about every chat mounted here.
 	useBlocker({
@@ -2852,9 +2869,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const paneSessionIds = groups.flatMap((group) => leafKeys(group.root).flatMap((key) => sessionPaneId(key) ?? [])).join(" ");
 	const previousPaneSessionIdsRef = useRef(paneSessionIds);
 	useEffect(() => {
+		// While Settings or a loading session covers the view the baseline stays,
+		// so a pane that ended meanwhile is announced once the view is back.
+		if (!takesPanes) return;
 		const before = previousPaneSessionIdsRef.current;
 		previousPaneSessionIdsRef.current = paneSessionIds;
-		if (!takesPanes || !before) return;
+		if (!before) return;
 		const now = new Set(paneSessionIds.split(" "));
 		for (const id of before.split(" ")) {
 			const ended = now.has(id) ? undefined : localSessionsById.get(id);
@@ -2865,7 +2885,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				action: { label: t("command.open"), run: () => navigateToSession(ended.workspaceId, ended.id) },
 			});
 		}
-	}, [paneSessionIds]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change in the panes should toast
+	}, [paneSessionIds, takesPanes]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change in the panes should toast
 	const watchedReadMarks = takesPanes
 		? shownPaneKeysRef.current.flatMap((key) => {
 			const shown = localSessionsById.get(sessionPaneId(key) ?? "");

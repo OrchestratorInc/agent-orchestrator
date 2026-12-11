@@ -129,8 +129,8 @@ export function reconcileGroups(
 			sessionFree = false;
 		}
 		// A split showing other sessions evens out the row a pane leaves (a
-		// worker that ended), as closing one does.
-		const evenly = kept.some((key) => sessionPaneId(key));
+		// worker that ended, even the last one shown), as closing one does.
+		const evenly = keys.some((key) => sessionPaneId(key));
 		for (const key of leafKeys(root)) {
 			if (!available.has(key) && root) root = evenly ? removeLeafEvenly(root, key) : removeLeaf(root, key);
 		}
