@@ -22,6 +22,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	CalendarClock,
+	ListChecks,
 	ChevronDown,
 	ChevronRight,
 	Copy,
@@ -595,6 +596,7 @@ function useSelection() {
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
+	const goGoals = useCallback(() => void navigate({ to: "/goals" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -624,6 +626,7 @@ function useSelection() {
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
 		isPullRequests: pathname === "/pull-requests",
+		isGoals: pathname === "/goals",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -635,6 +638,7 @@ function useSelection() {
 		goArtifacts,
 		goThreads,
 		goPullRequests,
+		goGoals,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -644,7 +648,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goGoals, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1390,6 +1394,15 @@ export const SidebarV2 = memo(function SidebarV2({
 					</SidebarMenuItem>
 					<SidebarMenuItem>
 						<SidebarTopNavRow
+							active={selection.isGoals}
+							icon={<ListChecks aria-hidden="true" />}
+							label={t("goals.title")}
+							onClick={selection.goGoals}
+							tooltip={isCollapsed ? t("goals.title") : undefined}
+						/>
+					</SidebarMenuItem>
+					<SidebarMenuItem>
+						<SidebarTopNavRow
 							active={selection.isArtifacts}
 							icon={<Package aria-hidden="true" />}
 							label={t("artifacts.title")}
@@ -1687,6 +1700,8 @@ export const SidebarV2 = memo(function SidebarV2({
 							automationsActive={selection.isAutomations}
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
+							goalsActive={selection.isGoals}
+							onOpenGoals={selection.goGoals}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
 							onOpenPullRequests={selection.goPullRequests}
 							pullRequestsActive={selection.isPullRequests}
@@ -3644,6 +3659,8 @@ function SidebarNavStrip({
 	onSearch,
 	automationsActive,
 	onOpenAutomations,
+	goalsActive,
+	onOpenGoals,
 	artifactsActive,
 	onOpenArtifacts,
 	threadsActive,
@@ -3659,6 +3676,8 @@ function SidebarNavStrip({
 	onSearch?: () => void;
 	automationsActive: boolean;
 	onOpenAutomations: () => void;
+	goalsActive: boolean;
+	onOpenGoals: () => void;
 	artifactsActive: boolean;
 	onOpenArtifacts: () => void;
 	threadsActive: boolean;
@@ -3693,6 +3712,9 @@ function SidebarNavStrip({
 			) : null}
 			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
 				<CalendarClock aria-hidden="true" />
+			</SidebarStripButton>
+			<SidebarStripButton active={goalsActive} label={t("goals.title")} onClick={onOpenGoals}>
+				<ListChecks aria-hidden="true" />
 			</SidebarStripButton>
 			<SidebarStripButton active={artifactsActive} label={t("artifacts.title")} onClick={onOpenArtifacts}>
 				<Package aria-hidden="true" />
