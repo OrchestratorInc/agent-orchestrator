@@ -339,6 +339,7 @@ var shippedMigrations = map[int64]string{
 	20261209221500000: "20261209221500000_app_settings_claude_in_chrome.sql",
 	20261210073958715: "20261210073958715_default_worker_terminate_on_pr_merge.sql",
 	20261210221132980: "20261210221132980_session_subagents.sql",
+	20261211201920090: "20261211201920090_retire_browser_approval_notifications.sql",
 	20261213153049918: "20261213153049918_report_delivered_turn.sql",
 	20261213094616272: "20261213094616272_automation_owner.sql",
 	20261213124755171: "20261213124755171_conversation_settings_cdc.sql",
