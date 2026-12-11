@@ -1035,11 +1035,13 @@ describe("SessionInspector PR section", () => {
     );
   };
   // The PR's own tab, where its conversation lives.
-  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}) => {
+  // gets answers a test's own reads ahead of the defaults, from the first
+  // render on: the pane reads its PR's files as soon as it shows the PR.
+  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}, gets?: (path: string) => unknown) => {
     const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+    getMock.mockImplementation(async (path: string) => gets?.(path) ?? (path === "/api/v1/sessions/{sessionId}/pr"
       ? { data: { prs: [summary], linkedPrs: [] } }
-      : respond(path));
+      : respond(path)));
     return renderWithQuery(
       <PRTabPane session={session([pr(summary.number, summary.state, { url: summary.url })])} url={summary.url} {...props} />,
       undefined,
@@ -1159,11 +1161,9 @@ describe("SessionInspector PR section", () => {
   // is on screen, straight from the PR: never the worktree's manifest or branch
   // list, which the PR doesn't need and which would only hold the tab up.
   it("offers the PR's changed files as a tab, read before it is opened", async () => {
-    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3, headSha: "sha-7" }));
-    const respond = getMock.getMockImplementation()!;
-    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3, headSha: "sha-7" }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
       ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: "sha-7", baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined }
-      : respond(path, ...rest));
+      : undefined);
     const reads = (wanted: string) => getMock.mock.calls.filter(([path]) => path === wanted);
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     const files = pane.getByRole("tab", { name: /^Files/ });
@@ -1187,11 +1187,9 @@ describe("SessionInspector PR section", () => {
   // An older daemon ignores the PR and reads the worktree's history, which
   // would show the session's own changes under the PR's name.
   it("says so when the daemon can't read the PR's files", async () => {
-    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }));
-    const respond = getMock.getMockImplementation()!;
-    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
       ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false }, error: undefined }
-      : respond(path, ...rest));
+      : undefined);
     const pane = within(await screen.findByTestId("pr-tab-pane"));
 
     await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
@@ -1204,13 +1202,8 @@ describe("SessionInspector PR section", () => {
   // unpushed commits, so the tab stays on the PR's own range.
   it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
     let current = prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "sha-7" });
-    const { queryClient } = servePRTab(current);
-    const respond = getMock.getMockImplementation()!;
-    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+    const { queryClient } = servePRTab(current, {}, (path) => {
       if (path === "/api/v1/sessions/{sessionId}/pr") return { data: { prs: [current], linkedPrs: [] } };
-      if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
-        return { data: { sessionId: "sess-1", files: [], truncated: false, sections: { uncommitted: [], staged: [], unstaged: [], untracked: [], committed: [] } }, error: undefined };
-      }
       if (path === "/api/v1/sessions/{sessionId}/workspace/branches") {
         return { data: { sessionId: "sess-1", supported: true, truncated: false, branches: [
           { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
@@ -1220,7 +1213,7 @@ describe("SessionInspector PR section", () => {
       if (path === "/api/v1/sessions/{sessionId}/workspace/history") {
         return { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: current.headSha, baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined };
       }
-      return respond(path, ...rest);
+      return undefined;
     });
     const historyQueries = () => getMock.mock.calls
       .filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/history")
