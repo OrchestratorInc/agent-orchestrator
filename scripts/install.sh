@@ -152,8 +152,41 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 				0) return 0 ;;
 				37)
 					file_path="${1#file://}"
-					[ -e "$file_path" ] || return 22
-					return "$probe_rc"
+					case "$file_path" in localhost/*) file_path="${file_path#localhost}" ;; esac
+					case "$file_path" in
+						*%*)
+							file_path="$(printf '%s' "$file_path" | awk 'BEGIN { hex_chars = "0123456789abcdef" } {
+								out = ""
+								for (i = 1; i <= length($0); i++) {
+									c = substr($0, i, 1)
+									if (c == "%" && i + 2 <= length($0)) {
+										hex = tolower(substr($0, i + 1, 2))
+										hi = index(hex_chars, substr(hex, 1, 1)) - 1
+										lo = index(hex_chars, substr(hex, 2, 1)) - 1
+										if (hi >= 0 && lo >= 0) {
+											out = out sprintf("%c", hi * 16 + lo)
+											i += 2
+											continue
+										}
+									}
+									out = out c
+								}
+								printf "%s", out
+							}')"
+							;;
+					esac
+					[ ! -e "$file_path" ] || return "$probe_rc"
+					probe_dir="$(dirname "$file_path")"
+					while [ "$probe_dir" != / ] && [ "$probe_dir" != . ]; do
+						if [ -e "$probe_dir" ]; then
+							if [ -d "$probe_dir" ] && [ -x "$probe_dir" ]; then
+								return 22
+							fi
+							return "$probe_rc"
+						fi
+						probe_dir="$(dirname "$probe_dir")"
+					done
+					return 22
 					;;
 				*) return "$probe_rc" ;;
 			esac
