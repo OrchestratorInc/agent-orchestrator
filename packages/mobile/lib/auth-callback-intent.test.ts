@@ -6,7 +6,7 @@ vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
 import { redirectSystemPath } from "./auth-callback-intent";
-import { holdNewTaskPage, takeSharesHere } from "./shareLink";
+import { holdNewTaskPage, onShareWaiting, takeSharesHere } from "./shareLink";
 
 beforeEach(() => openedBy.mockClear());
 
@@ -59,7 +59,11 @@ describe("redirectSystemPath", () => {
 		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
 		releasePage();
 		const release = takeSharesHere();
+		const waiting = vi.fn();
+		const stop = onShareWaiting(waiting);
 		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBeNull();
+		expect(waiting).toHaveBeenCalledTimes(1);
+		stop();
 		release();
 		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
 	});

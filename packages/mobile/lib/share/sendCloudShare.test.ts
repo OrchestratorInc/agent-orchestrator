@@ -26,6 +26,17 @@ describe("sendCloudShare", () => {
 		expect(cloud.sendMessage).toHaveBeenCalledWith("org", "s1", { text: "look", attachmentIds: ["att-1", "att-2"] }, "m1");
 	});
 
+	it("retries as the same message, reusing the uploads a lost answer already made", async () => {
+		const cloud = client();
+		cloud.sendMessage.mockRejectedValueOnce(new Error("timeout"));
+		const memo = {};
+		const share = { orgId: "org", sessionId: "s1", text: "look", files: [file("a.png")], maxBytes: 1024, clientMessageId: "m5" };
+		await expect(sendCloudShare(cloud as never, share, deps, memo)).rejects.toThrow("timeout");
+		await sendCloudShare(cloud as never, share, deps, memo);
+		expect(cloud.uploadAttachment).toHaveBeenCalledTimes(1);
+		expect(cloud.sendMessage).toHaveBeenLastCalledWith("org", "s1", { text: "look", attachmentIds: ["att-1"] }, "m5");
+	});
+
 	it("sends text alone without uploading", async () => {
 		const cloud = client();
 		await sendCloudShare(cloud as never, { orgId: "org", sessionId: "s1", text: "hi", files: [], maxBytes: undefined, clientMessageId: "m2" }, deps);

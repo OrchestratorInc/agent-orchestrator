@@ -2,6 +2,7 @@ import type { DashboardSession } from "../api";
 import { isArchived } from "../agentsView";
 import type { ChatImage, ConversationItem } from "../chat/types";
 import type { HostedProjectRow } from "../hostedRows";
+import { MAX_SPAWN_ATTACHMENTS, type PickedSpawnAttachment } from "../spawn-attachments";
 
 /**
  * A chat worker the share can go to: one the phone can message the way its chat
@@ -52,4 +53,16 @@ export function inlineImages(files: readonly ChatImage[], harnessTakesImages: bo
 	if (!harnessTakesImages) return undefined;
 	const images = files.filter((file) => file.mimeType.startsWith("image/"));
 	return images.length ? images : undefined;
+}
+
+export type Draft = { text: string; files: readonly PickedSpawnAttachment[] };
+
+/** Adds to a draft without dropping what it holds; `left` counts files there was no room for. */
+export function addToDraft(held: Draft, added: Draft): Draft & { left: number } {
+	const room = Math.max(0, MAX_SPAWN_ATTACHMENTS - held.files.length);
+	return {
+		text: [held.text, added.text].filter(Boolean).join("\n\n"),
+		files: [...held.files, ...added.files.slice(0, room)],
+		left: Math.max(0, added.files.length - room),
+	};
 }

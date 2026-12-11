@@ -82,6 +82,7 @@
       },
       "android": {
         "buildFromSource": [
+          "expo-sharing",
           "expo-ui"
         ]
       }

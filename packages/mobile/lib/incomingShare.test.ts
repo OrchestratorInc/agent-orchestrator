@@ -30,8 +30,8 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "file:///cache" } } };
 });
 
-import { sharedTask, takeIncomingShare, type SharedFile } from "./incomingShare";
-import { isShareLink } from "./shareLink";
+import { keptAt, sharedTask, takeIncomingShare, type SharedFile } from "./incomingShare";
+import { isShareLink, onShareWaiting } from "./shareLink";
 
 const image = (name: string | null, uri = `file:///share/${name}`): ResolvedSharePayload => ({
 	value: uri, shareType: "image", mimeType: "image/png", contentUri: uri, contentType: "image", contentMimeType: "image/png", originalName: name, contentSize: 1200,
@@ -54,6 +54,13 @@ describe("sharedTask", () => {
 		const task = sharedTask([image(null, "file:///share/x"), { ...text("file:///share/notes.txt", "url"), contentUri: "file:///share/notes.txt", contentMimeType: "text/plain", originalName: "notes.txt" }], kept);
 		expect(task.text).toBe("");
 		expect(task.files.map((file) => file.name)).toEqual(["shared-1.png", "notes.txt"]);
+	});
+
+	it("attaches a text file Android shared as text, keeping typed text in the prompt", () => {
+		const csv: ResolvedSharePayload = { value: "content://provider/report.csv", shareType: "text", mimeType: "text/csv", contentUri: "file:///cache/share/report.csv", contentType: "text", contentMimeType: "text/csv", originalName: "report.csv", contentSize: 0 };
+		const task = sharedTask([csv, text("see attached")], kept);
+		expect(task.text).toBe("see attached");
+		expect(task.files.map((file) => file.name)).toEqual(["report.csv"]);
 	});
 
 	it("leaves a file it could not keep unreadable rather than dropping it silently", async () => {
@@ -83,12 +90,33 @@ describe("takeIncomingShare", () => {
 		expect(sharing.clear).toHaveBeenCalledTimes(1);
 	});
 
-	it("clears a share it could not read", async () => {
-		sharing.payloads = [image("Screenshot.png")];
-		sharing.resolve.mockRejectedValue(new Error("gone"));
-		await expect(takeIncomingShare()).rejects.toThrow("gone");
+	it("keeps a shared link's text when the link can't be fetched, and clears the share", async () => {
+		sharing.payloads = [{ value: "https://example.com/down", shareType: "url", mimeType: "text/plain" } as ResolvedSharePayload];
+		sharing.resolve.mockRejectedValue(new Error("Failed to resolve shared data"));
+		await expect(takeIncomingShare()).resolves.toEqual({ text: "https://example.com/down", files: [] });
 		expect(sharing.clear).toHaveBeenCalledTimes(1);
 	});
+
+	it("leaves a share that arrived during the read for the next one, and says one is waiting", async () => {
+		const waiting = vi.fn();
+		const stop = onShareWaiting(waiting);
+		sharing.payloads = [image("first.png")];
+		sharing.resolve.mockImplementation(async () => {
+			const first = sharing.payloads;
+			sharing.payloads = [image("second.png")];
+			return first;
+		});
+		const share = await takeIncomingShare();
+		expect(share?.files.map((file) => file.name)).toEqual(["first.png"]);
+		expect(sharing.clear).not.toHaveBeenCalled();
+		expect(waiting).toHaveBeenCalledTimes(1);
+		stop();
+	});
+});
+
+it("dates a kept file by when it was copied, not the source's modification time", () => {
+	expect(keptAt({ name: "1765400000000-0-Screenshot.png", modificationTime: 1000 })).toBe(1765400000000);
+	expect(keptAt({ name: "stray.png", modificationTime: 1000 })).toBe(1000);
 });
 
 it("recognises the link a share opens the app with", () => {

@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
-import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload } from "expo-sharing";
+import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload, type SharePayload } from "expo-sharing";
+import { shareWaiting } from "./shareLink";
 import { MAX_FILE_BYTES, type PickedSpawnAttachment } from "./spawn-attachments";
 
 const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
@@ -8,7 +9,13 @@ export type IncomingShare = { text: string; files: PickedSpawnAttachment[] };
 
 export type SharedFile = { name: string; mimeType: string; bytes: number; uri?: string; read?: () => Promise<string> };
 
+/** A share the app copied to a local file, whatever its type: Android types a text file's stream as text. */
+function isLocalFile(uri: string | null | undefined): boolean {
+	return Boolean(uri && /^file:/i.test(uri));
+}
+
 function isText(payload: ResolvedSharePayload): boolean {
+	if (payload.shareType !== "url" && isLocalFile(payload.contentUri)) return false;
 	if (payload.shareType === "text") return true;
 	if (payload.shareType === "url") return !/^file:/i.test(payload.value);
 	return !payload.contentUri;
@@ -46,18 +53,25 @@ function keptFolder(): Directory {
 	folder.create({ intermediates: true, idempotent: true });
 	const now = Date.now();
 	for (const entry of folder.list()) {
-		if (entry instanceof File && now - (entry.modificationTime ?? 0) > KEPT_FOR_MS) entry.delete();
+		if (entry instanceof File && now - keptAt(entry) > KEPT_FOR_MS) entry.delete();
 	}
 	return folder;
 }
 
 let keptCount = 0;
 
+/** When a kept file was copied, from its name: a copy can carry the source's older modification time. */
+export function keptAt(file: { name: string; modificationTime?: number | null }): number {
+	const copied = /^(\d+)-/.exec(file.name);
+	return copied ? Number(copied[1]) : file.modificationTime ?? 0;
+}
+
 function keepSharedFile(folder: () => Directory) {
 	return (payload: ResolvedSharePayload, name: string, mimeType: string): SharedFile => {
 		try {
 			const source = new File(payload.contentUri ?? payload.value);
-			const bytes = payload.contentSize ?? source.size;
+			// A provider with no size reports 0: the copy the share made says how big it is.
+			const bytes = payload.contentSize || source.size;
 			if (bytes > MAX_FILE_BYTES || bytes === 0) return { name, mimeType, bytes };
 			const kept = new File(folder(), `${Date.now()}-${keptCount++}-${name.replace(/[^\w.-]+/g, "_")}`);
 			source.copySync(kept);
@@ -68,7 +82,18 @@ function keepSharedFile(folder: () => Directory) {
 	};
 }
 
+/**
+ * What was shared, unresolved, when resolving failed: only a shared link can
+ * fail to resolve, and its text is all that reaches the prompt.
+ */
+export function unresolvedText(payloads: readonly SharePayload[]): ResolvedSharePayload[] {
+	return payloads
+		.filter((payload) => (payload.shareType === "text" || payload.shareType === "url") && !/^(?:content|file):/i.test(payload.value))
+		.map((payload) => ({ value: payload.value, shareType: payload.shareType, mimeType: payload.mimeType }) as ResolvedSharePayload);
+}
+
 let taking = false;
+
 let handed: IncomingShare | null = null;
 const handedListeners = new Set<() => void>();
 
@@ -101,14 +126,22 @@ export function onShareHanded(listener: () => void): () => void {
  * the share's own cache first, which clearing it empties.
  */
 export async function takeIncomingShare(): Promise<IncomingShare | null> {
-	if (taking || getSharedPayloads().length === 0) return null;
+	if (taking) return null;
+	const raw = getSharedPayloads();
+	if (raw.length === 0) return null;
 	taking = true;
+	const read = JSON.stringify(raw);
 	try {
-		const payloads = await getResolvedSharedPayloadsAsync();
+		// A link that can't be fetched fails the whole read; its text still goes in.
+		const payloads = await getResolvedSharedPayloadsAsync().catch(() => unresolvedText(raw));
 		let folder: Directory | undefined;
 		return sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
 	} finally {
-		clearSharedPayloads();
+		// Clearing empties whatever is shared now, so a share that arrived during
+		// this read is kept for the next one instead.
+		const newer = JSON.stringify(getSharedPayloads()) !== read;
+		if (!newer) clearSharedPayloads();
 		taking = false;
+		if (newer) shareWaiting();
 	}
 }

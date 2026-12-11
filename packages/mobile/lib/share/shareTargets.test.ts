@@ -4,7 +4,7 @@ import type { DashboardSession } from "../api";
 import type { ConversationItem } from "../chat/types";
 import type { HostedProjectRow } from "../hostedRows";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
-import { holdOrder, inlineImages, lastReplyMarkdown, shareableOrchestrator, shareableWorker } from "./shareTargets";
+import { addToDraft, holdOrder, inlineImages, lastReplyMarkdown, shareableOrchestrator, shareableWorker } from "./shareTargets";
 
 const session = (overrides: Partial<DashboardSession> & { hostId?: string } = {}) =>
 	({ id: "s1", projectId: "p1", status: "working", mode: "chat", kind: "worker", ...overrides }) as DashboardSession & { hostId?: string };
@@ -58,5 +58,22 @@ describe("lastReplyMarkdown", () => {
 	it("keeps a long reply whole", () => {
 		const long = "word ".repeat(200).trim();
 		expect(lastReplyMarkdown([reply("assistant", long)])).toBe(long);
+	});
+});
+
+describe("addToDraft", () => {
+	const files = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => ({ name: `${prefix}${index}.png`, mimeType: "image/png", readData: async () => "" }));
+
+	it("keeps every file already held and counts the new ones with no room", () => {
+		const next = addToDraft({ text: "first", files: files(9, "held") }, { text: "second", files: files(1, "new") });
+		expect(next.files.map((file) => file.name)).toEqual(files(9, "held").map((file) => file.name));
+		expect(next.left).toBe(1);
+		expect(next.text).toBe("first\n\nsecond");
+	});
+
+	it("adds what fits", () => {
+		const next = addToDraft({ text: "", files: files(6, "held") }, { text: "", files: files(3, "new") });
+		expect(next.files).toHaveLength(8);
+		expect(next.left).toBe(1);
 	});
 });

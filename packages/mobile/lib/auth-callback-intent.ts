@@ -2,7 +2,7 @@ import { completeSignInFromCallback } from "./account";
 import { parseSharedArtifactLink } from "../../shared/artifacts/shared-artifact-link";
 import { ARTIFACT_VIEWER_ORIGINS } from "./artifactViewer";
 import { shareAppLink, shareLinkInPath } from "./cloud/shareLinks";
-import { isShareLink, shareSheetOpen } from "./shareLink";
+import { isShareLink, shareSheetOpen, shareWaiting } from "./shareLink";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
 
 // The Orchestrator sign-in returns to ao-app://callback. On iOS the auth
@@ -24,7 +24,13 @@ export function isAuthCallback(path: string): boolean {
  * app during sign-in) opens the app normally.
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
-	if (isShareLink(path)) return shareSheetOpen() ? null : "/share";
+	if (isShareLink(path)) {
+		if (!shareSheetOpen()) return "/share";
+		// The sheet already open reads it: a share can arrive with the app active,
+		// so no return to the foreground would tell it to.
+		shareWaiting();
+		return null;
+	}
 	const artifact = parseSharedArtifactLink(path, ARTIFACT_VIEWER_ORIGINS);
 	if (artifact) return `/shared-artifact?url=${encodeURIComponent(artifact)}`;
 	// A Cloud session someone shared (the control plane's page opens

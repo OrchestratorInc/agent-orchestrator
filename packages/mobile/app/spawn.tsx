@@ -389,6 +389,8 @@ function SpawnPage() {
 	// what the last account wrote leaves the composer, unsaved, and only the new
 	// account's own draft can come back.
 	const draftAccountSeen = useRef<string | null | undefined>(undefined);
+	// A share waiting to be applied; declared here so the next account's composer never takes it.
+	const [incomingShare, setIncomingShare] = useState<IncomingShare>();
 	useEffect(() => {
 		if (!accountKnown) return;
 		const previous = draftAccountSeen.current;
@@ -399,6 +401,7 @@ function SpawnPage() {
 		setPrompt("");
 		attachmentsRef.current = [];
 		setAttachments([]);
+		setIncomingShare(undefined);
 		startedDraft.current = null;
 		requestRef.current = undefined;
 		setRestoredAccount(null);
@@ -934,10 +937,12 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string): Promise<number> => {
+	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string, { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
 		if (pickingAttachments.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
-		if (!takesFiles) return 0;
+		// Shared files are attached anyway: the tray shows them, and the notice
+		// holds Start until they are removed or the task can take them.
+		if (!takesFiles && !anywhere) return 0;
 		pickingAttachments.current = true;
 		setAttachmentError(undefined);
 		// The pick's own result would replace the paste-again notice, so it is
@@ -1020,7 +1025,6 @@ function SpawnPage() {
 			.then((added) => { if (added > 0) haptics.tap(); });
 	};
 
-	const [incomingShare, setIncomingShare] = useState<IncomingShare>();
 	useEffect(() => {
 		// Shares arrive through the Share to sheet, which hands them here when New task is picked.
 		const release = holdNewTaskPage();
@@ -1039,15 +1043,11 @@ function SpawnPage() {
 		if (!incomingShare || !draftRestored) return;
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
-		if (files.length && !takesFiles) {
-			if (text) setIncomingShare({ text: "", files });
-			return;
-		}
 		setIncomingShare(undefined);
-		if (files.length) void addAttachments(async () => files, "Couldn't read what you shared.");
-		// Applied once the saved draft is in, and the files once this task can take them.
+		if (files.length) void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true });
+		// Applied once the saved draft is in.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [incomingShare, draftRestored, takesFiles]);
+	}, [incomingShare, draftRestored]);
 
 	const onSpawn = async () => {
 		if (!selectedHostId || (!config && !cloudSelected)) {

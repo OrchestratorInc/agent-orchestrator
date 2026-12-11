@@ -32,3 +32,18 @@ export const shareSheetOpen = sheets.held;
 /** Marks a New task page as open, so the sheet hands a share to it rather than opening a second one. */
 export const holdNewTaskPage = newTaskPages.hold;
 export const newTaskPageOpen = newTaskPages.held;
+
+const waitingListeners = new Set<() => void>();
+
+/** Calls back when a share is waiting that the last read did not take, for a Share to sheet that is already open. */
+export function onShareWaiting(listener: () => void): () => void {
+	waitingListeners.add(listener);
+	return () => {
+		waitingListeners.delete(listener);
+	};
+}
+
+/** Tells an open Share to sheet to read again: another share arrived. */
+export function shareWaiting(): void {
+	for (const listener of [...waitingListeners]) listener();
+}

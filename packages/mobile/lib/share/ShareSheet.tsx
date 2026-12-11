@@ -6,6 +6,7 @@ import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSp
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
+import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import type { DashboardSession } from "../api";
 import { groupSessions } from "../agentsView";
@@ -26,7 +27,7 @@ import { CupertinoChevron } from "../cupertinoChevron";
 import { BAR_SEAM, Frost, type FrostStop } from "../frost";
 import { HEADER_PILL_SIZE, HeaderPillButton } from "../headerPill";
 import { OrchestratorSquare, projectMonogram } from "../orchestrator-strip";
-import { MAX_SPAWN_ATTACHMENTS, type PickedSpawnAttachment } from "../spawn-attachments";
+import { MAX_SPAWN_ATTACHMENTS, photoPickerAttachment, type PickedSpawnAttachment } from "../spawn-attachments";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import { statusVisual, type Theme } from "../theme";
@@ -36,7 +37,7 @@ import { useProjectAvatars } from "../useProjectAvatars";
 import { WorkerRowBody, workerRowLabel } from "../worker-list-row";
 import { filterWorkerSessions } from "../worker-search";
 import { ListSectionHeader } from "../ui";
-import { holdOrder, lastReplyMarkdown } from "./shareTargets";
+import { addToDraft, holdOrder, lastReplyMarkdown, type Draft } from "./shareTargets";
 
 /** Where the share goes: a worker's chat or a project's orchestrator. */
 export type ShareTarget =
@@ -62,6 +63,8 @@ type Props = {
 	/** Reads the target's latest reply and whether it takes images inline. */
 	loadContext: (target: ShareTarget) => Promise<{ lastReply: string; takesImages: boolean }>;
 	onSend: (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImages: boolean) => Promise<void>;
+	/** The send went through: open the chat it went to. */
+	onSent: (target: ShareTarget) => void;
 	onNewTask: (share: IncomingShare) => void;
 	onClosed: () => void;
 };
@@ -80,6 +83,7 @@ const REPLY_FROST_TAIL = BAR_SEAM;
  */
 const REPLY_FROST_STOPS: readonly FrostStop[] = [[0, 0.96], [0.3, 0.7], [0.6, 0.3], [0.85, 0.08], [1, 0]];
 const THUMB = 64;
+const TOO_MANY = `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`;
 
 /**
  * Share to: the Workers board in a sheet. Orchestrators sit in the strip with
@@ -87,7 +91,7 @@ const THUMB = 64;
  * the sheet into that chat's composer: the row rises into the header, the
  * shared files grow into the preview and the keyboard comes up.
  */
-export function ShareSheet({ share, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onNewTask, onClosed }: Props) {
+export function ShareSheet({ share, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onClosed }: Props) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
@@ -116,6 +120,11 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const replyMoved = useRef(false);
 	const rowRefs = useRef(new Map<string, View>());
 	const closing = useRef(false);
+	// Which pick a context read belongs to: a slower read for an earlier pick is dropped.
+	const pickGeneration = useRef(0);
+	// Shares that arrive mid-send wait here: they aren't part of the message going out.
+	const sendingNow = useRef(false);
+	const arrived = useRef<Draft>({ text: "", files: [] });
 
 	// New files shared while the sheet is open join the ones already here.
 	const seenShare = useRef(share);
@@ -124,11 +133,20 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (previous === share) return;
 		seenShare.current = share;
 		// The route folds each new share into the last, so only the tail is new.
-		const added = share.files.slice(previous.files.length);
-		const addedText = share.text.startsWith(previous.text) ? share.text.slice(previous.text.length).trim() : share.text;
-		if (added.length) setFiles((held) => [...held, ...added].slice(0, MAX_SPAWN_ATTACHMENTS));
-		if (addedText) setText((held) => [held, addedText].filter(Boolean).join("\n\n"));
-	}, [share]);
+		const added: Draft = {
+			files: share.files.slice(previous.files.length),
+			text: share.text.startsWith(previous.text) ? share.text.slice(previous.text.length).trim() : share.text,
+		};
+		if (sendingNow.current) {
+			const waiting = arrived.current;
+			arrived.current = { text: [waiting.text, added.text].filter(Boolean).join("\n\n"), files: [...waiting.files, ...added.files] };
+			return;
+		}
+		const next = addToDraft({ text, files }, added);
+		setText(next.text);
+		setFiles(next.files);
+		if (next.left) setError(TOO_MANY);
+	}, [share, text, files]);
 
 	useEffect(() => {
 		enter.value = withSpring(1, { damping: 28, stiffness: 260, mass: 0.9 });
@@ -189,27 +207,32 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			else begin(sheetTopAtPick + HEADER_TOP);
 		}, 110);
 		const contextKey = `${target.hostId}:${targetSessionId(target)}`;
+		const generation = ++pickGeneration.current;
+		const current = () => pickGeneration.current === generation;
 		loadContext(target).then(
-			(loaded) => setContext({ key: contextKey, ...loaded }),
-			() => setContext({ key: contextKey, lastReply: "", takesImages: false }),
+			(loaded) => { if (current()) setContext({ key: contextKey, ...loaded }); },
+			() => { if (current()) setContext({ key: contextKey, lastReply: "", takesImages: false }); },
 		);
 	}, [picked, fromY, morph, sheetTopAtPick, loadContext]);
 
 	// Defined here, on the JS side: a worklet may only hand scheduleOnRN a
 	// function it was given, never one it builds itself.
 	const forgetPick = useCallback(() => {
+		pickGeneration.current += 1;
 		setPicked(null);
 		setContext(null);
 		replyMoved.current = false;
 	}, []);
-	const backToList = useCallback(() => {
-		if (sending) return;
+	const returnToList = useCallback(() => {
 		Keyboard.dismiss();
 		setComposing(false);
 		morph.value = withSpring(0, MORPH, (finished) => {
 			if (finished) scheduleOnRN(forgetPick);
 		});
-	}, [morph, sending, forgetPick]);
+	}, [morph, forgetPick]);
+	const backToList = useCallback(() => {
+		if (!sending) returnToList();
+	}, [sending, returnToList]);
 
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -225,30 +248,60 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (!text.trim() && files.length === 0) return;
 		setSending(true);
 		setError(null);
+		sendingNow.current = true;
+		const takeArrived = () => {
+			const waiting = arrived.current;
+			arrived.current = { text: "", files: [] };
+			sendingNow.current = false;
+			return waiting;
+		};
 		try {
 			const key = `${picked.hostId}:${targetSessionId(picked)}`;
 			await onSend(picked, text, files, context?.key === key ? context.takesImages : false);
 			haptics.success();
 		} catch (cause) {
+			// What arrived meanwhile joins the draft that is still here.
+			const next = addToDraft({ text, files }, takeArrived());
+			setText(next.text);
+			setFiles(next.files);
 			haptics.error();
-			setError(userFacingError(cause, "Couldn't send this."));
+			setError(next.left ? TOO_MANY : userFacingError(cause, "Couldn't send this."));
 			setSending(false);
+			return;
 		}
-	}, [picked, sending, text, files, context, onSend]);
+		const waiting = takeArrived();
+		if (!waiting.text && !waiting.files.length) {
+			onSent(picked);
+			return;
+		}
+		// Sent, and something else was shared meanwhile: it is the new draft, back on the list.
+		setText(waiting.text);
+		setFiles(waiting.files.slice(0, MAX_SPAWN_ATTACHMENTS));
+		setError(waiting.files.length > MAX_SPAWN_ATTACHMENTS ? TOO_MANY : null);
+		setSending(false);
+		returnToList();
+	}, [picked, sending, text, files, context, onSend, onSent, returnToList]);
 
 	const addPhotos = useCallback(async () => {
 		const room = MAX_SPAWN_ATTACHMENTS - files.length;
 		if (room <= 0) return;
-		const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: room });
-		if (result.canceled) return;
-		const added: PickedSpawnAttachment[] = result.assets.filter((asset) => asset.base64).map((asset, index) => ({
-			name: asset.fileName ?? `photo-${Date.now()}-${index}.jpg`,
-			mimeType: asset.mimeType ?? "image/jpeg",
-			bytes: asset.fileSize,
-			previewUri: asset.uri,
-			readData: async () => asset.base64 ?? "",
-		}));
-		setFiles((held) => [...held, ...added].slice(0, MAX_SPAWN_ATTACHMENTS));
+		setError(null);
+		try {
+			// As New task picks them: iOS's compatible JPEG rather than HEIC, and
+			// the preview and the bytes sent both read the one file, so its type holds.
+			const result = await ImagePicker.launchImageLibraryAsync({
+				mediaTypes: ["images"],
+				quality: 0.82,
+				allowsMultipleSelection: true,
+				selectionLimit: room,
+				preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+			});
+			if (result.canceled) return;
+			const added = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, new File(asset.uri)));
+			setFiles((held) => [...held, ...added].slice(0, MAX_SPAWN_ATTACHMENTS));
+		} catch (cause) {
+			setError(userFacingError(cause, "Couldn't open your photo library."));
+		}
 	}, [files.length]);
 
 	// ---- dragging the sheet down from its top ----

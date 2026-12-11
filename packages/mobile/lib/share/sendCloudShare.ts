@@ -1,10 +1,11 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { base64Bytes, MAX_CLOUD_ATTACHMENTS, uploadCloudSource, type CloudUploadDeps, type CloudUploadSource } from "../cloud/attachments";
-import { CLOUD_CHAT_LATEST_PAGE, CLOUD_CHAT_NEWEST } from "../cloud/chatHistory";
+import { readCloudChatEvents } from "../cloud/chatHistory";
 import type { CloudClient } from "../cloud/client";
 import { cloudConversationSnapshot } from "../cloud/conversation";
 import type { CloudSession } from "../cloud/types";
 import type { PickedSpawnAttachment } from "../spawn-attachments";
+import type { ShareSendMemo } from "./sendShare";
 import { lastReplyMarkdown } from "./shareTargets";
 
 export type CloudShareSend = {
@@ -36,21 +37,30 @@ export async function sendCloudShare(
 	client: Pick<CloudClient, "uploadAttachment" | "sendMessage">,
 	share: CloudShareSend,
 	deps: Pick<CloudUploadDeps, "readBytes" | "sha256">,
+	memo: ShareSendMemo = {},
 ): Promise<void> {
 	const text = share.text.trim();
 	if (share.files.length && share.maxBytes === undefined) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 	if (share.files.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
-	const attachmentIds: string[] = [];
-	for (const file of share.files) {
-		const uploaded = await uploadCloudSource(client, { orgId: share.orgId, sessionId: share.sessionId }, uploadSource(file, deps.readBytes), share.maxBytes!, deps.sha256);
-		attachmentIds.push(uploaded.id);
+	if (!memo.attachmentIds) {
+		const uploadedIds: string[] = [];
+		for (const file of share.files) {
+			const uploaded = await uploadCloudSource(client, { orgId: share.orgId, sessionId: share.sessionId }, uploadSource(file, deps.readBytes), share.maxBytes!, deps.sha256);
+			uploadedIds.push(uploaded.id);
+		}
+		memo.attachmentIds = uploadedIds;
 	}
+	const attachmentIds = memo.attachmentIds;
 	if (!text && !attachmentIds.length) return;
 	await client.sendMessage(share.orgId, share.sessionId, { text, ...(attachmentIds.length ? { attachmentIds } : {}) }, share.clientMessageId);
 }
 
-/** A Cloud session's newest reply, read from the newest page of its chat. */
+/**
+ * A Cloud session's newest reply, read the way its chat reads the latest
+ * events: the newest page, or the whole history from a control plane that
+ * can't read back.
+ */
 export async function cloudLastReply(client: Pick<CloudClient, "listChatEvents">, orgId: string, session: CloudSession): Promise<string> {
-	const page = await client.listChatEvents(orgId, session.id, { before: CLOUD_CHAT_NEWEST, limit: CLOUD_CHAT_LATEST_PAGE });
-	return lastReplyMarkdown(cloudConversationSnapshot(session, page.events).items);
+	const read = await readCloudChatEvents(client, orgId, session.id, []);
+	return lastReplyMarkdown(cloudConversationSnapshot(session, read.events).items);
 }

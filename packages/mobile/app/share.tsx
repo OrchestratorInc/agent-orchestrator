@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, View } from "react-native";
 import type { DashboardSession } from "../lib/api";
@@ -10,10 +10,10 @@ import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
 import { handOnShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
-import { sendShare } from "../lib/share/sendShare";
+import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
 import { ShareSheet, shareContextLoader, targetProjectId, targetSessionId, type ShareTarget } from "../lib/share/ShareSheet";
 import { shareableOrchestrator, shareableWorker } from "../lib/share/shareTargets";
-import { newTaskPageOpen, takeSharesHere } from "../lib/shareLink";
+import { newTaskPageOpen, onShareWaiting, takeSharesHere } from "../lib/shareLink";
 import type { PickedSpawnAttachment } from "../lib/spawn-attachments";
 import { useApp } from "../lib/store";
 
@@ -23,6 +23,7 @@ import { useApp } from "../lib/store";
  */
 export default function ShareScreen() {
 	const router = useRouter();
+	const navigation = useNavigation();
 	const { hostStates, allSessions, allProjects, configForHost, paired, cloud: appCloud } = useApp();
 	const cloud = useCloud();
 	// Signed in, Cloud's sessions are somewhere to share into even with no machine paired.
@@ -50,9 +51,12 @@ export default function ShareScreen() {
 		};
 		take();
 		const subscription = AppState.addEventListener("change", (state) => { if (state === "active") take(); });
+		// Another share while this one was being read, or while the app stayed active.
+		const stopWaiting = onShareWaiting(take);
 		return () => {
 			release();
 			subscription.remove();
+			stopWaiting();
 		};
 	}, []);
 
@@ -90,10 +94,18 @@ export default function ShareScreen() {
 
 	const toNewTask = useCallback((held: IncomingShare) => {
 		handOnShare(held);
-		// A New task page already open takes it; going back shows it rather than opening a second.
-		if (newTaskPageOpen()) leave();
-		else leave(() => router.replace("/spawn"));
-	}, [leave, router]);
+		// A New task page already open takes it, and the sheet returns to it, past
+		// any page opened over it, rather than opening a second.
+		if (!newTaskPageOpen()) {
+			leave(() => router.replace("/spawn"));
+			return;
+		}
+		const stack = navigation.getState();
+		const at = stack ? stack.routes.findLastIndex((route) => route.name === "spawn") : -1;
+		const above = stack && at >= 0 ? stack.index - at : 0;
+		if (above > 0) leave(() => router.dismiss(above));
+		else leave();
+	}, [leave, navigation, router]);
 
 	// With no machine paired and no Cloud to share into there is only New task.
 	// On a cold start both are still being read, so this waits until they are known.
@@ -105,19 +117,28 @@ export default function ShareScreen() {
 		if (tried && !share) leave();
 	}, [tried, share, leave]);
 
+	// A send whose answer was lost is retried as the same message: same id and,
+	// for files, the same staged paths or uploads. Any change makes a new message.
+	const pending = useRef<{ draft: string; id: string; memo: ShareSendMemo } | null>(null);
 	const onSend = useCallback(async (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImages: boolean) => {
 		const sessionId = targetSessionId(target);
+		const draft = JSON.stringify([target.hostId, sessionId, text, takesImages, files.map((file) => [file.name, file.bytes, file.previewUri ?? ""])]);
+		if (pending.current?.draft !== draft) pending.current = { draft, id: clientMessageId(), memo: {} };
+		const { id, memo } = pending.current;
 		if (isCloudHost(target.hostId)) {
 			if (!cloudOrg) throw new Error("Sign in to Orchestrator Cloud again to share into this session.");
 			const maxBytes = sessionAttachmentLimit({ shared: false, orgId: cloudOrg.id, activeOrg: cloudOrg, organizations: cloud.me?.organizations });
-			await sendCloudShare(cloudClient, { orgId: cloudOrg.id, sessionId, text, files, maxBytes, clientMessageId: clientMessageId() }, cloudUploadDeps);
+			await sendCloudShare(cloudClient, { orgId: cloudOrg.id, sessionId, text, files, maxBytes, clientMessageId: id }, cloudUploadDeps, memo);
 		} else {
 			const cfg = configForHost(target.hostId);
 			if (!cfg) throw new Error(`Couldn't reach ${target.kind === "worker" ? "this worker's" : "this orchestrator's"} machine.`);
-			await sendShare(cfg, { sessionId, text, files, takesImages, clientMessageId: clientMessageId() });
+			await sendShare(cfg, { sessionId, text, files, takesImages, clientMessageId: id }, memo);
 		}
-		leave(() => router.replace({ pathname: "/session/[id]", params: { id: sessionId, projectId: targetProjectId(target), hostId: target.hostId } }));
-	}, [cloud.me?.organizations, cloudClient, cloudOrg, configForHost, leave, router]);
+		pending.current = null;
+	}, [cloud.me?.organizations, cloudClient, cloudOrg, configForHost]);
+	const onSent = useCallback((target: ShareTarget) => {
+		leave(() => router.replace({ pathname: "/session/[id]", params: { id: targetSessionId(target), projectId: targetProjectId(target), hostId: target.hostId } }));
+	}, [leave, router]);
 
 	if (!share || !canShareInto) return <View style={{ flex: 1 }} />;
 	return (
@@ -130,6 +151,7 @@ export default function ShareScreen() {
 			reachable={reachable}
 			loadContext={loadContext}
 			onSend={onSend}
+			onSent={onSent}
 			onNewTask={toNewTask}
 			onClosed={() => leave()}
 		/>
