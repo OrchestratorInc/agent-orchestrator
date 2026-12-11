@@ -273,13 +273,9 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			const step = listStep(folder);
 			return step.target && folder ? { ...step, ...fileTarget(folder) } : step;
 		}
-		case "WebSearch": {
-			const query =
-				input("query") ??
-				(typeof detail.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
-				webSearchActionFromOutput(detail.output)?.query;
-			return webSearchStep(query);
-		}
+		case "WebSearch":
+		case "web_search":
+			return webSearchStep(webSearchDetailQuery(detail, input));
 		case "WebFetch":
 			return urlStep(input("url"));
 		case "ToolSearch":
@@ -333,11 +329,11 @@ function untitledToolStep(
 	if (toolKind === "fetch") {
 		const url = input("url") ?? input("Url") ?? (/^https?:\/\/\S+$/i.test(title) ? title : undefined);
 		if (url) return urlStep(url);
-		const query =
-			input("query") ??
-			(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
-			webSearchActionFromOutput(detail?.output)?.query;
+		const query = webSearchDetailQuery(detail, input);
 		if (query) return webSearchStep(query);
+	}
+	if (input("variant") === "WebSearch" || /^Web search:?$/i.test(title) || webSearchActionFromOutput(detail?.output)) {
+		return webSearchStep(webSearchDetailQuery(detail, input));
 	}
 	if (toolKind === "execute") {
 		const summary = input("toolSummary");
@@ -374,6 +370,17 @@ const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", searc
  * human-scannable query terms with raw search operators (`site:`, `OR`, `AND`,
  * `filetype:`, quotes, negative filters) stripped. The raw query stays in `targetTitle`.
  */
+function webSearchDetailQuery(
+	detail: ConversationActivity["detail"] | undefined,
+	input: (key: string) => string | undefined,
+): string | undefined {
+	return (
+		input("query") ??
+		(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
+		webSearchActionFromOutput(detail?.output)?.query
+	);
+}
+
 const MAX_WEB_SEARCH_URLS = 20;
 const WEB_SEARCH_ACTION_TYPES = new Set([
 	"search",
