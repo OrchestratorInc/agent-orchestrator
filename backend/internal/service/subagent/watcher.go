@@ -14,7 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
@@ -383,7 +383,7 @@ func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children m
 		}
 		if err != nil {
 			w.takeStopped(child.ID)
-			if !errors.Is(err, chat.ErrNoActiveTurn) && !errors.Is(err, chat.ErrNoController) {
+			if !errors.Is(err, chatsvc.ErrNoActiveTurn) && !errors.Is(err, chatsvc.ErrNoController) {
 				errs = append(errs, errors.Errorf("stop subagent %s: %w", child.ID, err))
 			}
 		}

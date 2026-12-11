@@ -11,7 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
@@ -35,7 +35,7 @@ func newFake() *fake {
 	return &fake{
 		now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), sessions: map[domain.SessionID]domain.SessionRecord{},
 		outcomes: map[domain.SessionID][]domain.SubagentOutcome{}, awaits: map[domain.SessionID]bool{},
-		interruptErr: chat.ErrNoActiveTurn,
+		interruptErr: chatsvc.ErrNoActiveTurn,
 		unsettled:    map[domain.SessionID]bool{}, running: map[domain.SessionID]bool{}, filed: map[string]report.SubagentReport{},
 	}
 }
