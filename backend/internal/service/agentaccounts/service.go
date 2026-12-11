@@ -102,10 +102,11 @@ type Service struct {
 	log        *slog.Logger
 	now        func() time.Time
 
-	mu       sync.Mutex
-	readings map[string]*reading
-	readSeq  uint64
-	logins   map[string]*login
+	mu        sync.Mutex
+	readings  map[string]*reading
+	refreshes map[string]*accountRefresh
+	readSeq   uint64
+	logins    map[string]*login
 	// removing holds accounts being removed. No launch resolves to one, so an
 	// agent cannot start on a login AO is about to delete.
 	removing       map[string]bool
@@ -314,6 +315,15 @@ type AccountView struct {
 
 type seenOrg struct{ id, name string }
 
+type accountRefresh struct {
+	account domain.AgentAccount
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	waiters int
+	result  *reading
+}
+
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
@@ -323,9 +333,7 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 	}
 	var wg sync.WaitGroup
 	for _, account := range accounts {
-		if s.needsReading(account.ID, refresh) {
-			wg.Go(func() { s.read(ctx, account) })
-		}
+		wg.Go(func() { s.refreshReading(ctx, account, refresh) })
 	}
 	wg.Wait()
 	views := make([]AccountView, 0, len(accounts))
@@ -390,6 +398,10 @@ func orgLabel(name, id string) string {
 func (s *Service) needsReading(id string, refresh bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.needsReadingLocked(id, refresh)
+}
+
+func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 	r := s.readings[id]
 	if refresh || r == nil {
 		return true
@@ -406,8 +418,78 @@ func (s *Service) needsReading(id string, refresh bool) bool {
 	return s.now().Sub(r.at) > ttl
 }
 
+func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
+	if ctx.Err() != nil {
+		return nil
+	}
+	s.mu.Lock()
+	if !s.needsReadingLocked(account.ID, refresh) {
+		r := s.readings[account.ID]
+		s.mu.Unlock()
+		return r
+	}
+	f := s.refreshes[account.ID]
+	if f != nil && f.account != account {
+		s.cancelRefreshLocked(account.ID)
+		f = nil
+	}
+	if f == nil {
+		shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		f = &accountRefresh{account: account, ctx: shared, cancel: cancel, done: make(chan struct{})}
+		if s.refreshes == nil {
+			s.refreshes = make(map[string]*accountRefresh)
+		}
+		s.refreshes[account.ID] = f
+		go func() {
+			r := s.probe(shared, account)
+			s.mu.Lock()
+			f.result = r
+			if s.refreshes[account.ID] == f {
+				delete(s.refreshes, account.ID)
+			}
+			close(f.done)
+			s.mu.Unlock()
+		}()
+	}
+	f.waiters++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			f.cancel()
+			if s.refreshes[account.ID] == f {
+				delete(s.refreshes, account.ID)
+			}
+		}
+		s.mu.Unlock()
+	}()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-f.ctx.Done():
+		return nil
+	case <-f.done:
+		return f.result
+	}
+}
+
+func (s *Service) cancelRefreshLocked(id string) {
+	if f := s.refreshes[id]; f != nil {
+		f.cancel()
+		delete(s.refreshes, id)
+	}
+}
+
 // read asks the provider's CLI for the account's identity and limits.
 func (s *Service) read(ctx context.Context, account domain.AgentAccount) *reading {
+	s.mu.Lock()
+	s.cancelRefreshLocked(account.ID)
+	s.mu.Unlock()
+	return s.probe(ctx, account)
+}
+
+func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
 	if provider == nil {
 		return nil
@@ -527,14 +609,6 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 			s.mu.Unlock()
 		} else {
 			r.limits = &limits
-			email, orgID, plan := identity.Email, identity.OrgID, identity.Plan
-			if email == "" {
-				email = account.Email
-			}
-			if plan == "" {
-				plan = account.Plan
-			}
-			s.recordLimits(ctx, account, email, orgID, plan, limits)
 		}
 	}
 	if err == nil {
@@ -548,6 +622,10 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		return r
 	}
 	s.mu.Lock()
+	if caller.Err() != nil {
+		s.mu.Unlock()
+		return r
+	}
 	if prev := s.readings[account.ID]; prev != nil {
 		if prev.confirmedSeq > r.seq {
 			s.mu.Unlock()
@@ -578,6 +656,16 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	}
 	confirmed := s.loginConfirmed
 	s.mu.Unlock()
+	if err == nil && r.limits != nil && r.limitsErr == "" {
+		email, plan := identity.Email, identity.Plan
+		if email == "" {
+			email = account.Email
+		}
+		if plan == "" {
+			plan = account.Plan
+		}
+		s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
+	}
 	// The limits come from the provider's API under this login, so a reading
 	// that has them shows the login worked when the reading began.
 	if confirmed != nil && err == nil && r.identity.SignedIn && r.limits != nil && r.limitsErr == "" {
@@ -1288,6 +1376,7 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	}
 	s.removeFolder(account.Home)
 	s.mu.Lock()
+	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
