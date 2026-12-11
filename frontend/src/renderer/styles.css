@@ -4174,7 +4174,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 
 /* A narrow field keeps its placeholder on one line instead of wrapping into
    the space the draft will use. */
-.composer-field {
+.composer-field-frame {
 	container: composer-field / inline-size;
 }
 
@@ -4202,12 +4202,10 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	/* A suggested next message keeps to two lines rather than filling a narrow pane. */
-	[data-testid="prompt-suggestion"] {
-		display: -webkit-box;
-		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
+	/* A suggested next message shows two lines rather than filling a narrow
+	   pane; the rest scrolls, and Tab still takes all of it. */
+	.composer-field:has([data-testid="prompt-suggestion"]) {
+		max-height: calc(var(--spacing) * 15);
 	}
 
 	[data-composer-placeholder] > .grid > * {
