@@ -169,6 +169,9 @@ export const Route = createFileRoute("/_shell")({
 	loader: async ({ context }) => {
 		await refreshDaemonStatus().catch(() => undefined);
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
+		// A first run mounts straight onto the onboarding, which waits for the
+		// project list itself: don't hold its first frame on the fetch.
+		if (useUiStore.getState().firstRunLaunch) return;
 		// Fresh on navigation, but deduped: a hover preload followed by its click,
 		// or a quick run of navigations, shares one /projects + /sessions fetch
 		// instead of one each. Mutations and CDC events invalidate regardless.
