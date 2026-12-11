@@ -27,6 +27,7 @@ type BackgroundTaskSnapshot struct {
 	Tasks        []ports.ChatBackgroundTask
 }
 
+// SubscribeBackgroundTasks sends live session IDs. Subscribers must refresh after a gap.
 func (s *Service) SubscribeBackgroundTasks() (<-chan domain.SessionID, func()) {
 	changes := make(chan domain.SessionID, 64)
 	s.mu.Lock()

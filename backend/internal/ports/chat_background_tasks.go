@@ -48,6 +48,7 @@ type ChatBackgroundTaskInspector interface {
 	BackgroundTasks(context.Context) ([]ChatBackgroundTask, error)
 }
 
+// ChatBackgroundTaskWatcher reports whether the last inventory read enabled change notifications.
 type ChatBackgroundTaskWatcher interface {
 	SetBackgroundTasksChanged(func())
 	WatchesBackgroundTasks() bool
