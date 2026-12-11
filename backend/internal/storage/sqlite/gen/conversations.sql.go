@@ -2901,9 +2901,10 @@ WHERE conversation_activities.conversation_id = ?2
   AND conversation_activities.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
   -- An AO action outlives its turn: rolling back does not undo a spawn or a kill.
-  AND (conversation_activities.turn_id IS NULL OR conversation_activities.kind = 'ao_action' OR conversation_activities.turn_id NOT IN (
-      SELECT discarded.id FROM conversation_turns AS discarded
-      WHERE discarded.conversation_id = ?2
+  AND (conversation_activities.turn_id IS NULL OR conversation_activities.kind = 'ao_action' OR NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS discarded
+      WHERE discarded.id = conversation_activities.turn_id
+        AND discarded.conversation_id = ?2
         AND (
           discarded.rolled_back_at IS NOT NULL
           OR discarded.state = 'cancelled'
@@ -3900,9 +3901,10 @@ WHERE conversation_messages.conversation_id = ?2
   AND conversation_messages.sequence > ?3
   AND conversation_messages.sequence < ?4
   AND (path.max_sequence IS NULL OR conversation_messages.sequence <= path.max_sequence)
-  AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
-      SELECT discarded.id FROM conversation_turns AS discarded
-      WHERE discarded.conversation_id = ?2
+  AND (conversation_messages.turn_id IS NULL OR NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS discarded
+      WHERE discarded.id = conversation_messages.turn_id
+        AND discarded.conversation_id = ?2
         AND (
           discarded.rolled_back_at IS NOT NULL
           OR (discarded.promoted_to_turn_id IS NOT NULL AND discarded.batched_input = 0)
