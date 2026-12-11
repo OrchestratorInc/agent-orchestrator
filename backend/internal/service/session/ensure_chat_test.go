@@ -425,6 +425,62 @@ func (s *orchestratorV2MarkerStore) MarkProjectOrchestratorV2(_ context.Context,
 	return true, nil
 }
 
+func (s *orchestratorV2MarkerStore) UnmarkProjectOrchestratorV2(_ context.Context, id string) (bool, error) {
+	p := s.projects[id]
+	if p.Config.Identity != nil {
+		identity := *p.Config.Identity
+		identity.V2Marked = false
+		p.Config.Identity = &identity
+		s.projects[id] = p
+	}
+	return true, nil
+}
+
+func (s *orchestratorV2MarkerStore) ListProjects(context.Context) ([]domain.ProjectRecord, error) {
+	out := make([]domain.ProjectRecord, 0, len(s.projects))
+	for _, p := range s.projects {
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Turning Orchestrator V2 off marks where each bot's conversation went back
+// to V1, once, and only for projects that were in V2; the next move to V2 is
+// then marked again, with a marker of its own.
+func TestMarkOrchestratorsV1MarksEachStayInV2Once(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", V2Marked: true}}}
+	st.projects["old"] = domain.ProjectRecord{ID: "old", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Old"}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	st.sessions["old-1"] = domain.SessionRecord{ID: "old-1", ProjectID: "old", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 20}}
+	svc := &Service{manager: &ensureChatCommander{fakeCommander: &fakeCommander{}}, store: store}
+
+	for range 2 {
+		svc.MarkOrchestratorsV1(ctx)
+	}
+	if len(store.written) != 1 {
+		t.Fatalf("written = %+v, want one V2 → V1 marker", store.written)
+	}
+	back := store.written[0]
+	if back.Kind != domain.ActivityKindSystem || back.ProviderItemID != domain.OrchestratorV1ProviderItemID+"@20" ||
+		!strings.Contains(string(back.Detail), domain.OrchestratorV1Event) {
+		t.Fatalf("marker = %+v", back)
+	}
+	if st.projects["mer"].Config.Identity.V2Marked {
+		t.Fatal("the project is still marked as in V2")
+	}
+
+	store.conversation.LatestSequence = 31
+	if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+		t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
+	}
+	if len(store.written) != 2 || store.written[1].ProviderItemID != domain.OrchestratorV2ProviderItemID+"@31" {
+		t.Fatalf("written = %+v, want a second V1 → V2 marker of its own", store.written)
+	}
+}
+
 // The first time a project's orchestrator is ready in V2, its V1 history gets
 // one "V1 → V2" line; a conversation with no history, or one already marked,
 // gets none.
@@ -460,7 +516,7 @@ func TestEnsureChatMarksTheMoveToV2Once(t *testing.T) {
 			}
 			if tc.wantWritten {
 				marker := store.written[0]
-				if marker.Kind != domain.ActivityKindSystem || marker.ProviderItemID != domain.OrchestratorV2ProviderItemID ||
+				if marker.Kind != domain.ActivityKindSystem || marker.ProviderItemID != domain.OrchestratorV2ProviderItemID+"@14" ||
 					!strings.Contains(string(marker.Detail), domain.OrchestratorV2Event) {
 					t.Fatalf("marker = %+v", marker)
 				}

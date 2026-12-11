@@ -79,6 +79,8 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
+import { orchestratorChatItems } from "../lib/bot-chat";
 import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
@@ -3864,7 +3866,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
 								<SessionTopbarScope>
+								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
+									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
 									subagentContainer={subagentContainer}
@@ -3923,6 +3927,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
+								</OrchestratorBotEra>
 								</SessionTopbarScope>
 							) : null}
 							</KeepRecentAlive>

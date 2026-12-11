@@ -1,4 +1,4 @@
-import { isOrchestratorV2Marker, isUserQueuePrompt, type ConversationItem } from "../types/conversation";
+import { isOrchestratorV2Marker, isUserQueuePrompt, orchestratorModeMarker, type ConversationItem } from "../types/conversation";
 
 /**
  * What a bot's chat shows: the user's own messages and everything the bot
@@ -13,10 +13,38 @@ export function isBotChatItemVisible(item: ConversationItem): boolean {
 	return isUserQueuePrompt(item);
 }
 
-/** A bot's chat: above the line where it became a bot, the V1 chat as V1 showed it; below it, only what isBotChatItemVisible keeps. */
-export function botChatItems(items: ConversationItem[]): ConversationItem[] {
-	const line = items.findLastIndex(isOrchestratorV2Marker);
-	const before = items[line - 1];
-	const reset = before?.kind === "activity" && before.detail?.event === "context.reset" ? before : undefined;
-	return items.filter((item, index) => item !== reset && (index < line || isBotChatItemVisible(item)));
+/**
+ * Which entries of a chat belong to the bot: those from a "Switched to" line
+ * (Orchestrator V2 on) up to the next "Switched back" line (off). Before the
+ * first line, a chat that goes on to switch back was the bot's from its start,
+ * and one that goes on to switch to the bot was the orchestrator's. A chat with
+ * no line at all is `tailBot`: the bot's on a bot's page, the orchestrator's elsewhere.
+ */
+export function botEras<T>(entries: readonly T[], markerOf: (entry: T) => "v1" | "v2" | undefined, tailBot: boolean): boolean[] {
+	const marks = entries.map(markerOf);
+	const first = marks.find((mark) => mark !== undefined);
+	let bot = first === undefined ? tailBot : first === "v1";
+	return marks.map((mark) => {
+		if (mark) bot = mark === "v2";
+		return bot;
+	});
+}
+
+/**
+ * A chat that has been a bot's: in the bot's stretches (see botEras) only what
+ * isBotChatItemVisible keeps; everywhere else the chat as the orchestrator showed it.
+ */
+export function botChatItems(items: ConversationItem[], tailBot = true): ConversationItem[] {
+	const eras = botEras(items, orchestratorModeMarker, tailBot);
+	return items.filter((item, index) => {
+		// The context reset made by the move to the bot is folded into its line.
+		const next = items[index + 1];
+		if (next && isOrchestratorV2Marker(next) && item.kind === "activity" && item.detail?.event === "context.reset") return false;
+		return !eras[index] || isBotChatItemVisible(item);
+	});
+}
+
+/** botChatItems for the orchestrator's own chat (Orchestrator V2 off): what follows the last line is the orchestrator's. */
+export function orchestratorChatItems(items: ConversationItem[]): ConversationItem[] {
+	return botChatItems(items, false);
 }

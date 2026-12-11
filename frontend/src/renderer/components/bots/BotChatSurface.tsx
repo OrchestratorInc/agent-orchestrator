@@ -1,5 +1,5 @@
 import { PanelRight } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
@@ -60,9 +60,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId);
 	const chatStyle = useBotChatStyle(bot.id);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
-	// Set while setup waits for an answer typed in the composer (a repo to clone).
-	const [setupAnswer, setSetupAnswer] = useState<(text: string) => void>();
-	const claimComposer = useCallback((take: ((text: string) => void) | undefined) => setSetupAnswer(() => take), []);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	const isNew = bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
@@ -121,12 +118,11 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								home={home}
 								hideStartup={hideStartup}
 								setupActive={setupActive}
-								setupAnswer={setupAnswer}
 								{...(inspector.enabled ? inspector.chat : {})}
 								// The setup is asked in the chat itself, at the top of the thread, as soon
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
-									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} onClaimComposer={claimComposer} />
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
 								) : setupRecord?.done ? (
 									<div className="flex flex-col gap-3.5">
 										<BotSetupGreeting bot={bot} />

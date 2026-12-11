@@ -3,6 +3,7 @@ package domain
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -42,8 +43,9 @@ type OrchestratorIdentity struct {
 	Objective string `json:"objective,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
-	// V2Marked records that the orchestrator's conversation has its one
-	// "V1 → V2" marker, or needed none (it had no V1 history).
+	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
+	// marker of its current stay in V2, or needed none (it had no history).
+	// Going back to V1 clears it, so the next move to V2 is marked again.
 	V2Marked bool `json:"v2Marked,omitempty"`
 }
 
@@ -51,9 +53,24 @@ type OrchestratorIdentity struct {
 // project's orchestrator conversation moved from Orchestrator V1 to V2.
 const OrchestratorV2Event = "orchestrator.v2"
 
-// OrchestratorV2ProviderItemID keys a conversation's one "V1 → V2" marker, so
-// a repeated write finds the marker already there.
+// OrchestratorV1Event is the system activity event that marks where a
+// project's orchestrator conversation went back from Orchestrator V2 to V1.
+const OrchestratorV1Event = "orchestrator.v1"
+
+// OrchestratorV2ProviderItemID prefixes the key of a conversation's "V1 → V2"
+// markers; see OrchestratorMarkerProviderItemID.
 const OrchestratorV2ProviderItemID = "ao-orchestrator-v2"
+
+// OrchestratorV1ProviderItemID prefixes the key of a conversation's "V2 → V1"
+// markers; see OrchestratorMarkerProviderItemID.
+const OrchestratorV1ProviderItemID = "ao-orchestrator-v1"
+
+// OrchestratorMarkerProviderItemID keys one switch marker by where in the
+// conversation it was written, so each switch has its own marker and a
+// repeated write of the same switch finds it already there.
+func OrchestratorMarkerProviderItemID(prefix string, latestSequence int64) string {
+	return prefix + "@" + strconv.FormatInt(latestSequence, 10)
+}
 
 // Validate checks the identity against the limits shared with Cloud.
 func (i OrchestratorIdentity) Validate() error {

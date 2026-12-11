@@ -147,6 +147,7 @@ import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-conte
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { botEras } from "../../lib/bot-chat";
 import { SessionTopbarPortal } from "../SessionTopbarPortal";
 import { SessionTabsTopbar } from "../PageTopbar";
 import { BotSessionCrumb } from "../bots/BotSessionCrumb";
@@ -157,6 +158,9 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	CompactionMarker,
+	LiveWorkingMarkOverride,
+	TurnActionsCopyOnly,
+	OrchestratorV1Marker,
 	OrchestratorV2Marker,
 	ProviderSwitchMarker,
 	ContinuedMarker,
@@ -182,6 +186,7 @@ import {
 	type TurnOutcomeRetryControl,
 	BubbleLeadReply,
 	TurnCommandRuns,
+	BotEraLook,
 	BubbleReplies,
 	ChatHostId,
 } from "./ChatTimelineItems";
@@ -267,7 +272,7 @@ import {
 	brokenMcpServers,
 	can,
 	isCompaction,
-	isOrchestratorV2Marker,
+	orchestratorModeMarker,
 	isSteer,
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
@@ -2837,8 +2842,6 @@ function ChatWorkspaceContent({
 						    prompts stand in a stack above it. The top padding is that stack's
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
-						{/* A hidden chat box (a bot's setup) still shows what blocks the chat. */}
-						{hideComposer && standaloneBand ? <div className="shrink-0 px-4 pb-3"><div className="mx-auto w-full max-w-3xl">{standaloneBand}</div></div> : null}
 						<div
 							ref={composerDockRef}
 							hidden={hideComposer}
@@ -5554,7 +5557,12 @@ export function Timeline({
 	// A bot's chat draws bubbles only below the line where its orchestrator became a
 	// bot (Orchestrator V2): the turns above keep the look they had in V1.
 	const bubbleReplies = useContext(BubbleReplies);
-	const v2GroupIndex = useMemo(() => groups.findLastIndex((group) => group.items.some(isOrchestratorV2Marker)), [groups]);
+	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
+	const botEraLook = useContext(BotEraLook);
+	const botEraGroups = useMemo(
+		() => botEras(groups, (group) => group.items.map(orchestratorModeMarker).findLast(Boolean), !botEraLook),
+		[groups, botEraLook],
+	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
 		: groups.map((group, index) => ({ group, row: undefined, index }));
@@ -6990,7 +6998,7 @@ export function Timeline({
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
-								<BubbleReplies.Provider value={bubbleReplies && index >= v2GroupIndex}>
+								<BotEraGroup look={botEraLook} bot={botEraGroups[index] ?? false} bubbles={bubbleReplies}>
 								{group.folded ? (
 									<FoldedTurns
 										group={group}
@@ -6999,7 +7007,7 @@ export function Timeline({
 										renderTurn={renderTurn}
 									/>
 								) : renderTurn(group)}
-								</BubbleReplies.Provider>
+								</BotEraGroup>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
@@ -8106,6 +8114,9 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") {
 		return <OrchestratorV2Marker activity={item} />;
 	}
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v1") {
+		return <OrchestratorV1Marker />;
+	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
 	// but it is the user speaking and the timeline shows it that way.
@@ -8157,6 +8168,23 @@ const isSilentProviderSwitch = (item: ConversationItem): boolean =>
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
  * can arrive before its message does; it then takes the id of the echo still showing.
  */
+/**
+ * One turn group's look. A bot's chat draws bubbles only in the bot's stretch.
+ * The orchestrator's own chat (`look` set) draws that stretch as the bot's chat
+ * drew it: its face, its bubbles and Copy alone under a reply.
+ */
+function BotEraGroup({ look, bot, bubbles, children }: { look: { face: ReactNode; bubbles: boolean } | undefined; bot: boolean; bubbles: boolean; children: ReactNode }) {
+	if (!look) return <BubbleReplies.Provider value={bubbles && bot}>{children}</BubbleReplies.Provider>;
+	if (!bot) return <>{children}</>;
+	return (
+		<LiveWorkingMarkOverride.Provider value={look.face}>
+			<TurnActionsCopyOnly.Provider value>
+				<BubbleReplies.Provider value={look.bubbles}>{children}</BubbleReplies.Provider>
+			</TurnActionsCopyOnly.Provider>
+		</LiveWorkingMarkOverride.Provider>
+	);
+}
+
 function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly ConversationLocalEcho[]): ConversationItem[] {
 	const nextMessageId = (marker: ConversationItem) => {
 		let next: ConversationMessage | undefined;
@@ -9180,9 +9208,9 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// adjacent activities, so a wall of tool calls stopped collapsing and the
 			// conversation turned back into a log. Grouping must not depend on
 			// correlation succeeding.
-			// The V2 line starts a group of its own, so V1 rows before it keep their look.
+			// A switch line starts a group of its own, so the rows before it keep their look.
 			const last = groups.at(-1);
-			if (last && last.turnId === undefined && !isOrchestratorV2Marker(item)) {
+			if (last && last.turnId === undefined && !orchestratorModeMarker(item)) {
 				last.items.push(item);
 				continue;
 			}

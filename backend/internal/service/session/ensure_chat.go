@@ -123,9 +123,9 @@ type orchestratorV2Marker interface {
 	MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error)
 }
 
-// markOrchestratorV2 marks, once per project, where its orchestrator's
-// conversation moved to V2: the first time its orchestrator is ready in Chat
-// here, a "V1 → V2" line follows the V1 history. With no history there is
+// markOrchestratorV2 marks, once per stay in V2, where a project's
+// orchestrator's conversation moved to V2: the first time its orchestrator is
+// ready in Chat here, a "V1 → V2" line follows the history before it. With no history there is
 // nothing to mark, and that is recorded too. A failure is retried on the next
 // call.
 func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) {
@@ -150,7 +150,7 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 			Status:         domain.ActivityStatusCompleted,
 			Summary:        "V1 → V2",
 			Detail:         detail,
-			ProviderItemID: domain.OrchestratorV2ProviderItemID,
+			ProviderItemID: domain.OrchestratorMarkerProviderItemID(domain.OrchestratorV2ProviderItemID, conversation.LatestSequence),
 		}, s.now()); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("ensure-chat: write the V1 → V2 marker", "project", projectID, "err", err)
@@ -160,6 +160,73 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 	}
 	if _, err := marker.MarkProjectOrchestratorV2(ctx, project.ID); err != nil && s.logger != nil {
 		s.logger.Warn("ensure-chat: record the V1 → V2 marker", "project", projectID, "err", err)
+	}
+}
+
+// orchestratorV1Marker writes a conversation's "V2 → V1" marker and clears
+// the project's record of its "V1 → V2" one.
+type orchestratorV1Marker interface {
+	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
+	UnmarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error)
+}
+
+// MarkOrchestratorsV1 marks, when Orchestrator V2 is turned off, where each
+// project's orchestrator conversation went back to V1: a "V2 → V1" line
+// follows what was said as a bot, so that stretch stays told apart from what
+// comes next. Only projects marked as being in V2 get one, and their mark is
+// cleared so the next move to V2 is marked again. A project whose
+// orchestrator cannot be read is left as it is.
+func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
+	marker, ok := s.store.(orchestratorV1Marker)
+	if !ok {
+		return
+	}
+	projects, err := marker.ListProjects(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("orchestrator mode: list projects for the V2 → V1 marker", "err", err)
+		}
+		return
+	}
+	for _, project := range projects {
+		if project.Config.Identity == nil || !project.Config.Identity.V2Marked {
+			continue
+		}
+		s.markOrchestratorV1(ctx, marker, domain.ProjectID(project.ID))
+	}
+}
+
+func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1Marker, projectID domain.ProjectID) {
+	unlock := s.lockOrchestratorProject(projectID)
+	defer unlock()
+	existing, err := s.activeOrchestrators(ctx, projectID)
+	if err != nil || len(existing) == 0 {
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, newestSession(existing).ID)
+	if err != nil {
+		return
+	}
+	if conversation.LatestSequence > 0 {
+		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV1Event})
+		if err := marker.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+			ID:             uuid.NewString(),
+			Kind:           domain.ActivityKindSystem,
+			Status:         domain.ActivityStatusCompleted,
+			Summary:        "V2 → V1",
+			Detail:         detail,
+			ProviderItemID: domain.OrchestratorMarkerProviderItemID(domain.OrchestratorV1ProviderItemID, conversation.LatestSequence),
+		}, s.now()); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("orchestrator mode: write the V2 → V1 marker", "project", projectID, "err", err)
+			}
+			return
+		}
+	}
+	if _, err := marker.UnmarkProjectOrchestratorV2(ctx, string(projectID)); err != nil && s.logger != nil {
+		s.logger.Warn("orchestrator mode: clear the V1 → V2 marker", "project", projectID, "err", err)
 	}
 }
 

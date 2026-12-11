@@ -684,6 +684,18 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	);
 }
 
+/** Where a bot's chat went back to the project's orchestrator (Orchestrator V2 turned off): the bot's chat stays above it as it was. */
+export function OrchestratorV1Marker() {
+	const { t } = useTranslation();
+	return (
+		<div role="separator" aria-label={t("projectBots.switchMarker.back")} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+			<span aria-hidden="true" className="min-w-0 truncate">{t("projectBots.switchMarker.back")}</span>
+			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
+		</div>
+	);
+}
+
 /** Switch lines that opened in this window, so a remount (a windowed chat scrolling) does not open one again. */
 const openedSwitchLines = new Set<string>();
 
@@ -721,7 +733,6 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
 				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
-				<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
 				{bot ? (
 					<div
 						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
@@ -729,10 +740,12 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 					>
 						<div className="min-w-0 overflow-hidden">
 							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap pl-1", reveal === "open" ? "truncate" : "w-max")}>· {bot.name}</span>
+							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{t("projectBots.switchMarker.named", { name: bot.name })}</span>
 						</div>
 					</div>
-				) : null}
+				) : (
+					<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
+				)}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 		</div>
@@ -1488,6 +1501,12 @@ export const HideLiveStartup = createContext(false);
 
 /** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
 export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+
+/**
+ * Set on the orchestrator's own chat of a project that has been a bot: how the
+ * bot's stretch of that chat is drawn (its face, and bubbles or the full chat).
+ */
+export const BotEraLook = createContext<{ face: ReactNode; bubbles: boolean } | undefined>(undefined);
 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);

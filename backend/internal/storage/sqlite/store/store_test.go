@@ -3078,6 +3078,13 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if got.Config.Identity == nil || !got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" || got.Config.Orchestrator.Harness != domain.HarnessCodex {
 		t.Fatalf("config = %+v, want only the bot's V2 mark set", got.Config)
 	}
+	if ok, err := s.UnmarkProjectOrchestratorV2(ctx, "ao"); err != nil || !ok {
+		t.Fatalf("unmark v2: ok=%v err=%v", ok, err)
+	}
+	got, _, _ = s.GetProject(ctx, "ao")
+	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
+		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
+	}
 }
 
 // A worktree row keeps the source repo it recorded when a later write (a

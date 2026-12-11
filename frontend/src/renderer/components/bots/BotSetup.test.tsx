@@ -145,10 +145,27 @@ describe("BotSetup", () => {
 		expect(replaceRepos).not.toHaveBeenCalled();
 	});
 
-	it("opens the clone dialog from Clone a repo", async () => {
+	it("asks for a clone in two small cards: the link, then the folder, with Change on the link", async () => {
 		render(<Harness />);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: /Clone a repo/ }));
-		expect(openClone).toHaveBeenCalledTimes(1);
+		expect(openClone).not.toHaveBeenCalled();
+		const linkCard = () => screen.getByRole("group", { name: "Which repo should I clone?" });
+		expect(within(linkCard()).getByRole("button", { name: "Continue" })).toBeDisabled();
+		await userEvent.type(within(linkCard()).getByRole("textbox"), "not a link");
+		await userEvent.click(within(linkCard()).getByRole("button", { name: "Continue" }));
+		expect(within(linkCard()).getByRole("alert")).toBeInTheDocument();
+		await userEvent.clear(within(linkCard()).getByRole("textbox"));
+		await userEvent.type(within(linkCard()).getByRole("textbox"), "https://github.com/acme/wed-flow.git");
+		await userEvent.click(within(linkCard()).getByRole("button", { name: "Continue" }));
+		// The link folds into a record and the folder question opens under it.
+		const folderCard = screen.getByRole("group", { name: "Where should I clone it?" });
+		expect(within(folderCard).getByText("Repository will be created at ~/ao/projects/wed-flow.")).toBeInTheDocument();
+		expect(screen.getByText("https://github.com/acme/wed-flow.git")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Change" }));
+		expect(within(linkCard()).getByRole("textbox")).toHaveValue("https://github.com/acme/wed-flow.git");
+		// Back leaves the clone and the repos question returns.
+		await userEvent.click(within(linkCard()).getByRole("button", { name: "Back" }));
+		expect(reposCard()).toBeInTheDocument();
 	});
 
 	it("finishes with Add later, saving nothing", async () => {

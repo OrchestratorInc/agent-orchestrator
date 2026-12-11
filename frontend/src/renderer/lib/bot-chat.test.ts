@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage } from "../types/conversation";
-import { botChatItems, isBotChatItemVisible } from "./bot-chat";
+import { botChatItems, botEras, isBotChatItemVisible, orchestratorChatItems } from "./bot-chat";
 
 const message = (over: Partial<ConversationMessage>): ConversationMessage => ({
 	kind: "message",
@@ -49,5 +49,26 @@ describe("bot chat filter", () => {
 			message({ id: "v2-ask", sequence: 5, text: "plan the release" }),
 		];
 		expect(botChatItems(chat).map((item) => item.id)).toEqual(["v1-report", "line", "v2-ask"]);
+	});
+
+	it("tells the bot's stretches of a chat apart from the orchestrator's by its switch lines", () => {
+		const eras = (marks: ("v1" | "v2" | undefined)[], tailBot: boolean) => botEras(marks, (mark) => mark, tailBot);
+		// No line: the bot's on a bot's page, the orchestrator's elsewhere.
+		expect(eras([undefined, undefined], true)).toEqual([true, true]);
+		expect(eras([undefined, undefined], false)).toEqual([false, false]);
+		// Before the first line the chat was the other side's; each line starts its own side.
+		expect(eras([undefined, "v2", undefined, "v1", undefined, "v2", undefined], false)).toEqual([false, true, true, false, false, true, true]);
+		// A bot born in Orchestrator V2 has no "Switched to" line: all before its first "Switched back" is the bot's.
+		expect(eras([undefined, undefined, "v1", undefined], true)).toEqual([true, true, false, false]);
+	});
+
+	it("keeps the bot's stretch filtered after Orchestrator V2 is turned off, and shows what follows in full", () => {
+		const system = (id: string, sequence: number, event: string) =>
+			({ kind: "activity", id, sequence, activityKind: "system", detail: { event } }) as unknown as ConversationActivity;
+		const report = (id: string, sequence: number) => message({ id, sequence, origin: "automation", text: "Reports since your previous turn:" });
+		const chat = [report("v1-report", 1), system("to-bot", 2, "orchestrator.v2"), report("bot-report", 3), message({ id: "bot-ask", sequence: 4 }), system("back", 5, "orchestrator.v1"), report("after-report", 6)];
+		expect(orchestratorChatItems(chat).map((item) => item.id)).toEqual(["v1-report", "to-bot", "bot-ask", "back", "after-report"]);
+		// A plain orchestrator chat, never a bot, is untouched.
+		expect(orchestratorChatItems([report("r", 1)]).map((item) => item.id)).toEqual(["r"]);
 	});
 });
