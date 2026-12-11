@@ -1,0 +1,112 @@
+name: Session 435 query observer comparisons
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/history-index']
+    paths: ['.github/workflows/session435-observer.yml']
+permissions:
+  contents: read
+jobs:
+  renderer:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare identical workloads
+        run: |
+          uname -m
+          node -v
+          git fetch --depth=1 origin 41c820b0668eb9acb72c2822e6a1dbb652bc50fb 9c3d30d2ada7676c011acd4bf64e64ba34ba218b e1acd73f272f3b325ad8ea44f0c66c7c41dfc232
+          git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- frontend/src/main/browser-view-host.test.ts
+          cat >> frontend/src/main/browser-view-host.test.ts <<'TABS'
+
+          it("Hill tabs",async()=>{
+           const {emit,invoke,views}=setupTabHost();
+           const {viewId}=await invoke("browser:ensure","sess-1") as BrowserNavState;
+           for(let i=1;i<8;i++)await invoke("browser:openTab",{viewId});
+           emit("browser:setBounds",{viewId,revision:101,rect:{x:300,y:40,width:480,height:520},visible:true});
+           const counts=[];
+           for(let j=1;j<=8;j++){
+            await invoke("browser:selectTab",{viewId,tabId:"t"+j});
+            const states=views.map(v=>v.webContents.setBackgroundThrottling.mock.calls.at(-1)?.[0]===true);
+            expect(states[j-1]).toBe(false);
+            counts.push(states.filter(v=>!v).length);
+           }
+           (await import("node:fs")).appendFileSync(process.env.HILL_OUT,["HILL_TABS",process.env.SIDE,counts.join(",")].join(" ")+"\n");
+          });
+          TABS
+          cat >> frontend/src/renderer/hooks/useConversation.local-tail.test.ts <<'HISTORY'
+
+          import { InfiniteQueryObserver } from "@tanstack/react-query";
+          import { mergeConversationPages, conversationQueryOptions } from "./useConversation";
+          import { appendFileSync } from "node:fs";
+          it("Hill history", async () => {
+           for(const observed of [false,true]){
+            for(const n of [0,300,3000]){
+             const c=new QueryClient();
+             const k=conversationQueryKey("s1");
+             const pages=[page(live.turns,live.items.map(item=>({...item,sequence:item.sequence+n})),{oldestSequence:n+1,hasMoreBefore:true})];
+             for(let j=0;j<n;j+=30){
+              const turns=Array.from({length:5},(_,i)=>({...turn("past"+(n-j+6*i),"completed"),requestedAt:new Date(1600000000000+1000*(n-j+6*i)).toISOString()}));
+              const rows=Array.from({length:30},(_,i)=>{
+               const seq=n-j+i-29,id=turns[Math.floor(i/6)].id;
+               return i%6===0 || i%6===5 ? message("old"+seq,id,seq) : tool("cmd"+seq,id,seq);
+              });
+              pages.push(page(turns,rows));
+             }
+             c.setQueryData(k,{pages,pageParams:pages.map((_,i)=>i||undefined)});
+             let i=0;
+             getMock.mockImplementation(()=>Promise.resolve(wire({latestSequence:n+6,afterSequence:n+3,oldestSequence:n+4,turns:[wireTurn("t2","running")],messages:[wireMessage("m2","t2",n+4),{...wireMessage("r2","t2",n+6,"partial "+(++i)),revision:i+1}]})));
+             let selected;
+             const observer=observed ? new InfiniteQueryObserver(c,{...conversationQueryOptions("s1"),select:(data)=>mergeConversationPages(data.pages)}) : undefined;
+             const stop=observer?.subscribe(result=>{selected=result.data});
+             const run=async()=>{if(!await refreshLocalConversationTail(c,"s1"))throw Error("full read")};
+             for(let j=0;j<50;j++)await run();
+             getMock.mockClear();
+             const start=performance.now();
+             for(let j=0;j<500;j++)await run();
+             const elapsed=performance.now()-start;
+             expect(getMock).toHaveBeenCalledTimes(500);
+             const result=c.getQueryData<InfiniteData<ConversationSnapshot>>(k)!;
+             expect(result.pages[0].items.at(-1)).toMatchObject({text:"partial 550"});
+             if(observed){
+              expect(selected.items.length).toBe(n+5);
+              expect(selected.items.at(-1)).toMatchObject({text:"partial 550"});
+             }
+             appendFileSync(process.env.HILL_OUT,["HILL_TIME",process.env.SIDE,observed,n,elapsed*1000/500].join(" ")+"\n");
+             stop?.();
+             c.clear();
+            }
+           }
+          },60000);
+          HISTORY
+          cd frontend
+          ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
+      - name: Measure query refresh and tab policy
+        working-directory: frontend
+        run: |
+          export HILL_OUT="$RUNNER_TEMP/times"
+          for triplet in "base candidate merged" "candidate merged base" "merged base candidate" "base merged candidate" "candidate base merged" "merged candidate base" "base candidate merged"; do
+            for side in $triplet; do
+              if [ "$side" = base ]; then
+                git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- src/main/browser-view-host.ts src/renderer/hooks/useConversation.ts
+              else
+                git restore --source e1acd73f272f3b325ad8ea44f0c66c7c41dfc232 -- src/main/browser-view-host.ts
+                ref=9c3d30d2ada7676c011acd4bf64e64ba34ba218b
+                if [ "$side" = merged ]; then ref=$GITHUB_SHA; fi
+                git restore --source "$ref" -- src/renderer/hooks/useConversation.ts
+              fi
+              SIDE="$side" npx vitest run src/renderer/hooks/useConversation.local-tail.test.ts src/main/browser-view-host.test.ts -t "Hill " --no-file-parallelism
+              cat "$HILL_OUT"
+              : > "$HILL_OUT"
+            done
+          done
+      - name: Exercise final selector and turn transitions
+        run: |
+          git restore --source "$GITHUB_SHA" -- frontend/src/renderer/hooks
+          cd frontend
+          npx vitest run src/renderer/hooks/mergeConversationPages.test.ts src/renderer/hooks/useConversation.local-tail.test.ts
+        env:
+          HILL_OUT: /dev/null
