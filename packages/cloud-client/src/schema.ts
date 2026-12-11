@@ -1259,6 +1259,213 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The organization's goals, newest first, at most 200, each with its plan. A step's status is derived when it is read, from its worker session and that session's pull request. Offered when offering.features lists goals; every /goals route answers 404 GOALS_DISABLED otherwise. */
+        get: operations["listGoals"];
+        put?: never;
+        /** @description Set a goal for a project. Unless steps are given or plan is false, the project's orchestrator is asked to plan it: the active one, or a new one started as the caller. Each step's worker is started as the caller, with their coding-agent credential for the project's worker agent, once the steps it waits for are done or ready to merge and the goal is running. 404 for a project the caller cannot see, 422 validation_error for an invalid field or plan, 422 INVALID_PLAN for steps with unknown or cyclic dependencies. */
+        post: operations["createGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        /** @description One goal with its plan. */
+        get: operations["getGoal"];
+        put?: never;
+        post?: never;
+        /** @description Delete a goal and its plan. Its workers and their pull requests stay as they are. */
+        delete: operations["deleteGoal"];
+        options?: never;
+        head?: never;
+        /** @description Change a goal's text or settings; omitted fields keep their values. */
+        patch: operations["updateGoal"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start or resume a goal: its ready steps' workers start, at most maxParallel at once. 409 GOAL_NO_STEPS without a step, 409 GOAL_CANCELLED for a cancelled goal. */
+        post: operations["startGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start no more workers. Workers already started keep going. */
+        post: operations["pauseGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Stop the goal for good. Its workers and pull requests stay. */
+        post: operations["cancelGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/replan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask the project's orchestrator for a new plan. The goal waits in planning; steps already started are kept when the plan arrives. */
+        post: operations["replanGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replace the goal's plan, matching steps by key. A started step the new plan omits is kept; an unstarted one is removed. A goal in planning moves to review, or straight to running when requireApproval is false. 422 INVALID_PLAN for unknown or cyclic dependencies, 409 GOAL_CANCELLED for a cancelled goal. */
+        put: operations["setGoalPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Add a step to the end of the plan. */
+        post: operations["addGoalStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps/{stepId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Remove a step that has not started; other steps stop waiting for it. 409 GOAL_STEP_STARTED once it has a worker. */
+        delete: operations["deleteGoalStep"];
+        options?: never;
+        head?: never;
+        /** @description Edit a step, or record its outcome with resolution (done, skipped or failed; open reopens it). Omitted fields keep their values. */
+        patch: operations["updateGoalStep"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps/{stepId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Give the step a new attempt: it forgets its worker and outcome, and a new worker starts when the goal runs. The earlier worker is left as it is. */
+        post: operations["retryGoalStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/service-keys": {
         parameters: {
             query?: never;
@@ -3558,6 +3765,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/goals/{goalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        /** @description A goal of this orchestrator's project, with its plan (ao plan show). Requires the worker:orchestrate scope. */
+        get: operations["getWorkerGoal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/goals/{goalId}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description The orchestrator saves its plan for a goal of its project (ao plan set), with the rules of setGoalPlan. Requires the worker:orchestrate scope. */
+        put: operations["setWorkerGoalPlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/goals/{goalId}/steps/{stepId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description The orchestrator records a step's outcome or edits it (ao plan step), with the rules of updateGoalStep. Requires the worker:orchestrate scope. */
+        patch: operations["updateWorkerGoalStep"];
+        trace?: never;
+    };
     "/api/cloud/v1/worker/transport/claim": {
         parameters: {
             query?: never;
@@ -4871,7 +5137,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), goals when a goal can be planned into steps that run as workers (createGoal), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5671,6 +5937,154 @@ export interface components {
             errorMessage?: string;
             /** Format: date-time */
             createdAt: string;
+        };
+        GoalStepInput: {
+            /** @description Stable slug for the step. Derived from the title when empty. */
+            key?: string;
+            title: string;
+            /** @description The worker's task. */
+            detail?: string;
+            acceptanceCriteria?: string;
+            /** @description Keys of the steps this one waits for. */
+            dependsOn?: string[];
+        };
+        CreateGoalInput: {
+            /** Format: uuid */
+            projectId: string;
+            /** @description Defaults to the objective's first line. */
+            title?: string;
+            objective: string;
+            acceptanceCriteria?: string;
+            /** @description Wait for a person to start a written plan. Defaults to true. */
+            requireApproval?: boolean;
+            /** @description Pause the goal when a step fails. Defaults to false. */
+            pauseOnFailure?: boolean;
+            /** @description Workers that may run at once. Defaults to 3. */
+            maxParallel?: number;
+            /** @description Ask the project's orchestrator to plan the goal. Defaults to true; ignored when steps are given. */
+            plan?: boolean;
+            steps?: components["schemas"]["GoalStepInput"][];
+        };
+        UpdateGoalInput: {
+            title?: string;
+            objective?: string;
+            acceptanceCriteria?: string;
+            requireApproval?: boolean;
+            pauseOnFailure?: boolean;
+            maxParallel?: number;
+        };
+        SetGoalPlanInput: {
+            summary?: string;
+            steps: components["schemas"]["GoalStepInput"][];
+        };
+        UpdateGoalStepInput: {
+            title?: string;
+            detail?: string;
+            acceptanceCriteria?: string;
+            dependsOn?: string[];
+            resolution?: components["schemas"]["GoalStepResolution"];
+            note?: string;
+        };
+        /**
+         * @description The goal's intent, changed only by an action.
+         * @enum {string}
+         */
+        GoalState: "planning" | "review" | "running" | "paused" | "cancelled";
+        /**
+         * @description Derived from the state and the steps: done when every step is done or skipped, blocked when a running goal can start nothing more because a step failed or needs a person.
+         * @enum {string}
+         */
+        GoalStatus: "planning" | "review" | "running" | "paused" | "cancelled" | "done" | "blocked";
+        /** @enum {string} */
+        GoalStepResolution: "open" | "done" | "failed" | "skipped";
+        /**
+         * @description Derived when read from the step's resolution, its dependencies and its worker session: needs_you when the session needs input, in_review while its pull request is open, ready_to_merge once that pull request is approved or mergeable, done once merged, failed when the session ended or never started.
+         * @enum {string}
+         */
+        GoalStepStatus: "pending" | "blocked" | "ready" | "working" | "needs_you" | "in_review" | "ready_to_merge" | "done" | "failed" | "skipped";
+        GoalWorkerPullRequest: {
+            /** Format: uri */
+            url: string;
+            number: number;
+            /** @enum {string} */
+            state: "open" | "draft" | "merged" | "closed";
+            ci?: string;
+        };
+        GoalWorker: {
+            /** Format: uuid */
+            sessionId: string;
+            /** Format: uuid */
+            projectId: string;
+            displayName?: string;
+            harness?: string;
+            status: components["schemas"]["SessionStatus"];
+            activityState: string;
+            isTerminated: boolean;
+            /** @description Why the worker's session never finished starting. */
+            startError?: string;
+            pr?: components["schemas"]["GoalWorkerPullRequest"];
+        };
+        GoalStep: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            position: number;
+            title: string;
+            detail: string;
+            acceptanceCriteria: string;
+            dependsOn: string[];
+            status: components["schemas"]["GoalStepStatus"];
+            resolution: components["schemas"]["GoalStepResolution"];
+            resolutionNote?: string;
+            attempt: number;
+            /** Format: uuid */
+            sessionId?: string;
+            worker?: components["schemas"]["GoalWorker"];
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        Goal: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            title: string;
+            objective: string;
+            acceptanceCriteria: string;
+            state: components["schemas"]["GoalState"];
+            status: components["schemas"]["GoalStatus"];
+            requireApproval: boolean;
+            pauseOnFailure: boolean;
+            maxParallel: number;
+            /**
+             * Format: uuid
+             * @description The orchestrator session asked to plan the goal.
+             */
+            plannerSessionId?: string;
+            planSummary?: string;
+            planRevision: number;
+            /** @description Why the orchestrator could not be asked for a plan yet. The control plane keeps trying. */
+            planError?: string;
+            /**
+             * Format: uuid
+             * @description The person whose credential the goal's workers run with.
+             */
+            createdByUserId?: string;
+            /** @description How many steps have each GoalStepStatus. */
+            stepCounts: {
+                [key: string]: number;
+            };
+            steps: components["schemas"]["GoalStep"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        GoalEnvelope: {
+            goal: components["schemas"]["Goal"];
+        };
+        GoalList: {
+            goals: components["schemas"]["Goal"][];
         };
         /** @description A prompt a project's worker runs on a schedule in AO Cloud. A run's session is a worker of the project, started as runAs, which the project's orchestrator adopts as it adopts any worker. With deleteSessionOnComplete off (the default) the session stays when a run finishes, pauses when idle, and the next run sends its prompt there as a new message, which wakes it; on, the session is deleted when the run finishes and each run starts a new one. All runs share one branch and keep at most one open pull request per repository on it: a run updates the pull request an earlier run left open, and once that is merged or closed the next run moves to a new branch. Run sessions can be shared only to watch, with teams and by link. */
         Automation: {
@@ -9504,6 +9918,9 @@ export interface components {
         CustomModelConnectionId: string;
         ServiceKeyId: string;
         AutomationId: string;
+        GoalId: string;
+        /** @description The step's id or its key. */
+        GoalStepId: string;
         CueId: string;
         ReviewRunId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
@@ -12195,6 +12612,366 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutomationSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listGoals: {
+        parameters: {
+            query?: {
+                projectId?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGoalInput"];
+            };
+        };
+        responses: {
+            /** @description Goal created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goal deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGoalInput"];
+            };
+        };
+        responses: {
+            /** @description Goal updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goal running. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goal paused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Goal cancelled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replanGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan requested. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setGoalPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetGoalPlanInput"];
+            };
+        };
+        responses: {
+            /** @description Plan saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addGoalStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalStepInput"];
+            };
+        };
+        responses: {
+            /** @description Step added; the goal with its plan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteGoalStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Step removed; the goal with its plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateGoalStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGoalStepInput"];
+            };
+        };
+        responses: {
+            /** @description Step updated; the goal with its plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    retryGoalStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Step reset; the goal with its plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
@@ -16446,6 +17223,97 @@ export interface operations {
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
             404: components["responses"]["Error"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    getWorkerGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setWorkerGoalPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetGoalPlanInput"];
+            };
+        };
+        responses: {
+            /** @description Plan saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    updateWorkerGoalStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: components["parameters"]["GoalId"];
+                /** @description The step's id or its key. */
+                stepId: components["parameters"]["GoalStepId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGoalStepInput"];
+            };
+        };
+        responses: {
+            /** @description Step updated; the goal with its plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             422: components["responses"]["ValidationError"];
         };
     };

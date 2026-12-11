@@ -7329,5 +7329,8 @@
 	"goals.stepAction.skip": "건너뛰기",
 	"goals.stepAction.reopen": "다시 열기",
 	"goals.stepAction.remove": "단계 제거",
-	"goals.planFailed": "오케스트레이터가 아직 계획 요청을 받지 못했습니다. AO가 30초마다 다시 시도합니다."
+	"goals.planFailed": "오케스트레이터가 아직 계획 요청을 받지 못했습니다. AO가 30초마다 다시 시도합니다.",
+	"goals.cloud": "클라우드",
+	"goals.where.local": "이 컴퓨터",
+	"goals.where.cloud": "AO Cloud"
 }

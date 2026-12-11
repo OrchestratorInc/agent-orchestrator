@@ -7566,5 +7566,8 @@
 	"goals.stepAction.skip": "Ignorer",
 	"goals.stepAction.reopen": "Rouvrir",
 	"goals.stepAction.remove": "Retirer l'étape",
-	"goals.planFailed": "L'orchestrateur n'a pas encore pu recevoir la demande de plan. AO réessaie toutes les 30 secondes."
+	"goals.planFailed": "L'orchestrateur n'a pas encore pu recevoir la demande de plan. AO réessaie toutes les 30 secondes.",
+	"goals.cloud": "Cloud",
+	"goals.where.local": "Cet ordinateur",
+	"goals.where.cloud": "AO Cloud"
 }

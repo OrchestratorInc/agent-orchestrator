@@ -7329,5 +7329,8 @@
 	"goals.stepAction.skip": "スキップ",
 	"goals.stepAction.reopen": "再開する",
 	"goals.stepAction.remove": "ステップを削除",
-	"goals.planFailed": "オーケストレーターはまだ計画の依頼を受け取れていません。AO は 30 秒ごとに再試行します。"
+	"goals.planFailed": "オーケストレーターはまだ計画の依頼を受け取れていません。AO は 30 秒ごとに再試行します。",
+	"goals.cloud": "クラウド",
+	"goals.where.local": "このコンピューター",
+	"goals.where.cloud": "AO Cloud"
 }

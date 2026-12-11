@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	retry: vi.fn(),
 	openSession: vi.fn(),
 	workspaces: [] as Array<Record<string, unknown>>,
+	cloudAvailable: false,
 }));
 
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => mocks.openSession }));
@@ -25,6 +26,7 @@ vi.mock("../hooks/useGoals", async (importOriginal) => {
 	return {
 		...(await importOriginal<typeof import("../hooks/useGoals")>()),
 		useGoals: () => ({ data: mocks.goals, isLoading: false, error: null, refetch: vi.fn() }),
+		useCloudGoalsScope: () => ({ available: mocks.cloudAvailable, orgId: "org-1" }),
 		useCreateGoal: () => mutation(mocks.create),
 		useUpdateGoal: () => mutation(vi.fn()),
 		useGoalAction: () => mutation(mocks.action),
@@ -59,6 +61,7 @@ function step(overrides: Partial<GoalStep>): GoalStep {
 function goal(overrides: Partial<Goal>): Goal {
 	return {
 		id: "goal-1",
+		source: "local",
 		projectId: "proj",
 		title: "Add dark mode",
 		objective: "Add dark mode across the app",
@@ -93,6 +96,7 @@ describe("GoalsView", () => {
 	beforeEach(() => {
 		mocks.goals = [];
 		mocks.workspaces = [{ id: "proj", name: "Website", kind: "git" }];
+		mocks.cloudAvailable = false;
 		vi.clearAllMocks();
 	});
 	afterEach(cleanup);
@@ -127,7 +131,7 @@ describe("GoalsView", () => {
 		expect(mocks.openSession).toHaveBeenCalledWith("proj", "w-2");
 
 		await userEvent.click(screen.getByRole("button", { name: "Pause" }));
-		expect(mocks.action).toHaveBeenCalledWith({ id: "goal-1", action: "pause" }, expect.anything());
+		expect(mocks.action).toHaveBeenCalledWith({ source: "local", id: "goal-1", action: "pause" }, expect.anything());
 	});
 
 	it("waits for the user to start a reviewed plan", async () => {
@@ -136,7 +140,7 @@ describe("GoalsView", () => {
 		await userEvent.click(screen.getByText("Add dark mode"));
 		expect(screen.getByText(/No worker starts before you do/)).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "Start" }));
-		expect(mocks.action).toHaveBeenCalledWith({ id: "goal-1", action: "start" }, expect.anything());
+		expect(mocks.action).toHaveBeenCalledWith({ source: "local", id: "goal-1", action: "start" }, expect.anything());
 	});
 
 	it("creates a goal in the chosen project", async () => {
@@ -146,8 +150,23 @@ describe("GoalsView", () => {
 		await userEvent.type(within(dialog).getByLabelText("Goal"), "Add dark mode");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Create goal" }));
 		expect(mocks.create).toHaveBeenCalledWith(
-			{ projectId: "proj", objective: "Add dark mode", acceptanceCriteria: "", requireApproval: true, pauseOnFailure: false, maxParallel: 3 },
+			{ source: "local", body: { projectId: "proj", objective: "Add dark mode", acceptanceCriteria: "", requireApproval: true, pauseOnFailure: false, maxParallel: 3 } },
 			expect.anything(),
 		);
+	});
+
+	it("sends a cloud goal's actions to AO Cloud and marks it", async () => {
+		mocks.cloudAvailable = true;
+		mocks.workspaces = [
+			{ id: "proj", name: "Website", kind: "git" },
+			{ id: "cloud-proj", name: "Billing", kind: "cloud", cloudOrgId: "org-1" },
+		];
+		mocks.goals = [goal({ id: "goal-c", source: "cloud", projectId: "cloud-proj", title: "New billing emails", state: "review", status: "review", steps: [step({})] })];
+		renderView();
+		const row = screen.getByText("New billing emails").closest("[data-goal-row]");
+		expect(row?.textContent).toContain("Cloud");
+		await userEvent.click(screen.getByText("New billing emails"));
+		await userEvent.click(screen.getByRole("button", { name: "Start" }));
+		expect(mocks.action).toHaveBeenCalledWith({ source: "cloud", id: "goal-c", action: "start" }, expect.anything());
 	});
 });

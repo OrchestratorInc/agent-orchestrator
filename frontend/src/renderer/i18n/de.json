@@ -7329,5 +7329,8 @@
 	"goals.stepAction.skip": "Überspringen",
 	"goals.stepAction.reopen": "Wieder öffnen",
 	"goals.stepAction.remove": "Schritt entfernen",
-	"goals.planFailed": "Der Orchestrator konnte die Planungsanfrage noch nicht annehmen. AO versucht es alle 30 Sekunden erneut."
+	"goals.planFailed": "Der Orchestrator konnte die Planungsanfrage noch nicht annehmen. AO versucht es alle 30 Sekunden erneut.",
+	"goals.cloud": "Cloud",
+	"goals.where.local": "Dieser Computer",
+	"goals.where.cloud": "AO Cloud"
 }

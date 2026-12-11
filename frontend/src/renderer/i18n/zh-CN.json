@@ -7311,5 +7311,8 @@
 	"goals.stepAction.skip": "跳过",
 	"goals.stepAction.reopen": "重新打开",
 	"goals.stepAction.remove": "移除步骤",
-	"goals.planFailed": "编排器暂时无法接收规划请求。AO 每 30 秒重试一次。"
+	"goals.planFailed": "编排器暂时无法接收规划请求。AO 每 30 秒重试一次。",
+	"goals.cloud": "云端",
+	"goals.where.local": "这台电脑",
+	"goals.where.cloud": "AO Cloud"
 }

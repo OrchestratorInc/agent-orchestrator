@@ -7566,5 +7566,8 @@
 	"goals.stepAction.skip": "Ignorar",
 	"goals.stepAction.reopen": "Reabrir",
 	"goals.stepAction.remove": "Remover etapa",
-	"goals.planFailed": "O orquestrador ainda não conseguiu receber o pedido de plano. O AO tenta de novo a cada 30 segundos."
+	"goals.planFailed": "O orquestrador ainda não conseguiu receber o pedido de plano. O AO tenta de novo a cada 30 segundos.",
+	"goals.cloud": "Nuvem",
+	"goals.where.local": "Este computador",
+	"goals.where.cloud": "AO Cloud"
 }

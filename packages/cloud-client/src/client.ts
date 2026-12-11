@@ -50,6 +50,14 @@ import type {
   AutomationSubscription,
   CreateAutomationInput,
   UpdateAutomationInput,
+  CreateGoalInput,
+  GoalAction,
+  GoalEnvelope,
+  GoalList,
+  GoalStepInput,
+  SetGoalPlanInput,
+  UpdateGoalInput,
+  UpdateGoalStepInput,
   DataRetention,
   DataRetentionChange,
   PutAgentProviderConnectionInput,
@@ -303,6 +311,55 @@ export class CloudClient {
     await this.request<unknown>(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
       method: "DELETE", signal: options.signal,
     });
+  }
+
+  listGoals(orgId: string, options: RequestOptions & { projectId?: string } = {}): Promise<GoalList> {
+    return this.request(this.withQuery(this.orgPath(orgId, "/goals"), { projectId: options.projectId }), { signal: options.signal });
+  }
+
+  getGoal(orgId: string, goalId: string, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId), options);
+  }
+
+  createGoal(orgId: string, input: CreateGoalInput, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.orgPath(orgId, "/goals"), { method: "POST", body: input, signal: options.signal });
+  }
+
+  updateGoal(orgId: string, goalId: string, input: UpdateGoalInput, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId), { method: "PATCH", body: input, signal: options.signal });
+  }
+
+  async deleteGoal(orgId: string, goalId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.goalPath(orgId, goalId), { method: "DELETE", signal: options.signal });
+  }
+
+  /** Start (or resume), pause, cancel or re-plan a goal. */
+  goalAction(orgId: string, goalId: string, action: GoalAction, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, `/${action}`), { method: "POST", signal: options.signal });
+  }
+
+  setGoalPlan(orgId: string, goalId: string, input: SetGoalPlanInput, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, "/plan"), { method: "PUT", body: input, signal: options.signal });
+  }
+
+  addGoalStep(orgId: string, goalId: string, input: GoalStepInput, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, "/steps"), { method: "POST", body: input, signal: options.signal });
+  }
+
+  updateGoalStep(orgId: string, goalId: string, stepId: string, input: UpdateGoalStepInput, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, `/steps/${encodeURIComponent(stepId)}`), { method: "PATCH", body: input, signal: options.signal });
+  }
+
+  deleteGoalStep(orgId: string, goalId: string, stepId: string, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, `/steps/${encodeURIComponent(stepId)}`), { method: "DELETE", signal: options.signal });
+  }
+
+  retryGoalStep(orgId: string, goalId: string, stepId: string, options: RequestOptions = {}): Promise<GoalEnvelope> {
+    return this.request(this.goalPath(orgId, goalId, `/steps/${encodeURIComponent(stepId)}/retry`), { method: "POST", signal: options.signal });
+  }
+
+  private goalPath(orgId: string, goalId: string, suffix = ""): string {
+    return this.orgPath(orgId, `/goals/${encodeURIComponent(goalId)}${suffix}`);
   }
 
   listServiceKeys(orgId: string, options: RequestOptions = {}): Promise<ServiceKeyList> {

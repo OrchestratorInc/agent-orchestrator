@@ -7566,5 +7566,8 @@
 	"goals.stepAction.skip": "Omitir",
 	"goals.stepAction.reopen": "Reabrir",
 	"goals.stepAction.remove": "Quitar paso",
-	"goals.planFailed": "El orquestador aún no pudo recibir la solicitud de plan. AO lo reintenta cada 30 segundos."
+	"goals.planFailed": "El orquestador aún no pudo recibir la solicitud de plan. AO lo reintenta cada 30 segundos.",
+	"goals.cloud": "Nube",
+	"goals.where.local": "Este equipo",
+	"goals.where.cloud": "AO Cloud"
 }

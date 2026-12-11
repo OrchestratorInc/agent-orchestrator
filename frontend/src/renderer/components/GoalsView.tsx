@@ -9,6 +9,7 @@ import {
 	CircleDot,
 	CircleMinus,
 	Circle,
+	Cloud,
 	Ellipsis,
 	GitMerge,
 	GitPullRequest,
@@ -20,6 +21,7 @@ import {
 import {
 	goalFinishedCount,
 	useAddGoalStep,
+	useCloudGoalsScope,
 	useCreateGoal,
 	useDeleteGoal,
 	useDeleteGoalStep,
@@ -30,6 +32,7 @@ import {
 	useUpdateGoalStep,
 	type Goal,
 	type GoalAction,
+	type GoalSource,
 	type GoalStatus,
 	type GoalStep,
 	type GoalStepStatus,
@@ -67,11 +70,11 @@ import {
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
-type ProjectOption = { value: string; label: string };
+type ProjectOption = { value: string; label: string; source: GoalSource };
 
 function goalStatusLabel(t: TFunction, status: GoalStatus): string {
 	switch (status) {
@@ -148,15 +151,37 @@ function StepGlyph({ status }: { status: GoalStepStatus }) {
 	}
 }
 
+/**
+ * Projects a goal can be set for: this computer's own projects, and, when AO
+ * Cloud offers goals, the active organization's own cloud projects (not ones
+ * shared in). A standalone agent has no project to plan in.
+ */
 function useProjectOptions(): { options: ProjectOption[]; name: (id: string) => string } {
 	const workspaces = useWorkspaceQuery().data;
+	const cloud = useCloudGoalsScope();
 	return useMemo(() => {
-		const local = (workspaces ?? []).filter(
-			(item) => item.kind !== CLOUD_PROJECT_KIND && item.kind !== STANDALONE_PROJECT_KIND && !item.standaloneAgent && !item.hostId,
-		);
-		const names = new Map((workspaces ?? []).map((item) => [item.id, item.name]));
-		return { options: local.map((item) => ({ value: item.id, label: item.name })), name: (id: string) => names.get(id) ?? id };
-	}, [workspaces]);
+		const all = workspaces ?? [];
+		const local = all
+			.filter((item) => item.kind !== CLOUD_PROJECT_KIND && item.kind !== STANDALONE_PROJECT_KIND && !item.standaloneAgent && !item.hostId)
+			.map((item): ProjectOption => ({ value: item.id, label: item.name, source: "local" }));
+		const remote = cloud.available
+			? all
+				.filter((item) => item.kind === CLOUD_PROJECT_KIND && item.cloudOrgId === cloud.orgId && !item.shared && !item.standaloneAgent)
+				.map((item): ProjectOption => ({ value: item.id, label: item.name, source: "cloud" }))
+			: [];
+		const names = new Map(all.map((item) => [item.id, item.name]));
+		return { options: [...local, ...remote], name: (id: string) => names.get(id) ?? id };
+	}, [workspaces, cloud.available, cloud.orgId]);
+}
+
+function CloudBadge() {
+	const { t } = useTranslation();
+	return (
+		<span className="inline-flex shrink-0 items-center gap-1 text-caption font-normal text-muted-foreground">
+			<Cloud aria-hidden="true" className="size-icon-xs" />
+			{t("goals.cloud")}
+		</span>
+	);
 }
 
 export function GoalsView() {
@@ -247,7 +272,10 @@ function GoalRow({ goal, projectName, selected, onOpen }: { goal: Goal; projectN
 				<PlanProgress done={finished} total={goal.steps.length} />
 			</span>
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<span className="truncate text-control font-medium text-foreground">{goal.title}</span>
+				<span className="flex min-w-0 items-center gap-1.5">
+					<span className="truncate text-control font-medium text-foreground">{goal.title}</span>
+					{goal.source === "cloud" ? <CloudBadge /> : null}
+				</span>
 				<span className="truncate text-xs text-muted-foreground">
 					{projectName} · {goalStatusLabel(t, goal.status)}
 				</span>
@@ -273,11 +301,11 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 	const finished = goalFinishedCount(goal);
 	const run = (next: GoalAction) => {
 		setError(null);
-		action.mutate({ id: goal.id, action: next }, { onError: (err) => setError(err.message) });
+		action.mutate({ source: goal.source, id: goal.id, action: next }, { onError: (err) => setError(err.message) });
 	};
 	const toggle = (body: { requireApproval?: boolean; pauseOnFailure?: boolean }) => {
 		setError(null);
-		update.mutate({ id: goal.id, body }, { onError: (err) => setError(err.message) });
+		update.mutate({ source: goal.source, id: goal.id, body }, { onError: (err) => setError(err.message) });
 	};
 	const busy = action.isPending;
 	const primary: ReactNode =
@@ -304,8 +332,11 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 					</Button>
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
 						<h2 className="text-subtitle font-semibold text-foreground">{goal.title}</h2>
-						<p className="text-xs text-muted-foreground">
-							{projectName} · {t("goals.created", { time: formatTimeCompact(goal.createdAt) })}
+						<p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+							<span className="truncate">
+								{projectName} · {t("goals.created", { time: formatTimeCompact(goal.createdAt) })}
+							</span>
+							{goal.source === "cloud" ? <CloudBadge /> : null}
 						</p>
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
@@ -390,7 +421,7 @@ function GoalDetail({ goal, projectName, onBack, onDeleted }: { goal: Goal; proj
 				destructive
 				busy={remove.isPending}
 				onConfirm={() =>
-					remove.mutate(goal.id, {
+					remove.mutate({ id: goal.id, source: goal.source }, {
 						onSuccess: () => {
 							setConfirmDelete(false);
 							onDeleted();
@@ -426,7 +457,8 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 	const worker = step.worker;
 	const started = Boolean(step.sessionId) || step.resolution !== "open";
 	const fail = (err: Error) => onError(err.message);
-	const resolve = (resolution: "done" | "skipped" | "open") => updateStep.mutate({ id: goal.id, stepId: step.id, body: { resolution } }, { onError: fail });
+	const target = { source: goal.source, id: goal.id, stepId: step.id };
+	const resolve = (resolution: "done" | "skipped" | "open") => updateStep.mutate({ ...target, body: { resolution } }, { onError: fail });
 	const detail =
 		worker?.startError ||
 		worker?.latestReport?.note ||
@@ -485,7 +517,7 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 						<DropdownMenuContent align="end" className="min-w-44">
 							<DropdownMenuItem onSelect={onEdit}>{t("goals.stepAction.edit")}</DropdownMenuItem>
 							{started ? (
-								<DropdownMenuItem onSelect={() => retry.mutate({ id: goal.id, stepId: step.id }, { onError: fail })}>{t("goals.stepAction.retry")}</DropdownMenuItem>
+								<DropdownMenuItem onSelect={() => retry.mutate(target, { onError: fail })}>{t("goals.stepAction.retry")}</DropdownMenuItem>
 							) : null}
 							{step.resolution === "open" ? (
 								<>
@@ -498,7 +530,7 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 							{!started ? (
 								<>
 									<DropdownMenuSeparator />
-									<DropdownMenuItem variant="destructive" onSelect={() => removeStep.mutate({ id: goal.id, stepId: step.id }, { onError: fail })}>
+									<DropdownMenuItem variant="destructive" onSelect={() => removeStep.mutate(target, { onError: fail })}>
 										{t("goals.stepAction.remove")}
 									</DropdownMenuItem>
 								</>
@@ -556,7 +588,10 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 	const submit = () => {
 		setError(null);
 		create.mutate(
-			{ projectId: chosenProject, objective, acceptanceCriteria: criteria, requireApproval, pauseOnFailure, maxParallel: Number(maxParallel) },
+			{
+				source: projects.find((option) => option.value === chosenProject)?.source ?? "local",
+				body: { projectId: chosenProject, objective, acceptanceCriteria: criteria, requireApproval, pauseOnFailure, maxParallel: Number(maxParallel) },
+			},
 			{
 				onSuccess: (goal) => {
 					onOpenChange(false);
@@ -586,11 +621,26 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent position="popper" side="bottom" align="start" sideOffset={4} className="max-h-64">
-									{projects.map((option) => (
-										<SelectItem key={option.value} value={option.value}>
-											{option.label}
-										</SelectItem>
-									))}
+									{projects.some((option) => option.source === "cloud")
+										? (["local", "cloud"] as const).map((source) =>
+												projects.some((option) => option.source === source) ? (
+													<SelectGroup key={source}>
+														<SelectLabel>{source === "cloud" ? t("goals.where.cloud") : t("goals.where.local")}</SelectLabel>
+														{projects
+															.filter((option) => option.source === source)
+															.map((option) => (
+																<SelectItem key={option.value} value={option.value}>
+																	{option.label}
+																</SelectItem>
+															))}
+													</SelectGroup>
+												) : null,
+											)
+										: projects.map((option) => (
+												<SelectItem key={option.value} value={option.value}>
+													{option.label}
+												</SelectItem>
+											))}
 								</SelectContent>
 							</Select>
 						</FormField>
@@ -682,8 +732,8 @@ function StepDialog({ goal, step, onClose }: { goal: Goal; step: GoalStep | "new
 	const submit = () => {
 		setError(null);
 		const body = { title, detail, acceptanceCriteria: criteria, dependsOn };
-		if (editing) update.mutate({ id: goal.id, stepId: editing.id, body }, done);
-		else add.mutate({ id: goal.id, body }, done);
+		if (editing) update.mutate({ source: goal.source, id: goal.id, stepId: editing.id, body }, done);
+		else add.mutate({ source: goal.source, id: goal.id, body }, done);
 	};
 	return (
 		<Dialog open={step !== null} onOpenChange={(next) => !next && !pending && onClose()}>

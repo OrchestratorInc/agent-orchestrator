@@ -7795,5 +7795,8 @@
 	"goals.stepAction.skip": "Пропустить",
 	"goals.stepAction.reopen": "Открыть снова",
 	"goals.stepAction.remove": "Удалить шаг",
-	"goals.planFailed": "Оркестратор пока не смог принять запрос на план. AO повторяет попытку каждые 30 секунд."
+	"goals.planFailed": "Оркестратор пока не смог принять запрос на план. AO повторяет попытку каждые 30 секунд.",
+	"goals.cloud": "Облако",
+	"goals.where.local": "Этот компьютер",
+	"goals.where.cloud": "AO Cloud"
 }

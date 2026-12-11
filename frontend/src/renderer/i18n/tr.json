@@ -7309,5 +7309,8 @@
 	"goals.stepAction.skip": "Atla",
 	"goals.stepAction.reopen": "Yeniden aç",
 	"goals.stepAction.remove": "Adımı kaldır",
-	"goals.planFailed": "Orkestratör plan isteğini henüz alamadı. AO her 30 saniyede bir yeniden dener."
+	"goals.planFailed": "Orkestratör plan isteğini henüz alamadı. AO her 30 saniyede bir yeniden dener.",
+	"goals.cloud": "Cloud",
+	"goals.where.local": "Bu bilgisayar",
+	"goals.where.cloud": "AO Cloud"
 }

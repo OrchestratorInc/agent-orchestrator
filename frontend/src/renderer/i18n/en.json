@@ -7309,5 +7309,8 @@
 	"goals.stepAction.skip": "Skip",
 	"goals.stepAction.reopen": "Reopen",
 	"goals.stepAction.remove": "Remove step",
-	"goals.planFailed": "The orchestrator couldn't take the plan request yet. AO tries again every 30 seconds."
+	"goals.planFailed": "The orchestrator couldn't take the plan request yet. AO tries again every 30 seconds.",
+	"goals.cloud": "Cloud",
+	"goals.where.local": "This computer",
+	"goals.where.cloud": "AO Cloud"
 }
