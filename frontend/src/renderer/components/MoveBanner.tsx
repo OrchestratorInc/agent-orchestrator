@@ -123,7 +123,7 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 	};
 	return (
 		<Row
-			icon={<ArrowRightLeft aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+			icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 			title={orchestrator ? t("moveRequest.titleProject", { project: session.workspaceName }) : t("moveRequest.title")}
 			detail={targets.length === 0 ? t("moveRequest.noTarget") : request.reason || undefined}
 		>
