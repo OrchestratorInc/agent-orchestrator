@@ -37,7 +37,7 @@ func hintFor(err error) string {
 func findHint(err error) (hint string, fromDaemon bool) {
 	for ; err != nil; err = errors.Unwrap(err) {
 		if h, ok := err.(interface{ errorHint() string }); ok && h.errorHint() != "" {
-			_, fromDaemon = err.(apiResponseError)
+			_, fromDaemon = err.(apiResponseError) //nolint:errorlint // this link of the chain, which the loop is already walking
 			return h.errorHint(), fromDaemon
 		}
 	}
