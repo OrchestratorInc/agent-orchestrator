@@ -3269,6 +3269,7 @@ func newHarnessInWorkspace(
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 	agentHarness domain.AgentHarness,
 	workspace string,
+	startOptions ...func(*chatsvc.StartConfig),
 ) *harness {
 	t.Helper()
 	st := openStore(t)
@@ -3289,6 +3290,8 @@ func newHarnessInWorkspace(
 		base = recorder.fakeConversation
 	} else if recorder, ok := conv.(*historyRecorder); ok {
 		base = recorder.fakeConversation
+	} else if sampler, ok := conv.(*samplingConversation); ok {
+		base = sampler.fakeConversation
 	}
 	h := &harness{
 		st:       st,
@@ -3347,12 +3350,16 @@ func newHarnessInWorkspace(
 	})
 
 	h.workspace = workspace
-	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
+	startCfg := chatsvc.StartConfig{
 		SessionID:     testSession,
 		ProjectID:     testProject,
 		Harness:       agentHarness,
 		WorkspacePath: workspace,
-	})
+	}
+	for _, option := range startOptions {
+		option(&startCfg)
+	}
+	ctrl, err := svc.Start(context.Background(), startCfg)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, saveProjectDefaults, withChosenAgents } from "./project-defaults";
+import { chosenProjectConfig, projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, saveProjectDefaults, withChosenAgents } from "./project-defaults";
 
 describe("project defaults", () => {
 	beforeEach(() => window.localStorage.clear());
@@ -30,6 +30,14 @@ describe("project defaults", () => {
 			.toEqual({ terminateOnPrMerge: false, autoInjectCI: true, autoInjectReview: false, autoReview: true, reviewers: [{ harness: "opencode" }] });
 		expect(projectDefaultsConfig({ archiveOnMerge: true, review: false, reviewerAgent: "codex", assignedIssues: false, fixChecks: false, fixReviewComments: true }))
 			.toEqual({ terminateOnPrMerge: true, autoInjectCI: false, autoInjectReview: true });
+	});
+
+	it("turns the choices into the config of a project added outside Add Project, agents included", () => {
+		expect(chosenProjectConfig(null)).toEqual({});
+		expect(chosenProjectConfig({ archiveOnMerge: false, review: false, assignedIssues: false, fixChecks: true, fixReviewComments: true, orchestratorAgent: "codex", workerAgent: "codex" }))
+			.toEqual({ worker: { agent: "codex" }, orchestrator: { agent: "codex" }, terminateOnPrMerge: false, autoInjectCI: true, autoInjectReview: true });
+		expect(chosenProjectConfig({ archiveOnMerge: true, review: true, reviewerAgent: "claude-code", assignedIssues: false, fixChecks: false, fixReviewComments: false }))
+			.toEqual({ terminateOnPrMerge: true, autoInjectCI: false, autoInjectReview: false, autoReview: true, reviewers: [{ harness: "claude-code" }] });
 	});
 
 	it("starts projects on the chosen agents while they are ready, otherwise the ranked pick", () => {

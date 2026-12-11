@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -853,6 +854,7 @@ type fakeAgent struct {
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
+	blockResume       bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -884,6 +886,7 @@ type fakeAgent struct {
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	newModes            *acpsdk.SessionModeState
 	setConfig           []acpsdk.SessionConfigOption
 	setCalls            int
 	steering            bool
@@ -1156,13 +1159,18 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 			return acpsdk.NewSessionResponse{}, err
 		}
 	}
-	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
+	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
-func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
 	a.mu.Lock()
 	a.resumeParams = params
 	a.resumeCalls++
+	block := a.blockResume
 	a.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return acpsdk.ResumeSessionResponse{}, ctx.Err()
+	}
 	return acpsdk.ResumeSessionResponse{}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
@@ -2583,6 +2591,112 @@ func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) 
 	}
 }
 
+// When the resume's own deadline cuts session/load short, the SDK answers with
+// a synthetic -32603. That is AO running out of time, not the provider
+// rejecting the history, so Resume reports the context deadline.
+func TestACPDriverResumeReportsALoadCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
+		blockLoadCall: 1,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("Resume error = %v, AO's own deadline must not read as a provider load failure", err)
+	}
+}
+
+// A sign-in demand that arrives as the resume's deadline passes is still the
+// provider's verdict, so it must not turn into a retryable deadline.
+func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+	err := resumeLoadError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) {
+		t.Fatalf("resumeLoadError = %v, want ErrChatAuthRequired", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, a sign-in demand must not read as a deadline", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(nil))
+	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, an agent's own -32603 must stay a history load failure", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeLoadError = %v, want it marked as the agent's answer", err)
+	}
+}
+
+// session/resume takes the same rule as session/load: a resume cut short by
+// its own deadline reports that deadline.
+func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+		blockResume: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
+	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInvalidParams(nil))
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32602 || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want the agent's -32602 and no deadline", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeSessionError = %v, want it marked as the agent's answer", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -2800,6 +2914,93 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	case event := <-opened.Events():
 		t.Fatalf("automatic policy emitted a parked approval: %#v", event)
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+// Model a provider that stops requesting approval after allow_always. A local
+// mode change cannot undo that cache, so automatic grants must remain per-call.
+func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {
+	for _, binding := range []struct {
+		name  string
+		modes []ports.PermissionMode
+	}{
+		{"auggie", []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
+		{"kiro", []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions}},
+	} {
+		for _, initial := range binding.modes {
+			for _, stricter := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits} {
+				t.Run(binding.name+"/"+string(initial)+"/"+string(stricter), func(t *testing.T) {
+					driver := New(Config{
+						Harness:          domain.HarnessKiro,
+						Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+						Probe:            func(context.Context) error { return nil },
+						Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+						PermissionPolicy: StandardPermissionPolicy(binding.modes...),
+					}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+					driver.useTestProcess(fakeSpawn(&fakeAgent{promptNoPermission: true}))
+					opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Permissions: initial})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer opened.Close()
+					_ = nextEvent(t, opened.Events())
+					conv := opened.(*conversation)
+					params := acpsdk.RequestPermissionRequest{
+						ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+						Options: []acpsdk.PermissionOption{
+							{OptionId: "remember-command", Kind: acpsdk.PermissionOptionKindAllowAlways},
+							{OptionId: "run-command", Kind: acpsdk.PermissionOptionKindAllowOnce},
+							{OptionId: "deny-command", Kind: acpsdk.PermissionOptionKindRejectOnce},
+						},
+					}
+					cached := false
+					providerCall := func() (acpsdk.RequestPermissionResponse, error) {
+						if cached {
+							return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected("remember-command")}, nil
+						}
+						response, err := conv.RequestPermission(t.Context(), params)
+						if response.Outcome.Selected != nil && response.Outcome.Selected.OptionId == "remember-command" {
+							cached = true
+						}
+						return response, err
+					}
+					first, err := providerCall()
+					if err != nil || first.Outcome.Selected == nil {
+						t.Fatalf("automatic approval: response=%#v, error=%v", first, err)
+					}
+					if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: stricter}); err != nil {
+						t.Fatal(err)
+					}
+					type result struct {
+						response acpsdk.RequestPermissionResponse
+						err      error
+					}
+					done := make(chan result, 1)
+					go func() { response, err := providerCall(); done <- result{response, err} }()
+					select {
+					case result := <-done:
+						t.Fatalf("command ran after downgrade without asking: response=%#v, error=%v", result.response, result.err)
+					case event := <-opened.Events():
+						if event.Kind != ports.ChatEventApprovalRequested {
+							t.Fatalf("event = %#v, want approval request", event)
+						}
+						if err := opened.ResolveRequest(t.Context(), event.RequestID, ports.ChatDecision{ID: "deny-command"}); err != nil {
+							t.Fatal(err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for approval after downgrade")
+					}
+					select {
+					case result := <-done:
+						if result.err != nil || result.response.Outcome.Selected == nil || result.response.Outcome.Selected.OptionId != "deny-command" {
+							t.Fatalf("rejection: response=%#v, error=%v", result.response, result.err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for rejection")
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -4379,6 +4580,83 @@ func TestACPDriverExposesAndMutatesAdvertisedConfigOptions(t *testing.T) {
 	agent.mu.Unlock()
 	if gotValue != "opus" || calls != 1 {
 		t.Fatalf("agent received model = %q across %d calls", gotValue, calls)
+	}
+}
+
+// Agent selectors must not bypass the AO agent carrying standing instructions,
+// including through a stale client or a catalog rebuilt by a model change.
+func TestACPDriverKeepsLaunchSelectedAgent(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			modes := selectConfigOption("mode", "Agent", "mode", "ao", "ao", "code")
+			model := selectConfigOption("model", "Model", "model", "m1", "m1", "m2")
+			agent := &fakeAgent{
+				newConfig: []acpsdk.SessionConfigOption{model, modes},
+				setConfig: []acpsdk.SessionConfigOption{model, modes},
+			}
+			if legacy {
+				agent.newConfig = []acpsdk.SessionConfigOption{model}
+				agent.newModes = &acpsdk.SessionModeState{
+					CurrentModeId:  "ao",
+					AvailableModes: []acpsdk.SessionMode{{Id: "ao", Name: "AO"}, {Id: "code", Name: "Code"}},
+				}
+			}
+			driver := New(Config{
+				Harness:          domain.HarnessKiro,
+				Probe:            func(context.Context) error { return nil },
+				Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				FixedAgentMode:   true,
+				PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), SystemPrompt: "Follow AO rules."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			conv := opened.(*conversation)
+			checkCatalog := func() {
+				t.Helper()
+				options, err := conv.ListConfigOptions(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, option := range options {
+					if option.ID == "mode" {
+						if option.Category != "agent" || option.Current.Select != "ao" {
+							t.Fatalf("agent selector = %#v", option)
+						}
+						return
+					}
+				}
+				t.Fatal("missing agent catalog")
+			}
+			checkCatalog()
+			if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "ao"}); err != nil {
+				t.Fatalf("unchanged agent: %v", err)
+			}
+			for range 2 {
+				if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "code"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) || !strings.Contains(err.Error(), "standing instructions") {
+					t.Fatalf("agent switch error = %v", err)
+				}
+				// A model response can rebuild the provider catalog with category=mode.
+				if _, err := conv.SetConfigOption(t.Context(), "model", ports.ChatConfigOptionValue{Select: "m2"}); err != nil {
+					t.Fatalf("model switch: %v", err)
+				}
+				checkCatalog()
+			}
+			if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+				t.Fatalf("approval change: %v", err)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "" || agent.options["mode"] != "" {
+				t.Fatalf("agent switch reached provider: mode=%q options=%#v", agent.mode, agent.options)
+			}
+			if agent.options["model"] != "m2" || conv.permissionMode != ports.PermissionModeAuto {
+				t.Fatal("model or approval controls stopped working")
+			}
+		})
 	}
 }
 
@@ -7942,4 +8220,20 @@ func TestACPLiveBrowserCapabilityHandoffStartAndResume(t *testing.T) {
 			t.Fatalf("remote session ao MCP server received AO_BROWSER_CAPABILITY=%q, want empty", got)
 		}
 	})
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireStackless(t, errSteerUnconfirmed)
+	errorstest.RequireStackless(t, errSteerDeclined)
+	errorstest.RequireStackless(t, errSteerNotAcknowledged)
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errClientCapability)
+	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
+	errorstest.RequireStackless(t, errACPFrameTooLarge)
+	errorstest.RequireStackless(t, errHostNeverStarted)
 }

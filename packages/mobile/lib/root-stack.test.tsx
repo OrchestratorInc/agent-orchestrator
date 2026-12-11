@@ -29,7 +29,9 @@ vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: ()
 vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
 const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
 vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
-vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
+vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
+vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
+vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));

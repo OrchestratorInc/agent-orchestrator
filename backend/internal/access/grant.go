@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The levels a grant can hold. Each allows everything the one before it does.
@@ -34,12 +36,12 @@ type Grant struct {
 // NewGrant builds a grant at a level, limited to projects when any are named.
 func NewGrant(level string, projects []string, expiresAt time.Time) (Grant, error) {
 	if !slices.Contains(levels, level) {
-		return Grant{}, fmt.Errorf("unknown level %q; use one of %s", level, strings.Join(levels, ", "))
+		return Grant{}, errors.Errorf("unknown level %q; use one of %s", level, strings.Join(levels, ", "))
 	}
 	grant := Grant{Level: level, ExpiresAt: expiresAt.UTC()}
 	for _, project := range projects {
 		if project = strings.TrimSpace(project); project == "" {
-			return Grant{}, fmt.Errorf("a project id is empty; an empty limit would mean every project")
+			return Grant{}, errors.Errorf("a project id is empty; an empty limit would mean every project")
 		}
 		if !slices.Contains(grant.Projects, project) {
 			grant.Projects = append(grant.Projects, project)

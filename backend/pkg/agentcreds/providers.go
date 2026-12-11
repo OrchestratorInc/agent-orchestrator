@@ -3,9 +3,10 @@ package agentcreds
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Provider is the API surface a credential belongs to. Claude Code selects one
@@ -53,7 +54,7 @@ func (v *Validator) requestFor(ctx context.Context, provider Provider, cred Cred
 	case ProviderFirstParty, ProviderGateway:
 		return v.anthropicRequest(ctx, provider, cred)
 	default:
-		return requestSpec{}, fmt.Errorf("agentcreds: unsupported provider %q", provider)
+		return requestSpec{}, errors.Errorf("agentcreds: unsupported provider %q", provider)
 	}
 }
 
@@ -97,7 +98,7 @@ func setAnthropicAuth(request *http.Request, cred Credential) error {
 		// Sending an empty header would come back as "x-api-key header is
 		// required", which reads exactly like a rejected credential. Refuse
 		// here so the caller reports unknown rather than unauthorized.
-		return fmt.Errorf("agentcreds: no secret for %s credential from %s", cred.Kind, cred.Source)
+		return errors.Errorf("agentcreds: no secret for %s credential from %s", cred.Kind, cred.Source)
 	}
 	switch cred.Kind {
 	case KindAPIKey:
@@ -110,7 +111,7 @@ func setAnthropicAuth(request *http.Request, cred Credential) error {
 	case KindAuthToken:
 		request.Header.Set("authorization", "Bearer "+secret)
 	default:
-		return fmt.Errorf("agentcreds: credential kind %q cannot authenticate to Anthropic", cred.Kind)
+		return errors.Errorf("agentcreds: credential kind %q cannot authenticate to Anthropic", cred.Kind)
 	}
 	return nil
 }

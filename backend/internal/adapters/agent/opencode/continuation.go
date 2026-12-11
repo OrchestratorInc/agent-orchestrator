@@ -3,13 +3,12 @@ package opencode
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -53,7 +52,7 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	if home == "" {
 		var err error
 		if home, err = os.UserHomeDir(); err != nil {
-			return "", fmt.Errorf("opencode: resolve data dir: %w", err)
+			return "", errors.Errorf("opencode: resolve data dir: %w", err)
 		}
 	}
 	return filepath.Join(home, ".local", "share", "opencode"), nil

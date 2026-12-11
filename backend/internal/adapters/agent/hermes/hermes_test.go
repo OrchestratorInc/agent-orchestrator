@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -2017,4 +2018,9 @@ func TestNativeHomeWithParentComponentIsRefused(t *testing.T) {
 	if err := hooks(env); err != nil || env["HERMES_HOME"] != filepath.Join(base, "home") {
 		t.Errorf("symlinked home: %q, %v", env["HERMES_HOME"], err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := validate(ports.LaunchConfig{AllowedTools: []string{"Read"}})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/hermes")
 }
