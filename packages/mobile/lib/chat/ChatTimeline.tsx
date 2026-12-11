@@ -232,7 +232,6 @@ function Timeline({
 }: {
 	snapshot: ConversationSnapshot;
 	loadingOlder: boolean;
-	/** Why earlier history failed to load: the header row shows it and offers a retry, and the list does not load it by itself. */
 	olderError?: string;
 	onLoadOlder(): void;
 	approvalPending: boolean;
@@ -1017,7 +1016,6 @@ function Timeline({
 				<Text style={styles.olderText}>{loadingOlder ? "Loading history…" : olderFailed ? "Couldn't load earlier messages" : "Load earlier messages"}</Text>
 				{olderFailed && !loadingOlder ? <Text style={styles.attachmentRetry}>Tap to retry</Text> : null}
 			</View>
-			{/* The failure's own words, with a failed request's reference to find it in the machine's logs. */}
 			{olderFailed && !loadingOlder ? <Text style={styles.olderReason}>{olderError}</Text> : null}
 		</Pressable>
 	) : (

@@ -76,6 +76,7 @@ const landing = loadListModule("ScrollLanding") as {
 		now: number,
 	): HoldStep;
 	holdsWindow(hold: ContentHold, now: number): boolean;
+	holdEndsAt(hold: ContentHold): number;
 	isFromBeforeLanding(waiting: PendingScrollUpdate, contentLength: number, offset: number, visibleLength: number, now: number): boolean;
 	isStaleForLanding(
 		waiting: PendingScrollUpdate | null,
@@ -89,8 +90,7 @@ const landing = loadListModule("ScrollLanding") as {
 
 const orientation = { horizontal: false, rtl: false };
 
-// The same functions every render, as a list keeps them: the keys are
-// cached on them.
+// Module-level, as a list keeps them: the key cache compares them.
 const getItemCount = (data: Item[]) => data.length;
 const getItem = (data: Item[], index: number) => data[index];
 const keyExtractor = (item: Item) => item.key;
@@ -278,7 +278,6 @@ describe("ListMetricsAggregator estimates", () => {
 		layOut(metrics, data, 5, 500, 40);
 		layOut(metrics, data, 6, 540, 60);
 		metrics.notifyCellUnmounted(data[2].key);
-		// Average of the three laid out: 50.
 		expect(metrics.getAverageCellLength()).toBe(50);
 		// After the last mounted cell: 540 + 60, then cells 7 and 8 at the average.
 		expect(metrics.getCellMetricsApprox(9, props)).toEqual({ index: 9, offset: 700, length: 50, isMounted: false });
@@ -312,7 +311,6 @@ describe("ListMetricsAggregator estimates", () => {
 		expect(metrics.getCellMetricsApprox(5, props)).toEqual({ index: 5, offset: 200, length: 40, isMounted: true });
 		// Never laid out: getCellMetrics reports exact layout as mounted.
 		expect(metrics.getCellMetricsApprox(8, props)).toEqual({ index: 8, offset: 320, length: 40, isMounted: true });
-		// A span with exact layout runs from where the first starts to where the last ends.
 		expect(metrics.getCellsLengthApprox(2, 4, props)).toBe(120);
 	});
 
@@ -467,8 +465,6 @@ describe("ScrollLanding", () => {
 });
 
 describe("ScrollLanding content hold", () => {
-	// Feeds content lengths, the last event's content length and resizes
-	// above through the hold as the list would, keeping the resize mark.
 	function holdDriver() {
 		let hold = landing.NO_CONTENT_HOLD;
 		let mark: number | null = null;
@@ -570,6 +566,19 @@ describe("ScrollLanding content hold", () => {
 		expect(list.holds(999)).toBe(true);
 		expect(list.holds(1000)).toBe(false);
 		expect(list.holds(1200)).toBe(false);
+	});
+
+	it("ends a hold half a second after it starts, or at the cap when restarts run into it", () => {
+		const list = holdDriver();
+		list.resizedAbove(0);
+		list.content(5300, 0);
+		expect(landing.holdEndsAt(list.hold())).toBe(500);
+		list.resizedAbove(450);
+		list.content(5600, 450);
+		expect(landing.holdEndsAt(list.hold())).toBe(950);
+		list.resizedAbove(900);
+		list.content(5900, 900);
+		expect(landing.holdEndsAt(list.hold())).toBe(1000);
 	});
 
 	it("gives a hold that starts after the last one lapsed its own second", () => {

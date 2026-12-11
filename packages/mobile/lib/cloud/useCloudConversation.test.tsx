@@ -104,8 +104,6 @@ it("opens a long chat on its newest page and the half hour before it, and reads 
 	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
 });
 
-// Loading older history as the reader scrolls, a failed read must not be asked
-// again on every drag: the list shows it on its header row until a tap retries.
 it("reports a failed older page until a retry reads it", async () => {
 	const client = cloud();
 	await open(client);

@@ -154,12 +154,6 @@ export type MobileConversation = {
 	saved?: boolean;
 	loading: boolean;
 	loadingOlder: boolean;
-	/**
-	 * Why earlier history failed to load from the oldest message shown now,
-	 * with a failed request's reference kept. The list shows it on its header
-	 * row, where a tap tries again, and does not load earlier history by itself
-	 * until then.
-	 */
 	olderError?: string;
 	error?: string;
 	/**
@@ -309,8 +303,7 @@ export function useMobileConversation(
 	const [savedShown, setSavedShown] = useState(false);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
-	// The oldest sequence a load of earlier history last failed from, and why.
-	const [olderFailure, setOlderFailure] = useState<{ at: number; message: string } | undefined>(undefined);
+	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [errorUnreachable, setErrorUnreachableState] = useState(false);
 	// Read outside a render (the saved page landing after a failed first read):
@@ -552,6 +545,8 @@ export function useMobileConversation(
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
 		setLoadingOlder(true);
 		const before = snapshot.oldestSequence;
+		const key = cacheKey;
+		const visit = pendingVisit.current;
 		setOlderFailure(undefined);
 		try {
 			const older = options?.reviewId
@@ -559,13 +554,11 @@ export function useMobileConversation(
 				: await getConversationPage(cfg, sessionId, before);
 			if (mounted.current) setPages((old) => olderPageFits(old, older, before) ? [...old, older] : old);
 		} catch (cause) {
-			// Not the screen's banner: loading as the person scrolls, each drag
-			// could fail again and raise another.
-			if (mounted.current) setOlderFailure({ at: before, message: conversationActionError(cause) });
+			if (mounted.current && cacheKeyRef.current === key && pendingVisit.current === visit) setOlderFailure({ key, at: before, message: conversationActionError(cause) });
 		} finally {
 			if (mounted.current) setLoadingOlder(false);
 		}
-	}, [cfg, options?.reviewId, sessionId, snapshot?.hasMoreBefore, snapshot?.oldestSequence, loadingOlder]);
+	}, [cacheKey, cfg, options?.reviewId, sessionId, snapshot?.hasMoreBefore, snapshot?.oldestSequence, loadingOlder]);
 
 	// What is remembered for this conversation shows as soon as it is known,
 	// and only a different conversation replaces it. Losing the connection
@@ -1156,7 +1149,7 @@ export function useMobileConversation(
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		loading,
 		loadingOlder,
-		olderError: olderFailure && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,
+		olderError: olderFailure?.key === cacheKey && olderFailure.at === snapshot?.oldestSequence ? olderFailure.message : undefined,
 		error,
 		errorUnreachable,
 		unavailable,
