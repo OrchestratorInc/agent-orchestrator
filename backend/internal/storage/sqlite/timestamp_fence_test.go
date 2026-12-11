@@ -136,7 +136,11 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// to rewrite there; a stray event would only be a harmless invalidation.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
-	const reviewed = "822cdb77debee2aec81654ec3a1e1aeff092d12b7cf8fabb51206d27560d8311"
+	// clear_promoted_preparation_skips is AFTER UPDATE OF is_task_preparation with a
+	// WHEN that needs it to go from 1 to 0. Timestamp repair rewrites no such
+	// column and changes no flag, so the trigger cannot fire and the record of
+	// deliberately skipped children survives a repair.
+	const reviewed = "a1a521e4f9846032da5ada3635c99e4ebc8e4489094103ad6a56b2175dc1b70d"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
