@@ -79,7 +79,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 		Args: noArgs,
 	}
 	var platform string
-	cmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "print the structured response as JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	cmd.PersistentFlags().StringVar(&platform, "platform", "", "ios or android: which of this session's devices (open: default picked from the project and this machine)")
 	// withPlatform adds --platform to a request body, refusing any other value.
 	withPlatform := func(body map[string]any) (map[string]any, error) {
