@@ -1440,6 +1440,8 @@
 	"device.phoneUnauthorized": "スマートフォンで USB デバッグを許可してください",
 	"device.phoneOffline": "応答がありません。ケーブルを抜いて挿し直してください。",
 	"device.phoneDisconnected": "接続されていません。接続すると続行できます。",
+	"device.phoneNoPermission": "Linux から開けません。udev ルールを追加して、接続し直してください。",
+	"device.setupEmulators": "エミュレータを設定",
 	"inspector.computerUse": "コンピューター操作",
 	"computerUse.runsOn": "実行先",
 	"computerUse.runsOnAllChats": "すべてのチャットでコンピューター操作を実行する場所が変わります。別のコンピューターで始まった実行中のチャットは、それも移すまで拒否されます。",

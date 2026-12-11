@@ -1440,6 +1440,8 @@
 	"device.phoneUnauthorized": "USB-Debugging auf dem Telefon zulassen",
 	"device.phoneOffline": "Reagiert nicht. Trenne es und schließe es wieder an.",
 	"device.phoneDisconnected": "Nicht verbunden. Schließe es an, um fortzufahren.",
+	"device.phoneNoPermission": "Linux kann es nicht öffnen. Füge eine udev-Regel hinzu und schließe es erneut an.",
+	"device.setupEmulators": "Emulatoren einrichten",
 	"inspector.computerUse": "Computersteuerung",
 	"computerUse.runsOn": "Läuft auf",
 	"computerUse.runsOnAllChats": "Ändert, wo Computer Use für alle Chats läuft. Laufende Chats, die auf einem anderen Computer gestartet sind, werden abgelehnt, bis du sie ebenfalls umziehst.",

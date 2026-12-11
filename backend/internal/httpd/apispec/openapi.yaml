@@ -30339,6 +30339,10 @@ components:
       properties:
         available:
           type: boolean
+        phones:
+          description: 'Set when only connected phones can be used: adb is installed
+            but the emulator tools are not.'
+          type: boolean
         platform:
           enum:
           - ios
@@ -30410,11 +30414,13 @@ components:
           type: string
         problem:
           description: 'Why a connected phone cannot be used right now: USB debugging
-            not allowed yet, adb cannot reach it, or it is no longer connected.'
+            not allowed yet, adb cannot reach it, it is no longer connected, or Linux
+            does not let this user open it (no udev rule).'
           enum:
           - unauthorized
           - offline
           - disconnected
+          - no_permission
           type: string
         version:
           type: string

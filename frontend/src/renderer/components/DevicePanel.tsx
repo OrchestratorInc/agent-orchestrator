@@ -277,7 +277,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		const platform = live.device.platform;
 		const problem = startProblem?.platform === platform ? startProblem : undefined;
 		// The platform the session could add a device of: runnable here and not held yet.
-		const addable = status.data?.state === "ready" ? status.data.platforms.find((p) => p.available && !leases.some((l) => l.device.platform === p.platform))?.platform : undefined;
+		const addable = status.data?.state === "ready" ? status.data.platforms.find((p) => (p.available || p.phones) && !leases.some((l) => l.device.platform === p.platform))?.platform : undefined;
 		return (
 			<DeviceLive
 				addable={addable}
@@ -307,7 +307,8 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		);
 	}
 	const current = status.data;
-	const canRun = current.platforms.some((platform) => platform.available);
+	// Only adb, no emulator tools: connected phones still open.
+	const canRun = current.platforms.some((platform) => platform.available || platform.phones);
 	const platformOf = (key: DevicePlatform) => current.platforms.find((platform) => platform.platform === key);
 
 	// Setting up a platform this machine lacks (Xcode, the Android SDK) is a
@@ -324,6 +325,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				error={open.error?.message}
 				onBack={() => setView({ kind: "choose" })}
 				onOpen={(device) => open.mutate(device)}
+				onSetup={platformOf(view.platform)?.available === false ? () => setView({ kind: "guide", platform: view.platform }) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={view.platform}
 				sessionId={sessionId}
@@ -337,7 +339,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		return (
 			<PlatformChooser
 				onChoose={(platform) => {
-					if (!platform.available) return setView({ kind: "guide", platform: platform.platform });
+					if (!platform.available && !platform.phones) return setView({ kind: "guide", platform: platform.platform });
 					setView({ kind: "devices", platform: platform.platform });
 					// Ready after a guide but before the tools exist: set them up now,
 					// then land on this platform's devices.
@@ -547,6 +549,7 @@ function DevicePicker({
 	error,
 	onBack,
 	onOpen,
+	onSetup,
 	opening,
 	platform,
 	sessionId,
@@ -555,6 +558,8 @@ function DevicePicker({
 	error?: string;
 	onBack: () => void;
 	onOpen: (device: DeviceSummary) => void;
+	/** Set when only connected phones can open here: the emulator setup guide. */
+	onSetup?: () => void;
 	opening?: string;
 	platform: DevicePlatform;
 	sessionId: string;
@@ -617,6 +622,11 @@ function DevicePicker({
 						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
 					</>
 				)}
+				{onSetup ? (
+					<Button className="self-start" onClick={onSetup} size="sm" type="button" variant="secondary">
+						{t("device.setupEmulators")}
+					</Button>
+				) : null}
 			</div>
 		</DevicePage>
 	);
@@ -644,6 +654,8 @@ export function phoneProblemKey(problem: DeviceSummary["problem"]) {
 			return "device.phoneOffline" as const;
 		case "disconnected":
 			return "device.phoneDisconnected" as const;
+		case "no_permission":
+			return "device.phoneNoPermission" as const;
 		default:
 			return undefined;
 	}
