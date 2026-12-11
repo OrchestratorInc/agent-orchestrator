@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { noteSettingsNavigation } from "./app-links";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
@@ -253,6 +254,27 @@ describe("useSessionLinkNavigation", () => {
 				expect(heading.scrollIntoView).not.toHaveBeenCalled();
 				expect(document.activeElement).not.toBe(heading);
 				expect(document.querySelector("[data-ao-link-highlight]")).toBeNull();
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("stays invalidated if the user leaves before the first poll and later returns", async () => {
+			vi.useFakeTimers();
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsScope = "global";
+			body.dataset.settingsSection = "general";
+			document.body.appendChild(body);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#demo-missing-heading"); });
+				noteSettingsNavigation();
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 				expect(notices()).toEqual([]);
 			} finally {
 				body.remove();

@@ -204,6 +204,16 @@ export function anchorSpells(anchor: string, label: string): boolean {
  * Scroll to the section `anchor` names inside the root `getRoot` returns and
  * outline it briefly. Resolves false when it never appears.
  */
+let settingsNavigationSeq = 0;
+
+export function currentSettingsNavigation(): number {
+	return settingsNavigationSeq;
+}
+
+export function noteSettingsNavigation(): void {
+	settingsNavigationSeq += 1;
+}
+
 export function revealAnchor(
 	anchor: string,
 	getRoot: () => ParentNode | null,

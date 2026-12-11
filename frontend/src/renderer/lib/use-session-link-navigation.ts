@@ -8,7 +8,7 @@ import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
-import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
+import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
@@ -208,10 +208,12 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 		// and no newer link has replaced it. `destination` is a route's path; Settings tracks scope/section.
 		const reveal = (destination: string | SettingsDestination) => {
 			if (!anchor) return;
+			const initialSettingsNav = typeof destination === "string" ? 0 : currentSettingsNavigation();
 			let seenSettingsSection = false;
 			const stillThere = (finalCheck = false) => {
 				if (request !== latest.current) return false;
 				if (typeof destination === "string") return router.state.location.pathname === destination;
+				if (currentSettingsNavigation() !== initialSettingsNav) return false;
 				const modal = useUiStore.getState().settingsModal;
 				if (!modal || modal.scope !== destination.scope) return false;
 				if (modal.scope === "project" && destination.scope === "project" && modal.projectId !== destination.projectId) return false;
