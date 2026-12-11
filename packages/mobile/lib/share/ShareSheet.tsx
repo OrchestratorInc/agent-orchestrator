@@ -37,7 +37,7 @@ import { useProjectAvatars } from "../useProjectAvatars";
 import { WorkerRowBody, workerRowLabel } from "../worker-list-row";
 import { filterWorkerSessions } from "../worker-search";
 import { ListSectionHeader } from "../ui";
-import { addToDraft, holdOrder, lastReplyMarkdown, type Draft } from "./shareTargets";
+import { addToDraft, holdOrder, lastReplyMarkdown, shareTail, type Draft } from "./shareTargets";
 
 /** Where the share goes: a worker's chat or a project's orchestrator. */
 export type ShareTarget =
@@ -63,8 +63,8 @@ type Props = {
 	/** Reads the target's latest reply and whether it takes images inline. */
 	loadContext: (target: ShareTarget) => Promise<{ lastReply: string; takesImages: boolean }>;
 	onSend: (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImages: boolean) => Promise<void>;
-	/** The send went through: open the chat it went to. */
-	onSent: (target: ShareTarget) => void;
+	/** The send went through: open the chat it went to. `seen` is the share the sheet had taken in by then. */
+	onSent: (target: ShareTarget, seen: IncomingShare) => void;
 	onNewTask: (share: IncomingShare) => void;
 	onClosed: () => void;
 };
@@ -122,9 +122,16 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const closing = useRef(false);
 	// Which pick a context read belongs to: a slower read for an earlier pick is dropped.
 	const pickGeneration = useRef(0);
-	// Shares that arrive mid-send wait here: they aren't part of the message going out.
-	const sendingNow = useRef(false);
+	// Shares that arrive once a send has started wait here until that message
+	// has gone: they aren't part of it, and a retry must stay the same message.
+	const holdArrivals = useRef(false);
 	const arrived = useRef<Draft>({ text: "", files: [] });
+	const releaseArrived = useCallback((): Draft => {
+		const waiting = arrived.current;
+		arrived.current = { text: "", files: [] };
+		holdArrivals.current = false;
+		return waiting;
+	}, []);
 
 	// New files shared while the sheet is open join the ones already here.
 	const seenShare = useRef(share);
@@ -132,12 +139,8 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		const previous = seenShare.current;
 		if (previous === share) return;
 		seenShare.current = share;
-		// The route folds each new share into the last, so only the tail is new.
-		const added: Draft = {
-			files: share.files.slice(previous.files.length),
-			text: share.text.startsWith(previous.text) ? share.text.slice(previous.text.length).trim() : share.text,
-		};
-		if (sendingNow.current) {
+		const added = shareTail(previous, share);
+		if (holdArrivals.current) {
 			const waiting = arrived.current;
 			arrived.current = { text: [waiting.text, added.text].filter(Boolean).join("\n\n"), files: [...waiting.files, ...added.files] };
 			return;
@@ -231,8 +234,17 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		});
 	}, [morph, forgetPick]);
 	const backToList = useCallback(() => {
-		if (!sending) returnToList();
-	}, [sending, returnToList]);
+		if (sending) return;
+		// The target is left: what was shared meanwhile joins the draft for the next one.
+		const waiting = releaseArrived();
+		if (waiting.text || waiting.files.length) {
+			const next = addToDraft({ text, files }, waiting);
+			setText(next.text);
+			setFiles(next.files);
+			setError(next.left ? TOO_MANY : null);
+		}
+		returnToList();
+	}, [sending, releaseArrived, text, files, returnToList]);
 
 	useEffect(() => {
 		const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -248,30 +260,22 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (!text.trim() && files.length === 0) return;
 		setSending(true);
 		setError(null);
-		sendingNow.current = true;
-		const takeArrived = () => {
-			const waiting = arrived.current;
-			arrived.current = { text: "", files: [] };
-			sendingNow.current = false;
-			return waiting;
-		};
+		holdArrivals.current = true;
 		try {
 			const key = `${picked.hostId}:${targetSessionId(picked)}`;
 			await onSend(picked, text, files, context?.key === key ? context.takesImages : false);
 			haptics.success();
 		} catch (cause) {
-			// What arrived meanwhile joins the draft that is still here.
-			const next = addToDraft({ text, files }, takeArrived());
-			setText(next.text);
-			setFiles(next.files);
+			// It may have gone through: the draft stays as it was, so Send again
+			// retries the same message, and anything shared meanwhile keeps waiting.
 			haptics.error();
-			setError(next.left ? TOO_MANY : userFacingError(cause, "Couldn't send this."));
+			setError(userFacingError(cause, "Couldn't send this."));
 			setSending(false);
 			return;
 		}
-		const waiting = takeArrived();
+		const waiting = releaseArrived();
 		if (!waiting.text && !waiting.files.length) {
-			onSent(picked);
+			onSent(picked, seenShare.current);
 			return;
 		}
 		// Sent, and something else was shared meanwhile: it is the new draft, back on the list.
@@ -280,7 +284,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		setError(waiting.files.length > MAX_SPAWN_ATTACHMENTS ? TOO_MANY : null);
 		setSending(false);
 		returnToList();
-	}, [picked, sending, text, files, context, onSend, onSent, returnToList]);
+	}, [picked, sending, text, files, context, onSend, onSent, releaseArrived, returnToList]);
 
 	const addPhotos = useCallback(async () => {
 		const room = MAX_SPAWN_ATTACHMENTS - files.length;

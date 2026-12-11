@@ -84,15 +84,44 @@ function keepSharedFile(folder: () => Directory) {
 
 /**
  * What was shared, unresolved, when resolving failed: only a shared link can
- * fail to resolve, and its text is all that reaches the prompt.
+ * fail to resolve. Its text still reaches the prompt, and the files shared
+ * with it are read straight from where the share left them.
  */
-export function unresolvedText(payloads: readonly SharePayload[]): ResolvedSharePayload[] {
-	return payloads
-		.filter((payload) => (payload.shareType === "text" || payload.shareType === "url") && !/^(?:content|file):/i.test(payload.value))
-		.map((payload) => ({ value: payload.value, shareType: payload.shareType, mimeType: payload.mimeType }) as ResolvedSharePayload);
+export function unresolvedPayloads(payloads: readonly SharePayload[]): ResolvedSharePayload[] {
+	return payloads.flatMap((payload): ResolvedSharePayload[] => {
+		const typed = payload.shareType === "text" || payload.shareType === "url";
+		if (!/^(?:content|file):/i.test(payload.value)) {
+			return typed ? [{ value: payload.value, shareType: payload.shareType, mimeType: payload.mimeType } as ResolvedSharePayload] : [];
+		}
+		return [{
+			value: payload.value,
+			shareType: typed ? "file" : payload.shareType,
+			mimeType: payload.mimeType,
+			contentUri: payload.value,
+			contentMimeType: payload.mimeType,
+		} as ResolvedSharePayload];
+	});
 }
 
 let taking = false;
+
+function joinShares(held: IncomingShare | null, share: IncomingShare): IncomingShare {
+	return held ? { text: [held.text, share.text].filter(Boolean).join("\n\n"), files: [...held.files, ...share.files] } : share;
+}
+
+let carried: IncomingShare | null = null;
+
+/** A share read after its sheet closed: the system's copy is gone, so the next sheet shows it. */
+export function carryShare(share: IncomingShare): void {
+	carried = joinShares(carried, share);
+}
+
+/** The share carried over from a sheet that closed, once. */
+export function takeCarriedShare(): IncomingShare | null {
+	const share = carried;
+	carried = null;
+	return share;
+}
 
 let handed: IncomingShare | null = null;
 const handedListeners = new Set<() => void>();
@@ -102,7 +131,7 @@ const handedListeners = new Set<() => void>();
  * does when New task is picked: the system's copy is gone by then.
  */
 export function handOnShare(share: IncomingShare): void {
-	handed = handed ? { text: [handed.text, share.text].filter(Boolean).join("\n\n"), files: [...handed.files, ...share.files] } : share;
+	handed = joinShares(handed, share);
 	for (const listener of [...handedListeners]) listener();
 }
 
@@ -133,7 +162,7 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	const read = JSON.stringify(raw);
 	try {
 		// A link that can't be fetched fails the whole read; its text still goes in.
-		const payloads = await getResolvedSharedPayloadsAsync().catch(() => unresolvedText(raw));
+		const payloads = await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(raw));
 		let folder: Directory | undefined;
 		return sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
 	} finally {

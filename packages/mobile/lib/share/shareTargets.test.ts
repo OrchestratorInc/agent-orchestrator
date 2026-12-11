@@ -4,7 +4,7 @@ import type { DashboardSession } from "../api";
 import type { ConversationItem } from "../chat/types";
 import type { HostedProjectRow } from "../hostedRows";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
-import { addToDraft, holdOrder, inlineImages, lastReplyMarkdown, shareableOrchestrator, shareableWorker } from "./shareTargets";
+import { addToDraft, holdOrder, inlineImages, lastReplyMarkdown, shareableOrchestrator, shareableWorker, shareTail } from "./shareTargets";
 
 const session = (overrides: Partial<DashboardSession> & { hostId?: string } = {}) =>
 	({ id: "s1", projectId: "p1", status: "working", mode: "chat", kind: "worker", ...overrides }) as DashboardSession & { hostId?: string };
@@ -76,4 +76,11 @@ describe("addToDraft", () => {
 		expect(next.files).toHaveLength(8);
 		expect(next.left).toBe(1);
 	});
+});
+
+it("finds what a later share added to an earlier one", () => {
+	const file = (name: string) => ({ name, mimeType: "image/png", readData: async () => "" });
+	const seen = { text: "first", files: [file("a.png")] };
+	expect(shareTail(seen, { text: "first\n\nsecond", files: [file("a.png"), file("b.png")] })).toMatchObject({ text: "second", files: [{ name: "b.png" }] });
+	expect(shareTail(seen, seen)).toEqual({ text: "", files: [] });
 });

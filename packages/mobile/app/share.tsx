@@ -8,14 +8,17 @@ import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
-import { handOnShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
+import { carryShare, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
 import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
 import { ShareSheet, shareContextLoader, targetProjectId, targetSessionId, type ShareTarget } from "../lib/share/ShareSheet";
-import { shareableOrchestrator, shareableWorker } from "../lib/share/shareTargets";
+import { shareableOrchestrator, shareableWorker, shareTail } from "../lib/share/shareTargets";
 import { newTaskPageOpen, onShareWaiting, takeSharesHere } from "../lib/shareLink";
 import type { PickedSpawnAttachment } from "../lib/spawn-attachments";
 import { useApp } from "../lib/store";
+
+// One reopened sheet at a time, however many late reads ask for it.
+let reopening = false;
 
 /**
  * Where something shared into the app lands: the Share to sheet over whatever
@@ -31,24 +34,54 @@ export default function ShareScreen() {
 	const cloudKnown = cloud.status !== "loading" && cloud.status !== "connecting";
 	const canShareInto = paired === true || Boolean(cloudOrg);
 	const [share, setShare] = useState<IncomingShare | null>(null);
+	const shareRef = useRef<IncomingShare | null>(null);
 	const [tried, setTried] = useState(false);
 	const left = useRef(false);
+	// Reads still copying a share's files, and what waits for them all to end.
+	const reading = useRef(0);
+	const readsSettled = useRef<(() => void)[]>([]);
+
+	// Shared once this sheet had left: kept outside it, for a sheet opened anew.
+	const reopenWith = useCallback((late: IncomingShare) => {
+		carryShare(late);
+		if (reopening) return;
+		reopening = true;
+		setTimeout(() => {
+			reopening = false;
+			router.push("/share");
+		}, 0);
+	}, [router]);
 
 	useEffect(() => {
 		const release = takeSharesHere();
 		// A warm share opens this page and then makes the app active, so a second
 		// read starts while the first is still copying files and returns nothing.
 		// Only once every read is done does "nothing" mean nothing was shared.
-		let reading = 0;
 		const take = () => {
-			reading += 1;
+			reading.current += 1;
 			void takeIncomingShare().then((incoming) => {
-				if (incoming) setShare((held) => held ? { text: [held.text, incoming.text].filter(Boolean).join("\n\n"), files: [...held.files, ...incoming.files] } : incoming);
+				if (!incoming) return;
+				if (left.current) {
+					reopenWith(incoming);
+					return;
+				}
+				const held = shareRef.current;
+				const next = held ? { text: [held.text, incoming.text].filter(Boolean).join("\n\n"), files: [...held.files, ...incoming.files] } : incoming;
+				shareRef.current = next;
+				setShare(next);
 			}, () => undefined).finally(() => {
-				reading -= 1;
-				if (reading === 0) setTried(true);
+				reading.current -= 1;
+				if (reading.current > 0) return;
+				setTried(true);
+				for (const settled of readsSettled.current.splice(0)) settled();
 			});
 		};
+		// What a sheet that closed carried over comes first.
+		const carriedOver = takeCarriedShare();
+		if (carriedOver) {
+			shareRef.current = carriedOver;
+			setShare(carriedOver);
+		}
 		take();
 		const subscription = AppState.addEventListener("change", (state) => { if (state === "active") take(); });
 		// Another share while this one was being read, or while the app stayed active.
@@ -58,6 +91,8 @@ export default function ShareScreen() {
 			subscription.remove();
 			stopWaiting();
 		};
+		// Once, when the sheet opens.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	const leave = useCallback((to?: () => void) => {
@@ -136,9 +171,18 @@ export default function ShareScreen() {
 		}
 		pending.current = null;
 	}, [cloud.me?.organizations, cloudClient, cloudOrg, configForHost]);
-	const onSent = useCallback((target: ShareTarget) => {
-		leave(() => router.replace({ pathname: "/session/[id]", params: { id: targetSessionId(target), projectId: targetProjectId(target), hostId: target.hostId } }));
-	}, [leave, router]);
+	const onSent = useCallback((target: ShareTarget, seen: IncomingShare) => {
+		const go = () => {
+			// Shared after the sheet's last look: not in this message, so a new sheet shows it.
+			const now = shareRef.current;
+			const late = now && now !== seen ? shareTail(seen, now) : null;
+			leave(() => router.replace({ pathname: "/session/[id]", params: { id: targetSessionId(target), projectId: targetProjectId(target), hostId: target.hostId } }));
+			if (late && (late.text || late.files.length)) reopenWith({ text: late.text, files: [...late.files] });
+		};
+		// A share still being read goes with the next sheet, so wait for it.
+		if (reading.current === 0) go();
+		else readsSettled.current.push(go);
+	}, [leave, reopenWith, router]);
 
 	if (!share || !canShareInto) return <View style={{ flex: 1 }} />;
 	return (

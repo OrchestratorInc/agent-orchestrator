@@ -30,7 +30,7 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "file:///cache" } } };
 });
 
-import { keptAt, sharedTask, takeIncomingShare, type SharedFile } from "./incomingShare";
+import { carryShare, keptAt, sharedTask, takeCarriedShare, takeIncomingShare, type SharedFile } from "./incomingShare";
 import { isShareLink, onShareWaiting } from "./shareLink";
 
 const image = (name: string | null, uri = `file:///share/${name}`): ResolvedSharePayload => ({
@@ -97,6 +97,18 @@ describe("takeIncomingShare", () => {
 		expect(sharing.clear).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps the files shared with a link that can't be fetched", async () => {
+		sharing.payloads = [
+			{ value: "https://example.com/down", shareType: "url", mimeType: "text/plain" } as ResolvedSharePayload,
+			{ value: "file:///group/Screenshot.png", shareType: "image", mimeType: "image/png" } as ResolvedSharePayload,
+		];
+		sharing.resolve.mockRejectedValue(new Error("Failed to resolve shared data"));
+		const share = await takeIncomingShare();
+		expect(share?.text).toBe("https://example.com/down");
+		expect(share?.files.map((file) => file.mimeType)).toEqual(["image/png"]);
+		await expect(share?.files[0]?.readData()).resolves.toBe("AAAA");
+	});
+
 	it("leaves a share that arrived during the read for the next one, and says one is waiting", async () => {
 		const waiting = vi.fn();
 		const stop = onShareWaiting(waiting);
@@ -112,6 +124,13 @@ describe("takeIncomingShare", () => {
 		expect(waiting).toHaveBeenCalledTimes(1);
 		stop();
 	});
+});
+
+it("carries shares read after their sheet closed to the next sheet, once", () => {
+	carryShare({ text: "one", files: [] });
+	carryShare({ text: "two", files: [] });
+	expect(takeCarriedShare()).toEqual({ text: "one\n\ntwo", files: [] });
+	expect(takeCarriedShare()).toBeNull();
 });
 
 it("dates a kept file by when it was copied, not the source's modification time", () => {

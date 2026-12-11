@@ -66,3 +66,11 @@ export function addToDraft(held: Draft, added: Draft): Draft & { left: number } 
 		left: Math.max(0, added.files.length - room),
 	};
 }
+
+/** What a later share adds to an earlier one: the route folds each new share into the last, so only the tail is new. */
+export function shareTail(previous: Draft, share: Draft): Draft {
+	return {
+		files: share.files.slice(previous.files.length),
+		text: share.text.startsWith(previous.text) ? share.text.slice(previous.text.length).trim() : share.text,
+	};
+}

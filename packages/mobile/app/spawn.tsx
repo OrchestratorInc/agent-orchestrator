@@ -20,7 +20,7 @@ import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, MENU_MODEL_LIMIT, menuModels, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnModelLabel, spawnModelSourceChanged, variantEffortModel } from "../lib/spawnModel";
 import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
-import { onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
+import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
@@ -391,6 +391,11 @@ function SpawnPage() {
 	const draftAccountSeen = useRef<string | null | undefined>(undefined);
 	// A share waiting to be applied; declared here so the next account's composer never takes it.
 	const [incomingShare, setIncomingShare] = useState<IncomingShare>();
+	// The same, for the page's last moment: a share still waiting then goes to the next New task.
+	const waitingShare = useRef<IncomingShare | undefined>(undefined);
+	waitingShare.current = incomingShare;
+	// Bumped when a pick or attachment read ends, so a share held back for it is applied.
+	const [attachmentsSettled, setAttachmentsSettled] = useState(0);
 	useEffect(() => {
 		if (!accountKnown) return;
 		const previous = draftAccountSeen.current;
@@ -973,6 +978,7 @@ function SpawnPage() {
 			return 0;
 		} finally {
 			pickingAttachments.current = false;
+			setAttachmentsSettled((count) => count + 1);
 		}
 	};
 	const pickFiles = () => addAttachments(async () => {
@@ -1037,17 +1043,21 @@ function SpawnPage() {
 		return () => {
 			release();
 			unsubscribe();
+			// Started (the page is replaced) or left with a share not yet applied: it isn't lost.
+			if (waitingShare.current) handOnShare(waitingShare.current);
 		};
 	}, []);
 	useEffect(() => {
-		if (!incomingShare || !draftRestored) return;
+		// Applied once the saved draft is in, and not while a Start runs (its
+		// request is already built) or another pick is reading (it would turn the
+		// files away): the share waits for either to end.
+		if (!incomingShare || !draftRestored || busy || pickingAttachments.current) return;
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
 		setIncomingShare(undefined);
 		if (files.length) void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true });
-		// Applied once the saved draft is in.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [incomingShare, draftRestored]);
+	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 
 	const onSpawn = async () => {
 		if (!selectedHostId || (!config && !cloudSelected)) {

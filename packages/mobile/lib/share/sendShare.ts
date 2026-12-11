@@ -2,6 +2,7 @@ import { stageConversationAttachments, sendConversationMessage } from "../chat/a
 import type { ChatImage } from "../chat/types";
 import { withAttachmentReferences } from "../chat/messageAttachments";
 import type { ServerConfig } from "../config";
+import { sniffImageMimeType } from "../imageMime";
 import type { PickedSpawnAttachment } from "../spawn-attachments";
 import { inlineImages } from "./shareTargets";
 
@@ -26,7 +27,12 @@ export type ShareSendMemo = { paths?: string[]; attachmentIds?: string[] };
  * inline when the harness can see them. A worker mid-turn queues it.
  */
 export async function sendShare(cfg: ServerConfig, share: ShareSend, memo: ShareSendMemo = {}): Promise<void> {
-	const files: ChatImage[] = await Promise.all(share.files.map(async (file) => ({ mimeType: file.mimeType, data: await file.readData() })));
+	// Typed by the bytes, as the composer does: a picker can label a re-encoded JPEG by its source's type.
+	const files: ChatImage[] = await Promise.all(share.files.map(async (file) => {
+		const data = await file.readData();
+		const sniffed = file.mimeType.startsWith("image/") ? sniffImageMimeType(data) : undefined;
+		return { mimeType: sniffed ?? file.mimeType, data };
+	}));
 	let text = share.text.trim();
 	if (files.length) {
 		memo.paths ??= await stageConversationAttachments(cfg, share.sessionId, files);

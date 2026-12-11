@@ -37,6 +37,13 @@ describe("sendCloudShare", () => {
 		expect(cloud.sendMessage).toHaveBeenLastCalledWith("org", "s1", { text: "look", attachmentIds: ["att-1"] }, "m5");
 	});
 
+	it("uploads an image typed by its bytes", async () => {
+		const cloud = client();
+		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+		await sendCloudShare(cloud as never, { orgId: "org", sessionId: "s1", text: "", files: [file("a.png", { previewUri: "file:///kept/a.png" })], maxBytes: 1024, clientMessageId: "m6" }, { ...deps, readBytes: vi.fn(async () => jpeg) });
+		expect(cloud.uploadAttachment.mock.calls[0][2]).toMatchObject({ contentType: "image/jpeg" });
+	});
+
 	it("sends text alone without uploading", async () => {
 		const cloud = client();
 		await sendCloudShare(cloud as never, { orgId: "org", sessionId: "s1", text: "hi", files: [], maxBytes: undefined, clientMessageId: "m2" }, deps);

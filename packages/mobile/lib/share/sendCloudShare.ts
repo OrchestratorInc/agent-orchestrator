@@ -4,6 +4,7 @@ import { readCloudChatEvents } from "../cloud/chatHistory";
 import type { CloudClient } from "../cloud/client";
 import { cloudConversationSnapshot } from "../cloud/conversation";
 import type { CloudSession } from "../cloud/types";
+import { sniffImageBytes } from "../imageMime";
 import type { PickedSpawnAttachment } from "../spawn-attachments";
 import type { ShareSendMemo } from "./sendShare";
 import { lastReplyMarkdown } from "./shareTargets";
@@ -19,13 +20,19 @@ export type CloudShareSend = {
 };
 
 function uploadSource(file: PickedSpawnAttachment, readBytes: CloudUploadDeps["readBytes"]): CloudUploadSource {
-	return {
+	const source: CloudUploadSource = {
 		name: file.name,
 		mimeType: file.mimeType,
 		size: file.bytes,
 		// A file the share kept on the phone is read as bytes; otherwise from its base64.
-		read: file.previewUri ? () => readBytes(file.previewUri!) : async () => base64Bytes(await file.readData()),
+		// An image is then typed by those bytes: the upload names its type after reading.
+		read: async () => {
+			const bytes = file.previewUri ? await readBytes(file.previewUri) : base64Bytes(await file.readData());
+			if (file.mimeType.startsWith("image/")) source.mimeType = sniffImageBytes(bytes) ?? file.mimeType;
+			return bytes;
+		},
 	};
+	return source;
 }
 
 /**
