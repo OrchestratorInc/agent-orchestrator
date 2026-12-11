@@ -114,8 +114,12 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 		/** Moves now, or asks first when Claude is in the middle of a turn. */
 		choose: (picked: MoveTarget) => {
 			const state = session.activity?.state;
-			if (state === "active" || state === "blocked") askMove(key, picked, session.title);
-			else start(picked);
+			if (state === "active" || state === "blocked") {
+				askMove(key, picked, session.title);
+				if (!moveShown(key)) void navigate(sessionNavigateTarget(session.workspaceId, session.id, sourceHost));
+			} else {
+				start(picked);
+			}
 		},
 		retry: (options: { afterTurn?: boolean; stopTurn?: boolean } = {}) => {
 			const picked = target();
