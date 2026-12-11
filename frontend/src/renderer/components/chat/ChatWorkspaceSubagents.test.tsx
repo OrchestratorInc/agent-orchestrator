@@ -11,7 +11,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../../types/conversation";
@@ -640,5 +642,27 @@ describe("ChatWorkspace subagents", () => {
 			/>,
 		);
 		expect(onAvailableChange).toHaveBeenLastCalledWith(false);
+	});
+
+	it("lists a subagent whose start is in older history", async () => {
+		const items: ConversationItem[] = [text("prompt", 1, "user", "Hi"), text("reply", 2, "assistant", "Hello.")];
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		queryClient.setQueryData([...workspaceQueryKeyForHost(), "subagents", chatFixtureEmpty.sessionId], [{
+			id: "ao-9", kind: "subagent", displayName: "Review the cart", harness: "codex", status: "needs_input", displayStatus: "Needs input",
+			isTerminated: false, createdAt: at(0), activity: { state: "waiting_input", lastActivityAt: at(1) },
+		}]);
+		const tabBody = document.createElement("div");
+		document.body.append(tabBody);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<ChatWorkspace
+					snapshot={{ ...snapshot("completed"), items, latestSequence: items.length }}
+					hasOlder
+					subagentPanel={{ container: tabBody, reveal: vi.fn(), onAvailableChange: vi.fn() }}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(await within(tabBody).findByRole("button", { name: /Review the cart/ })).toBeInTheDocument();
+		tabBody.remove();
 	});
 });

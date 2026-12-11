@@ -3,12 +3,14 @@ import type { ConversationActivity, ConversationItem } from "../../types/convers
 import {
 	isSubagentLaunch,
 	latestSubagentLine,
+	launchedSession,
 	nestedSubagents,
 	partitionSubagentSteps,
 	readSubagent,
 	sessionChildTranscript,
 	stepSections,
 	type SubagentSession,
+	unloadedSubagents,
 	withLaunchHarness,
 	withSpawnedSessions,
 } from "./subagent-team";
@@ -1062,6 +1064,14 @@ describe("withSpawnedSessions", () => {
 			const items = withSpawnedSessions([call, subagent(), spawned("w1")], undefined, new Map(), session({}));
 			expect(partitionSubagentSteps(items).items.map((item) => item.id)).toEqual(["act-c2", "act-w1"]);
 			expect(items.filter(isSubagentLaunch).map((item) => item.id)).toEqual(["act-c2"]);
+		});
+
+		it("is listed from its session while its start is on a page not loaded yet", () => {
+			const waiting = session({ displayName: "Review", harness: "codex", status: "needs_input", createdAt: at(0) });
+			const [ref] = unloadedSubagents([message("m1", 1)], new Map(), waiting);
+			expect(readSubagent(ref!.launch, ref!.steps, ref!.live)).toMatchObject({ title: "Review", agentType: "Codex", state: "waiting" });
+			expect(launchedSession(ref!.launch)).toBe("c2");
+			expect(unloadedSubagents([subagent()], new Map(), waiting)).toEqual([]);
 		});
 	});
 

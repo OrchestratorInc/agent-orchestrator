@@ -14,10 +14,12 @@ export function useSubagentSessions(
 	const { data } = useQuery({
 		queryKey: [...workspaceQueryKeyForHost(hostId), "subagents", parentSessionId],
 		queryFn: async ({ signal }) => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions", {
+			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions", {
 				params: { query: { kind: "subagent", parentSessionId } },
 				signal,
 			});
+			// A host too old to have subagents refuses the filter.
+			if (response?.status === 400) return [];
 			if (error) throw error;
 			return data?.sessions ?? [];
 		},

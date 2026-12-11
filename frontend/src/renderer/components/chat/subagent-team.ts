@@ -404,6 +404,30 @@ export function nestedSubagents(
 	return { launches, steps: team.steps, live: new Set(running ? launches.map((launch) => launch.id) : []) };
 }
 
+/** The subagents whose start is in history that is not loaded, read from their sessions. */
+export function unloadedSubagents(
+	items: ConversationItem[],
+	reports: ReadonlyMap<string, SessionReport>,
+	sessions: ReadonlyMap<string, SubagentSession>,
+): SubagentRef[] {
+	const loaded = new Set(items.map(spawnedChild));
+	const starts = [...sessions.values()].filter((session) => !loaded.has(session.id)).map((session): ConversationActivity => ({
+		kind: "activity",
+		id: session.id,
+		sequence: 0,
+		revision: 0,
+		activityKind: "ao_action",
+		status: "completed",
+		summary: "",
+		detail: { action: "session.spawned", subagent: true, targetSessionId: session.id, displayName: session.displayName, harness: session.harness },
+		createdAt: session.createdAt,
+	}));
+	const { launches, steps } = nestedSubagents(starts, reports, sessions, false);
+	return launches
+		.map((launch) => ({ launch, steps: steps.get(launch.id) ?? [], live: false }))
+		.sort((a, b) => a.launch.createdAt.localeCompare(b.launch.createdAt));
+}
+
 export function launchedSession(launch: ConversationActivity): string | undefined {
 	return launch.activityKind === "ao_action" ? stringOf(launch.detail?.targetSessionId) : undefined;
 }

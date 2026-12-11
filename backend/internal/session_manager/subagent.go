@@ -327,6 +327,10 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	if err := ctx.Err(); err != nil {
 		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
+	// A Stop that came before this start could be cancelled has ended the session.
+	if rec, err := m.getRecord(ctx, id); err != nil || rec.IsTerminated {
+		return wrapSpawnStage(id, ErrSpawnCreate, errors.Join(err, ErrTerminated))
+	}
 	ws, err := m.sessionWorkspace(ctx, in.record)
 	if err != nil {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)

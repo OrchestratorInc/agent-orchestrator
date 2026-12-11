@@ -112,6 +112,26 @@ func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	}
 }
 
+func TestSubagentStoppedBeforeItStartsNeverRuns(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	deferred := deferredBackground(m)
+	parent := subagentParent(t, st, ports.PermissionModeAuto)
+	rec, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := st.sessions[rec.ID]
+	stopped.IsTerminated = true
+	st.sessions[rec.ID] = stopped
+	for _, work := range *deferred {
+		work()
+	}
+	if len(launcher.started) != 0 || len(launcher.drained) != 0 || !st.sessions[rec.ID].IsTerminated {
+		t.Fatalf("started = %+v drained = %v session = %+v", launcher.started, launcher.drained, st.sessions[rec.ID])
+	}
+}
+
 func TestArchiveAndDeleteTakeSubagentsAlong(t *testing.T) {
 	launcher := &recordingLauncher{}
 	m, st, _ := newChatManager(t, launcher)

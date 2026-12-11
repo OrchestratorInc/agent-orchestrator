@@ -84,7 +84,7 @@ export function SubagentPanel({
 		[subagents],
 	);
 	const now = useNow(agents.some(isUnfinished));
-	const open = openId ? agents.find((agent) => agent.launch.id === openId) : undefined;
+	const open = openId ? agents.find((agent) => agent.launch.id === openId || launchedSession(agent.launch) === openId) : undefined;
 	// The list and a conversation replace each other, so the focused control leaves the
 	// page with them. Opening a row from this list moves focus to Back, and Back returns
 	// it to the row it left. A child opened from the chat leaves focus in the chat.
@@ -119,7 +119,7 @@ export function SubagentPanel({
 		>
 			{open ? (
 				<SubagentConversation
-					key={open.launch.id}
+					key={launchedSession(open.launch) ?? open.launch.id}
 					agent={open}
 					session={sessions?.get(launchedSession(open.launch) ?? "")}
 					harness={harness}
