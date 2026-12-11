@@ -404,6 +404,10 @@ paths:
     patch:
       operationId: renameAgentAccount
       tags: [Providers]
+      description: >-
+        Renames the account and, when color is given, sets its color ("" clears
+        it). 409 AGENT_ACCOUNT_COLOR_TAKEN when another account of the same
+        agent already uses the color.
       requestBody:
         required: true
         content:
@@ -19049,6 +19053,8 @@ components:
         name:
           type: string
           description: The name the user gave the account; empty when they gave none.
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
           enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
@@ -19164,6 +19170,14 @@ components:
         name:
           type: string
           maxLength: 80
+        color:
+          $ref: "#/components/schemas/CloudAgentAccountColor"
+    CloudAgentAccountColor:
+      type: string
+      enum: ["", red, orange, amber, green, teal, blue, violet, pink]
+      description: >-
+        The account's color, unique among the agent's accounts; empty when it
+        has none. A control plane that predates account colors omits it.
     SessionAgentAccount:
       type: object
       additionalProperties: false
