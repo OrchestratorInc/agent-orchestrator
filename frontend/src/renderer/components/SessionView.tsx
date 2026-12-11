@@ -3935,7 +3935,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// In a split, the focused pane's composer: another session's pane has its own.
 	useSessionShortcut("model-picker", () => {
-		const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === focusedPaneKeyRef.current);
+		const split = shownPaneKeysRef.current.length > 0;
+		const pane = split ? [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === focusedPaneKeyRef.current) : undefined;
 		openComposerModelPicker(pane ?? document);
 	}, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
