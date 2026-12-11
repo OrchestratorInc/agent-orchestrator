@@ -4,6 +4,7 @@ import { ALL_COMMITS, buildReviewTarget, commitSelectionRequest, type CommitSele
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionPRSummary } from "./useSessionScmSummary";
 import {
+	clearMissingWorkspace,
 	prefetchReviewTargetDiffs,
 	sessionWorkspaceCommitSelectionQueryOptions,
 	sessionWorkspaceHistoryQueryOptions,
@@ -80,6 +81,8 @@ export function usePRReview({ errorMessage, hostId, pr, sessionId }: { errorMess
 		target,
 		unsupported,
 		retry: () => {
+			// A missing folder is remembered for a minute; Retry asks the daemon again.
+			clearMissingWorkspace(sessionId, hostId);
 			if (historyQuery.isError) void historyQuery.refetch();
 			if (selectionQuery.isError) void selectionQuery.refetch();
 		},
