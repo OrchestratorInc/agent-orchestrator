@@ -256,8 +256,10 @@ type Service struct {
 	runBackground       func(func())
 	orchestratorLocksMu sync.Mutex
 	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
-	workspaceCache      *workspaceCache
-	workspaceManifests  *workspaceManifestIndex
+	// workerAdmission holds capped worker spawns to SpawnConfig.MaxLiveWorkers.
+	workerAdmission    workerAdmission
+	workspaceCache     *workspaceCache
+	workspaceManifests *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
 	// immutable SHAs, so entries never go stale.
 	commitSelections *commitSelectionCache
@@ -599,6 +601,19 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
+	ctx, release, err := s.admitWorker(ctx, cfg.Kind, cfg.MaxLiveWorkers)
+	if err != nil {
+		// The same request may have committed since the replay check above,
+		// filling the slot it now asks for: answer with its session.
+		if rec, found, replayErr := s.replayClientRequest(ctx, cfg.ClientRequestID, cfg.ClientRequestHash); replayErr != nil {
+			return domain.Session{}, 0, 0, replayErr
+		} else if found {
+			sess, err := s.toSession(ctx, rec)
+			return sess, 0, 0, err
+		}
+		return domain.Session{}, 0, 0, err
+	}
+	defer release()
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
 	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""

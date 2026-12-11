@@ -149,6 +149,15 @@ type projectConfig struct {
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution *attributionConfig `json:"attribution,omitempty"`
+	// WorkerHosts is the pool `ao spawn` places workers on (workerhosts.go).
+	WorkerHosts []workerHostConfig `json:"workerHosts,omitempty"`
+}
+
+// workerHostConfig mirrors domain.ProjectWorkerHost.
+type workerHostConfig struct {
+	Host       string `json:"host"`
+	Project    string `json:"project,omitempty"`
+	MaxWorkers int    `json:"maxWorkers,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for
@@ -178,6 +187,7 @@ type projectSetConfigOptions struct {
 	trackerAssignee       string
 	trackerLabel          string
 	reviewers             []string
+	workerHosts           []string
 	configJSON            string
 	clear                 bool
 	json                  bool
@@ -343,7 +353,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 		Use:   "set-config <id>",
 		Short: "Set the per-project config",
 		Long: "Update a project's per-project config (branch, session prefix, env, " +
-			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers). The config " +
+			"symlinks, post-create, pre-remove, rules, agent model/permissions, role overrides, tracker intake, reviewers, worker hosts). The config " +
 			"is resolved when a session spawns.\n\n" +
 			"Field flags change only the fields they name and keep the rest of the saved config; " +
 			"a repeatable flag replaces that whole list or map. Field flags refuse a degraded " +
@@ -400,6 +410,7 @@ func newProjectSetConfigCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.trackerAssignee, "tracker-assignee", "", "Issue assignee required for intake eligibility")
 	f.StringVar(&opts.trackerLabel, "tracker-label", "", "Issue label also required for intake eligibility (default: any label)")
 	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
+	f.StringArrayVar(&opts.workerHosts, "worker-host", nil, "Machine `ao spawn` may start this project's workers on, as NAME or NAME:MAX_WORKERS, by name or id from `ao hosts`, or local for this machine (repeatable; an empty value clears the pool). Set a different project id per machine with --config-json")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")
 	f.BoolVar(&opts.clear, "clear", false, "Clear all config")
 	f.BoolVar(&opts.json, "json", false, "Output the updated project as JSON")
@@ -412,6 +423,7 @@ var projectConfigFlags = []string{
 	"worker-agent", "orchestrator-agent", "agent-rules", "agent-rules-file",
 	"orchestrator-rules", "orchestrator-rules-file", "env", "symlink", "post-create",
 	"pre-remove", "tracker-intake", "tracker-repo", "tracker-assignee", "tracker-label", "reviewer",
+	"worker-host",
 }
 
 // buildProjectConfig turns the set-config flags into the typed config sent to
@@ -435,6 +447,10 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 		return projectConfig{}, usageError{errors.New("usage: provide at least one config flag, --config-json, or --clear")}
 	}
 	env, err := parseEnvPairs(opts.env)
+	if err != nil {
+		return projectConfig{}, err
+	}
+	workerHosts, err := parseWorkerHostFlags(opts.workerHosts)
 	if err != nil {
 		return projectConfig{}, err
 	}
@@ -478,6 +494,9 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	}
 	if changed("reviewer") {
 		cfg.Reviewers = reviewersForFlags(opts.reviewers)
+	}
+	if changed("worker-host") {
+		cfg.WorkerHosts = mergeWorkerHostProjects(workerHosts, cfg.WorkerHosts)
 	}
 	return cfg, nil
 }

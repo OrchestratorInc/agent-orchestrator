@@ -74,6 +74,14 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"tracker intake label with whitespace", ProjectConfig{TrackerIntake: TrackerIntakeConfig{Enabled: true, Assignee: "*", Label: "ready "}}, true},
 		{"auto review enabled", ProjectConfig{AutoReview: true}, false},
 		{"auto review disabled", ProjectConfig{AutoReview: false}, false},
+		{"good worker hosts", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "local", MaxWorkers: 4}, {Host: "build-box", Project: "demo-box"}}}, false},
+		{"worker host without name", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: " "}}}, true},
+		{"worker host listed twice", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "box"}, {Host: "Box"}}}, true},
+		{"cloud as worker host", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "cloud"}}}, true},
+		{"local worker host with a project", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "local", Project: "other"}}}, true},
+		{"worker host project traversal", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "box", Project: "../x"}}}, true},
+		{"negative worker host cap", ProjectConfig{WorkerHosts: []ProjectWorkerHost{{Host: "box", MaxWorkers: -1}}}, true},
+		{"too many worker hosts", ProjectConfig{WorkerHosts: make([]ProjectWorkerHost, MaxProjectWorkerHosts+1)}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

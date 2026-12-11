@@ -163,6 +163,8 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	want := []string{
 		"GET /api/v1/sessions?active=true&project=demo",
 		"GET /api/v1/sessions?active=false&project=demo",
+		// The project read finds its worker host pool, if any.
+		"GET /api/v1/projects/demo",
 	}
 	if got := log.all(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)

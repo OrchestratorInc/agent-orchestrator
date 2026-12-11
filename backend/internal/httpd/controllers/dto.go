@@ -795,6 +795,12 @@ type SpawnSessionRequest struct {
 	// to learn whether the start succeeded. Ignored for standalone and TUI
 	// sessions, which always start before the response.
 	Async bool `json:"async,omitempty"`
+	// MaxLiveWorkers refuses a worker spawn with 409 WORKER_HOST_FULL when this
+	// machine already runs that many live worker sessions, counting the worker
+	// spawns it is admitting at that moment. `ao spawn` sends a worker host
+	// pool's cap for the machine here, so the cap holds however many machines
+	// place workers on it at once. Zero sets no cap.
+	MaxLiveWorkers int `json:"maxLiveWorkers,omitempty" minimum:"0" maximum:"256"`
 }
 
 // AttachmentInput is one file attached to a spawn, delegate, stage, or send

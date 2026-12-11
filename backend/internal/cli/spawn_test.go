@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 )
 
 func authorizedAgentsJSON(agent string) string {
@@ -1491,5 +1493,411 @@ func TestSpawnReportsBackgroundStartFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "ao session resume-agent demo-9") {
 		t.Fatalf("err = %v, want the retry command", err)
+	}
+}
+
+// poolDaemon fakes one machine of a project's worker host pool: it has
+// project demo and liveWorkers running workers, and records spawns.
+type poolDaemon struct {
+	hostID      string
+	config      string
+	liveWorkers int
+	// bots is how many bot home sessions run there; they are not workers.
+	bots int
+	// full answers spawns as a daemon whose last slot another spawn took.
+	full     bool
+	spawned  []map[string]any
+	requests []string
+}
+
+func (d *poolDaemon) serve(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		d.requests = append(d.requests, r.Method+" "+r.URL.Path)
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/identity":
+			_, _ = io.WriteString(w, `{"hostId":`+jsonQuote(d.hostID)+`,"apiVersion":1}`)
+		case "GET /api/v1/mobile/status":
+			_, _ = io.WriteString(w, `{"hostId":`+jsonQuote(d.hostID)+`,"accountLinked":true}`)
+		case "GET /api/v1/projects/demo":
+			cfg := d.config
+			if cfg == "" {
+				cfg = `{}`
+			}
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","kind":"git","path":"/repo","config":`+cfg+`}}`)
+		case "GET /api/v1/sessions":
+			sessions := make([]string, 0, d.liveWorkers)
+			for i := range d.liveWorkers {
+				sessions = append(sessions, `{"id":"w-`+strings.Repeat("x", i+1)+`","projectId":"other","kind":"worker","isTerminated":false,"status":"working"}`)
+			}
+			for i := range d.bots {
+				sessions = append(sessions, `{"id":"bot-`+strings.Repeat("x", i+1)+`","kind":"bot","isTerminated":false,"status":"working"}`)
+			}
+			_, _ = io.WriteString(w, `{"sessions":[`+strings.Join(sessions, ",")+`]}`)
+		case "POST /api/v1/sessions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			// Like a daemon, refuse at the cap the spawn sends.
+			if limit, _ := body["maxLiveWorkers"].(float64); d.full || (limit > 0 && d.liveWorkers >= int(limit)) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"code":"WORKER_HOST_FULL","message":"this machine already runs 2 of its 2 workers"}`)
+				return
+			}
+			d.spawned = append(d.spawned, body)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-7","status":"working","displayName":"fix it"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// startPool runs this machine's daemon and one account machine named box,
+// and signs the CLI in with box on the account.
+func startPool(t *testing.T, local, box *poolDaemon) {
+	t.Helper()
+	cfg := setConfigEnv(t)
+	writeRunFileFor(t, cfg, local.serve(t))
+	remote := box.serve(t)
+	if err := writeCLILogin(&cliLogin{CloudURL: "http://127.0.0.1:1", ClientID: defaultWorkOSClientID, RefreshToken: "refresh-1", UserID: "user_1",
+		Hosts: []accountHost{{HostID: box.hostID, Label: "box", URL: remote.URL, Token: "tok-b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(caller.ShellTerminalEnv, "")
+	t.Setenv("AO_SESSION_ID", "demo-orch")
+}
+
+const twoMachinePool = `{"worker":{"agent":"codex"},"workerHosts":[{"host":"local","maxWorkers":2},{"host":"box"}]}`
+
+func TestSpawnPlacesTheWorkerOnTheLeastBusyPoolMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: twoMachinePool, liveWorkers: 1}
+	box := &poolDaemon{hostID: "h_b"}
+	startPool(t, local, box)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix the bug.", "--skip-agent-check", "--json")
+	if err != nil {
+		t.Fatalf("spawn: %v\nstderr=%s", err, errOut)
+	}
+	var res spawnResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if res.Host != "box" || res.Session.ID != "demo-7" {
+		t.Fatalf("result = %+v, want demo-7 on box", res)
+	}
+	if len(local.spawned) != 0 || len(box.spawned) != 1 {
+		t.Fatalf("spawns: local %d, box %d; want only box", len(local.spawned), len(box.spawned))
+	}
+	got := box.spawned[0]
+	if got["parentSessionId"] != nil || got["harness"] != "codex" || got["projectId"] != "demo" {
+		t.Fatalf("box spawn body = %v, want no parent, this project's worker agent and its project", got)
+	}
+	prompt, _ := got["prompt"].(string)
+	if !strings.HasPrefix(prompt, "Fix the bug.") || !strings.Contains(prompt, "ao send --host h_a --session demo-orch") {
+		t.Fatalf("box prompt = %q, want the task and the way back to demo-orch on h_a", prompt)
+	}
+}
+
+func TestSpawnKeepsTheWorkerHereWhenThisMachineIsLeastBusy(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: twoMachinePool}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 3}
+	startPool(t, local, box)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix the bug.", "--skip-agent-check")
+	if err != nil {
+		t.Fatalf("spawn: %v\nstderr=%s", err, errOut)
+	}
+	wantOutput(t, out, "spawned session demo-7", "on this machine")
+	if len(local.spawned) != 1 || len(box.spawned) != 0 {
+		t.Fatalf("spawns: local %d, box %d; want only local", len(local.spawned), len(box.spawned))
+	}
+	if got := local.spawned[0]; got["parentSessionId"] != "demo-orch" || got["prompt"] != "Fix the bug." || got["maxLiveWorkers"] != float64(2) {
+		t.Fatalf("local spawn body = %v, want the parent, the prompt unchanged and local's cap of 2", got)
+	}
+}
+
+func TestSpawnRefusesWhenEveryPoolMachineIsFullOrAway(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"local","maxWorkers":1},{"host":"box","project":"missing"}]}`, liveWorkers: 1}
+	box := &poolDaemon{hostID: "h_b"}
+	startPool(t, local, box)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix the bug.", "--skip-agent-check")
+	if err == nil || !strings.Contains(err.Error(), "local: full (1 of 1 workers)") || !strings.Contains(err.Error(), "box: has no project missing") {
+		t.Fatalf("err = %v, want both machines' reasons", err)
+	}
+	if len(local.spawned)+len(box.spawned) != 0 {
+		t.Fatal("a spawn ran although no machine could take it")
+	}
+}
+
+func TestSpawnWithAnAgentTokenStaysOnThisMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box"}]}`}
+	box := &poolDaemon{hostID: "h_b"}
+	startPool(t, local, box)
+	t.Setenv(agentTokenEnv, "aoa_test")
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix the bug.", "--skip-agent-check")
+	if code := ExitCode(err); code != exitRefused {
+		t.Fatalf("exit = %d (%v), want %d", code, err, exitRefused)
+	}
+	if len(box.requests) != 0 {
+		t.Fatalf("box was called with an agent token set: %v", box.requests)
+	}
+}
+
+func TestSpawnWithAnAgentTokenRefusesAnotherMachineBeforeReadingTheAccount(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 1)
+	t.Setenv(agentTokenEnv, "aoa_test")
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if code := ExitCode(err); code != exitRefused || len(carol.requests) != 0 {
+		t.Fatalf("exit = %d (%v), carol calls %v; want %d before any account read", code, err, carol.requests, exitRefused)
+	}
+}
+
+func TestSessionListShowsThePoolMachinesSessions(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: twoMachinePool}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}
+	startPool(t, local, box)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "ls", "--project", "demo", "--json")
+	if err != nil {
+		t.Fatalf("session ls: %v\nstderr=%s", err, errOut)
+	}
+	var res sessionListOutput
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("decode %q: %v", out, err)
+	}
+	if len(res.Hosts) != 1 || res.Hosts[0].Host != "box" || len(res.Hosts[0].Data) != 1 || res.Hosts[0].Error != "" {
+		t.Fatalf("hosts = %+v, want box with its one worker", res.Hosts)
+	}
+}
+
+func TestWorkerHostFlagsKeepEachMachinesProject(t *testing.T) {
+	hosts, err := parseWorkerHostFlags([]string{"local:4", "box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := mergeWorkerHostProjects(hosts, []workerHostConfig{{Host: "Box", Project: "demo-box"}})
+	want := []workerHostConfig{{Host: "local", MaxWorkers: 4}, {Host: "box", Project: "demo-box"}}
+	if !reflect.DeepEqual(merged, want) {
+		t.Fatalf("pool = %+v, want %+v", merged, want)
+	}
+	if cleared, err := parseWorkerHostFlags([]string{""}); err != nil || cleared != nil {
+		t.Fatalf("empty value = %v, %v; want the pool cleared", cleared, err)
+	}
+	if _, err := parseWorkerHostFlags([]string{"box:many"}); err == nil {
+		t.Fatal("a non-numeric cap was accepted")
+	}
+}
+
+func TestSpawnOnAnotherMachineKeepsThisProjectsWorkerPermission(t *testing.T) {
+	pool := `{"agentConfig":{"permissions":"accept-edits"},"workerHosts":[{"host":"box"}]}`
+	for name, tc := range map[string]struct {
+		flag    []string
+		want    string
+		refused bool
+	}{
+		"no flag takes the project's":    {want: "accept-edits"},
+		"a stricter one is kept":         {flag: []string{"--permission", "default"}, want: "default"},
+		"a looser one is refused":        {flag: []string{"--permission", "bypass-permissions"}, refused: true},
+		"a padded looser one is refused": {flag: []string{"--permission", " bypass-permissions "}, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			box := &poolDaemon{hostID: "h_b"}
+			startPool(t, &poolDaemon{hostID: "h_a", config: pool}, box)
+			args := append([]string{"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check"}, tc.flag...)
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+			if tc.refused {
+				if ExitCode(err) != 2 || len(box.spawned) != 0 {
+					t.Fatalf("err = %v, spawns on box = %d; want a usage error and none", err, len(box.spawned))
+				}
+				return
+			}
+			if err != nil || len(box.spawned) != 1 || box.spawned[0]["approvalMode"] != tc.want {
+				t.Fatalf("err = %v, spawns = %v; want one with approvalMode %s", err, box.spawned, tc.want)
+			}
+		})
+	}
+}
+
+func TestSpawnHostFlagPicksTheMachine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		host         string
+		local, onBox int
+	}{
+		"another machine": {host: "box", onBox: 1},
+		"this machine":    {host: "local", local: 1},
+		"the pool":        {host: "auto", onBox: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := &poolDaemon{hostID: "h_a", config: twoMachinePool, liveWorkers: 1}
+			box := &poolDaemon{hostID: "h_b"}
+			startPool(t, local, box)
+			_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", tc.host)
+			if err != nil {
+				t.Fatalf("spawn --host %s: %v\nstderr=%s", tc.host, err, errOut)
+			}
+			if len(local.spawned) != tc.local || len(box.spawned) != tc.onBox {
+				t.Fatalf("spawns: local %d, box %d; want %d, %d", len(local.spawned), len(box.spawned), tc.local, tc.onBox)
+			}
+		})
+	}
+}
+
+func TestSessionListWithAnAgentTokenStaysOnThisMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: twoMachinePool}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}
+	startPool(t, local, box)
+	t.Setenv(agentTokenEnv, "aoa_test")
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "ls", "--project", "demo", "--json")
+	if err != nil {
+		t.Fatalf("session ls: %v\nstderr=%s", err, errOut)
+	}
+	if strings.Contains(out, `"hosts"`) || len(box.requests) != 0 {
+		t.Fatalf("box was read with an agent token set: requests %v, output %s", box.requests, out)
+	}
+}
+
+func TestSpawnHostFlagByIDUsesThePoolEntryForThatMachine(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box","project":"missing"}]}`}
+	box := &poolDaemon{hostID: "h_b"}
+	startPool(t, local, box)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "h_b")
+	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(box.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on box = %d; want box's pool entry (project missing) applied", err, len(box.spawned))
+	}
+}
+
+// addCarolAfterSignIn runs a machine named carol (h_c) that the saved sign-in
+// does not list, and an account directory that lists it after failing its
+// first failFirst reads.
+func addCarolAfterSignIn(t *testing.T, failFirst int) *poolDaemon {
+	t.Helper()
+	carol := &poolDaemon{hostID: "h_c"}
+	carolURL := carol.serve(t).URL
+	workos := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"access-1","refresh_token":"refresh-2","user":{"id":"user_1"}}`)
+	}))
+	t.Cleanup(workos.Close)
+	previous := workOSAPIBase
+	workOSAPIBase = workos.URL
+	t.Cleanup(func() { workOSAPIBase = previous })
+	var mu sync.Mutex
+	reads := 0
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reads++
+		failing := reads <= failFirst
+		mu.Unlock()
+		if failing {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"hosts":[{"hostId":"h_c","label":"carol","url":`+jsonQuote(carolURL)+`,"token":"tok-c"}]}`)
+	}))
+	t.Cleanup(cloud.Close)
+	login, err := readCLILogin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login.CloudURL = cloud.URL
+	if err := writeCLILogin(login); err != nil {
+		t.Fatal(err)
+	}
+	return carol
+}
+
+func TestSpawnHostFlagForAMachineAddedSinceSignInUsesItsPoolEntry(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 0)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if err == nil || !strings.Contains(err.Error(), "has no project missing") || len(carol.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on carol = %d; want carol's pool entry (project missing) applied", err, len(carol.spawned))
+	}
+}
+
+func TestSpawnHostFlagThatCannotBeResolvedStartsNothing(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"h_c","project":"missing"}]}`}
+	startPool(t, local, &poolDaemon{hostID: "h_b"})
+	carol := addCarolAfterSignIn(t, 1)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "carol")
+	if err == nil || !strings.Contains(err.Error(), "--host carol") || len(carol.spawned) != 0 || len(local.spawned) != 0 {
+		t.Fatalf("err = %v, spawns on carol = %d; want the failed account read reported and nothing started", err, len(carol.spawned))
+	}
+}
+
+func TestSpawnDoesNotCountABotHomeAsAWorker(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"local","maxWorkers":1},{"host":"box"}]}`, bots: 1}
+	box := &poolDaemon{hostID: "h_b", liveWorkers: 1}
+	startPool(t, local, box)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check")
+	if err != nil {
+		t.Fatalf("spawn: %v\nstderr=%s", err, errOut)
+	}
+	if len(local.spawned) != 1 || len(box.spawned) != 0 {
+		t.Fatalf("spawns: local %d, box %d; want local, whose only session is a bot home", len(local.spawned), len(box.spawned))
+	}
+}
+
+func TestSpawnSaysWhenTheMachineFilledUpMeanwhile(t *testing.T) {
+	local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"box","maxWorkers":2}]}`}
+	box := &poolDaemon{hostID: "h_b", full: true}
+	startPool(t, local, box)
+
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check")
+	if err == nil || !strings.Contains(err.Error(), "box has no free worker slot") || !strings.Contains(err.Error(), "run ao spawn again") {
+		t.Fatalf("err = %v, want the full machine named and what to do", err)
+	}
+}
+
+func TestSpawnOnThisMachineByNameKeepsItsPoolCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		live    int
+		started bool
+	}{
+		"under the cap": {live: 0, started: true},
+		"at the cap":    {live: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"local","maxWorkers":1},{"host":"box"}]}`, liveWorkers: tc.live}
+			box := &poolDaemon{hostID: "h_b"}
+			startPool(t, local, box)
+
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "local")
+			if tc.started {
+				if err != nil || len(local.spawned) != 1 || local.spawned[0]["maxLiveWorkers"] != float64(1) {
+					t.Fatalf("err = %v, spawns = %v; want one carrying local's cap of 1", err, local.spawned)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "local has no free worker slot") || !strings.Contains(err.Error(), "--host") || len(local.spawned)+len(box.spawned) != 0 {
+				t.Fatalf("err = %v, spawns local %d box %d; want local refused at its cap and nothing started", err, len(local.spawned), len(box.spawned))
+			}
+		})
 	}
 }

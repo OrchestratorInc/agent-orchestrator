@@ -227,6 +227,14 @@ only if you want to replace that local credential with an account-scoped one.
 | The sign-in link expired | Run `~/.local/bin/ao remote on` again. |
 | No sign-in link at the end of the install | You ran it without a terminal, pressed Ctrl-C, or used `--lan`. Run `~/.local/bin/ao remote on`; on a `--lan` machine it adds a Cloudflare tunnel next to the LAN listener. A release without `ao remote` or `ao remote-host link` needs an update, or nightly. |
 
+## Spread one project's workers over several hosts
+
+Register the same repository as a project on each host, then list the hosts
+in the project's worker host pool on the machine that runs its orchestrator:
+`ao project set-config <project> --worker-host local --worker-host <vm-name>`.
+`ao spawn` then starts each worker on the least busy host. See
+[One project's workers on several machines](cli/README.md#one-projects-workers-on-several-machines).
+
 ## Status and other hosts
 
 On the host, use `~/.local/bin/ao status` for daemon status,

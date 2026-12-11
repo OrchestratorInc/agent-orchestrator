@@ -35,6 +35,9 @@ type SpawnConfig struct {
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
+	// MaxLiveWorkers refuses a worker spawn with WORKER_HOST_FULL when this
+	// machine already runs that many live workers. Zero sets no cap.
+	MaxLiveWorkers int
 	// ParentSessionID identifies the AO orchestrator that requested this worker
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.

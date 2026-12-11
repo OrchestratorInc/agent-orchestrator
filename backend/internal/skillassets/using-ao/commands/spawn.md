@@ -21,6 +21,7 @@ ao spawn [flags]
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
+| `--host string` | Machine to start the worker on: a name or id from `ao hosts`, `local` for this machine, or `auto` for the least busy machine in the project's worker host pool. A worker on another machine is managed with `--host <name>` on `ao session`, `ao send` and `ao pr` | `auto` when the project has a worker host pool, else this machine |
 | `--issue string` | Issue id to associate with the session | - |
 | `--model string` | Agent model override for this session only; overrides project/role config | - |
 | `--effort string` | Reasoning effort override for this session only (for example `low`, `medium`, `high`); overrides project/role config | - |
