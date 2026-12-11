@@ -617,6 +617,16 @@ describe("activityToolStep", () => {
 		expect(text(grokStep, "live")).toBe("Searching the web for Go slices");
 		expect(grokStep.icon).toBe("web");
 
+		for (const detail of [
+			{ providerToolName: "WebSearch", toolKind: "fetch" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ providerToolName: "web_search", toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+			{ toolKind: "search" as const, input: { backend: true, variant: "WebSearch" }, query: "Go slices" },
+		]) {
+			const step = activityToolStep(commandActivity({ summary: "Web search:", detail }))!;
+			expect(text(step, "done")).toBe("Searched the web for Go slices");
+			expect(step.icon).toBe("web");
+		}
+
 		// File search remains unaffected.
 		expect(text(activityToolStep(toolActivity("Grep", "search", { pattern: "Go slices" }))!, "done")).toBe("Searched for Go slices");
 	});
