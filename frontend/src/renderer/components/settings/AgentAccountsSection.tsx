@@ -425,8 +425,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 
 /** The saved custom base URL. Every session of the harness sends its requests
  * there instead of an account's sign-in, so it leads the list; Edit reopens it
- * in the sign-in options, where it is also removed. */
-function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void }) {
+ * in the sign-in options, where it is also removed. summary replaces the line
+ * that says so where sessions do not use it (a Cloud organization without
+ * custom model sessions). */
+export function EndpointRow({ endpoint, agent, disabled, onEdit, summary }: { endpoint: AgentEndpointStatus; agent: string; disabled: boolean; onEdit: () => void; summary?: string }) {
 	const { t } = useTranslation();
 	const unusable = Boolean(endpoint.error);
 	return <div className="px-3 py-2.5" data-custom-endpoint-row="">
@@ -437,7 +439,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 					<Badge>{endpointHost(endpoint.baseUrl) || t("settings.harness.endpoint.badge")}</Badge>
 				</p>
 				<p className={cn("mt-0.5 truncate text-xs", unusable ? "text-error" : "text-muted-foreground")}>
-					{unusable ? t("settings.harness.endpoint.unusableSummary") : t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
+					{unusable ? t("settings.harness.endpoint.unusableSummary") : summary ?? t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
 				</p>
 			</div>
 			<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onEdit}>{t("settings.harness.endpoint.edit")}</Button>

@@ -621,6 +621,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 							agentSwitch={{
 								projectId: task.catalogProjectId,
 								cloudOrgId: task.catalogCloudOrgId,
+								endpointCatalogs: task.catalogEndpointCatalogs,
 								hostId,
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,
