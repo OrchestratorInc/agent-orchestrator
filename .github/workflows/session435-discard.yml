@@ -1,0 +1,95 @@
+name: Session 435 discard query comparison
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/page-turn-facts']
+    paths: ['.github/workflows/session435-discard.yml']
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: macos-15
+    timeout-minutes: 14
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Compile identical page workloads
+        run: |
+          uname -m
+          go version
+          git fetch --depth=1 origin b0f755311ba7f5b1a5f5e376eaac481d6bede279 41c820b0668eb9acb72c2822e6a1dbb652bc50fb
+          cat > internal/storage/sqlite/store/hill_page_test.go <<'GO'
+          package store_test
+          import (
+           "testing"
+           "context"
+           "os"
+           "fmt"
+           "time"
+           "path/filepath"
+           "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+           "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+          )
+          func dbDir(n int)string{return filepath.Join(os.Getenv("RUNNER_TEMP"),fmt.Sprintf("page-%d",n))}
+          func TestHillSeed(t *testing.T){
+           for _,n:=range []int{10,100,1000,101}{
+            db:=sqlitetest.MustOpenAt(t,dbDir(n))
+            s,id,c:=conversationFixtureIn(t,db)
+            for j:=0;j<n;j++{
+             tools:=2; if n==101&&j==100 {tools=200}; seedToolTurn(t,s,c,id,fmt.Sprintf("turn-%04d",j),tools,histClock.Add(time.Duration(j)*time.Second))
+            }
+           }
+          }
+          func BenchmarkHillPage(b *testing.B){
+           for _,n:=range []int{10,100,1000,101}{
+            db,err:=sqlite.OpenPreMigrated(dbDir(n))
+            if err!=nil{b.Fatal(err)}
+            ctx:=context.Background()
+            full,err:=db.LoadConversationSnapshot(ctx,"conv-1")
+            if err!=nil||len(full.Turns)!=n||len(full.Messages)!=2*n{b.Fatal(n,err,len(full.Turns),len(full.Messages))}
+            for _,mode:=range []string{"tail","open"}{
+             b.Run(fmt.Sprintf("%d/%s",n,mode),func(b *testing.B){
+              floor:=int64(0)
+              if mode=="tail"{floor=full.Messages[len(full.Messages)-2].Sequence-1}
+              sample,err:=db.LoadConversationSnapshotRange(ctx,"conv-1",0,floor,30)
+              if err!=nil||len(sample.Turns)==0||mode=="tail"&&len(sample.Turns)!=1{b.Fatal(err,len(sample.Turns))}
+              for _,t:=range sample.Turns{
+               if !t.HasEventPrompt||t.HasHumanPrompt||t.HasRetryAttempt{b.Fatal(t.ID)}
+              }
+              b.ReportAllocs()
+              for b.Loop(){
+               snap,err:=db.LoadConversationSnapshotRange(ctx,"conv-1",0,floor,30)
+               if err!=nil||len(snap.Turns)!=len(sample.Turns){b.Fatal(err)}
+              }
+             })
+            }
+            if err:=db.Close();err!=nil{b.Fatal(err)}
+           }
+          }
+          GO
+          go test -c -o "$RUNNER_TEMP/lookup" ./internal/storage/sqlite/store
+          git restore --source b0f755311ba7f5b1a5f5e376eaac481d6bede279 -- internal/storage/sqlite/{gen/conversations.sql.go,queries/conversations.sql,store/conversation_store.go}
+          go test -c -o "$RUNNER_TEMP/bounded" ./internal/storage/sqlite/store
+          git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- internal/storage/sqlite/{gen/conversations.sql.go,queries/conversations.sql,store/conversation_store.go,store/conversation_range_store_test.go}
+          go test -c -o "$RUNNER_TEMP/base" ./internal/storage/sqlite/store
+      - name: Seed databases and exercise bounded edge cases
+        run: |
+          "$RUNNER_TEMP/lookup" -test.run '^(TestHillSeed|TestConversationPageSQLByteBudget|TestConversationSnapshotRangeReadsOnlyTheTail|TestLineageTurnQueriesAreBoundByConversation)$' -test.v
+      - name: Measure page loads
+        run: |
+          for pair in "base bounded lookup" "bounded lookup base" "lookup base bounded" "base lookup bounded" "bounded base lookup" "lookup bounded base" "base bounded lookup"; do
+            for side in $pair; do
+              echo "HILL_SIDE $side"
+              "$RUNNER_TEMP/$side" -test.run '^$' -test.bench HillPage -test.benchmem -test.benchtime=250ms
+            done
+          done
+      - name: Full SQLite store package on lookup variant
+        run: |
+          git restore --source "$GITHUB_SHA" -- internal/storage/sqlite
+          cd internal/storage/sqlite/store
+          "$RUNNER_TEMP/lookup" -test.skip '^TestHillSeed$' -test.timeout 7m
