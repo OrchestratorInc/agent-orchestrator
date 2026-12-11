@@ -1455,6 +1455,8 @@
 	"device.pairCheckFailed": "与配对的连接中断（{{reason}}）。正在重试…",
 	"device.pairNewCode": "新二维码",
 	"device.pairDone": "完成",
+	"device.phoneNoPermission": "Linux 无法打开它。请添加 udev 规则，然后重新连接。",
+	"device.setupEmulators": "设置模拟器",
 	"inspector.computerUse": "电脑操作",
 	"computerUse.runsOn": "运行于",
 	"computerUse.runsOnAllChats": "会更改所有聊天中电脑操作的运行位置。在另一台电脑上开始、仍在运行的聊天会被拒绝，直到你也把它们移过来。",

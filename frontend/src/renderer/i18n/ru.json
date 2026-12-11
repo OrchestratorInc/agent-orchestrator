@@ -7314,6 +7314,8 @@
 	"device.pairCheckFailed": "Связь с сопряжением потеряна ({{reason}}). Пробуем снова…",
 	"device.pairNewCode": "Новый код",
 	"device.pairDone": "Готово",
+	"device.phoneNoPermission": "Linux не может его открыть. Добавьте правило udev и подключите его снова.",
+	"device.setupEmulators": "Настроить эмуляторы",
 	"automations.whenCalled": "При вызове",
 	"automations.hook.address": "Адрес",
 	"automations.hook.promptHint": "Вставьте {{example}} в промпт, чтобы использовать значение из вызова.",

@@ -1455,6 +1455,8 @@
 	"device.pairCheckFailed": "Verbindung zur Kopplung unterbrochen ({{reason}}). Neuer Versuch läuft…",
 	"device.pairNewCode": "Neuer Code",
 	"device.pairDone": "Fertig",
+	"device.phoneNoPermission": "Linux kann es nicht öffnen. Füge eine udev-Regel hinzu und schließe es erneut an.",
+	"device.setupEmulators": "Emulatoren einrichten",
 	"inspector.computerUse": "Computersteuerung",
 	"computerUse.runsOn": "Läuft auf",
 	"computerUse.runsOnAllChats": "Ändert, wo Computer Use für alle Chats läuft. Laufende Chats, die auf einem anderen Computer gestartet sind, werden abgelehnt, bis du sie ebenfalls umziehst.",

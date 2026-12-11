@@ -1451,6 +1451,8 @@
 	"device.pairCheckFailed": "Eşleştirmeyle bağlantı kesildi ({{reason}}). Yeniden deneniyor…",
 	"device.pairNewCode": "Yeni kod",
 	"device.pairDone": "Bitti",
+	"device.phoneNoPermission": "Linux onu açamıyor. Bir udev kuralı ekleyin, sonra yeniden takın.",
+	"device.setupEmulators": "Emülatörleri kur",
 	"inspector.computerUse": "Bilgisayar kullanımı",
 	"computerUse.runsOn": "Çalıştığı yer",
 	"computerUse.runsOnAllChats": "Bilgisayar kullanımının tüm sohbetlerde nerede çalıştığını değiştirir. Başka bir bilgisayarda başlamış çalışan sohbetler, onları da taşıyana kadar reddedilir.",

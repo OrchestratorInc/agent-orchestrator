@@ -312,3 +312,43 @@ func TestPhoneLeaseSurvivesARestart(t *testing.T) {
 		t.Fatalf("shut down %v after restart, want the phone left on", got)
 	}
 }
+
+// adb without the emulator tools: device support still turns on, and a named
+// phone opens, while an emulator still cannot.
+func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
+	p := &fakeProvider{
+		platforms: []ports.DevicePlatformAvailability{
+			{Platform: ports.DevicePlatformIOS, Reason: "no Xcode"},
+			{Platform: ports.DevicePlatformAndroid, Reason: "missing avdmanager", Phones: true},
+		},
+		devices: []ports.DeviceInfo{{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true}},
+	}
+	svc, _ := budgetService(t, p, 3*iosDeviceMemory) // Setup must succeed
+	ctx := context.Background()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
+		t.Fatalf("unnamed open err = %v, want NO_DEVICE_AVAILABLE", err)
+	}
+	lease, err := svc.Open(ctx, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "69101XEA33V537"})
+	if err != nil {
+		t.Fatalf("open the phone: %v", err)
+	}
+	if !lease.Device.Physical || lease.Device.ID != "69101XEA33V537" {
+		t.Fatalf("lease = %+v, want the phone", lease.Device)
+	}
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "Nope"}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
+		t.Fatalf("open of an unknown device err = %v, want NO_DEVICE_AVAILABLE", err)
+	}
+}
+
+// An agent told there is no free emulator learns it can use the phone.
+func TestNoFreeEmulatorPointsAtAConnectedPhone(t *testing.T) {
+	p := &fakeProvider{
+		platforms: []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}},
+		devices:   []ports.DeviceInfo{{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true}},
+	}
+	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
+	_, err := svc.Open(context.Background(), "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
+	if apiCode(err) != "NO_FREE_DEVICE" || !strings.Contains(err.Error(), "ao device open --device 69101XEA33V537") {
+		t.Fatalf("err = %v, want NO_FREE_DEVICE naming the phone", err)
+	}
+}

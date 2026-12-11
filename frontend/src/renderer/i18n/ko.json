@@ -1455,6 +1455,8 @@
 	"device.pairCheckFailed": "페어링과의 연결이 끊겼습니다({{reason}}). 계속 시도하는 중…",
 	"device.pairNewCode": "새 코드",
 	"device.pairDone": "완료",
+	"device.phoneNoPermission": "Linux에서 열 수 없습니다. udev 규칙을 추가한 후 다시 연결하세요.",
+	"device.setupEmulators": "에뮬레이터 설정",
 	"inspector.computerUse": "컴퓨터 사용",
 	"computerUse.runsOn": "실행 위치",
 	"computerUse.runsOnAllChats": "모든 채팅에서 컴퓨터 사용이 실행되는 위치가 바뀝니다. 다른 컴퓨터에서 시작된 실행 중인 채팅은 그 채팅도 옮길 때까지 거부됩니다.",

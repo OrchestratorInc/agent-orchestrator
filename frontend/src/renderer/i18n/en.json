@@ -1451,6 +1451,8 @@
 	"device.pairCheckFailed": "Lost touch with the pairing ({{reason}}). Still trying…",
 	"device.pairNewCode": "New code",
 	"device.pairDone": "Done",
+	"device.phoneNoPermission": "Linux can't open it. Add a udev rule, then plug it in again.",
+	"device.setupEmulators": "Set up emulators",
 	"inspector.computerUse": "Computer use",
 	"computerUse.runsOn": "Runs on",
 	"computerUse.runsOnAllChats": "Changes where computer use runs for every chat. Running chats that started on another computer are refused until you move them too.",

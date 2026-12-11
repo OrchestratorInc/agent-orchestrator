@@ -1455,6 +1455,8 @@
 	"device.pairCheckFailed": "ペアリングとの接続が途切れました（{{reason}}）。再試行しています…",
 	"device.pairNewCode": "新しいコード",
 	"device.pairDone": "完了",
+	"device.phoneNoPermission": "Linux から開けません。udev ルールを追加して、接続し直してください。",
+	"device.setupEmulators": "エミュレータを設定",
 	"inspector.computerUse": "コンピューター操作",
 	"computerUse.runsOn": "実行先",
 	"computerUse.runsOnAllChats": "すべてのチャットでコンピューター操作を実行する場所が変わります。別のコンピューターで始まった実行中のチャットは、それも移すまで拒否されます。",
