@@ -2049,7 +2049,7 @@ func (s sessionConversationService) withSubagents(ctx context.Context, id domain
 		return err
 	}
 	running, stopErr := s.subagents.StopTree(ctx, id)
-	if idle && !running {
+	if stopErr == nil && idle && !running {
 		return err
 	}
 	return stopErr

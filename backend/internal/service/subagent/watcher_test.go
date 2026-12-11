@@ -159,7 +159,7 @@ func TestWatcherKeepsAPersonsOwnQuestionsFromTheParent(t *testing.T) {
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
 	// The hello was queued while the task ran, so it ended the newest turn.
 	f.outcomes["sub"] = []domain.SubagentOutcome{
-		{TurnID: "task", State: domain.TurnStateCompleted, FinalMessage: "two bugs", FromUser: true},
+		{TurnID: "task", State: domain.TurnStateCompleted, FinalMessage: strings.Repeat("two bugs ", 1000), FromUser: true},
 		{TurnID: "hello", State: domain.TurnStateCompleted, FinalMessage: "Hi!", FromUser: true},
 		{TurnID: "follow-up", State: domain.TurnStateFailed},
 		{TurnID: "retry", State: domain.TurnStateCompleted, FinalMessage: "three bugs", FromUser: true},
@@ -174,6 +174,9 @@ func TestWatcherKeepsAPersonsOwnQuestionsFromTheParent(t *testing.T) {
 	}
 	if len(f.filed) != 3 {
 		t.Errorf("filed = %+v", f.filed)
+	}
+	if note := f.filed["subagent:task"].Note; !strings.Contains(note, "offset 3 and limit 1") {
+		t.Errorf("the cut result does not say which turn to read: %s", note[len(note)-100:])
 	}
 }
 
@@ -252,13 +255,15 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	for _, id := range []domain.SessionID{"sub", "idle"} {
 		f.add(id, "parent", domain.KindSubagent, domain.ActivityIdle)
 	}
-	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateInterrupted}}
+	f.outcomes["sub"] = []domain.SubagentOutcome{
+		{TurnID: "t0", State: domain.TurnStateCompleted, FinalMessage: "half"}, {TurnID: "t1", State: domain.TurnStateInterrupted},
+	}
 	f.outcomes["idle"] = []domain.SubagentOutcome{{TurnID: "t2", State: domain.TurnStateCompleted, FinalMessage: "done"}}
 	f.event(w, "sub")
 	f.event(w, "idle")
 	f.pass(w, 10*time.Second)
-	if !f.filed["subagent:t1"].Silent || f.filed["subagent:t2"].Silent {
-		t.Fatalf("filed = %+v, want only the stopped turn kept quiet", f.filed)
+	if !f.filed["subagent:t0"].Silent || !f.filed["subagent:t1"].Silent || f.filed["subagent:t2"].Silent {
+		t.Fatalf("filed = %+v, want only the stopped subagent kept quiet", f.filed)
 	}
 }
 

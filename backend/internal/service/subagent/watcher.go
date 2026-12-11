@@ -4,6 +4,7 @@ package subagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -263,15 +264,18 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 		if !aside {
 			answered = outcome.State == domain.TurnStateCompleted
 		}
-		last := i == len(outcomes)-1
-		if !last && outcome.State != domain.TurnStateCompleted {
+		newer := len(outcomes) - 1 - i
+		if newer > 0 && outcome.State != domain.TurnStateCompleted {
 			continue
 		}
 		state, note := result(rec.ID, outcome)
 		if !rec.BorrowsWorkspace() {
 			note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
 		}
-		if err := w.file(ctx, rec, outcome.TurnID, state, note, aside || (last && stopped)); err != nil {
+		if err := w.file(ctx, rec, outcome.TurnID, state, clip(note, rec.ID, newer), aside || stopped); err != nil {
+			if stopped {
+				w.markStopped(rec.ID)
+			}
 			return 0, err
 		}
 	}
@@ -308,8 +312,14 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 
 func (w *Watcher) file(ctx context.Context, rec domain.SessionRecord, id string, state domain.ReportState, note string, silent bool) error {
 	return w.reports.FileForSubagent(ctx, rec, report.SubagentReport{
-		ID: "subagent:" + id, State: state, Note: clip(note, rec.ID), Silent: silent,
+		ID: "subagent:" + id, State: state, Note: clip(note, rec.ID, 0), Silent: silent,
 	})
+}
+
+func (w *Watcher) markStopped(id domain.SessionID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped[id] = true
 }
 
 func (w *Watcher) takeStopped(id domain.SessionID) bool {
@@ -333,11 +343,12 @@ func result(id domain.SessionID, outcome domain.SubagentOutcome) (domain.ReportS
 	return domain.ReportDone, outcome.FinalMessage
 }
 
-func clip(note string, id domain.SessionID) string {
+// clip shortens a result, saying how to read it all: newer turns came after its own.
+func clip(note string, id domain.SessionID, newer int) string {
 	if note = strings.TrimSpace(note); utf8.RuneCountInString(note) <= domain.MaxReportNoteCharacters {
 		return note
 	}
-	rest := "\n\n[Cut. Read it all with session_read, sessionId " + string(id) + " and limit 1.]"
+	rest := fmt.Sprintf("\n\n[Cut. Read it all with session_read, sessionId %s, offset %d and limit 1.]", id, newer)
 	return strings.TrimSpace(string([]rune(note)[:domain.MaxReportNoteCharacters-utf8.RuneCountInString(rest)])) + rest
 }
 
@@ -364,9 +375,7 @@ func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children m
 	for _, child := range children[id] {
 		below, err := w.stopBelow(ctx, child.ID, children)
 		errs = append(errs, err)
-		w.mu.Lock()
-		w.stopped[child.ID] = true
-		w.mu.Unlock()
+		w.markStopped(child.ID)
 		if child.ProvisionState.IsProvisioning() {
 			err = w.sessions.EndSubagent(ctx, child.ID)
 		} else {
