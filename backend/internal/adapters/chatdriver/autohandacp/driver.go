@@ -51,7 +51,7 @@ func (a acpAdapter) ResolveBinary(ctx context.Context) (string, error) {
 func New(plugin autohandPlugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(acpAdapter{plugin}, nativeacp.Config{
 		Harness:   domain.HarnessAutohand,
-		Configure: configure,
+		Configure: nativeacp.RefuseDisabledTools("Autohand ACP", configure),
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(
 			ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)
@@ -66,13 +66,15 @@ func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]st
 // resolveAdapterBinary finds the `autohand-acp` executable. npm global installs
 // place it beside the `autohand` binary, so the sibling of the plugin-resolved
 // binary is preferred; PATH and common user install locations are the fallback.
+// The adapter does not depend on the CLI resolving: an unresolved `autohand`
+// only skips the sibling preference.
 func resolveAdapterBinary(ctx context.Context, plugin autohandPlugin) (string, error) {
-	autohandBinary, err := plugin.ResolveBinary(ctx)
-	if err != nil {
-		return "", err
-	}
-	if sibling := binaryutil.SiblingBinary(autohandBinary, autohandACPSpec); sibling != "" {
-		return sibling, nil
+	if autohandBinary, err := plugin.ResolveBinary(ctx); err == nil {
+		if sibling := binaryutil.SiblingBinary(autohandBinary, autohandACPSpec); sibling != "" {
+			return sibling, nil
+		}
+	} else if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
 	}
 	return binaryutil.ResolveBinary(ctx, autohandACPSpec)
 }
