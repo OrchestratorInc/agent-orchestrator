@@ -6,8 +6,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +18,7 @@ import (
 	"github.com/unreallabsai/unreal-agent/harness/sessionstore/localfile"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -68,7 +67,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	reconnected, ok := conv.(ports.ChatLiveReconnector)
 	if err == nil && ok && reconnected.ReconnectedLive() {
 		_ = conv.Close()
-		err = fmt.Errorf("%w: destination Unreal Agent host already owns a conversation", ports.ErrChatRecoveryInconclusive)
+		err = errors.Errorf("%w: destination Unreal Agent host already owns a conversation", ports.ErrChatRecoveryInconclusive)
 	}
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -83,7 +82,7 @@ func (c *conversation) Fork(ctx context.Context, anchor *string) (string, error)
 	if anchor != nil {
 		id = *anchor
 		if id == "" {
-			return "", fmt.Errorf("unreal agent fork anchor is empty")
+			return "", errors.Errorf("unreal agent fork anchor is empty")
 		}
 	}
 	return forkNativeSession(ctx, c.cfg.DataDir, c.cfg.ProviderConversationID, id)
@@ -99,7 +98,7 @@ func nativeSessionDirectory(dataDir string) string {
 
 func forkNativeSession(ctx context.Context, dataDir, sourceID, anchor string) (string, error) {
 	if !filepath.IsAbs(dataDir) || sourceID == "" {
-		return "", fmt.Errorf("unreal agent fork requires an absolute data directory and source id")
+		return "", errors.Errorf("unreal agent fork requires an absolute data directory and source id")
 	}
 	store, err := localfile.New(nativeSessionDirectory(dataDir))
 	if err != nil {
@@ -107,11 +106,11 @@ func forkNativeSession(ctx context.Context, dataDir, sourceID, anchor string) (s
 	}
 	nativeTurn, err := nativeForkTurn(ctx, dataDir, sourceID, anchor)
 	if err != nil {
-		return "", fmt.Errorf("read Unreal Agent fork source: %w", err)
+		return "", errors.Errorf("read Unreal Agent fork source: %w", err)
 	}
 	id := uuid.NewString()
 	if _, err := store.Fork(ctx, session.ID(id), session.ID(sourceID), nativeTurn); err != nil {
-		return "", fmt.Errorf("fork Unreal Agent session: %w", err)
+		return "", errors.Errorf("fork Unreal Agent session: %w", err)
 	}
 	return id, nil
 }
@@ -172,7 +171,7 @@ func nativeForkTurn(ctx context.Context, dataDir, sourceID, anchor string) (sess
 		}
 	}
 	if !found || nativeTurn == "" {
-		return "", fmt.Errorf("%w: Unreal Agent fork anchor is unavailable", ports.ErrChatCapabilityUnavailable)
+		return "", errors.Errorf("%w: Unreal Agent fork anchor is unavailable", ports.ErrChatCapabilityUnavailable)
 	}
 	return nativeTurn, nil
 }
@@ -182,10 +181,10 @@ func deleteNativeFork(ctx context.Context, dataDir, parentID, id string) error {
 		return err
 	}
 	if !filepath.IsAbs(dataDir) || id == parentID {
-		return fmt.Errorf("refusing to delete the active Unreal Agent conversation")
+		return errors.Errorf("refusing to delete the active Unreal Agent conversation")
 	}
 	if _, err := uuid.Parse(id); err != nil {
-		return fmt.Errorf("invalid Unreal Agent fork id: %w", err)
+		return errors.Errorf("invalid Unreal Agent fork id: %w", err)
 	}
 	// The pinned SDK has no delete API. Only AO-registered child IDs reach here.
 	err := os.Remove(filepath.Join(nativeSessionDirectory(dataDir), id+".session.jsonl"))

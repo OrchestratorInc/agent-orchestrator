@@ -365,7 +365,7 @@ func (c *commandContext) catalogAction(ctx context.Context, id string) (accessAc
 	err := c.getJSON(ctx, "access/actions/"+url.PathEscape(id), &res)
 	var apiErr apiResponseError
 	if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "ACTION_NOT_FOUND" {
-		return accessActionDTO{}, exitError{code: 2, err: fmt.Errorf("unknown action %q: the catalog has no such action; run `ao actions ls`", id)}
+		return accessActionDTO{}, exitError{code: 2, err: hintedError{fmt.Errorf("unknown action %q: the catalog has no such action", id), "list actions with `ao actions ls`"}}
 	}
 	return res.Action, err
 }

@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -613,7 +614,7 @@ func (m *Manager) probe(ctx context.Context, target string) error {
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.CopyN(io.Discard, resp.Body, 1024)
 	if resp.StatusCode >= http.StatusInternalServerError {
-		return fmt.Errorf("preview returned %s", resp.Status)
+		return errors.Errorf("preview returned %s", resp.Status)
 	}
 	return nil
 }
@@ -821,7 +822,7 @@ func reservePort(preferred int, auto bool) (int, net.Listener, error) {
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("select preview port: %w", err)
+		return 0, nil, errors.Errorf("select preview port: %w", err)
 	}
 	tcpAddress, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {

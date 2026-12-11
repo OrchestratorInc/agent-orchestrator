@@ -23,16 +23,24 @@ describe("ComposerSuggestMenu", () => {
 		expect(tsx!.innerHTML).not.toBe(ts!.innerHTML);
 	});
 
-	it("shows no file icon in the skill menu", () => {
+	it("marks rows that open a level and draws no return glyph", () => {
 		render(
 			<ComposerSuggestMenu
 				id="slash"
 				kind="skill"
-				highlighted={1}
+				highlighted={0}
 				onPick={() => {}}
-				items={[{ value: "review", label: "review" }, { value: "ship", label: "ship" }]}
+				items={[
+					{ value: "\u0000open:skills", label: "Skills", opens: ["skills"], icon: { kind: "group", group: "skills" } },
+					{ value: "review", label: "review" },
+				]}
 			/>,
 		);
-		expect(screen.getAllByRole("option")[0].querySelector("svg")).toBeNull();
+		const [group, skill] = screen.getAllByRole("option");
+		expect(group.getAttribute("aria-expanded")).toBe("false");
+		expect(skill.hasAttribute("aria-expanded")).toBe(false);
+		// A group row has its icon and the chevron; a plain row only its icon.
+		expect(group.querySelectorAll("svg")).toHaveLength(2);
+		expect(skill.querySelectorAll("svg")).toHaveLength(1);
 	});
 });

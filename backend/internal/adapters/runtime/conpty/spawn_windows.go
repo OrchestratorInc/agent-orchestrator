@@ -5,9 +5,10 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"bufio"
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -52,7 +53,7 @@ func (b *boundedBuffer) String() string {
 func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string, env map[string]string, opts HostOptions) (string, int, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", 0, fmt.Errorf("conpty spawn: resolve executable: %w", err)
+		return "", 0, errors.Errorf("conpty spawn: resolve executable: %w", err)
 	}
 
 	// Translate a leading `env NAME=VALUE ...` prefix into real child env vars.
@@ -66,7 +67,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	// Build: <exe> pty-host [--start=attach] <sessionID> <cwd> <shellCmd> <shellArgs...>
 	args := ptyHostArgs(sessionID, cwd, argv, opts)
 	if err := validateWindowsCommandLine(append([]string{exe}, args...)); err != nil {
-		return "", 0, fmt.Errorf("conpty spawn: %w", err)
+		return "", 0, errors.Errorf("conpty spawn: %w", err)
 	}
 
 	// Merge and normalize the environment for an interactive true-color PTY.
@@ -87,7 +88,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", 0, fmt.Errorf("conpty spawn: stdout pipe: %w", err)
+		return "", 0, errors.Errorf("conpty spawn: stdout pipe: %w", err)
 	}
 	// Capture a bounded copy of the pty-host's stderr. It writes its startup
 	// diagnostics there (listen/newConPTY failures) before exiting without
@@ -96,7 +97,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
-		return "", 0, fmt.Errorf("conpty spawn: start: %w", err)
+		return "", 0, errors.Errorf("conpty spawn: start: %w", err)
 	}
 
 	// Read READY line with a timeout.
@@ -130,7 +131,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 			addr string
 			pid  int
 			err  error
-		}{"", 0, fmt.Errorf("%s", msg)}
+		}{"", 0, errors.Errorf("%s", msg)}
 	}()
 
 	timer := time.NewTimer(spawnReadyTimeout)
@@ -148,7 +149,7 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 		cmd.Process.Release() // nolint: errcheck - best-effort detach
 		return r.addr, cmd.Process.Pid, nil
 	case <-timer.C:
-		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, fmt.Errorf("conpty spawn: pty-host startup timeout (%s)", spawnReadyTimeout), cmd.Process.Kill)
+		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, errors.Errorf("conpty spawn: pty-host startup timeout (%s)", spawnReadyTimeout), cmd.Process.Kill)
 		return "", pid, err
 	case <-ctx.Done():
 		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, ctx.Err(), cmd.Process.Kill)

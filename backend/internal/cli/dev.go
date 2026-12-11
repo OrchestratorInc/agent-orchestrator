@@ -32,8 +32,9 @@ type devImportProjectsResponse struct {
 
 func newDevCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "dev",
-		Short: "Developer utilities",
+		Use:    "dev",
+		Short:  "Developer utilities",
+		Hidden: true,
 	}
 	cmd.AddCommand(newDevImportProjectsCommand(ctx))
 	return cmd

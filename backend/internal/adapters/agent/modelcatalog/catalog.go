@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -27,6 +26,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -123,19 +124,19 @@ func (c *signInCheck) check(ctx context.Context, agentID, binary, workingDir str
 	defer cancel()
 	output, err := signInProbe(probeCtx, binary, c.args, workingDir, env)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("%s sign-in check canceled: %w", agentID, ctxErr)
+		return errors.Errorf("%s sign-in check canceled: %w", agentID, ctxErr)
 	}
 	if probeCtx.Err() != nil {
-		return fmt.Errorf("%s sign-in check timed out after %s", agentID, signInCheckTimeout)
+		return errors.Errorf("%s sign-in check timed out after %s", agentID, signInCheckTimeout)
 	}
 	switch authprobe.StatusFromText(string(output)) {
 	case ports.AgentAuthStatusAuthorized:
 		return nil
 	case ports.AgentAuthStatusUnauthorized:
-		return fmt.Errorf("%s model discovery: %w", agentID, ports.ErrAgentModelDiscoverySignInRequired)
+		return errors.Errorf("%s model discovery: %w", agentID, ports.ErrAgentModelDiscoverySignInRequired)
 	}
 	if err != nil {
-		return fmt.Errorf("%s sign-in check failed: %w", agentID, err)
+		return errors.Errorf("%s sign-in check failed: %w", agentID, err)
 	}
 	return nil
 }
@@ -358,7 +359,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		// session/new's choices are valid for the sessions this picker starts.
 		list := d.ACPOptions[request.AgentID]
 		if list == nil {
-			return Base(request.AgentID), fmt.Errorf("%s ACP model discovery is unavailable", request.AgentID)
+			return Base(request.AgentID), errors.Errorf("%s ACP model discovery is unavailable", request.AgentID)
 		}
 		catalog, err := discoverACPOptionCatalog(ctx, request, list)
 		if err != nil {
@@ -405,7 +406,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	if request.AgentID == "opencode-v2" {
 		dataHome, err := opencodev2.DataHome(ctx)
 		if err != nil {
-			return ports.AgentModelCatalog{}, fmt.Errorf("opencode-v2 model catalog: prepare data home: %w", err)
+			return ports.AgentModelCatalog{}, errors.Errorf("opencode-v2 model catalog: prepare data home: %w", err)
 		}
 		env = make(map[string]string, len(request.Env)+1)
 		for key, value := range request.Env {
@@ -463,8 +464,13 @@ func discoverClaudeCatalog(
 		return base, errors.New("claude-code model discovery is unavailable")
 	}
 	models, err := list(ctx, request)
+	if errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) {
+		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
+			return configured, nil
+		}
+	}
 	if err != nil {
-		return base, fmt.Errorf("claude-code model discovery: %w", err)
+		return base, errors.Errorf("claude-code model discovery: %w", err)
 	}
 	normalized := normalize(models)
 	if len(normalized) == 0 {
@@ -477,6 +483,47 @@ func discoverClaudeCatalog(
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
 	return base, nil
+}
+
+// claudeConfiguredOnlyCatalog is the catalog of a provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or ANTHROPIC_MODEL
+// in Claude settings) and the model IDs the user added to the endpoint are
+// the models it is known to serve, so they are offered, the configured one as
+// the default, instead of an error and an empty picker. Other model IDs can
+// still be typed. With none configured there is nothing to offer.
+func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, bool) {
+	settings := agentcreds.ResolveClaudeSettings(ctx, request.WorkingDir, request.Env, agentcreds.ResolveOptions{})
+	models := endpointModelInfos(request.AgentID, strings.TrimSpace(settings.Model), request.Env)
+	if len(models) == 0 {
+		return ports.AgentModelCatalog{}, false
+	}
+	base := Manual(request.AgentID)
+	base.Models = models
+	base.Source = "configured"
+	return base, true
+}
+
+// endpointModelInfos lists the default model, then the model IDs the user
+// added to agentID's custom endpoint, marking the default.
+func endpointModelInfos(agentID, defaultModel string, env map[string]string) []ports.AgentModelInfo {
+	spec, ok := harnessendpoint.Lookup(agentID)
+	if !ok {
+		if defaultModel == "" {
+			return nil
+		}
+		return []ports.AgentModelInfo{{ID: defaultModel, Label: defaultModel, IsDefault: true}}
+	}
+	listed := map[string]string{spec.ModelListEnv: env[spec.ModelListEnv]}
+	if spec.ModelEnv != "" {
+		listed[spec.ModelEnv] = defaultModel
+	}
+	ids := spec.ModelList(listed)
+	models := make([]ports.AgentModelInfo, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == defaultModel})
+	}
+	return models
 }
 
 func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
@@ -571,7 +618,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 	}
 	models, err := spec.parser(output)
 	if err != nil {
-		return base, fmt.Errorf("%s model discovery: %w", agentID, err)
+		return base, errors.Errorf("%s model discovery: %w", agentID, err)
 	}
 	if agentID == "open-interpreter" {
 		models = pinOpenInterpreterOpenAIModels(models, env)
@@ -591,7 +638,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 	}
 	models = normalize(models)
 	if len(models) == 0 && len(base.Providers) == 0 {
-		return base, fmt.Errorf("%s model discovery returned no models", agentID)
+		return base, errors.Errorf("%s model discovery returned no models", agentID)
 	}
 	models = applyConfiguredDefault(models, configuredDefaultModel(agentID, workingDir, env))
 	if agentID == "codewhale" {
@@ -689,7 +736,7 @@ func discoverCodexCatalog(ctx context.Context, request ports.AgentModelDiscovery
 	}
 	models, err := list(ctx, request)
 	if err != nil {
-		return base, fmt.Errorf("codex model discovery: %w", err)
+		return base, errors.Errorf("codex model discovery: %w", err)
 	}
 	normalized := make([]ports.AgentModelInfo, 0, len(models))
 	for _, item := range models {
@@ -790,7 +837,7 @@ func discoverACPOptionCatalog(
 	base := Base(request.AgentID)
 	options, err := list(ctx, request)
 	if err != nil {
-		return base, fmt.Errorf("%s ACP model discovery: %w", request.AgentID, err)
+		return base, errors.Errorf("%s ACP model discovery: %w", request.AgentID, err)
 	}
 	var models []ports.AgentModelInfo
 	for _, option := range options {
@@ -825,7 +872,7 @@ func discoverACPOptionCatalog(
 	openCode := request.AgentID == "opencode" || request.AgentID == "opencode-v2"
 	models = normalizeModels(models, !openCode)
 	if len(models) == 0 {
-		return base, fmt.Errorf("%s ACP model discovery returned no models", request.AgentID)
+		return base, errors.Errorf("%s ACP model discovery returned no models", request.AgentID)
 	}
 	base.Models = models
 	base.Source = "acp"
@@ -895,18 +942,18 @@ func (e modelDiscoveryPipeError) Unwrap() error { return e.cause }
 
 func modelDiscoveryError(runCtx context.Context, agentID string, commandErr error, output []byte) error {
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%s model discovery timed out after %s", agentID, commandTimeout)
+		return errors.Errorf("%s model discovery timed out after %s", agentID, commandTimeout)
 	}
 	if errors.Is(runCtx.Err(), context.Canceled) {
-		return fmt.Errorf("%s model discovery canceled: %w", agentID, context.Canceled)
+		return errors.Errorf("%s model discovery canceled: %w", agentID, context.Canceled)
 	}
 	// A CLI's own stderr is the only place it explains a non-zero exit (a bad
 	// config, a missing provider, a parse failure). Discarding it turns every
 	// failure into an opaque "exit status 1"; surfacing a bounded tail makes the
 	// cause visible in the cached RefreshError and the logs.
-	diagnostic := fmt.Errorf("%s model discovery: %w", agentID, commandErr)
+	diagnostic := errors.Errorf("%s model discovery: %w", agentID, commandErr)
 	if detail := discoveryErrorDetail(output); detail != "" {
-		diagnostic = fmt.Errorf("%w: %s", diagnostic, detail)
+		diagnostic = errors.Errorf("%w: %s", diagnostic, detail)
 	}
 	if errors.Is(commandErr, exec.ErrWaitDelay) {
 		return modelDiscoveryPipeError{agentID: agentID, cause: diagnostic}
@@ -1124,6 +1171,9 @@ func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env 
 	settings := agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{})
 	hash := sha256.New()
 	_, _ = hash.Write([]byte("model\x00" + settings.Model + "\x00"))
+	if added := strings.TrimSpace(env[harnessendpoint.ClaudeModelListEnv]); added != "" {
+		_, _ = hash.Write([]byte("endpoint-models\x00" + added + "\x00"))
+	}
 	keys := make([]string, 0, len(settings.Env))
 	for key := range settings.Env {
 		keys = append(keys, key)
@@ -1803,7 +1853,7 @@ func parseTauModels(output []byte) ([]ports.AgentModelInfo, error) {
 		}
 	}
 	if len(models) == 0 {
-		return nil, fmt.Errorf("tau providers returned no configured models")
+		return nil, errors.Errorf("tau providers returned no configured models")
 	}
 	return models, nil
 }
