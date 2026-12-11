@@ -10,15 +10,21 @@ import (
 
 // sessionLatestMessagesSQL reads each listed session conversation's newest
 // transcript text on its active branch: the agent's latest reply, or the
-// person's latest prompt before one. Only the first 600 bytes are read, which is
+// person's latest prompt before one. Turns the transcript hides (undone,
+// cancelled, or folded into a later turn) are skipped, using the same rule as
+// SelectConversationMessages. Only the first 600 bytes are read, which is
 // all the sidebar's one line needs. The ids arrive as one JSON array.
 const sessionLatestMessagesSQL = `
 SELECT c.session_id, COALESCE(
   (SELECT substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'assistant' AND trim(m.text) <> ''
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
+      d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
     ORDER BY m.sequence DESC LIMIT 1),
   (SELECT substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'user' AND m.origin = 'human' AND trim(m.text) <> ''
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
+      d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
     ORDER BY m.sequence DESC LIMIT 1),
   '')
 FROM conversations c
