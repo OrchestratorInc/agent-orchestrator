@@ -45,6 +45,7 @@ export function CloudReviewerChatSurface({ session, reviewId, harness, hideHeade
 			snapshot={snapshot}
 			draftOwner={draftOwner}
 			onSessionLinkOpen={openSessionLink}
+			sessionLinkSourceKind="cloud"
 			sessionTitle={t("terminal.reviewer")}
 			sessionRole="worker"
 			hideHeader={hideHeader}

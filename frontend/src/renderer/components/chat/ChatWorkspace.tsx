@@ -507,6 +507,7 @@ export interface ChatWorkspaceProps {
 	assetSessionId?: string;
 	/** Selected remote host, even while its connection has no proxy origin. */
 	remoteHostId?: string;
+	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */
 	headerActions?: ReactNode;
 	/** Agent-session actions on the primary chat tab (interface switch, handoff). */
@@ -971,6 +972,7 @@ function ChatWorkspaceContent({
 	assetBaseUrl,
 	assetSessionId,
 	remoteHostId,
+	sessionLinkSourceKind,
 	headerActions,
 	sessionTabAction,
 	tabStripAction,
@@ -2729,7 +2731,7 @@ function ChatWorkspaceContent({
 							remoteHost={Boolean(activeRemoteHostId)}
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
-							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
+							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
 							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
 						>
