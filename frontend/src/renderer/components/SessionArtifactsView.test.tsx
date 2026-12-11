@@ -1138,6 +1138,10 @@ describe("SessionArtifactsView", () => {
 		expect(overlay.contains(document.activeElement)).toBe(true);
 		expect(within(overlay).getByRole("button", { name: "Return to panel" })).toBeInTheDocument();
 
+		fireEvent.keyDown(overlay, { key: "Escape", isComposing: true });
+		fireEvent.keyDown(overlay, { key: "Escape", keyCode: 229 });
+		expect(screen.getByRole("dialog", { name: "notes.md" })).toBe(overlay);
+
 		await userEvent.keyboard("{Escape}");
 
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

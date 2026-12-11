@@ -457,7 +457,7 @@ function ArtifactViewerFrame({
 	useEffect(() => {
 		if (!fullscreen) return;
 		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || !frame.contains(event.target as Node)) return;
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !frame.contains(event.target as Node)) return;
 			const target = event.target instanceof Element ? event.target : null;
 			if (target?.closest(FULLSCREEN_ESCAPE_OWNERS)) return;
 			const closed = closeOneNoteLayer(frame, notesKey);

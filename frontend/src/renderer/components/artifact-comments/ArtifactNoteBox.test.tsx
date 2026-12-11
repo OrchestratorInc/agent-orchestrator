@@ -109,6 +109,24 @@ describe("ArtifactNoteBox", () => {
 		expect(textbox).toHaveValue("First\nSecond");
 	});
 
+	it.each([
+		{ isComposing: true, keyCode: 0 },
+		{ isComposing: false, keyCode: 229 },
+	])("leaves composition keys to the IME (%j)", async (composition) => {
+		const onSendInChat = vi.fn();
+		const { onAdd, onClose, textbox } = setup({ onSendInChat });
+		await waitFor(() => expect(textbox).toHaveFocus());
+		fireEvent.change(textbox, { target: { value: "Keep this draft" } });
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Escape" })).toBe(true);
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Enter" })).toBe(true);
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Enter", ...primary() })).toBe(true);
+		expect(onClose).not.toHaveBeenCalled();
+		expect(onAdd).not.toHaveBeenCalled();
+		expect(onSendInChat).not.toHaveBeenCalled();
+		expect(textbox).toHaveFocus();
+		expect(textbox).toHaveValue("Keep this draft");
+	});
+
 	it("closes on Escape from its own buttons too, adding nothing", () => {
 		const { onAdd, onClose } = setup({ onRemove: vi.fn() });
 		fireEvent.keyDown(screen.getByRole("button", { name: "Remove annotation" }), { key: "Escape" });

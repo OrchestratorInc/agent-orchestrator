@@ -175,7 +175,7 @@ export function ArtifactNoteBox({
 				ref={setBox}
 				onKeyDown={(event) => {
 					// Esc closes it, even when a surface around it already marked the Escape as handled.
-					if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+					if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
 					event.preventDefault();
 					event.stopPropagation();
 					close();
@@ -208,7 +208,7 @@ export function ArtifactNoteBox({
 							event.clipboardData.setData("text/plain", copied);
 						}}
 						onKeyDown={(event) => {
-							if (event.nativeEvent.isComposing) return;
+							if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 							if (event.key === "Escape") {
 								event.preventDefault();
 								event.stopPropagation();
