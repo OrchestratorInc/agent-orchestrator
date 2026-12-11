@@ -37,8 +37,7 @@ func hintFor(err error) string {
 func findHint(err error) (hint string, fromDaemon bool) {
 	for ; err != nil; err = errors.Unwrap(err) {
 		if h, ok := err.(interface{ errorHint() string }); ok && h.errorHint() != "" {
-			_, fromDaemon = err.(apiResponseError)
-			return h.errorHint(), fromDaemon
+			return h.errorHint(), errors.As(err, new(apiResponseError))
 		}
 	}
 	return "", false
