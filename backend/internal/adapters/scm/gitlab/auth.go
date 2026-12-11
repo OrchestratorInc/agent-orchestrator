@@ -7,14 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"gopkg.in/yaml.v3"
 )
 
 // TokenSource yields a GitLab private token on demand. Production wires this
@@ -224,6 +225,7 @@ func isGLabConfirmedNoToken(ctx context.Context, out []byte, err error) bool {
 		"no token",
 		"no accounts",
 		"no hosts",
+		"no gitlab instances",
 		"none of the git hosts",
 		"not authenticated",
 	} {
@@ -246,10 +248,10 @@ func glabConfigToken() string {
 }
 
 func glabConfigPaths() []string {
-	var paths []string
 	if dir := strings.TrimSpace(os.Getenv("GLAB_CONFIG_DIR")); dir != "" {
-		paths = append(paths, filepath.Join(dir, "config.yml"))
+		return []string{filepath.Join(dir, "config.yml")}
 	}
+	var paths []string
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		paths = append(paths, filepath.Join(xdg, "glab-cli", "config.yml"))
 	}
@@ -269,8 +271,8 @@ func readGLabConfigToken(path string) string {
 	}
 	defer func() { _ = f.Close() }()
 
-	data, err := io.ReadAll(io.LimitReader(f, maxGLabConfigBytes))
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(f, maxGLabConfigBytes+1))
+	if err != nil || len(data) > maxGLabConfigBytes {
 		return ""
 	}
 	var cfg struct {
@@ -296,49 +298,26 @@ func readGLabConfigToken(path string) string {
 
 	for _, envKey := range []string{"GITLAB_HOST", "GLAB_HOST"} {
 		if host := strings.TrimSpace(os.Getenv(envKey)); host != "" {
-			if tok := pick(host); tok != "" {
-				return tok
-			}
+			return pick(host)
 		}
 	}
-	if tok := pick("gitlab.com"); tok != "" {
-		return tok
-	}
-	hosts := make([]string, 0, len(cfg.Hosts))
-	for h := range cfg.Hosts {
-		hosts = append(hosts, h)
-	}
-	sort.Strings(hosts)
-	for _, h := range hosts {
-		if tok := pick(h); tok != "" {
-			return tok
-		}
-	}
-	return ""
+	return pick("gitlab.com")
 }
 
 // parseGLabTokenLine extracts the token value from `glab auth status --show-token`
-// output. The token appears on a line containing "Token" followed by a colon
-// and the token value (e.g. "✓ Token found: glpat-xxx"). The function scans
-// all lines so it is robust against reordering of fields or checkmark prefixes
-// in future glab versions.
+// output. The token appears on a line whose label is "Token:" or "Token found:"
+// (e.g. "✓ Token found: glpat-xxx").
 func parseGLabTokenLine(output string) string {
 	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		// Match any line containing "Token" — handles both "Token: xxx"
-		// and "✓ Token found: xxx" formats across glab versions.
-		tokenIdx := strings.Index(line, "Token")
-		if tokenIdx < 0 {
-			continue
-		}
-		// Find the colon after "Token" and take everything after it.
-		colonIdx := strings.Index(line[tokenIdx:], ":")
-		if colonIdx < 0 {
-			continue
-		}
-		val := strings.TrimSpace(line[tokenIdx+colonIdx+1:])
-		if val != "" {
-			return val
+		trimmed := strings.TrimLeftFunc(strings.TrimSpace(line), func(r rune) bool {
+			return !unicode.IsLetter(r)
+		})
+		for _, prefix := range []string{"Token found:", "Token:"} {
+			if rest, ok := strings.CutPrefix(trimmed, prefix); ok {
+				if val := strings.TrimSpace(rest); val != "" {
+					return val
+				}
+			}
 		}
 	}
 	return ""
