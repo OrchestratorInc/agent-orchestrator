@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	ghReady: false,
 	agentReady: false,
 	agentChecking: false,
+	daemonStatus: { state: "ready" } as { state: string; code?: string },
+	workspacesLoaded: true,
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -22,11 +24,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 vi.mock("../../lib/shell-context", () => ({
-	useShell: () => ({ daemonStatus: { state: "ready" } }),
+	useShell: () => ({ daemonStatus: mocks.daemonStatus }),
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: mocks.workspaces, isSuccess: true }),
+	useWorkspaceQuery: () => ({ data: mocks.workspacesLoaded ? mocks.workspaces : undefined, isSuccess: mocks.workspacesLoaded }),
 	useCloudProjectsQuery: () => ({ isLoading: false }),
 	useSharedCloudWorkspacesQuery: () => ({ isLoading: false }),
 }));
@@ -95,9 +97,65 @@ describe("FirstRunOnboarding flow", () => {
 		mocks.ghReady = false;
 		mocks.agentReady = false;
 		mocks.agentChecking = false;
-		useUiStore.setState({ firstRunOnboardingOpen: false });
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		useUiStore.setState({ firstRunOnboardingOpen: false, firstRunLaunch: false });
 		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("pending");
 		markSeen = vi.spyOn(aoBridge.appState, "markFirstRunProjectPromptSeen").mockResolvedValue(undefined);
+	});
+
+	it("opens on the first frame of a first-run launch, before the daemon is ready", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { container, rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+		// The copy waits for the checks the daemon answers.
+		expect(container.querySelector("h1")).toBeNull();
+		expect(aoBridge.appState.getFirstRunProjectPrompt).not.toHaveBeenCalled();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(useUiStore.getState().firstRunLaunch).toBe(true);
+	});
+
+	it("closes a first-run launch whose project list arrives with projects, even resumed", async () => {
+		window.localStorage.setItem("ao.firstRun.page", "defaults");
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+	});
+
+	it("steps a first-run launch aside when the daemon fails to start, still pending", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "error", code: "spawn_failed" };
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).not.toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+
+		// The daemon recovers: the flow opens again.
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
 	});
 
 	it("opens on Tools when something is missing, without Back", async () => {

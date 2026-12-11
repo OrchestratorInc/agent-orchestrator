@@ -186,8 +186,12 @@ export function FirstRunOnboarding() {
 	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
-	const [open, setOpen] = useState(false);
+	// A first-run launch (read before the daemon started) opens on the first
+	// frame, before the daemon or the project list can answer.
+	const [launchOpened] = useState(() => useUiStore.getState().firstRunLaunch);
+	const endFirstRunLaunch = useUiStore((state) => state.endFirstRunLaunch);
+	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : "loading");
+	const [open, setOpen] = useState(launchOpened);
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
 	const [personMoved, setPersonMoved] = useState(false);
@@ -199,6 +203,10 @@ export function FirstRunOnboarding() {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
 	}, [open, setOnboardingOpen]);
+	// Once closed, the startup screen may show again while the daemon starts.
+	useEffect(() => {
+		if (!open) endFirstRunLaunch();
+	}, [open, endFirstRunLaunch]);
 	const projectCount = (workspaceQuery.data ?? []).filter((project) => project.kind !== STANDALONE_PROJECT_KIND).length;
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
@@ -208,6 +216,7 @@ export function FirstRunOnboarding() {
 		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
+		if (launchOpened) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((next) => { if (mounted) setStatus(next); })
@@ -266,6 +275,25 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
+	// Opened before the project list could be read: once it can be, projects
+	// already there (registered from a terminal before this first launch)
+	// close the flow, as the check above would have skipped it.
+	const launchChecked = useRef(!launchOpened);
+	useEffect(() => {
+		if (launchChecked.current || !ready) return;
+		launchChecked.current = true;
+		if (!open || runKind.current === "replay" || projectCount === 0) return;
+		supersedeOnboardingRun();
+		setOpen(false);
+		markSeen();
+	}, [open, projectCount, ready]);
+	// A daemon that fails to start before that check steps the flow aside, so
+	// its failure shows. Still pending, the flow opens again once it is ready.
+	useEffect(() => {
+		if (launchChecked.current || !open || !daemonStatus.code) return;
+		setOpen(false);
+	}, [daemonStatus.code, open]);
+
 	// A project registered from outside the app while the first page is up
 	// (`ao setup` or `ao project add` in a terminal, often run by a coding
 	// agent) means setup already happened: close the flow instead of walking
@@ -282,6 +310,7 @@ export function FirstRunOnboarding() {
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			daemonReady={usesPreviewWorkspaceData || daemonStatus.state === "ready"}
 			onPersonMoved={() => setPersonMoved(true)}
 			onImportOpen={() => {
 				projectsBeforeImport.current ??= projectCount;
@@ -313,8 +342,10 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
+function OnboardingFlow({ runKind, daemonReady, onFinish, onPersonMoved, onImportOpen }: {
 	runKind: OnboardingRunKind;
+	/** On a first run the flow opens while the daemon is still starting; its checks can't answer until it is up. */
+	daemonReady: boolean;
 	onFinish: (options?: { skipped?: boolean }) => void;
 	onPersonMoved?: () => void;
 	/** The earlier-chats import is opening, from the defaults page. */
@@ -418,11 +449,13 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	const settled = (candidate: Step) =>
 		candidate === "signin" ? cloud.status !== "loading" : candidate === "tools" ? toolsSettled : true;
 	const [opening, setOpening] = useState(true);
-	// A check that never answers doesn't hold the first page back for long.
+	// A check that never answers doesn't hold the first page back for long,
+	// counted from when the daemon can answer.
 	useEffect(() => {
+		if (!daemonReady) return;
 		const timer = window.setTimeout(() => setOpening(false), TOOLS_VIEW_WAIT_MS);
 		return () => window.clearTimeout(timer);
-	}, []);
+	}, [daemonReady]);
 	useEffect(() => {
 		if (!opening) return;
 		if (!settled(step)) return;
@@ -457,10 +490,10 @@ function OnboardingFlow({ runKind, onFinish, onPersonMoved, onImportOpen }: {
 	// behind that (a resumed run can open straight onto it), or TOOLS_VIEW_WAIT_MS.
 	const [toolsWaitOver, setToolsWaitOver] = useState(false);
 	useEffect(() => {
-		if (step !== "tools" || toolsWaitOver) return;
+		if (step !== "tools" || toolsWaitOver || !daemonReady) return;
 		const timer = window.setTimeout(() => setToolsWaitOver(true), TOOLS_VIEW_WAIT_MS);
 		return () => window.clearTimeout(timer);
-	}, [step, toolsWaitOver]);
+	}, [step, toolsWaitOver, daemonReady]);
 	useOnboardingStep("work_defaults", step === "defaults", { autoComplete: false });
 	useOnboardingStep("tools", step === "tools" && !opening, {
 		autoComplete: false,
