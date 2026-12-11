@@ -112,10 +112,12 @@ type taskExitError struct {
 	code  int
 	msg   string
 	cause error
+	hint  string
 }
 
-func (e taskExitError) Error() string { return e.msg }
-func (e taskExitError) Unwrap() error { return e.cause }
+func (e taskExitError) Error() string     { return e.msg }
+func (e taskExitError) Unwrap() error     { return e.cause }
+func (e taskExitError) errorHint() string { return e.hint }
 
 type taskStartOptions struct {
 	project string
@@ -154,7 +156,7 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return usageError{fmt.Errorf("unknown command %q for %q; run `ao task --help`", args[0], cmd.CommandPath())}
+				return usageError{unknownSubcommand(cmd, args[0])}
 			}
 			return cmd.Help()
 		},
@@ -456,23 +458,20 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 		}
 	}
 	msg := res.Reason
-	if res.Fix != "" {
-		msg += "; " + res.Fix
-	}
 	switch res.Status {
 	case taskStatusFailed:
-		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause}
+		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg, cause: res.cause, hint: res.Fix}
 	case taskStatusNeedsInput:
-		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
+		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg, hint: res.Fix}
 	}
 	if res.waitTimedOut {
 		// Submitted, not confirmed before --timeout ran out: never a retry.
-		return taskExitError{code: taskExitStillQueued, msg: "task not confirmed in time: " + msg}
+		return taskExitError{code: taskExitStillQueued, msg: "task not confirmed in time: " + msg, hint: res.Fix}
 	}
 	if res.waitInterrupted {
 		// Same contract as a queued timeout: submitted, not yet confirmed,
 		// and must not be started again.
-		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg}
+		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg, hint: res.Fix}
 	}
 	return nil
 }
@@ -483,6 +482,7 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 
 func (r taskResult) withCause(err error) taskResult {
 	r.cause = err
+	r.Fix = cmp.Or(r.Fix, ErrorHint(err))
 	return r
 }
 

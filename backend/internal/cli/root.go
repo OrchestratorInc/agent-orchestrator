@@ -44,6 +44,9 @@ func executeWithDeps(deps Deps, args []string) error {
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
 	cmd := NewRootCommand(deps)
+	if err := unknownCommandError(cmd, args); err != nil {
+		return err
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	var ue usageError
@@ -338,8 +341,8 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.CompletionOptions.DisableDefaultCmd = true
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return usageError{err}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return usageError{unknownFlagError(cmd, err)}
 	})
 
 	root.AddCommand(newDaemonCommand())
