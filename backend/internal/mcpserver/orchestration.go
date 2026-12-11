@@ -400,7 +400,28 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 }
 
 func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any, error) {
-	body := map[string]any{"parentSessionId": callerSession(), "senderSessionId": callerSession(), "kind": string(domain.KindSubagent)}
+	caller, parent := callerSession(), stringArg(args, "sessionId")
+	body := map[string]any{"senderSessionId": caller, "kind": string(domain.KindSubagent)}
+	switch {
+	case caller != "" && parent != "" && parent != caller:
+		return nil, errors.New("inside a session a subagent works for that session: leave sessionId out")
+	case caller != "":
+		parent = caller
+	case parent == "":
+		return nil, errors.New("sessionId is required outside a session: a subagent works for one. Use session_list, or start one with session_spawn")
+	default:
+		var target struct {
+			Session struct {
+				ProjectID string `json:"projectId"`
+			} `json:"session"`
+		}
+		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(parent, ""), nil, &target); err != nil {
+			return nil, err
+		}
+		// A token limited to projects has to name the one it reaches.
+		body["projectId"] = target.Session.ProjectID
+	}
+	body["parentSessionId"] = parent
 	for name, field := range map[string]string{
 		"task": "prompt", "agent": "harness", "model": "model", "effort": "effort", "isolation": "isolation", "requestId": "clientRequestId",
 	} {
@@ -420,6 +441,9 @@ func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any
 	out := keep(response.Session, "id", "harness", "model")
 	out["title"], out["status"] = response.Session["displayName"], "starting"
 	out["next"] = "You will be woken with its result. Do not wait or poll. Finish other work and end your turn."
+	if caller == "" {
+		out["next"] = "Call session_wait with its id, then session_read with limit 1, for its result."
+	}
 	return out, nil
 }
 

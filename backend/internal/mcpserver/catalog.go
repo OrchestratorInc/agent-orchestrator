@@ -549,7 +549,7 @@ var catalog = []catalogTool{
 		map[string]any{
 			"projectId": stringProp("Only sessions of this project."),
 			"active":    map[string]any{"type": "boolean", "description": "true: only sessions that are not terminated. false: only terminated sessions. Omit it for all."},
-			"kind":      enumProp("Only this kind.", "worker", "orchestrator"),
+			"kind":      enumProp("Only this kind. Subagents are listed only with subagent.", "worker", "orchestrator", "subagent"),
 			"limit":     intProp("Sessions per page. Defaults to 50.", 1, 100),
 			"cursor":    stringProp("nextCursor from the previous page."),
 		}, nil,
@@ -645,17 +645,18 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodGet, path: "automations/{automationId}/runs", query: []string{"limit"}}),
 
 	{
-		name: "subagent_start", title: "Start a subagent", act: true, session: true, alwaysLoad: true, gate: (*server).requireSpawn,
-		desc: "Starts a subagent on any installed agent or model. It works in this folder, sees uncommitted changes, and knows only the task: write a complete brief. " +
-			"It returns at once. You are woken with the subagent's final message, so do not wait or poll: finish other work and end your turn. " +
-			"Use session_send to follow up with a subagent and session_interrupt to stop it.",
+		name: "subagent_start", title: "Start a subagent", act: true, alwaysLoad: true, gate: (*server).requireSpawn,
+		desc: "Starts a subagent on any installed agent or model, for one session. It works in that session's folder, sees uncommitted changes, and knows only the task: write a complete brief. " +
+			"It returns at once. Inside a session you are woken with the subagent's final message, so do not wait or poll: finish other work and end your turn. " +
+			"Outside one, call session_wait and then session_read for it. Use session_send to follow up with a subagent and session_interrupt to stop it.",
 		props: map[string]any{
 			"task":      stringProp("The task, as a complete brief."),
-			"agent":     stringProp("Agent id from capabilities, for example claude-code or codex. Defaults to this session's agent."),
+			"sessionId": stringProp("Outside a session: the session it works for, from session_list or session_spawn. Inside one, leave it out."),
+			"agent":     stringProp("Agent id from capabilities, for example claude-code or codex. Defaults to the session's agent."),
 			"model":     stringProp("Model id from agent_models."),
 			"effort":    stringProp("Reasoning effort, when the agent has one."),
 			"title":     stringProp("A few words that name the task."),
-			"isolation": enumProp("shared (the default) works in this folder. worktree gives it its own checkout at this folder's commit, without uncommitted changes.", "shared", "worktree"),
+			"isolation": enumProp("shared (the default) works in the session's folder. worktree gives it its own checkout at that folder's commit, without uncommitted changes.", "shared", "worktree"),
 			"requestId": requestIDProp,
 		},
 		required: []string{"task"},

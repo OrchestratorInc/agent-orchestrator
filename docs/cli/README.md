@@ -436,16 +436,18 @@ claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
 codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
 ```
 
-For an agent that reads a JSON config:
+For an agent that reads a JSON config, such as Claude Desktop. A desktop app may
+not find `ao` by name; give its full path, from `which ao`:
 
 ```json
 { "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
 ```
 
-Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
-Orchestrator session acts as that session. The tools reach the Orchestrator on
-this machine, which must be running. They include `session_spawn`,
-`session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
+Without `AO_TOKEN` the agent can look, but the tools that start or change
+sessions refuse. An agent inside an Orchestrator session acts as that session.
+The tools reach the Orchestrator on this machine, which must be running. They
+include `session_spawn`, `subagent_start` (which takes the `sessionId` it works
+for), `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
 and `call` for the catalog actions that have no tool of their own. Tools that
 act on the calling session, such as `html_render`, `report` and
 `connector_propose`, are listed only inside a session. Every tool goes through the same catalog and grant check as
@@ -454,6 +456,9 @@ act on the calling session, such as `html_render`, `report` and
 ```text
 project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED)
 ```
+
+This works for an agent on the same machine. A web app that connects to MCP
+servers from its own cloud, such as Claude.ai, cannot reach `ao mcp`.
 
 `ao skills install` gives the same agent the `using-ao` skill, the guide to the
 `ao` commands that sessions started by the app already have. It writes

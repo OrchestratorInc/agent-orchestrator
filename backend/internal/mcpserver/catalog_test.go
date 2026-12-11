@@ -409,6 +409,31 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 	}
 }
 
+func TestAnOutsideAgentStartsASubagentForTheSessionItNames(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","projectId":"proj"}}`),
+		"POST /api/v1/sessions":     fixed(201, `{"session":{"id":"ao-9","harness":"codex","displayName":"Review"}}`),
+	})
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv("AO_TOKEN", testAgentToken)
+	if text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it"}); !isError || !strings.Contains(text, "sessionId is required") {
+		t.Fatalf("with no session: %s", text)
+	}
+	text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it", "sessionId": "ao-2"})
+	var body map[string]any
+	if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions").body), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"kind": "subagent", "parentSessionId": "ao-2", "senderSessionId": "", "projectId": "proj", "prompt": "review it"}
+	if isError || !reflect.DeepEqual(body, want) || !strings.Contains(text, "session_wait") {
+		t.Fatalf("posted %v, want %v; text = %s", body, want, text)
+	}
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	if text, isError := callTool(t, "subagent_start", map[string]any{"task": "review it", "sessionId": "ao-2"}); !isError {
+		t.Fatalf("a session started one for another session: %s", text)
+	}
+}
+
 func TestActToolIsRefusedOutsideASession(t *testing.T) {
 	daemon := startFakeDaemon(t, nil)
 	t.Setenv("AO_SESSION_ID", "")
