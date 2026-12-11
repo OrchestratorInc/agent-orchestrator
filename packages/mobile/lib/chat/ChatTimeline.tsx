@@ -513,7 +513,8 @@ function Timeline({
 	};
 	// A drag that let go at the top while a page was landing is held like any
 	// event from then, and no event may follow it (the list at rest). Once the
-	// stale window ends it is asked again, from where it now is.
+	// stale window ends it is asked again, from where it now is, unless a newer
+	// drag has started: that one asks from its own release.
 	const heldRelease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(heldRelease.current), []);
 	const loadOlderAfterLanding = ({ contentOffset, contentSize }: NativeScrollEvent) => {
@@ -1050,7 +1051,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
-							onScrollBeginDrag={() => { olderAskedAt.current = undefined; dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
