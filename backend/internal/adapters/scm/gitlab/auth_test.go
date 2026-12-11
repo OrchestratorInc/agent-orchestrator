@@ -200,6 +200,7 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 		for _, msg := range []string{
 			"You are not logged into any GitLab hosts\n",
 			"No GitLab instances have been authenticated with glab.\n",
+			"gitlab.com has not been authenticated with glab.\n",
 		} {
 			_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
 				return []byte(msg), errors.New("exit status 1")
@@ -218,6 +219,20 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 		}, nil)
 		if err == nil || errors.Is(err, ErrNoToken) {
 			t.Fatalf("expected retryable probe error, got %v", err)
+		}
+	})
+
+	t.Run("URL-form GITLAB_HOST matches normalized bare host in probe output", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "https://gitlab.internal:8443/sub")
+		t.Setenv("GLAB_HOST", "")
+		tok, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte("gitlab.internal:8443\n  ✓ Logged in to gitlab.internal:8443 as user\n  ✓ Token found: glpat-url-host\n"), nil
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if tok != "glpat-url-host" {
+			t.Fatalf("tok = %q, want glpat-url-host", tok)
 		}
 	})
 
@@ -333,7 +348,14 @@ func TestReadGLabConfigToken(t *testing.T) {
 	if err := os.WriteFile(xdgCfg, []byte("hosts:\n  gitlab.com:\n    token: glpat-xdg\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GITLAB_HOST", "https://gitlab.internal/group")
+	if got := readGLabConfigToken(cfgPath); got != "glpat-internal-oauth" {
+		t.Fatalf("URL-form GITLAB_HOST token = %q, want glpat-internal-oauth", got)
+	}
+	t.Setenv("GITLAB_HOST", "")
+
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	t.Setenv("XDG_CONFIG_HOME", xdgDir)
 	if got := glabConfigToken(); got != "glpat-legacy" {
 		t.Fatalf("glabConfigToken() = %q, want glpat-legacy", got)
