@@ -94,6 +94,7 @@ import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
+import { COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { useChatWorkspaceVideoSrc } from "./chat-image-source";
@@ -128,6 +129,8 @@ const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"
 const InsideMarkdownLink = createContext(false);
 /** Inside a file chip, code takes the chip's surface and colour, not its own. */
 const InsideFileChip = createContext(false);
+/** Inside a person's own message, where a session link reads as the chip the composer drew for it. */
+const UserMessageChips = createContext(false);
 /** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
 const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
@@ -644,6 +647,9 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
+	const userMessage = useContext(UserMessageChips);
+	// The chip's logo and a bare link's title come from the session list, read with a query client.
+	const canReadSessions = useContext(QueryClientContext) !== undefined;
 	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
 	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
 	const filePath = hrefTarget && onFileOpen
@@ -678,6 +684,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A session a person named in their own message keeps the chip it had in the composer.
+	const sessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
 	// A link to a workspace file reads as that file's chip, as its name in inline code does:
 	// the file's icon, then the link's words (its path, when it has none of its own).
 	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !linksImage(node));
@@ -739,9 +747,14 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			target="_blank"
 			rel="noreferrer noopener"
 			data-chat-chip={fileChip ? "" : undefined}
-			className={chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			data-message-token={sessionChip ? "session" : undefined}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5 align-middle") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
-			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
+			{sessionChip && route ? (
+				canReadSessions
+					? <LinkedSessionChipFace href={route} label={sessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					: <ComposerChipFace kind="session" value={route} label={sessionChip} />
+			) : chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
 				<FileChip path={filePath ?? openInFiles!}>
 					{/* The image scope keeps a linked image to one action: opening the file. */}
 					<ChatImageLinkScope>
@@ -1256,9 +1269,11 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 }) {
 	return (
 		<UserTextRenderer.Provider value={renderText}>
-			<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
-				{text}
-			</Markdown>
+			<UserMessageChips.Provider value>
+				<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
+					{text}
+				</Markdown>
+			</UserMessageChips.Provider>
 		</UserTextRenderer.Provider>
 	);
 });

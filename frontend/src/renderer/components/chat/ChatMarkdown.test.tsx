@@ -20,7 +20,7 @@ function render(ui: ReactElement, options?: RenderOptions) {
 		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
 	});
 }
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown, UserMarkdown } from "./ChatMarkdown";
 import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -35,7 +35,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -166,6 +166,26 @@ describe("ChatMarkdown", () => {
 		await userEvent.click(screen.getByRole("link", { name: "Worker" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+	});
+
+	it("draws a session a person named as the composer's session chip, and leaves an agent's a link", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", title: "Fix login redirect", provider: "codex" }] }];
+		const text = "compare with [Fix login](ao://sessions/project/session) and ao://sessions/project/session";
+		const { container, unmount } = renderWithQueries(
+			<ChatLinkProvider onSessionLinkOpen={vi.fn()}><UserMarkdown text={text} /></ChatLinkProvider>,
+		);
+		const chips = container.querySelectorAll('[data-message-token="session"]');
+		expect(chips).toHaveLength(2);
+		expect(chips[0]).toHaveTextContent("Fix login");
+		expect(chips[0]).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(chips[0]).toHaveAttribute("href", "ao://sessions/project/session");
+		// A bare link reads as the session's title, as the composer's chip did.
+		expect(chips[1]).toHaveTextContent("Fix login redirect");
+		unmount();
+
+		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
+		expect(agent.container.querySelector("[data-message-token]")).toBeNull();
+		expect(screen.getByRole("link", { name: "Fix login" })).not.toHaveClass("bg-interactive-active");
 	});
 
 	it("renders headings as headings rather than literal hashes", () => {

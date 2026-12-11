@@ -8,15 +8,43 @@ function SentText({ sessionId, text }: { sessionId: string; text: string }) {
 }
 
 describe("sent composer tokens", () => {
-	it("shows a sent @-file as a file chip with its Files-tree icon and the sent text", () => {
+	it("draws a sent @-file as the composer's chip: its name, with its path on hover", () => {
 		recordSentComposerTokens(sessionTokenScope("session-file-chip"), [
 			{ kind: "file", value: "src/example.ts", display: "example.ts", wire: "src/example.ts" },
 		]);
 		const { container } = render(<SentText sessionId="session-file-chip" text="Explain src/example.ts please" />);
 
 		const token = container.querySelector('[data-message-token="file"]');
-		expect(token).toHaveTextContent("src/example.ts");
-		expect(token?.querySelector("svg")).toHaveAttribute("data-file-icon", "typescript");
-		expect(container.textContent).toBe("Explain src/example.ts please");
+		expect(token).toHaveTextContent("example.ts");
+		expect(token).toHaveAttribute("title", "src/example.ts");
+		expect(token).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(token?.querySelector("svg")).not.toBeNull();
+		expect(container.textContent).toBe("Explain example.ts please");
+	});
+
+	it("draws a sent skill as the composer's skill chip", () => {
+		recordSentComposerTokens(sessionTokenScope("session-skill-chip"), [
+			{ kind: "skill", value: "review", display: "/review", wire: "/review" },
+		]);
+		const { container } = render(<SentText sessionId="session-skill-chip" text="/review the diff" />);
+
+		const token = container.querySelector('[data-message-token="skill"]');
+		expect(token).toHaveTextContent("/review");
+		expect(token).toHaveClass("bg-interactive-active", "text-logo-accent-text");
+		expect(token?.querySelector("svg")).not.toBeNull();
+		expect(token).not.toHaveAttribute("title");
+	});
+
+	it("draws a sent feature as the chip it was, by name, not the instruction it sent", () => {
+		const wire = "Check it in the Orchestrator Browser panel.";
+		recordSentComposerTokens(sessionTokenScope("session-feature-chip"), [
+			{ kind: "skill", value: "feature:browser", display: "Browser", wire },
+		]);
+		const { container } = render(<SentText sessionId="session-feature-chip" text={`Open the page. ${wire}`} />);
+
+		const token = container.querySelector('[data-message-token="skill"]');
+		expect(token).toHaveTextContent("Browser");
+		expect(token?.querySelector("svg")).not.toBeNull();
+		expect(container.textContent).toBe("Open the page. Browser");
 	});
 });
