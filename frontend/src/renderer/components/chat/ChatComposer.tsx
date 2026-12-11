@@ -2015,6 +2015,15 @@ export const ChatComposer = memo(function ChatComposer({
 			if (getChatComposerMutation(draftScope).pending || readChatSessionDraft(draftScope).composer.delivery) return;
 			const handoff = takeComposerHandoff(sessionId);
 			if (!handoff) return;
+			// A recalled message is only shown: the follow-up joins the draft held aside, which Down brings back.
+			const browse = historyBrowse.current;
+			if (browse) {
+				const saved = browse.draft.replace(/\s+$/, "");
+				const draft = saved ? `${saved}\n\n${handoff.text}` : handoff.text;
+				historyBrowse.current = { ...browse, draft };
+				persistComposerText(draft);
+				return;
+			}
 			const current = textRef.current.replace(/\s+$/, "");
 			const next = current ? `${current}\n\n${handoff.text}` : handoff.text;
 			textRef.current = next;
