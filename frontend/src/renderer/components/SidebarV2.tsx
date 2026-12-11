@@ -116,7 +116,7 @@ import { useShellMaybe } from "../lib/shell-context";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
-import { effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
 import {
 	ContextMenu,
 	ContextMenuContent,
@@ -1620,8 +1620,8 @@ export const SidebarV2 = memo(function SidebarV2({
 
 			{/* Footer: update rows on top, then the sidebar's one row of buttons:
 			    the app menu (account, Settings, Usage), then Automations,
-			    Artifacts, Threads and Mobile. No divider. Bottom spacing stays
-			    inside the footer so there is no empty strip beneath it. */}
+			    Artifacts, Threads, Mobile and Settings. No divider. Bottom spacing
+			    stays inside the footer so there is no empty strip beneath it. */}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1674,6 +1674,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenArtifacts={selection.goArtifacts}
 							onOpenAutomations={selection.goAutomations}
 							onOpenThreads={threads.supported ? selection.goThreads : undefined}
+							onOpenSettings={() => selection.goGlobalSettings()}
 							threadsActive={selection.isThreads}
 							threadsUnread={threads.count}
 							devices={<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />}
@@ -3573,12 +3574,14 @@ function useSessionDropTarget(folderId: string | null, enabled: boolean) {
 function SidebarStripButton({
 	label,
 	active = false,
+	shortcut,
 	badge = false,
 	children,
 	...props
 }: Omit<React.ComponentProps<typeof Button>, "children"> & {
 	label: string;
 	active?: boolean;
+	shortcut?: AppShortcutId;
 	/** A small dot for unread things behind the button. */
 	badge?: boolean;
 	children: ReactNode;
@@ -3600,7 +3603,7 @@ function SidebarStripButton({
 					{badge ? <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-working" /> : null}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="top">{label}</TooltipContent>
+			<TooltipContent shortcut={shortcut} side="top">{label}</TooltipContent>
 		</Tooltip>
 	);
 }
@@ -3613,6 +3616,7 @@ function SidebarNavStrip({
 	threadsActive,
 	threadsUnread,
 	onOpenThreads,
+	onOpenSettings,
 	devices,
 	leading,
 }: {
@@ -3624,7 +3628,8 @@ function SidebarNavStrip({
 	threadsUnread: number;
 	/** Absent until the control plane has the threads view. */
 	onOpenThreads?: () => void;
-	/** The Devices menu (paired phones, pairing, Stay Awake), at the row's end. */
+	onOpenSettings: () => void;
+	/** The Devices menu (paired phones, pairing, Stay Awake), just before Settings. */
 	devices?: ReactNode;
 	/** The app menu (account, Settings, Usage) at the row's start. */
 	leading?: ReactNode;
@@ -3651,6 +3656,9 @@ function SidebarNavStrip({
 				</SidebarStripButton>
 			) : null}
 			{devices}
+			<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={onOpenSettings} shortcut="open-settings">
+				<Settings aria-hidden="true" />
+			</SidebarStripButton>
 		</div>
 	);
 }
