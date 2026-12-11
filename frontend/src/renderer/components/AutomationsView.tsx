@@ -442,7 +442,7 @@ export function AutomationsView() {
 			</ScrollArea.Root>
 			{selected?.cloud ? (
 				<CloudAutomationDetails key={selected.key} item={selected.cloud} userId={cloud.userId} sessionTerminated={sessionTerminated} projectName={projectName(selected.projectId)} busy={updateCloud.isPending}
-					onClose={closeDetails} onEdit={() => setCloudEditTarget(selected.cloud ?? null)} onDelete={() => setDeleteTarget(selected)} onError={setActionError}
+					onClose={closeDetails} onEdit={() => setCloudEditTarget({ ...selected.cloud! })} onDelete={() => setDeleteTarget(selected)} onError={setActionError}
 					onToggle={(enabled) => updateCloud.mutateAsync({ id: selected.cloud!.id, body: { enabled } })} />
 			) : selected?.local ? (
 				<AutomationDetails key={selected.key} item={selected.local} projectName={projectName(selected.projectId)} busy={update.isPending}
@@ -468,7 +468,7 @@ export function AutomationsView() {
 				// an unchanged save must not rebind it.
 				const { runsOn: _runsOn, projectId: _projectId, timezone: _timezone, ...body } = input;
 				if (Object.keys(body).length > 0) await updateCloud.mutateAsync({ id: cloudEditTarget.id, body });
-				setCloudEditTarget(null);
+				setCloudEditTarget((current) => current === cloudEditTarget ? null : current);
 			}} />
 			<ConfirmDialog open={Boolean(deleteTarget)} title={t("automations.delete.title")} description={t("automations.delete.description", { name: deleteTarget?.displayName })} confirmLabel={t("automations.delete.confirm")} destructive busy={remove.isPending || removeCloud.isPending} error={deleteTarget?.cloud ? cloudAutomationErrorMessage(removeCloud.error, t) : remove.error?.message ?? null} onOpenChange={(open) => { if (!open) { setDeleteTarget(null); removeCloud.reset(); } }} onConfirm={() => {
 				if (!deleteTarget) return;

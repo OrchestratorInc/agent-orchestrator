@@ -1616,6 +1616,29 @@ describe("AO Cloud automations", () => {
 		expect(within(details).queryByText("Running")).not.toBeInTheDocument();
 	});
 
+	it("keeps a newer edit open when a previous account's save finishes", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAutomations = [{ ...cloudAutomation, canEdit: true, latestRun: settled }];
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => { finish = resolve; });
+		mocks.updateCloud.mockReturnValueOnce(pending);
+		const view = renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		await user.type(screen.getByRole("textbox", { name: "Name" }), " first");
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+		expect(mocks.updateCloud).toHaveBeenCalledOnce();
+
+		mocks.cloudAccountId = "account-2";
+		view.rerender(<AutomationsView />);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		await user.type(screen.getByRole("textbox", { name: "Name" }), " second");
+		await act(async () => { finish(); await pending; });
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Nightly debt second");
+	});
+
 	it("edits a called Cloud automation's hook fields, sending only what changed", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
