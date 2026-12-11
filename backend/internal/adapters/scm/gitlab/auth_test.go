@@ -210,6 +210,17 @@ func TestGLabAuthTokenClassification(t *testing.T) {
 		}
 	})
 
+	t.Run("non-zero exit with token for another host does not leak across hosts", func(t *testing.T) {
+		t.Setenv("GITLAB_HOST", "")
+		t.Setenv("GLAB_HOST", "")
+		_, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
+			return []byte("gitlab.internal\n  ✓ Token found: glpat-internal-only\ngitlab.com\n  x failed\n"), errors.New("exit status 1")
+		}, nil)
+		if err == nil || errors.Is(err, ErrNoToken) {
+			t.Fatalf("expected retryable probe error, got %v", err)
+		}
+	})
+
 	t.Run("non-zero exit with token in output still yields token", func(t *testing.T) {
 		tok, err := glabAuthTokenWith(context.Background(), func(context.Context) ([]byte, error) {
 			return []byte("✓ Token found: glpat-from-stderr\n! another host failed"), errors.New("exit status 1")
@@ -300,8 +311,31 @@ func TestReadGLabConfigToken(t *testing.T) {
 	// GLAB_CONFIG_DIR acts as an exclusive override.
 	overrideDir := filepath.Join(dir, "override")
 	t.Setenv("GLAB_CONFIG_DIR", overrideDir)
-	paths := glabConfigPaths()
-	if len(paths) != 1 || paths[0] != filepath.Join(overrideDir, "config.yml") {
-		t.Fatalf("glabConfigPaths with GLAB_CONFIG_DIR = %v", paths)
+	if got := effectiveGLabConfigPath(); got != filepath.Join(overrideDir, "config.yml") {
+		t.Fatalf("effectiveGLabConfigPath with GLAB_CONFIG_DIR = %q", got)
+	}
+
+	// Legacy ~/.config/glab-cli/config.yml takes precedence over XDG_CONFIG_HOME without merging.
+	t.Setenv("GLAB_CONFIG_DIR", "")
+	homeDir := filepath.Join(dir, "home")
+	xdgDir := filepath.Join(dir, "xdg")
+	legacyCfg := filepath.Join(homeDir, ".config", "glab-cli", "config.yml")
+	xdgCfg := filepath.Join(xdgDir, "glab-cli", "config.yml")
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(xdgCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("hosts:\n  gitlab.com:\n    token: glpat-legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(xdgCfg, []byte("hosts:\n  gitlab.com:\n    token: glpat-xdg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", homeDir)
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+	if got := glabConfigToken(); got != "glpat-legacy" {
+		t.Fatalf("glabConfigToken() = %q, want glpat-legacy", got)
 	}
 }
