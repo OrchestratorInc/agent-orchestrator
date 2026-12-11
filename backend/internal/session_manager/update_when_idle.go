@@ -119,7 +119,7 @@ func (m *Manager) SessionRuntimeEnv(ctx context.Context, rec domain.SessionRecor
 	if err != nil {
 		return nil, err
 	}
-	return m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	return m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness, project.Config.EnvRemove)
 }
 
 // terminalResumesNatively reports whether a terminal stopped for an update
@@ -143,7 +143,7 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 	// Adapters that look the conversation up through the CLI need the
 	// session's environment: a project-level credential or profile reaches the
 	// session, not the daemon. No browser capability is issued for a probe.
-	probeEnv, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	probeEnv, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness, project.Config.EnvRemove)
 	if err != nil {
 		return false
 	}
@@ -154,7 +154,7 @@ func (m *Manager) terminalResumesNatively(ctx context.Context, rec domain.Sessio
 	if err != nil || !ok {
 		return false
 	}
-	env, _, err := m.launchRuntimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	env, _, err := m.launchRuntimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness, project.Config.EnvRemove)
 	if err != nil {
 		return false
 	}

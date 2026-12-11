@@ -44,6 +44,7 @@ type LaunchConfig struct {
 	DataDir         string
 	WorkspacePath   string
 	Env             map[string]string
+	EnvRemove       []string
 	Model           string
 	Permissions     ports.PermissionMode
 	SystemPrompt    string
@@ -629,8 +630,9 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 	launchCfg := LaunchConfig{
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
-		Env:   cfg.Env,
-		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		Env:       cfg.Env,
+		EnvRemove: cfg.EnvRemove,
+		Model:     cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		DisableTools:      cfg.DisableTools,
 		ReadOnly:          cfg.ReadOnly,
 		ProviderScopeID:   cfg.ProviderScopeID,
@@ -800,8 +802,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 	launchCfg := LaunchConfig{
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
-		Env:   cfg.Env,
-		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		Env:       cfg.Env,
+		EnvRemove: cfg.EnvRemove,
+		Model:     cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
 		ReadOnly:        cfg.ReadOnly,
 		ProviderScopeID: cfg.ProviderScopeID,
 		ReconnectOnly:   cfg.ReconnectOnly,
@@ -1286,7 +1289,7 @@ func (d *Driver) connectProcess(
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
 			return persistenthost.PreparedProvider{
-				Env:  processenv.Merge(launch.Env),
+				Env:  processenv.Merge(launch.Env, cfg.EnvRemove),
 				Argv: append([]string{launch.Command}, launch.Args...),
 			}, nil
 		},

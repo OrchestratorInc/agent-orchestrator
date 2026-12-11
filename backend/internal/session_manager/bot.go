@@ -89,15 +89,16 @@ func (m *Manager) isBotSession(rec domain.SessionRecord) bool {
 // and bot sessions (Terminal UI, interface and agent switches) read it, so a
 // bot worker launches the same way in either interface.
 type launchSource struct {
-	env map[string]string
-	bot *SessionSource
+	env       map[string]string
+	envRemove []string
+	bot       *SessionSource
 }
 
 // launchSourceFor resolves rec's launch source. project is rec's loaded
 // project, empty for a bot session.
 func (m *Manager) launchSourceFor(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (launchSource, error) {
 	if !m.isBotSession(rec) {
-		return launchSource{env: project.Config.Env}, nil
+		return launchSource{env: project.Config.Env, envRemove: project.Config.EnvRemove}, nil
 	}
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
@@ -116,7 +117,7 @@ func (l launchSource) tag(env map[string]string) map[string]string {
 
 // sourceRuntimeEnv is runtimeEnvForHarness for rec's launch source.
 func (m *Manager) sourceRuntimeEnv(rec domain.SessionRecord, l launchSource, harness domain.AgentHarness) (map[string]string, error) {
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, l.env, harness)
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, l.env, harness, l.envRemove)
 	return l.tag(env), err
 }
 

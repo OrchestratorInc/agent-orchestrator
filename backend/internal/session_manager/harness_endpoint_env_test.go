@@ -32,7 +32,7 @@ func TestRuntimeEnvAppliesCustomHarnessEndpoint(t *testing.T) {
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
-	claude, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code")
+	claude, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +43,12 @@ func TestRuntimeEnvAppliesCustomHarnessEndpoint(t *testing.T) {
 		t.Fatalf("ANTHROPIC_API_KEY = %q (set=%v), want blanked beside the endpoint token", value, ok)
 	}
 
-	project, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_MODEL": "project-model"}, "", "claude-code")
+	project, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_MODEL": "project-model"}, "", "claude-code", nil)
 	if err != nil || project["ANTHROPIC_MODEL"] != "project-model" {
 		t.Fatalf("project env must win: model=%q err=%v", project["ANTHROPIC_MODEL"], err)
 	}
 
-	goose, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "goose")
+	goose, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "goose", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestRuntimeEnvKeepsAccountKeyAwayFromCustomEndpoint(t *testing.T) {
 			logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 			agentAccounts: savedAPIKeyAccount{},
 		}
-		env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code")
+		env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,7 +98,7 @@ func TestRuntimeEnvKeepsAccountKeyAwayFromCustomEndpoint(t *testing.T) {
 		}
 		// A same-origin project URL keeps its value through the account step.
 		const projectURL = "https://gateway.example.com/v2"
-		project, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": projectURL}, "", "claude-code")
+		project, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": projectURL}, "", "claude-code", nil)
 		if err != nil || project["ANTHROPIC_BASE_URL"] != projectURL {
 			t.Fatalf("%s: project base URL = %q, err=%v", style, project["ANTHROPIC_BASE_URL"], err)
 		}
@@ -127,7 +127,7 @@ func TestRuntimeEnvKeepsCaseVariantProjectEndpointKey(t *testing.T) {
 		agentAccounts: savedAPIKeyAccount{},
 	}
 	const projectURL = "https://gateway.example.com/v2"
-	env, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"anthropic_base_url": projectURL}, "", "claude-code")
+	env, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"anthropic_base_url": projectURL}, "", "claude-code", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestRuntimeEnvClearsSetupTokenForCustomEndpoint(t *testing.T) {
 		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		agentAccounts: setupTokenAccount{home: home},
 	}
-	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code")
+	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "claude-code", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,18 +209,18 @@ func TestRuntimeEnvKeepsEndpointKeyPairedWithItsURL(t *testing.T) {
 	}
 	launch := func(projectEnv map[string]string) map[string]string {
 		t.Helper()
-		env, err := manager.runtimeEnvChecked("session", "project", "", projectEnv, "", "claude-code")
+		env, err := manager.runtimeEnvChecked("session", "project", "", projectEnv, "", "claude-code", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return env
 	}
 
-	urlOnly, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": "https://other.example.net"}, "", "claude-code")
+	urlOnly, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": "https://other.example.net"}, "", "claude-code", nil)
 	if !errors.Is(err, harnessendpoint.ErrIncompleteOverride) || urlOnly != nil {
 		t.Fatalf("a project gateway without its own key must stop the launch: env=%t err=%v", urlOnly != nil, err)
 	}
-	if _, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": "https://other.example.net"}, domain.HarnessClaudeCode); !errors.Is(err, harnessendpoint.ErrIncompleteOverride) {
+	if _, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", map[string]string{"ANTHROPIC_BASE_URL": "https://other.example.net"}, domain.HarnessClaudeCode, nil); !errors.Is(err, harnessendpoint.ErrIncompleteOverride) {
 		t.Fatalf("terminal launch must stop on an incomplete override: %v", err)
 	}
 
@@ -255,7 +255,7 @@ func TestRuntimeEnvKeepsCompleteProjectGatewayOverBoundAccount(t *testing.T) {
 	env, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{
 		"ANTHROPIC_BASE_URL":   "https://other.example.net",
 		"ANTHROPIC_AUTH_TOKEN": "sk-project",
-	}, "", "claude-code")
+	}, "", "claude-code", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestRuntimeEnvAppliesCodexEndpoint(t *testing.T) {
 		executable: func() (string, error) { return filepath.Join(dir, "ao"), nil },
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex")
+	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestRuntimeEnvCanonicalizesCodexEndpointOverridesOnWindows(t *testing.T) {
 		"codex_api_key":      "sk-native",
 		"codex_access_token": "native-token",
 	}
-	env, err := manager.runtimeEnvForHarness("session", "project", "", project, domain.HarnessCodex)
+	env, err := manager.runtimeEnvForHarness("session", "project", "", project, domain.HarnessCodex, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,10 +357,10 @@ func TestRuntimeEnvStopsLaunchOnBrokenEndpointBeforeResolvingAccount(t *testing.
 		agentAccounts: accounts,
 	}
 	path := writeBrokenCodexEndpoint(t, dir)
-	if env, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", nil, domain.HarnessCodex); err == nil || env != nil {
+	if env, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", nil, domain.HarnessCodex, nil); err == nil || env != nil {
 		t.Fatalf("broken endpoint must stop terminal launch, got a usable env=%t, err=%v", env != nil, err)
 	}
-	if env, err := manager.chatPreflightEnv(ports.SpawnConfig{Harness: domain.HarnessCodex}, nil); err == nil || env != nil {
+	if env, err := manager.chatPreflightEnv(ports.SpawnConfig{Harness: domain.HarnessCodex}, nil, nil); err == nil || env != nil {
 		t.Fatalf("broken endpoint must stop Chat admission, got a usable env=%t, err=%v", env != nil, err)
 	}
 	if len(accounts.ids) != 0 {
@@ -370,7 +370,7 @@ func TestRuntimeEnvStopsLaunchOnBrokenEndpointBeforeResolvingAccount(t *testing.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if env, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", nil, domain.HarnessCodex); err != nil || env == nil {
+	if env, _, err := manager.launchRuntimeEnvForHarness("session", "project", "", nil, domain.HarnessCodex, nil); err != nil || env == nil {
 		t.Fatalf("missing endpoint must allow native launch, got env=%t, err=%v", env != nil, err)
 	}
 }
@@ -421,7 +421,7 @@ func TestRuntimeEnvKeepsClearedVariablesBlankOverProjectEnv(t *testing.T) {
 	env, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{
 		"CLAUDE_CODE_USE_BEDROCK": "1",
 		"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-project",
-	}, "", "claude-code")
+	}, "", "claude-code", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +453,7 @@ func TestRuntimeEnvStopsOnConflictingCaseVariantsOfTheEndpointURL(t *testing.T) 
 	_, err := manager.runtimeEnvChecked("session", "project", "", map[string]string{
 		"ANTHROPIC_BASE_URL": "https://gateway.example.com",
 		"anthropic_base_url": "https://other.example.net",
-	}, "", "claude-code")
+	}, "", "claude-code", nil)
 	if !errors.Is(err, harnessendpoint.ErrIncompleteOverride) {
 		t.Fatalf("err = %v, want the launch stopped on conflicting spellings", err)
 	}

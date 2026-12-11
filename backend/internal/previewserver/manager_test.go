@@ -93,7 +93,7 @@ func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
 
-	status, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
+	status, err := manager.Start(context.Background(), "ao-1", workspace, "", nil, nil)
 	if err != nil {
 		t.Fatalf("Start: %v\nstatus=%+v", err, status)
 	}
@@ -126,11 +126,11 @@ func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
 
-	first, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
+	first, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := manager.Start(context.Background(), domain.SessionID("ao-2"), workspace, "", nil)
+	second, err := manager.Start(context.Background(), domain.SessionID("ao-2"), workspace, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
 		gotStatus <- s
 	})
 
-	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
+	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil, nil)
 	if err != nil {
 		t.Fatalf("Start: %v\nstatus=%+v", err, status)
 	}
@@ -197,7 +197,7 @@ func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
 
-	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
+	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil, nil)
 	if err != nil {
 		t.Fatalf("Start: %v\nstatus=%+v", err, status)
 	}
@@ -226,13 +226,13 @@ func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
 	manager := New(nil)
 	t.Cleanup(manager.Close)
 
-	_, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
+	_, err := manager.Start(context.Background(), "ao-1", workspace, "", nil, nil)
 	var serviceErr Error
 	if !errors.As(err, &serviceErr) || serviceErr.Code != "PREVIEW_CONFIGURATION_REQUIRED" {
 		t.Fatalf("error = %#v, want PREVIEW_CONFIGURATION_REQUIRED", err)
 	}
 
-	status, err := manager.Start(context.Background(), "ao-1", workspace, "api", nil)
+	status, err := manager.Start(context.Background(), "ao-1", workspace, "api", nil, nil)
 	if err != nil {
 		t.Fatalf("named Start: %v", err)
 	}
@@ -245,13 +245,13 @@ func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
 func TestManagerRejectsMissingConfigAndNonLoopbackURL(t *testing.T) {
 	manager := New(nil)
 	t.Cleanup(manager.Close)
-	_, err := manager.Start(context.Background(), "ao-1", t.TempDir(), "", nil)
+	_, err := manager.Start(context.Background(), "ao-1", t.TempDir(), "", nil, nil)
 	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_NOT_FOUND")
 
 	cfg := helperConfiguration("web", TargetApp)
 	cfg.URL = "https://example.com:${PORT}/"
 	workspace := writeLaunchFile(t, []Configuration{cfg})
-	_, err = manager.Start(context.Background(), "ao-1", workspace, "", nil)
+	_, err = manager.Start(context.Background(), "ao-1", workspace, "", nil, nil)
 	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_INVALID")
 }
 
@@ -299,6 +299,7 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 			"AO_BROWSER_RUNTIME_TOKEN=runtime-secret",
 		},
 		map[string]string{"PROJECT_TOKEN": "shared", "PUBLIC_FLAG": "project", "LITERAL": "${PORT}"},
+		nil,
 		map[string]string{"PUBLIC_FLAG": "enabled", "EXPANDED": "${PORT}"},
 		"session-1",
 		4173,
@@ -314,6 +315,32 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 	}
 	if strings.Contains(joined, "PUBLIC_FLAG=project") {
 		t.Fatalf("preview config did not override project env: %v", env)
+	}
+}
+
+// A configured removal deletes the name from both sources a dev server could
+// inherit it from — the ambient daemon base, the project map, and an explicit
+// configured value for the same name (removals run after the configured map
+// is merged). Only AO's own pins win.
+func TestPreviewEnvironmentAppliesRemovalsToBaseAndProject(t *testing.T) {
+	env := previewEnvironment(
+		[]string{"PATH=/usr/bin", "HOME=/home/test", "HTTP_PROXY=http://ambient:1", "KEEP_ME=yes"},
+		map[string]string{"HTTP_PROXY": "http://project:1", "STALE_TOKEN": "leak", "KEEP_ME": "yes"},
+		[]string{"HTTP_PROXY", "STALE_TOKEN"},
+		map[string]string{"HTTP_PROXY": "http://configured:1"},
+		"session-9",
+		4173,
+	)
+	joined := strings.Join(env, "\n")
+	for _, banned := range []string{"http://ambient:1", "http://project:1", "STALE_TOKEN=leak", "HTTP_PROXY="} {
+		if strings.Contains(joined, banned) {
+			t.Fatalf("preview env kept removed value %q: %v", banned, env)
+		}
+	}
+	for _, want := range []string{"PATH=/usr/bin", "HOME=/home/test", "KEEP_ME=yes"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("preview env missing %q: %v", want, env)
+		}
 	}
 }
 

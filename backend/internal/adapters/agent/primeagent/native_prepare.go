@@ -247,7 +247,8 @@ func runPrimeNativeFork(ctx context.Context, binary, workingDir string, env map[
 	cmd.Dir = workingDir
 	// Direct RPC startup has no login shell. Apply every explicit override,
 	// including clears, with the same semantics for every provider.
-	cmd.Env = slices.DeleteFunc(processenv.Merge(env), func(entry string) bool {
+	// Daemon-side fork helper: no project removal list applies here.
+	cmd.Env = slices.DeleteFunc(processenv.Merge(env, nil), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		value, explicit := env[key]
 		return explicit && value == ""

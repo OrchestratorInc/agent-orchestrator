@@ -49,12 +49,46 @@ func (s *scriptedBrowserCapabilities) Issue(id domain.SessionID) (string, string
 	return issue.token, issue.verifier, issue.err
 }
 
+func TestSpawnEnvRemovesProjectVars(t *testing.T) {
+	env := spawnEnv("mer-1", "mer", "issue-9", "/data", map[string]string{
+		"STALE_TOKEN": "leak",
+		"KEEP_ME":     "yes",
+	}, []string{"STALE_TOKEN"})
+	if _, ok := env["STALE_TOKEN"]; ok {
+		t.Fatal("configured removal did not strip STALE_TOKEN")
+	}
+	if env["KEEP_ME"] != "yes" {
+		t.Fatalf("KEEP_ME = %q, want untouched project variable", env["KEEP_ME"])
+	}
+}
+
+func TestSpawnEnvRemovalCannotStripProtectedPins(t *testing.T) {
+	env := spawnEnv("mer-1", "mer", "issue-9", "/data", map[string]string{}, []string{
+		EnvSessionID, EnvProjectID, EnvDataDir,
+	})
+	if env[EnvSessionID] != "mer-1" || env[EnvProjectID] != "mer" || env[EnvDataDir] != "/data" {
+		t.Fatalf("protected pins stripped by envRemove: %v", env)
+	}
+}
+
+func TestRuntimeEnvRemovalCannotStripPATHPin(t *testing.T) {
+	manager := &Manager{
+		dataDir:    "/data",
+		executable: func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	env := manager.runtimeEnv("mer-1", "mer", "", nil, []string{"PATH"})
+	if env["PATH"] == "" {
+		t.Fatal("PATH pin stripped by envRemove")
+	}
+}
+
 func TestSpawnEnvProjectVarsCannotOverrideInternal(t *testing.T) {
 	env := spawnEnv("mer-1", "mer", "issue-9", "/data", map[string]string{
 		"FOO":        "bar",
 		EnvSessionID: "hacked", // a project must not override AO-internal vars
 		EnvProjectID: "hacked",
-	})
+	}, nil)
 	if env["FOO"] != "bar" {
 		t.Fatalf("FOO = %q, want bar", env["FOO"])
 	}
@@ -70,7 +104,7 @@ func TestSpawnEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) {
 	env := spawnEnvForOS("mer-1", "mer", "issue-9", `C:\ao`, map[string]string{
 		"ao_session_id": "hacked",
 		"buildMode":     "production",
-	}, true)
+	}, nil, true)
 	if _, ok := env["ao_session_id"]; ok {
 		t.Fatal("case variant of protected AO_SESSION_ID survived")
 	}
@@ -89,11 +123,11 @@ func TestRuntimeEnvIncludesSavedProviderKeysAndProjectOverride(t *testing.T) {
 		executable: func() (string, error) { return filepath.Join(dir, "ao"), nil },
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	base := manager.runtimeEnv("session", "project", "", nil)
+	base := manager.runtimeEnv("session", "project", "", nil, nil)
 	if base["OPENAI_API_KEY"] != "device-secret" {
 		t.Fatal("saved device provider key was not passed to the harness")
 	}
-	project := manager.runtimeEnv("session", "project", "", map[string]string{"OPENAI_API_KEY": "project-secret"})
+	project := manager.runtimeEnv("session", "project", "", map[string]string{"OPENAI_API_KEY": "project-secret"}, nil)
 	if project["OPENAI_API_KEY"] != "project-secret" {
 		t.Fatal("project-specific provider key did not override the device default")
 	}
@@ -117,14 +151,57 @@ func TestRuntimeEnvKeepsAUserExportedKeyForAHarnessThatMustNotGetAOs(t *testing.
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	// Codex never claimed AO's key, so it gets the user's own value back.
-	codex, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex")
+	codex, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex", nil)
 	if err != nil || codex["OPENAI_API_KEY"] != "user-exported" {
 		t.Fatalf("codex OPENAI_API_KEY=%q err=%v", codex["OPENAI_API_KEY"], err)
 	}
 	// Other harnesses still receive AO's saved key.
-	goose, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "goose")
+	goose, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "goose", nil)
 	if err != nil || goose["OPENAI_API_KEY"] != "ao-saved" {
 		t.Fatalf("goose OPENAI_API_KEY=%q err=%v", goose["OPENAI_API_KEY"], err)
+	}
+}
+
+// A configured removal must survive the launch-environment assembly: neither
+// AO's saved key nor the withheld user-exported original may reappear for a
+// name the project asked to strip, and the tombstone helper used by the
+// native-config lookups must not clobber explicit overrides.
+func TestRuntimeEnvRemovalSurvivesProviderKeyAndWithheldRestoration(t *testing.T) {
+	dir := t.TempDir()
+	if err := providerkeys.Save(t.Context(), dir, "OPENAI_API_KEY", "ao-saved"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENAI_API_KEY", "user-exported")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
+	if err := providerkeys.ExportForProbes("OPENAI_API_KEY", "ao-saved"); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{
+		dataDir:    dir,
+		executable: func() (string, error) { return filepath.Join(dir, "ao"), nil },
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex", []string{"OPENAI_API_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, present := env["OPENAI_API_KEY"]; present {
+		t.Fatalf("removed OPENAI_API_KEY returned as %q; want absent from the launch env", value)
+	}
+	// The native-config lookup helper tombstones the removed name for consumers
+	// that would otherwise fall back to the daemon environment, and leaves an
+	// explicit override alone.
+	lookup := envWithRemovedBlanked(env, []string{"CLAUDE_CONFIG_DIR"})
+	if value, ok := lookup["CLAUDE_CONFIG_DIR"]; !ok || value != "" {
+		t.Fatalf("lookup tombstone = %q present=%v, want an explicit empty entry", value, ok)
+	}
+	lookup["CLAUDE_CONFIG_DIR"] = filepath.Join(dir, "account")
+	if value := envWithRemovedBlanked(lookup, []string{"CLAUDE_CONFIG_DIR"})["CLAUDE_CONFIG_DIR"]; value != filepath.Join(dir, "account") {
+		t.Fatalf("explicit override was blanked by the tombstone helper: %q", value)
+	}
+	// A name the project keeps is untouched by the removal list.
+	if env["PATH"] == "" {
+		t.Fatal("PATH disappeared though the removal list did not name it")
 	}
 }
 
@@ -135,7 +212,7 @@ func TestRuntimeEnvInjectsBrowserCapability(t *testing.T) {
 		executable:          func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
 		logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	env, verifier, err := manager.launchRuntimeEnv("mer-1", "mer", "", nil)
+	env, verifier, err := manager.launchRuntimeEnv("mer-1", "mer", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +233,7 @@ func TestRuntimeEnvClearsDaemonBrowserRuntimeSecrets(t *testing.T) {
 	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
 		EnvBrowserRuntimeToken:      "runtime-secret",
 		EnvBrowserRuntimeTokenStdin: "1",
-	})
+	}, nil)
 	if env[EnvBrowserRuntimeToken] != "" || env[EnvBrowserRuntimeTokenStdin] != "" {
 		t.Fatalf("daemon browser runtime credentials leaked to worker: token=%q stdin=%q", env[EnvBrowserRuntimeToken], env[EnvBrowserRuntimeTokenStdin])
 	}
@@ -184,7 +261,7 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 		"ao_browser_runtime_token":       "runtime-secret",
 		"ao_browser_runtime_token_stdin": "1",
 		"buildMode":                      "production",
-	})
+	}, nil)
 
 	for _, key := range []string{
 		"Path",
@@ -225,7 +302,7 @@ func TestRuntimeEnvPinsHooksToDaemonRunFile(t *testing.T) {
 	}
 	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
 		"AO_RUN_FILE": "/project/cannot-redirect-hooks.json",
-	})
+	}, nil)
 	if got, want := env["AO_RUN_FILE"], daemonRunFile; got != want {
 		t.Fatalf("AO_RUN_FILE = %q, want daemon run-file %q", got, want)
 	}
@@ -1452,7 +1529,7 @@ func TestRuntimeEnvInjectsAgentBrowserConfigOnRemoteHosts(t *testing.T) {
 	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
 		EnvAgentBrowserURL:   "http://hacked:1",
 		EnvAgentBrowserToken: "project-secret",
-	})
+	}, nil)
 	if env[EnvAgentBrowserURL] != "http://127.0.0.1:8080" {
 		t.Fatalf("agent browser url = %q, want daemon-configured service", env[EnvAgentBrowserURL])
 	}
@@ -1472,7 +1549,7 @@ func TestRuntimeEnvOmitsAgentBrowserConfigOnDesktopHosts(t *testing.T) {
 	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
 		EnvAgentBrowserURL:   "http://project-supplied:8080",
 		EnvAgentBrowserToken: "project-secret",
-	})
+	}, nil)
 	if value, ok := env[EnvAgentBrowserURL]; ok && value != "" {
 		t.Fatalf("%s = %q on a desktop host; project env must not select a remote browser", EnvAgentBrowserURL, value)
 	}

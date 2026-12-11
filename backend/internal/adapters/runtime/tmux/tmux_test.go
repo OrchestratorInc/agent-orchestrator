@@ -756,6 +756,50 @@ func TestLaunchKeepsEnvironmentValuesOutOfTmuxArgv(t *testing.T) {
 	})
 }
 
+func TestBuildLaunchCommandUnsetsRemovedEnv(t *testing.T) {
+	launchCmd := buildLaunchCommand(ports.RuntimeConfig{
+		WorkspacePath: "/tmp/ws",
+		Argv:          []string{"myagent"},
+		Env: map[string]string{
+			"PINNED": "survives",
+		},
+		EnvRemove: []string{"Z_STALE", "A_STALE", "PINNED"},
+	}, "/tmp/env", "/bin/sh")
+	// Ambient-only names are unset (sorted); a removed name that is also a
+	// configured value is a pin — the environment file re-exports it, so it is
+	// not unset.
+	if !strings.Contains(launchCmd, "unset 'A_STALE' 'Z_STALE'; ") {
+		t.Fatalf("launch command missing ambient unsets in: %q", launchCmd)
+	}
+	if strings.Contains(launchCmd, "unset 'PINNED'") {
+		t.Fatalf("pinned name was unset despite being configured: %q", launchCmd)
+	}
+	if script := launchEnvScript(ports.RuntimeConfig{
+		WorkspacePath: "/tmp/ws",
+		Argv:          []string{"myagent"},
+		Env: map[string]string{
+			"PINNED": "survives",
+		},
+		EnvRemove: []string{"Z_STALE", "A_STALE", "PINNED"},
+	}); !strings.Contains(script, "export PINNED='survives'\n") {
+		t.Fatalf("launch environment does not re-export the pinned removal: %q", script)
+	}
+}
+
+func TestCreateRejectsInvalidRemovedEnvName(t *testing.T) {
+	r, fr := newTestRuntime(0)
+	fr.outputs = [][]byte{nil, []byte("/tmp/ws\n"), nil, nil, nil, nil, nil}
+	_, err := r.Create(context.Background(), ports.RuntimeConfig{
+		SessionID:     "sess-1",
+		WorkspacePath: "/tmp/ws",
+		Argv:          []string{"myagent"},
+		EnvRemove:     []string{"BAD KEY"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid env name") {
+		t.Fatalf("Create err = %v, want invalid removed env name", err)
+	}
+}
+
 func TestBuildLaunchCommandPreservesExplicitNoColor(t *testing.T) {
 	cfg := ports.RuntimeConfig{
 		WorkspacePath: "/tmp/ws",

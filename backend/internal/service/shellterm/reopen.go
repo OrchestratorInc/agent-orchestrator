@@ -91,20 +91,21 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 		resumeCommand = agentResumeCommand(resumedHarness, conversationID)
 	}
 	var projectEnv map[string]string
+	var projectEnvRemove []string
 	if projectID != "" {
-		projectEnv, err = s.projects.ProjectEnv(ctx, projectID)
+		projectEnv, projectEnvRemove, err = s.projects.ProjectEnv(ctx, projectID)
 		if err != nil {
 			return ShellTerminal{}, errors.Errorf("reopen shell terminal: resolve project environment: %w", err)
 		}
 	}
-	launch, err := s.prepareUserShell(rec.SessionID, in.Shell, projectEnv)
+	launch, err := s.prepareUserShell(rec.SessionID, in.Shell, projectEnv, projectEnvRemove)
 	if err != nil {
 		return ShellTerminal{}, err
 	}
 	defer launch.done()
 
 	cfg := openTerminalConfig{
-		argv: launch.argv, env: launch.env, projectEnv: projectEnv, projectID: projectID, sessionID: rec.SessionID,
+		argv: launch.argv, env: launch.env, projectEnv: projectEnv, envRemove: projectEnvRemove, projectID: projectID, sessionID: rec.SessionID,
 		workingDir: workingDir, title: rec.Title, titleExplicit: rec.TitleExplicit,
 		previewVerifier:  launch.verifier,
 		cols:             in.Cols,

@@ -71,7 +71,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
 	repoEnv := mergedRepoEnv(resolved.repos)
-	preflightEnv, err := m.chatPreflightEnv(cfg, repoEnv)
+	preflightEnv, err := m.chatPreflightEnv(cfg, repoEnv, nil)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	}
@@ -530,7 +530,7 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
-			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.src.Env, expected)
+			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.src.Env, expected, nil)
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}

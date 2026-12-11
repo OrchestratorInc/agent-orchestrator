@@ -120,14 +120,14 @@ func (m *Manager) preflightAccountTarget(
 	if err != nil {
 		return err
 	}
-	env, err := m.runtimeEnvOnAccount(rec, project.Config.Env, transition.TargetAccountID)
+	env, err := m.runtimeEnvOnAccount(rec, project.Config.Env, project.Config.EnvRemove, transition.TargetAccountID)
 	if err != nil {
 		return err
 	}
 	config := restoredAgentConfig(rec, project.Config)
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
-	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
+	if err := m.preflightLaunchAuth(ctx, agent, rec, env, project.Config.EnvRemove); err != nil {
 		return err
 	}
 	// Account folders link their history to the computer's own, so the target
@@ -283,8 +283,8 @@ func (m *Manager) deliverQueuedAfterAccountMove(transition domain.SessionInterfa
 // alone: the source agent still runs, and a restart of it must keep its own
 // account. An account env that cannot be resolved fails the check: the env
 // would name another login, and every probe below would pass against it.
-func (m *Manager) runtimeEnvOnAccount(rec domain.SessionRecord, projectEnv map[string]string, accountID string) (map[string]string, error) {
-	return m.runtimeEnvChecked(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, accountID, rec.Harness)
+func (m *Manager) runtimeEnvOnAccount(rec domain.SessionRecord, projectEnv map[string]string, envRemove []string, accountID string) (map[string]string, error) {
+	return m.runtimeEnvChecked(rec.ID, rec.ProjectID, rec.IssueID, projectEnv, accountID, rec.Harness, envRemove)
 }
 
 // ExitAgentsOnAccount stops every running agent that uses accountID, before the

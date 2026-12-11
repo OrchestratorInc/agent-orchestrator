@@ -53,7 +53,7 @@ type TerminalInputForgetter interface {
 // start in. The daemon wiring adapts the project service to it.
 type ProjectRootLocator interface {
 	ProjectRoot(ctx context.Context, id domain.ProjectID) (string, error)
-	ProjectEnv(ctx context.Context, id domain.ProjectID) (map[string]string, error)
+	ProjectEnv(ctx context.Context, id domain.ProjectID) (map[string]string, []string, error)
 }
 
 // SessionWorkspaceLocator resolves a session id to the workspace it is
@@ -301,14 +301,18 @@ func (s *Service) forgetTerminalInput(ctx context.Context, handleID string) {
 	}
 }
 
-func (s *Service) pinnedEnv(projectEnv map[string]string) map[string]string {
-	return agentlaunch.MergeEnv(projectEnv, s.pinnedChildEnv(projectEnv))
+func (s *Service) pinnedEnv(projectEnv map[string]string, envRemove []string) map[string]string {
+	merged := agentlaunch.MergeEnv(projectEnv, nil)
+	// Configured removals run before the PATH pin below, so a removal can
+	// strip inherited values but the daemon PATH pin always wins.
+	agentlaunch.ApplyRemovals(merged, envRemove)
+	return agentlaunch.MergeEnv(merged, s.pinnedChildEnv(projectEnv, envRemove))
 }
 
 // pinnedChildEnv returns AO's own values for a terminal: the pinned PATH and
 // the login-shell wrappers that keep it first. They must stay on MergeEnv's
 // child side, since it drops every AO_ key from the project side.
-func (s *Service) pinnedChildEnv(projectEnv map[string]string) map[string]string {
+func (s *Service) pinnedChildEnv(projectEnv map[string]string, envRemove []string) map[string]string {
 	child := map[string]string{}
 	path, err := agentlaunch.PinnedPATH(s.executable, os.Getenv, projectEnv, s.dataDir)
 	if err != nil {
@@ -316,7 +320,7 @@ func (s *Service) pinnedChildEnv(projectEnv map[string]string) map[string]string
 		return child
 	}
 	child["PATH"] = path
-	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, s.dataDir)
+	loginEnv, err := agentlaunch.LoginShellEnv(path, os.Getenv, projectEnv, envRemove, s.dataDir)
 	if err != nil {
 		s.log.Warn("shell terminal startup files may put another ao first on PATH", "err", err)
 	}
@@ -424,8 +428,9 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 		return ShellTerminal{}, err
 	}
 	var projectEnv map[string]string
+	var projectEnvRemove []string
 	if projectID != "" {
-		projectEnv, err = s.projects.ProjectEnv(ctx, projectID)
+		projectEnv, projectEnvRemove, err = s.projects.ProjectEnv(ctx, projectID)
 		if err != nil {
 			return ShellTerminal{}, errors.Errorf("open shell terminal: resolve project environment: %w", err)
 		}
@@ -437,14 +442,14 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 		}
 		title = nextShellTerminalTitle(openTerminals)
 	}
-	launch, err := s.prepareUserShell(in.SessionID, in.Shell, projectEnv)
+	launch, err := s.prepareUserShell(in.SessionID, in.Shell, projectEnv, projectEnvRemove)
 	if err != nil {
 		return ShellTerminal{}, err
 	}
 	defer launch.done()
 	argv, env, verifier := launch.argv, launch.env, launch.verifier
 	return s.openTerminal(ctx, openTerminalConfig{
-		argv: argv, env: env, projectEnv: projectEnv, projectID: projectID, sessionID: in.SessionID,
+		argv: argv, env: env, projectEnv: projectEnv, envRemove: projectEnvRemove, projectID: projectID, sessionID: in.SessionID,
 		workingDir: workingDir, title: title, titleExplicit: titleExplicit,
 		previewVerifier: verifier,
 		startOnAttach:   in.StartOnAttach,
@@ -460,7 +465,7 @@ type userShellLaunch struct {
 	done     func()
 }
 
-func (s *Service) prepareUserShell(sessionID domain.SessionID, shell string, projectEnv map[string]string) (userShellLaunch, error) {
+func (s *Service) prepareUserShell(sessionID domain.SessionID, shell string, projectEnv map[string]string, envRemove []string) (userShellLaunch, error) {
 	argv, usedFallback := resolveUserLoginShell(shell)
 	if usedFallback {
 		return userShellLaunch{}, apierr.Invalid("SHELL_TERMINAL_SHELL_UNAVAILABLE",
@@ -470,7 +475,7 @@ func (s *Service) prepareUserShell(sessionID domain.SessionID, shell string, pro
 		return userShellLaunch{}, apierr.Internal("SHELL_TERMINAL_NO_SHELL",
 			"Could not determine a shell to launch. Set SHELL (macOS/Linux) or ComSpec (Windows).")
 	}
-	env := s.pinnedEnv(projectEnv)
+	env := s.pinnedEnv(projectEnv, envRemove)
 	if env == nil {
 		env = make(map[string]string, 3)
 	}
@@ -670,6 +675,7 @@ type openTerminalConfig struct {
 	argv                     []string
 	env                      map[string]string
 	projectEnv               map[string]string
+	envRemove                []string
 	projectID                domain.ProjectID
 	sessionID                domain.SessionID
 	workingDir               string
@@ -714,6 +720,7 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		WorkspacePath: cfg.workingDir,
 		Argv:          cfg.argv,
 		Env:           cfg.env,
+		EnvRemove:     cfg.envRemove,
 		// A user shell's exit is final, just like a trusted command's exit.
 		// Durability across app launches is a separate persistence policy.
 		ExitOnCommandCompletion: true,

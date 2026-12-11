@@ -137,7 +137,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	config := ports.AgentConfig{
 		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: backgroundTaskPermissions(rec.Harness),
 	}
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, nil, rec.Harness)
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, nil, rec.Harness, nil)
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +239,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	}
 	// Chat Service retains this unprivileged base environment. The bearer is
 	// minted inside its per-session launch gate and is never cached for reuse.
-	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, in.record.IssueID, in.project.Config.Env, in.record.Harness)
+	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, in.record.IssueID, in.project.Config.Env, in.record.Harness, in.project.Config.EnvRemove)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, err)
@@ -291,6 +291,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		DataDir:                 m.dataDir,
 		WorkspacePath:           in.workspace.Path,
 		Env:                     env,
+		EnvRemove:               in.project.Config.EnvRemove,
 		Model:                   agentConfig.Model,
 		Effort:                  agentConfig.Effort,
 		Permissions:             agentConfig.Permissions,
@@ -304,7 +305,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
-				launchCtx, in.record, in.project.Config.Env, expected,
+				launchCtx, in.record, in.project.Config.Env, expected, in.project.Config.EnvRemove,
 			)
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
@@ -614,12 +615,12 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	var env map[string]string
 	preparedImportEnv := requireNativeHistory && rec.NeedsImportResume()
 	if preparedImportEnv {
-		rec, env, err = m.prepareWorkerLaunchEnv(ctx, rec, project.Config.Env)
+		rec, env, err = m.prepareWorkerLaunchEnv(ctx, rec, project.Config.Env, project.Config.EnvRemove)
 		if err != nil {
 			return RestoreResult{}, relaunchFailed("browser capability", errors.Errorf("%s %s: browser capability: %w", operation, rec.ID, err))
 		}
 	} else {
-		env, err = m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+		env, err = m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness, project.Config.EnvRemove)
 		if err != nil {
 			return RestoreResult{}, relaunchFailed("launch environment", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 		}
@@ -707,6 +708,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		DataDir:                 m.dataDir,
 		WorkspacePath:           launchPath,
 		Env:                     env,
+		EnvRemove:               project.Config.EnvRemove,
 		Model:                   agentConfig.Model,
 		Effort:                  agentConfig.Effort,
 		Permissions:             agentConfig.Permissions,
@@ -726,7 +728,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				return maps.Clone(env), nil
 			}
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
-				launchCtx, rec, project.Config.Env, expected,
+				launchCtx, rec, project.Config.Env, expected, project.Config.EnvRemove,
 			)
 			if prepareErr != nil {
 				return nil, prepareErr

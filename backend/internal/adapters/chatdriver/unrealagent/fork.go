@@ -60,7 +60,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	}
 	conv, err := d.Resume(ctx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: id, DataDir: cfg.DataDir,
-		WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, PrepareEnv: cfg.PrepareEnv,
+		WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, EnvRemove: cfg.EnvRemove, PrepareEnv: cfg.PrepareEnv,
 		Model: cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
 		ReadOnly: cfg.ReadOnly, SystemPrompt: cfg.SystemPrompt, ProviderScopeID: cfg.ProviderScopeID,
 	})

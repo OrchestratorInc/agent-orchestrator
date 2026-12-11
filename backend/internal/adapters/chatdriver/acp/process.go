@@ -65,7 +65,8 @@ func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID stri
 		argv := args(sessionID)
 		cmd := aoprocess.CommandContext(ctx, launch.Command, argv...)
 		cmd.Dir = workdir
-		cmd.Env = processenv.Merge(launch.Env)
+		// Daemon-side liveness probe, not a session launch: no removal list.
+		cmd.Env = processenv.Merge(launch.Env, nil)
 		// A child the CLI leaves behind can hold its output pipes open; without
 		// a bound, the wait outlives probeCommandTimeout.
 		cmd.WaitDelay = time.Second
@@ -83,7 +84,7 @@ func CommandProbeCleanup(launch Launch, workdir string, args func(sessionID stri
 func spawnAgent(launch Launch, workdir string) (*process, error) {
 	cmd := aoprocess.Command(launch.Command, launch.Args...)
 	cmd.Dir = workdir
-	cmd.Env = processenv.Merge(launch.Env)
+	cmd.Env = processenv.Merge(launch.Env, nil)
 	configureProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()

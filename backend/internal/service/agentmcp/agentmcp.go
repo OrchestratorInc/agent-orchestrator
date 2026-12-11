@@ -123,7 +123,7 @@ func (s *Service) command(ctx context.Context, h domain.AgentHarness, asAccount 
 			return nil, nil, err
 		}
 	}
-	return append([]string{bin, "mcp"}, args...), processenv.Merge(overlay), nil
+	return append([]string{bin, "mcp"}, args...), processenv.Merge(overlay, nil), nil
 }
 
 func (s *Service) exec(ctx context.Context, h domain.AgentHarness, asAccount bool, timeout time.Duration, args ...string) ([]byte, error) {

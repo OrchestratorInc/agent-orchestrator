@@ -36,7 +36,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	}
 	launchCfg := LaunchConfig{
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
-		Env: cfg.Env, Model: cfg.Model, Permissions: cfg.Permissions,
+		Env: cfg.Env, EnvRemove: cfg.EnvRemove, Model: cfg.Model, Permissions: cfg.Permissions,
 		SystemPrompt: cfg.SystemPrompt, ProviderScopeID: cfg.ProviderScopeID,
 		SkillSessionID: ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
@@ -143,7 +143,8 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	child, err := d.resumeSession(ctx, conv, init, launchCfg, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: childID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
-		Model: cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
+		EnvRemove: cfg.EnvRemove,
+		Model:     cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
 		SystemPrompt: cfg.SystemPrompt, AdditionalDirectories: cfg.AdditionalDirectories,
 		MCPServers: cfg.MCPServers, ProviderScopeID: cfg.ProviderScopeID,
 	}, reportedID)

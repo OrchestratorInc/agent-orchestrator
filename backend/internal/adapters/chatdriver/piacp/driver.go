@@ -316,12 +316,33 @@ func preloadCurrentModels(cfg acpdriver.LaunchConfig, binary string, env map[str
 	}
 	// "--preload=<path>": with a space, bun reads the path as the script to run.
 	// The preload hands the user's own options back to the commands Pi runs.
-	own := cmp.Or(env["BUN_OPTIONS"], os.Getenv("BUN_OPTIONS"))
+	// A configured removal strips the ambient fallback too: the project asked
+	// for BUN_OPTIONS to be absent, so AO_PI_BUN_OPTIONS stays empty and Pi's
+	// commands delete the variable, while AO's preload below still applies.
+	own := env["BUN_OPTIONS"]
+	if own == "" && !bunOptionsRemoved(cfg.EnvRemove) {
+		own = os.Getenv("BUN_OPTIONS")
+	}
 	env["BUN_OPTIONS"] = strings.TrimSpace(own + " --preload=" + script)
 	env["AO_PI_BUN_OPTIONS"] = own
 	env["AO_PI_ACP_ENTRY"] = entry
 	env["AO_PI_MODELS_JSON"] = filepath.Join(dir, "models.json")
 	return nil
+}
+
+// bunOptionsRemoved reports whether BUN_OPTIONS is listed in envRemove,
+// exactly or — on Windows, like the launch environment's own removal —
+// case-folded.
+func bunOptionsRemoved(envRemove []string) bool {
+	for _, listed := range envRemove {
+		if listed == "BUN_OPTIONS" {
+			return true
+		}
+		if runtime.GOOS == "windows" && strings.EqualFold(listed, "BUN_OPTIONS") {
+			return true
+		}
+	}
+	return false
 }
 
 func instructionDir(cfg acpdriver.LaunchConfig) string {

@@ -325,7 +325,7 @@ func (m *Manager) botCleanupAgentWorkspace(ctx context.Context, rec domain.Sessi
 	if !ok {
 		return
 	}
-	env := spawnEnv(rec.ID, "", rec.IssueID, m.dataDir, nil)
+	env := spawnEnv(rec.ID, "", rec.IssueID, m.dataDir, nil, nil)
 	if haveSource {
 		if resolved, err := m.botLaunchEnv(rec, src); err == nil {
 			env = resolved
@@ -602,7 +602,7 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
-			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, rec, src.Env, expected)
+			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, rec, src.Env, expected, nil)
 			if prepareErr != nil {
 				return nil, prepareErr
 			}
@@ -748,7 +748,7 @@ func (m *Manager) botSessionRuntimeEnv(ctx context.Context, rec domain.SessionRe
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
 		if errors.Is(err, domain.ErrBotNotFound) {
-			return m.runtimeEnvForHarness(rec.ID, "", rec.IssueID, nil, rec.Harness)
+			return m.runtimeEnvForHarness(rec.ID, "", rec.IssueID, nil, rec.Harness, nil)
 		}
 		return nil, err
 	}

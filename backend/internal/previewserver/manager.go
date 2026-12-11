@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,6 +225,7 @@ func (m *Manager) Start(
 	workspacePath string,
 	configurationName string,
 	projectEnv map[string]string,
+	projectEnvRemove []string,
 ) (Status, error) {
 	releaseOperation := m.acquireOperation(sessionID)
 	operationLocked := true
@@ -280,7 +282,7 @@ func (m *Manager) Start(
 
 	cmd := previewCommand(executable, args...)
 	cmd.Dir = workingDir
-	cmd.Env = previewEnvironment(os.Environ(), projectEnv, cfg.Env, sessionID, port)
+	cmd.Env = previewEnvironment(os.Environ(), projectEnv, projectEnvRemove, cfg.Env, sessionID, port)
 	logs := newLineBuffer(maxBufferedLogLines)
 	cmd.Stdout = logs
 	cmd.Stderr = logs
@@ -833,6 +835,7 @@ func reservePort(preferred int, auto bool) (int, net.Listener, error) {
 func previewEnvironment(
 	base []string,
 	projectEnv map[string]string,
+	envRemove []string,
 	configured map[string]string,
 	sessionID domain.SessionID,
 	port int,
@@ -843,17 +846,39 @@ func previewEnvironment(
 		"LC_ALL": {}, "APPDATA": {}, "LOCALAPPDATA": {},
 	}
 	env := make([]string, 0, len(allowed)+len(projectEnv)+len(configured)+3)
+	removed := make(map[string]struct{}, len(envRemove))
+	for _, key := range envRemove {
+		removed[key] = struct{}{}
+	}
 	for _, item := range base {
 		key, _, ok := strings.Cut(item, "=")
-		if _, keep := allowed[strings.ToUpper(key)]; ok && keep {
-			env = append(env, item)
+		if _, keep := allowed[strings.ToUpper(key)]; !ok || !keep {
+			continue
 		}
+		// A configured removal also strips the inherited daemon base entry: an
+		// ambient HTTP_PROXY must not reach the dev server just because the
+		// merged project map no longer names it.
+		_, drop := removed[key]
+		if !drop && runtime.GOOS == "windows" {
+			for name := range removed {
+				if strings.EqualFold(name, key) {
+					drop = true
+					break
+				}
+			}
+		}
+		if drop {
+			continue
+		}
+		env = append(env, item)
 	}
 	interpolated := make(map[string]string, len(configured))
 	for key, value := range configured {
 		interpolated[key] = interpolatePort(value, port)
 	}
-	for key, value := range agentlaunch.MergeEnv(projectEnv, interpolated) {
+	merged := agentlaunch.MergeEnv(projectEnv, interpolated)
+	agentlaunch.ApplyRemovals(merged, envRemove)
+	for key, value := range merged {
 		env = append(env, key+"="+value)
 	}
 	env = append(env,

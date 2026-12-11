@@ -91,7 +91,7 @@ func TestProviderOverridesSurviveShellStartup(t *testing.T) {
 					login := "export " + provider.endpoint + "=https://shell.example/v1; export " + provider.key + "=shell-credential; exec \"$@\""
 					args := append([]string{"-c", login, "synthetic-login-shell"}, argv...)
 					cmd := exec.Command("/bin/sh", args...)
-					cmd.Env = processenv.Merge(env)
+					cmd.Env = processenv.Merge(env, nil)
 					out, err := cmd.CombinedOutput()
 					if err != nil || string(out) != want {
 						t.Fatalf("provider environment = %q, %v; want %q", out, err, want)

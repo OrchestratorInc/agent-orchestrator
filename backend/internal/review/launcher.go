@@ -87,17 +87,18 @@ type Launcher interface {
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
-	RunID           string
-	BatchID         string
-	ReviewSessionID string
-	LaunchID        string
-	WorkerID        domain.SessionID
-	ProjectID       domain.ProjectID
-	ProjectEnv      map[string]string
-	Harness         domain.ReviewerHarness
-	AgentConfig     domain.AgentConfig
-	WorkspacePath   string
-	AgentSessionID  string
+	RunID            string
+	BatchID          string
+	ReviewSessionID  string
+	LaunchID         string
+	WorkerID         domain.SessionID
+	ProjectID        domain.ProjectID
+	ProjectEnv       map[string]string
+	ProjectEnvRemove []string
+	Harness          domain.ReviewerHarness
+	AgentConfig      domain.AgentConfig
+	WorkspacePath    string
+	AgentSessionID   string
 	// ProviderConversationID is the typed Chat driver's stable conversation id.
 	// Terminal reviewers continue to use AgentSessionID.
 	ProviderConversationID string
@@ -136,6 +137,7 @@ type ReviewerChatStart struct {
 	DataDir                string
 	WorkspacePath          string
 	Env                    map[string]string
+	EnvRemove              []string
 	Prompt                 string
 	SystemPrompt           string
 	ProviderConversationID string
@@ -380,6 +382,20 @@ func (l *agentLauncher) invocation(spec LaunchSpec) ports.ReviewInvocation {
 	}
 }
 
+// projectRemovedName reports whether key is named in envRemove, exactly or —
+// on Windows, like the launch environment's own removal — case-folded.
+func projectRemovedName(key string, envRemove []string) bool {
+	for _, name := range envRemove {
+		if name == key {
+			return true
+		}
+		if runtime.GOOS == "windows" && strings.EqualFold(name, key) {
+			return true
+		}
+	}
+	return false
+}
+
 // endpointEnv resolves the custom endpoint a reviewer of spec's harness runs
 // on, with project overrides. For a supported harness, an empty map records
 // a completed lookup with no endpoint, so the command adapter need not reread.
@@ -388,15 +404,27 @@ func (l *agentLauncher) endpointEnv(spec LaunchSpec) (map[string]string, error) 
 	if !ok {
 		return nil, nil
 	}
+	// A configured removal applies before the endpoint resolves: a project
+	// cannot point the reviewer at an origin it also asked to strip.
+	projectEnv := spec.ProjectEnv
+	if len(spec.ProjectEnvRemove) > 0 {
+		filtered := make(map[string]string, len(projectEnv))
+		for key, value := range projectEnv {
+			if !projectRemovedName(key, spec.ProjectEnvRemove) {
+				filtered[key] = value
+			}
+		}
+		projectEnv = filtered
+	}
 	// A project pointing the harness at another origin gets none of the saved
 	// endpoint, so its key never travels to a gateway it was not saved for:
 	// its own gateway and key apply instead, and a project gateway with no key
 	// of its own stops the launch, as an unreadable endpoint does.
-	stored, err := harnessendpoint.ForDataDir(l.dataDir).ProjectEnv(string(spec.Harness), spec.ProjectEnv, runtime.GOOS == "windows")
+	stored, err := harnessendpoint.ForDataDir(l.dataDir).ProjectEnv(string(spec.Harness), projectEnv, runtime.GOOS == "windows")
 	if err != nil {
 		return nil, errors.Errorf("load custom endpoint for %s reviewer: %w", spec.Harness, err)
 	}
-	return harnessSpec.WithProjectEnv(stored, spec.ProjectEnv, runtime.GOOS == "windows"), nil
+	return harnessSpec.WithProjectEnv(stored, projectEnv, runtime.GOOS == "windows"), nil
 }
 
 // prepareInvocation stores the full reviewer instructions outside the
@@ -570,7 +598,7 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	if spec.DeferInitialMessage {
 		prompt = ""
 	}
-	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil, inv.EndpointEnv), EnvRemove: spec.ProjectEnvRemove, Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
 	if restore {
 		providerID, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {
@@ -658,6 +686,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		WorkspacePath: workingDirectory,
 		Argv:          argv,
 		Env:           env,
+		EnvRemove:     spec.ProjectEnvRemove,
 	})
 	if err != nil {
 		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
@@ -1163,6 +1192,7 @@ func outputContainsAny(output string, patterns []string) bool {
 
 func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base, endpointEnv map[string]string) map[string]string {
 	env := agentlaunch.MergeEnv(spec.ProjectEnv, base)
+	agentlaunch.ApplyRemovals(env, spec.ProjectEnvRemove)
 	delete(env, sessionmanager.EnvSessionID)
 	env["AO_REVIEW_SESSION_ID"] = spec.ReviewSessionID
 	env["AO_REVIEW_WORKER_SESSION_ID"] = string(spec.WorkerID)
@@ -1174,10 +1204,12 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 	env[sessionmanager.EnvDataDir] = l.dataDir
 	// A reviewer inherits the daemon's environment, which holds every AO-saved
 	// provider key. Hold back the ones this harness's sessions never receive,
-	// as a worker would, unless the project sets them itself.
+	// as a worker would, unless the project sets them itself. A configured
+	// removal also holds the withheld original back: the project asked for the
+	// variable to be absent, and the removal never touches AO-owned values.
 	if strings.TrimSpace(l.dataDir) != "" {
 		for key, value := range providerkeys.Withheld(l.dataDir, string(spec.Harness)) {
-			if _, set := spec.ProjectEnv[key]; !set {
+			if _, set := spec.ProjectEnv[key]; !set && !projectRemovedName(key, spec.ProjectEnvRemove) {
 				env[key] = value
 			}
 		}
@@ -1214,7 +1246,7 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 	}
 	sessionmanager.AugmentRuntimePATHForLaunchBinary(ctx, env, argv, exec.LookPath, pinnedDir)
 	if pinnedDir != "" {
-		loginEnv, err := agentlaunch.LoginShellEnv(env["PATH"], os.Getenv, env, l.dataDir)
+		loginEnv, err := agentlaunch.LoginShellEnv(env["PATH"], os.Getenv, env, spec.ProjectEnvRemove, l.dataDir)
 		if err != nil {
 			env[EnvAOCommandWarning] = fmt.Sprintf("login-shell PATH pin failed: %v", err)
 		}
