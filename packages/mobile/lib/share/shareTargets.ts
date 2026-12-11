@@ -54,11 +54,7 @@ function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
-/**
- * Images the harness can see itself, within the composer's limits: the types
- * agents take, under 10 MB each and 25 MB together. Every file, these and the
- * rest (a HEIC photo, a large screenshot), is also staged in the workspace.
- */
+// Inline within the composer's image limits; every file is also staged.
 export function inlineImages(files: readonly ChatImage[], harnessTakesImages: boolean): ChatImage[] | undefined {
 	if (!harnessTakesImages) return undefined;
 	const images: ChatImage[] = [];
@@ -75,11 +71,6 @@ export function inlineImages(files: readonly ChatImage[], harnessTakesImages: bo
 
 export type Draft = { text: string; files: readonly PickedSpawnAttachment[] };
 
-/**
- * Adds to a draft without dropping what it holds. The new files meet New
- * task's rules (8 files, no SVG, 50 MB each, 100 MB together, none empty);
- * `error` says why any were left out.
- */
 export function addToDraft(held: Draft, added: Draft): Draft & { error?: string } {
 	const files = [...held.files];
 	let error: string | undefined;

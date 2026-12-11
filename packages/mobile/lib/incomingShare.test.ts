@@ -227,6 +227,9 @@ describe("reachesIntoApp", () => {
 			"content://com.example.ao.SharingFileProvider/files/x",
 			"content://10@com.example.ao.FileSystemFileProvider/cache/x",
 			"CONTENT://COM.EXAMPLE.AO/x",
+			"content://com%2eexample%2eao.FileSystemFileProvider/cache/x",
+			"content://x%40com.example.ao.provider/x",
+			"content://com.example.ao%zz/x",
 		]) expect(reachesIntoApp(uri, app), uri).toBe(true);
 	});
 	it("takes shared storage and other apps' providers", () => {

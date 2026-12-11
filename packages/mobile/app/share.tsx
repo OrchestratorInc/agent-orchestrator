@@ -127,8 +127,7 @@ export default function ShareScreen() {
 	}, [cloudClient, cloudOrg, cloudSessions]);
 	const loadContext = useMemo(() => shareContextLoader(configForHost, readCloudReply), [configForHost, readCloudReply]);
 
-	const toNewTask = useCallback((held: IncomingShare) => {
-		handOnShare(held);
+	const openNewTask = useCallback(() => {
 		// A New task page already open takes it, and the sheet returns to it, past
 		// any page opened over it, rather than opening a second.
 		if (!newTaskPageOpen()) {
@@ -141,6 +140,22 @@ export default function ShareScreen() {
 		if (above > 0) leave(() => router.dismiss(above));
 		else leave();
 	}, [leave, navigation, router]);
+	const handedOff = useRef(false);
+	const toNewTask = useCallback((held: IncomingShare, seen: IncomingShare = held) => {
+		if (handedOff.current) return;
+		handedOff.current = true;
+		const go = () => {
+			const now = shareRef.current;
+			const late = now && now !== seen ? shareTail(seen, now) : null;
+			handOnShare(late && (late.text || late.files.length)
+				? { text: [held.text, late.text].filter(Boolean).join("\n\n"), files: [...held.files, ...late.files] }
+				: held);
+			openNewTask();
+		};
+		// A share still being read goes with it.
+		if (reading.current === 0) go();
+		else readsSettled.current.push(go);
+	}, [openNewTask]);
 
 	// With no machine paired and no Cloud to share into there is only New task.
 	// On a cold start both are still being read, so this waits until they are known.
@@ -152,9 +167,7 @@ export default function ShareScreen() {
 		if (tried && !share) leave();
 	}, [tried, share, leave]);
 
-	// A send whose answer was lost is retried as the same message: same id, the
-	// same inline images and, for files, the same staged paths or uploads. A change
-	// to the draft makes a new message; the target's context loading late does not.
+	// The daemon dedupes a retry only by its id, so a retry repeats the first attempt exactly.
 	const pending = useRef<{ draft: string; id: string; memo: ShareSendMemo; takesImages: boolean } | null>(null);
 	const onSend = useCallback(async (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImagesNow: boolean) => {
 		const sessionId = targetSessionId(target);
@@ -171,13 +184,13 @@ export default function ShareScreen() {
 			await sendShare(cfg, { sessionId, text, files, takesImages, clientMessageId: id }, memo);
 		}
 		pending.current = null;
+		forgetSharedFiles(files);
 	}, [cloud.me?.organizations, cloudClient, cloudOrg, configForHost]);
 	const onSent = useCallback((target: ShareTarget, seen: IncomingShare) => {
 		const go = () => {
 			// Shared after the sheet's last look: not in this message, so a new sheet shows it.
 			const now = shareRef.current;
 			const late = now && now !== seen ? shareTail(seen, now) : null;
-			// Sent: the copies of what the sheet held are done with.
 			forgetSharedFiles(seen.files);
 			leave(() => router.replace({ pathname: "/session/[id]", params: { id: targetSessionId(target), projectId: targetProjectId(target), hostId: target.hostId } }));
 			if (late && (late.text || late.files.length)) reopenWith({ text: late.text, files: [...late.files] });
@@ -201,7 +214,6 @@ export default function ShareScreen() {
 			onSent={onSent}
 			onNewTask={toNewTask}
 			onClosed={() => {
-				// Dropped: its copies go with it.
 				forgetSharedFiles(shareRef.current?.files ?? []);
 				leave();
 			}}

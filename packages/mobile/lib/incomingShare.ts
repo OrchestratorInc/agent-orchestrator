@@ -51,7 +51,7 @@ export function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (pay
 }
 
 const KEPT_FOLDER = "shared-into-task";
-// Copies made by this run of the app are newer than this; older ones are left over.
+// Copies older than this run are leftovers.
 const startedAt = Date.now();
 
 function keptFolder(): Directory {
@@ -76,7 +76,7 @@ function keepSharedFile(folder: () => Directory) {
 	return (payload: ResolvedSharePayload, name: string, mimeType: string): SharedFile => {
 		try {
 			const source = new File(payload.contentUri ?? payload.value);
-			// A provider can report no size or the wrong one: the copy the share made says how big it is.
+			// Providers can misreport the size.
 			const bytes = Math.max(payload.contentSize ?? 0, source.size ?? 0);
 			if (bytes > MAX_FILE_BYTES || bytes === 0) return { name, mimeType, bytes };
 			const kept = new File(folder(), `${Date.now()}-${keptCount++}-${name.replace(/[^\w.-]+/g, "_")}`);
@@ -109,10 +109,6 @@ export function unresolvedPayloads(payloads: readonly SharePayload[]): ResolvedS
 	});
 }
 
-/**
- * Deletes the copies of these shared files, once they are sent or the share is
- * dropped. Files from elsewhere (a photo picked in the sheet) are left alone.
- */
 export function forgetSharedFiles(files: readonly { previewUri?: string }[]): void {
 	const folder = new Directory(Paths.cache, KEPT_FOLDER).uri.replace(/\/?$/, "/");
 	for (const file of files) {
@@ -126,7 +122,6 @@ export function forgetSharedFiles(files: readonly { previewUri?: string }[]): vo
 	}
 }
 
-/** At launch: deletes the copies an earlier run left, from a share it never sent or dropped. */
 export function sweepSharedFiles(): void {
 	try {
 		const folder = new Directory(Paths.cache, KEPT_FOLDER);
@@ -149,12 +144,7 @@ function normalPath(path: string): string {
 	return `/${parts.join("/")}`;
 }
 
-/**
- * Whether a shared Android URI points back into the app itself: any file
- * outside shared storage (our private data dir, /proc/self tricks), or a
- * content URI served by one of our own providers. Another app can send these
- * to make us copy our private files into a draft.
- */
+// Another app can send these to make us copy our private files into a draft.
 export function reachesIntoApp(value: string, appId: string | null): boolean {
 	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1]?.toLowerCase();
 	if (scheme === "file") {
@@ -167,7 +157,14 @@ export function reachesIntoApp(value: string, appId: string | null): boolean {
 		return !/^\/(?:storage|sdcard|mnt\/sdcard)\//.test(normalPath(path));
 	}
 	if (scheme === "content") {
-		const authority = /^content:\/\/(?:\d+@)?([^/?#]*)/i.exec(value)?.[1]?.toLowerCase() ?? "";
+		let authority: string;
+		try {
+			authority = decodeURIComponent(/^content:\/\/([^/?#]*)/i.exec(value)?.[1] ?? "").toLowerCase();
+		} catch {
+			return true;
+		}
+		// Android picks the provider by the decoded authority, without any user prefix.
+		authority = authority.slice(authority.lastIndexOf("@") + 1);
 		const own = appId?.toLowerCase();
 		return Boolean(own && (authority === own || authority.startsWith(`${own}.`)));
 	}
@@ -178,7 +175,6 @@ function allowedPayload(payload: { value: string }): boolean {
 	return Platform.OS !== "android" || !reachesIntoApp(payload.value, Application.applicationId);
 }
 
-/** Whether a share holds anything but text and links, which need no reading. */
 function holdsFiles(payloads: readonly SharePayload[]): boolean {
 	return payloads.some((payload) => (payload.shareType !== "text" && payload.shareType !== "url") || /^(?:content|file):/i.test(payload.value));
 }
@@ -242,9 +238,7 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	const read = JSON.stringify(raw);
 	try {
 		const allowed = raw.filter(allowedPayload);
-		// Text and links go in as written: resolving fetches every link, which can
-		// spend a one-time link and shows the phone's address. A link that can't
-		// be fetched beside a file fails the whole read; its text still goes in.
+		// Resolving fetches every link, so text and links are taken as written.
 		const payloads = holdsFiles(allowed)
 			? (await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(allowed))).filter(allowedPayload)
 			: unresolvedPayloads(allowed);

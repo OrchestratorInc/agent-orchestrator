@@ -5,7 +5,6 @@ import type { ChatImage } from "./types";
 export const MAX_ATTACHMENTS = 8;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGE_BYTES_TOTAL = 25 * 1024 * 1024;
-/** The image types agents take inline; anything else travels as a file. */
 export const SUPPORTED_IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"]);
 
 /** Which batch limit a native paste stopped at before reading the rest. */

@@ -394,6 +394,8 @@ function SpawnPage() {
 	// The same, for the page's last moment: a share still waiting then goes to the next New task.
 	const waitingShare = useRef<IncomingShare | undefined>(undefined);
 	waitingShare.current = incomingShare;
+	// Their text is already in the prompt.
+	const readingShare = useRef<IncomingShare["files"]>([]);
 	// Bumped when a pick or attachment read ends, so a share held back for it is applied.
 	const [attachmentsSettled, setAttachmentsSettled] = useState(0);
 	useEffect(() => {
@@ -407,6 +409,7 @@ function SpawnPage() {
 		attachmentsRef.current = [];
 		setAttachments([]);
 		setIncomingShare(undefined);
+		readingShare.current = [];
 		startedDraft.current = null;
 		requestRef.current = undefined;
 		setRestoredAccount(null);
@@ -1044,7 +1047,9 @@ function SpawnPage() {
 			release();
 			unsubscribe();
 			// Started (the page is replaced) or left with a share not yet applied: it isn't lost.
-			if (waitingShare.current) handOnShare(waitingShare.current);
+			const waiting = waitingShare.current;
+			const reading = readingShare.current;
+			if (waiting || reading.length) handOnShare({ text: waiting?.text ?? "", files: [...reading, ...(waiting?.files ?? [])] });
 		};
 	}, []);
 	useEffect(() => {
@@ -1055,7 +1060,11 @@ function SpawnPage() {
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
 		setIncomingShare(undefined);
-		if (files.length) void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true });
+		if (!files.length) return;
+		readingShare.current = files;
+		void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true }).finally(() => {
+			if (readingShare.current === files) readingShare.current = [];
+		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
 

@@ -170,7 +170,6 @@ export default function RootLayout() {
 function Shell() {
 	// Unsent review comments survive the phone closing the app (see reviewPersistence).
 	useEffect(() => { void startReviewPersistence(); }, []);
-	// Copies of shared files an earlier run never sent, cleared once launch has settled.
 	useEffect(() => {
 		const timer = setTimeout(sweepSharedFiles, 3000);
 		return () => clearTimeout(timer);

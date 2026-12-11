@@ -65,7 +65,8 @@ type Props = {
 	onSend: (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImages: boolean) => Promise<void>;
 	/** The send went through: open the chat it went to. `seen` is the share the sheet had taken in by then. */
 	onSent: (target: ShareTarget, seen: IncomingShare) => void;
-	onNewTask: (share: IncomingShare) => void;
+	/** `seen` is the share the sheet had taken in at the tap. */
+	onNewTask: (share: IncomingShare, seen: IncomingShare) => void;
 	onClosed: () => void;
 };
 
@@ -107,11 +108,10 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const [query, setQuery] = useState("");
 	const [picked, setPicked] = useState<ShareTarget | null>(null);
 	const [composing, setComposing] = useState(false);
-	// What was shared, held to New task's attachment rules.
 	const [opening] = useState(() => addToDraft({ text: "", files: [] }, share));
 	const [text, setText] = useState(opening.text);
 	const [files, setFiles] = useState<readonly PickedSpawnAttachment[]>(opening.files);
-	// The draft's files now, for a pick that returns after a share joined them.
+	// A photo pick can return after a share changed the files.
 	const filesNow = useRef(files);
 	filesNow.current = files;
 	const [context, setContext] = useState<{ key: string; lastReply: string; takesImages: boolean } | null>(null);
@@ -389,7 +389,11 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 					</View>
 					<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: insets.bottom + space.lg }}>
 						<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sharedStrip} contentContainerStyle={styles.strip}>
-							<NewTaskSquare onPress={() => close(() => onNewTask({ text, files: [...files] }))} styles={styles} t={t} />
+							<NewTaskSquare onPress={() => {
+								const draft = { text, files: [...files] };
+								const seen = seenShare.current;
+								close(() => onNewTask(draft, seen));
+							}} styles={styles} t={t} />
 							{squares.map((row) => {
 								const key = hostedProjectKey(row.project);
 								const sessionId = row.link?.id ?? "";
