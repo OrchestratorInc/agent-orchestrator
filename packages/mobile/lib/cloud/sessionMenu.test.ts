@@ -30,4 +30,18 @@ describe("cloudSessionMenuGroups", () => {
 		]);
 		expect(actions({ shared: true, terminated: true })).toEqual([]);
 	});
+
+	// As the desktop's Share session: only where this person may share it, and not once it ended.
+	it("offers Share with the worker's actions where the session may be shared", () => {
+		expect(actions({ canShare: true })).toEqual([
+			["Open", ["shell", "browser"]],
+			["Worker", ["pin", "share"]],
+			["Session", ["delete"]],
+		]);
+		expect(actions({ canShare: true, terminated: true })).toEqual([
+			["Worker", ["pin"]],
+			["Session", ["restore"]],
+		]);
+		expect(actions({ canShare: true, shared: true }).flatMap(([, items]) => items)).not.toContain("share");
+	});
 });

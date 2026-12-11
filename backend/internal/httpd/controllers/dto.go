@@ -1356,6 +1356,21 @@ type BrowserCommandResponse struct {
 	Result    interface{}      `json:"result"`
 }
 
+// PutSessionOwnerRequest is the body of PUT /api/v1/sessions/{sessionId}/owner.
+type PutSessionOwnerRequest struct {
+	ID         string `json:"id" maxLength:"128" description:"Stable id of the bot that owns the session, such as an Orchestrator Cloud API key id."`
+	Name       string `json:"name" maxLength:"200" description:"Name shown for the bot; cut to 60 characters."`
+	WebhookURL string `json:"webhookUrl,omitempty" description:"Where events of the sessions this bot owns are also sent. https over remote access or with a token."`
+	WebhookKey string `json:"webhookKey,omitempty" description:"Sent as a Bearer token with each event. Never returned."`
+}
+
+// SessionOwnerResponse is the body of PUT and DELETE /api/v1/sessions/{sessionId}/owner.
+type SessionOwnerResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	OwnerName string           `json:"ownerName,omitempty"`
+}
+
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.
 type SetSessionMergePolicyRequest struct {
 	TerminateOnPRMerge bool `json:"terminateOnPrMerge"`
@@ -3446,6 +3461,10 @@ type MergePRRequest struct {
 	// confirms nothing has started checking its head for a couple of minutes.
 	// Without it, a PR with no checks waits as it always has.
 	AllowNoChecks bool `json:"allowNoChecks,omitempty"`
+	// Admin merges now, as `gh pr merge --admin` does: it skips AO's readiness
+	// guard and the merge queue and leaves the provider to decide whether this
+	// account may bypass the branch's protection. The head pin still holds.
+	Admin bool `json:"admin,omitempty"`
 }
 
 // MergePRResponse is the body of POST /api/v1/prs/{id}/merge (200). Where the
@@ -3607,6 +3626,18 @@ type PostPRCommentResponse struct {
 	ID        string    `json:"id"`
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+// PRMergeAccessQuery is the query of GET /api/v1/prs/{id}/merge-access.
+type PRMergeAccessQuery struct {
+	PRURL string `query:"prUrl" required:"true" description:"The pull request's URL."`
+}
+
+// PRMergeAccessResponse is the body of GET /api/v1/prs/{id}/merge-access
+// (200): whether the signed-in account may merge the PR past its branch's
+// rules (an admin merge). False when the provider can't tell.
+type PRMergeAccessResponse struct {
+	CanMergeAsAdmin bool `json:"canMergeAsAdmin"`
 }
 
 // PRAttachmentAccessQuery is the query of GET /api/v1/prs/{id}/attachment-access.
@@ -4003,6 +4034,11 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
+	// QueueWhenBusy queues Message when the agent is still working instead of
+	// refusing the switch. The switch runs when the message's turn comes, after
+	// the messages queued ahead of it. The response then sets SwitchPending and
+	// names the agent still running in State.
+	QueueWhenBusy bool `json:"queueWhenBusy,omitempty"`
 	// ResumeTurnID is the usage-limited turn being resumed on the new agent. The
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
@@ -4023,6 +4059,9 @@ type ProviderSwitchResponse struct {
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
 	Warnings                []string                         `json:"warnings,omitempty"`
+	// SwitchPending says Message is queued behind the agent still working and the
+	// switch has not run yet. A retry of that message says so too.
+	SwitchPending bool `json:"switchPending,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
@@ -4320,6 +4359,9 @@ type ConversationTurnResponse struct {
 	ID             string `json:"id"`
 	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
+	// to that agent while another was working. The turns queued behind it run there.
+	SwitchTo string `json:"switchTo,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
 	// AnchorSequence is where the turn sorts when that is not its first item's
@@ -4553,6 +4595,9 @@ type ConversationSnapshotResponse struct {
 	// page then holds only rows after it, and hasMoreBefore means rows between the
 	// floor and oldestSequence were left out. Absent means a whole page.
 	AfterSequence int64 `json:"afterSequence,omitempty"`
+	// SettledThrough echoes settledThrough when the rows after the floor up to it were left out
+	// because settledDigest matched. Absent means none were; hasMoreBefore still marks a cut tail.
+	SettledThrough int64 `json:"settledThrough,omitempty"`
 	// NativeForkAvailableAfterSequence is the first provider-backed human prompt
 	// in the active provider scope. It keeps edit gating exact across bounded pages.
 	NativeForkAvailableAfterSequence int64                             `json:"nativeForkAvailableAfterSequence"`
@@ -6020,7 +6065,7 @@ type ResolveCanvasCommentsRequest struct {
 type CanvasFrameInput struct {
 	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
 	Title  *string `json:"title,omitempty"`
-	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid."`
 	Y      *int    `json:"y,omitempty"`
 	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
 	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
@@ -6032,6 +6077,8 @@ type CanvasFrameInput struct {
 // PutCanvasFramesRequest creates or updates frames in one change.
 type PutCanvasFramesRequest struct {
 	Frames []CanvasFrameInput `json:"frames"`
+	// PlaceNew lets the canvas place every frame this change creates.
+	PlaceNew bool `json:"placeNew,omitempty" description:"Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created."`
 }
 
 // PutCanvasFramesResponse is the canvas after the change and the frames it wrote.

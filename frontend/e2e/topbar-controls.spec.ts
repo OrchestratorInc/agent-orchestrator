@@ -49,7 +49,7 @@ for (const mode of ["light", "dark"]) {
 			element.parentElement!.append(clone);
 		});
 		const disabled = page.getByTestId("disabled-topbar-fixture");
-		await expect(disabled).toHaveCSS("cursor", "not-allowed");
+		await expect(disabled).toHaveCSS("cursor", "default");
 		await expect(disabled).toHaveCSS("pointer-events", "auto");
 		await expect(disabled).toHaveCSS("opacity", "0.35");
 		await disabled.hover();
