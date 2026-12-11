@@ -386,13 +386,21 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		};
 	};
 
-	// The send the composer is waiting on. A New Task request while its session starts
-	// releases the composer and leaves the launch to finish in the background.
+	// On a New Task request, the send the composer waits on lets go and finishes in the background.
 	const liveSend = useRef<LiveSend | null>(null);
 	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
-		const live: LiveSend = { id: clientMessageId, name: briefName(text), inFlight: false, resetRequested: false, detached: false, release };
+		const live: LiveSend = {
+			id: clientMessageId,
+			name: briefName(text) || t("tray.untitledSession"),
+			projectId: targetRef.current.projectId,
+			files: Boolean(attachments?.length),
+			inFlight: false,
+			resetRequested: false,
+			detached: false,
+			release,
+		};
 		liveSend.current = live;
 		return Promise.race([startTask(text, attachments, clientMessageId, live), released]).finally(() => {
 			if (liveSend.current === live) liveSend.current = null;
@@ -411,7 +419,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
-		live.projectId = target.projectId;
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
@@ -598,9 +605,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			) : null}
 		</div>
 	) : task.modelWarning || (backgroundStart ? (
-		<p role="status" className="truncate px-1 text-xs text-muted-foreground">
-			{backgroundStartCount > 1 ? t("newTask.startingManyInBackground", { n: backgroundStartCount }) : t("newTask.startingInBackground", { name: backgroundStart.name })}
-		</p>
+		// Out of the flow, so the centred composer stays put as starts come and go.
+		<div className="relative -mt-2 h-0">
+			<p role="status" className="absolute inset-x-0 top-2 truncate px-1 text-xs text-muted-foreground">
+				{backgroundStartCount > 1 ? t("newTask.startingManyInBackground", { count: backgroundStartCount }) : t("newTask.startingInBackground", { name: backgroundStart.name })}
+			</p>
+		</div>
 	) : null);
 
 	return (
@@ -781,7 +791,8 @@ function sendIsUncertain(error: unknown): boolean {
 type LiveSend = {
 	id: string;
 	name: string;
-	projectId?: string;
+	projectId: string;
+	files: boolean;
 	inFlight: boolean;
 	resetRequested: boolean;
 	detached: boolean;
@@ -794,20 +805,24 @@ function briefName(text: string): string {
 	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
 }
 
-/** A send left to start in the background failed: the toast stays until its brief is restored or dismissed. */
 function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown): void {
 	const scope = newChatDraftScope(hostId);
+	const uncertain = sendIsUncertain(error);
+	const reason = uncertain ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart"));
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
-		if (composer.delivery || getChatComposerMutation(scope).pending) return;
 		const typed = composer.text.trim();
-		if (!writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) return;
+		// Pressing the action closes the toast, so a restore that cannot write yet shows it again.
+		if (composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) {
+			reportBackgroundStartFailure(t, live, hostId, text, error);
+			return;
+		}
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		useUiStore.getState().requestNewTask(live.projectId ?? STANDALONE_WORKSPACE_ID, hostId);
+		useUiStore.getState().requestNewTask(live.projectId, hostId);
 	};
 	useUiStore.getState().showGlobalToast(
-		t("newTask.backgroundStartFailed", { name: live.name }),
-		sendIsUncertain(error) ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart")),
+		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
+		live.files ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
 		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
 	);
 }
