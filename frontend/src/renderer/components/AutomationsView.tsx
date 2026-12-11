@@ -243,6 +243,9 @@ export function AutomationsView() {
 	}
 	const [editTarget, setEditTarget] = useState<Automation | null>(null);
 	const [cloudEditTarget, setCloudEditTarget] = useState<CloudAutomation | null>(null);
+	useLayoutEffect(() => {
+		setCloudEditTarget(null);
+	}, [cloud.accountId, cloud.orgId]);
 	const [deleteTarget, setDeleteTarget] = useState<ListedAutomation | null>(null);
 	// The selected row's key: local:<id> or cloud:<id>.
 	const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -890,9 +893,13 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	const runAs = item.runAs.displayName || item.runAs.email || t("automations.cloud.runAsUnknown");
 	const latestError = item.latestRun ? cloudRunErrorMessage(item.latestRun, t) : undefined;
-	// A run in flight leads, even when an occurrence skipped since is the latest run.
-	const running = Boolean(cloudAutomationActiveRun(item));
 	const called = item.trigger === "call";
+	const activeRun = cloudAutomationActiveRun(item);
+	const history = runs.data;
+	const callStatus = called && history
+		? (["running", "starting", "pending"] as const).find((status) => history.some((run) => run.status === status))
+		: activeRun?.status;
+	const activeStatus = called ? callStatus : activeRun && "running";
 	async function act(action: () => Promise<unknown>) {
 		onError(null);
 		try { await action(); } catch (error) { onError(cloudAutomationErrorMessage(error, t, { harness: item.harness })); }
@@ -929,7 +936,7 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					<CloseButton ref={closeRef} aria-label={t("common.close")} onClick={onClose} />
 				</div>
 				<div className="flex flex-wrap items-center gap-1">
-					{called ? null : <RunNowButton name={item.displayName} running={running} pending={runNow.isPending} onRun={() => void act(() => runNow.mutateAsync(item.id))} />}
+					{called ? null : <RunNowButton name={item.displayName} running={Boolean(activeRun)} pending={runNow.isPending} onRun={() => void act(() => runNow.mutateAsync(item.id))} />}
 					{item.canEdit ? (
 						<>
 							<Button type="button" size="sm" variant="secondary" aria-label={t("automations.edit.aria", { name: item.displayName })} onClick={onEdit}>
@@ -975,7 +982,7 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					</p>
 				)}
 				{/* A run in flight leads, even when an occurrence skipped since is the latest run. */}
-				{running ? <p className="text-xs text-foreground">{t("automations.runStatus.running")}</p> : null}
+				{activeStatus ? <p className="text-xs text-foreground">{t(`automations.runStatus.${activeStatus}`)}</p> : null}
 				{called && item.enabled ? null : (
 					<p className="text-xs tabular-nums text-muted-foreground">
 						{item.enabled

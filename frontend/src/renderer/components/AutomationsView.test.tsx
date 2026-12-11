@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
 	cloudCatalogGap: undefined as "failed" | "unavailable" | undefined,
 	cloudAutomations: [] as Array<Record<string, unknown>>,
 	cloudRuns: [] as Array<Record<string, unknown>>,
+	cloudAccountId: "account-1",
 	cloudUserId: "u1",
 	createCloud: vi.fn(),
 	createCloudError: null as Error | null,
@@ -122,7 +123,7 @@ vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: mocks.cloudChatHarnesses }) }));
 vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudAutomations")>(),
-	useCloudAutomations: () => ({ data: mocks.cloudAvailable ? mocks.cloudAutomations : undefined, available: mocks.cloudAvailable, calls: mocks.cloudCalls, orgId: "org-1", userId: mocks.cloudUserId, isLoading: false, error: null }),
+	useCloudAutomations: () => ({ data: mocks.cloudAvailable ? mocks.cloudAutomations : undefined, available: mocks.cloudAvailable, calls: mocks.cloudCalls, orgId: "org-1", userId: mocks.cloudUserId, accountId: mocks.cloudAccountId, isLoading: false, error: null }),
 	useCreateCloudAutomation: () => ({ mutateAsync: mocks.createCloud, reset: vi.fn(), isPending: false, error: mocks.createCloudError, variables: mocks.createCloudVariables }),
 	useUpdateCloudAutomation: () => ({ mutateAsync: mocks.updateCloud, reset: vi.fn(), isPending: false, error: mocks.updateCloudError }),
 	useDeleteCloudAutomation: () => ({ mutate: mocks.removeCloud, reset: vi.fn(), isPending: false, error: null }),
@@ -134,7 +135,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 // Every test starts with AO Cloud automations off, as on a desktop signed out of AO Cloud.
 beforeEach(() => {
 	mocks.cloudChatHarnesses = ["claude-code", "codex", "cursor"];
-	mocks.cloudAvailable = false; mocks.cloudCalls = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
+	mocks.cloudAvailable = false; mocks.cloudCalls = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.cloudAccountId = "account-1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocal, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
@@ -1510,6 +1511,37 @@ describe("AO Cloud automations", () => {
 		expect(within(details).queryByRole("button", { name: "Run Nightly debt now" })).not.toBeInTheDocument();
 		expect(within(details).queryByText("Each run")).not.toBeInTheDocument();
 		expect(within(details).queryByText(/^Branch/)).not.toBeInTheDocument();
+	});
+
+	it("closes the Cloud hook editor when the signed-in account changes", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCalls = true;
+		const hookUrl = "https://cloud.example.com/api/cloud/v1/hooks/example";
+		const called = { ...cloudAutomation, trigger: "call", rrule: "", nextRunAt: undefined, latestRun: settled };
+		mocks.cloudAutomations = [{ ...called, canEdit: true, hookUrl }];
+		const view = renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		expect(within(screen.getByRole("dialog")).getByText(hookUrl)).toBeInTheDocument();
+		mocks.cloudAccountId = "account-2";
+		mocks.cloudAutomations = [called];
+		view.rerender(<AutomationsView />);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByText(hookUrl)).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["overlapping calls", ["completed", "pending", "running"], "Running"],
+		["a waiting call", ["pending"], "Pending"],
+	] as const)("summarizes %s from the Cloud run history", async (_, statuses, label) => {
+		mocks.cloudAvailable = true;
+		mocks.cloudRuns = statuses.map((status, id) => ({ ...settled, id: String(id), trigger: "call", status }));
+		mocks.cloudAutomations = [{ ...cloudAutomation, trigger: "call", rrule: "", nextRunAt: undefined, latestRun: mocks.cloudRuns[0] }];
+		renderView();
+		const details = await openCloudDetails(userEvent.setup(), "Nightly debt");
+		expect(within(details).getAllByText(label)).toHaveLength(2);
+		if (label === "Pending") expect(within(details).queryByText("Running")).not.toBeInTheDocument();
 	});
 
 	it("edits a called Cloud automation's hook fields, sending only what changed", async () => {
