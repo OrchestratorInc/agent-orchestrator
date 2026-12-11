@@ -5382,10 +5382,12 @@ describe("agent browser runtime", () => {
 			const { emit, invoke, agent, viewId, views } = await openAgent();
 			agent.emitConsoleMessage(0, report());
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:setBounds", { viewId, revision: 100, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
 			agent.executeJavaScript.mockImplementation(() => { throw new TypeError("Object has been destroyed"); });
 			expect(() => emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
-			// The throttling sync still finished: the person's tab is unthrottled.
-			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			// Only the selected viewer resumes, even if its show notification throws.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 		});
 
 		it("believes reports only from AO's agent-browser viewer", async () => {
