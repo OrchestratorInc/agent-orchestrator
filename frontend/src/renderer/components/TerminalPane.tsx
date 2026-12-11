@@ -1597,7 +1597,7 @@ function CloudConnectError({ onRetry }: { onRetry: () => void }) {
 					size="sm"
 					variant="secondary"
 				>
-					<RotateCcw className="size-3" aria-hidden="true" />
+					<RotateCcw className="size-icon-xs" aria-hidden="true" />
 					{t("terminal.cloudConnectRetry")}
 				</Button>
 			</div>
@@ -1728,7 +1728,7 @@ function TerminalEndedStrip({ canRestore: restorable, contentExpired, error, err
 									onClick={onRestore}
 									variant="secondary"
 								>
-									<RotateCcw className={cn("size-icon-base", isRestoring && "animate-spin")} aria-hidden="true" />
+									<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
 									{t("terminal.restoreSession")}
 								</Button>
 							</span>

@@ -7,10 +7,9 @@ package multi
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -49,7 +48,7 @@ func (m *Tracker) resolve(key string) (ports.Tracker, error) {
 	if t, ok := m.byName[key]; ok {
 		return t, nil
 	}
-	return nil, fmt.Errorf("%w: provider=%q", ErrUnknownProvider, key)
+	return nil, errors.Errorf("%w: provider=%q", ErrUnknownProvider, key)
 }
 
 // Get delegates to the sub-tracker matching id.Provider.

@@ -563,6 +563,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), c.now()); err != nil {
 		c.log.Error("failed to record steered batch acceptance", "error", err)
 	}
+	c.reportDispatched(append(queuedClientIDs(batch), msg.ClientMessageID)...)
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
 		SourceTurnIDs: queuedBatchIDs(batch),
@@ -644,7 +645,7 @@ func (c *Controller) SteerOrSend(
 		if held, err := c.queueHeld(ctx); err != nil {
 			return SteerOrSendResult{}, err
 		} else if held {
-			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
 	}
@@ -674,7 +675,7 @@ func (c *Controller) SteerOrSend(
 		}
 		override = &combined
 	}
-	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch))
+	turn, err := c.sendLocked(ctx, msg, false, override, queuedBatchIDs(batch), queuedClientIDs(batch))
 	if err != nil {
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,

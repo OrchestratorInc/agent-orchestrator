@@ -325,8 +325,7 @@ UPDATE usage_sources SET
 WHERE id = sqlc.arg(id);
 
 -- name: UpdateUsageBinding :execrows
--- Every binding row update emits a session_updated change event, and
--- reconciliation re-asserts the same state on every pass, so a write that would
+-- Reconciliation re-asserts the same state on every pass, so a write that would
 -- change neither the state nor the error code is skipped.
 UPDATE usage_bindings SET
     state = CASE

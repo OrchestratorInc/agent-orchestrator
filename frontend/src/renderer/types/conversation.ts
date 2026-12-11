@@ -166,6 +166,8 @@ export interface ConversationTurn {
 	 */
 	rolledBack?: boolean;
 	providerTurnId?: string;
+	/** The agent a queued turn waits to switch to. The turns queued behind it run there. */
+	switchTo?: string;
 	/** Failed source whose durable prompt created this retry attempt. */
 	retryOfTurnId?: string;
 	/** A retry attempt exists, even if that child is outside the active branch. */
@@ -460,6 +462,7 @@ export interface CommandDetail {
 	 * child's, never its report or a sign it is working again.
 	 */
 	nestedChild?: boolean;
+	sentToChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -596,6 +599,9 @@ export interface MediaRef {
 	bytes: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
 	path: string;
+	/** A photo's size in pixels, when the daemon could read it; holds its box while it loads. */
+	width?: number;
+	height?: number;
 }
 
 /** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */

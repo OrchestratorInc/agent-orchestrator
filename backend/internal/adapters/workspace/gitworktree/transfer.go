@@ -3,14 +3,13 @@ package gitworktree
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -38,7 +37,7 @@ func (w *Workspace) checkMovable(ctx context.Context, path string) error {
 	gitDir := strings.TrimSpace(string(out))
 	for _, each := range unfinishedGit {
 		if _, err := os.Stat(filepath.Join(gitDir, each.file)); err == nil {
-			return fmt.Errorf("%w: %s", ports.ErrTransferGitBusy, each.name)
+			return errors.Errorf("%w: %s", ports.ErrTransferGitBusy, each.name)
 		}
 	}
 	unmerged, err := w.run(ctx, w.binary, "-C", path, "ls-files", "--unmerged", "-z")
@@ -46,7 +45,7 @@ func (w *Workspace) checkMovable(ctx context.Context, path string) error {
 		return err
 	}
 	if len(unmerged) > 0 {
-		return fmt.Errorf("%w: unresolved conflicts", ports.ErrTransferGitBusy)
+		return errors.Errorf("%w: unresolved conflicts", ports.ErrTransferGitBusy)
 	}
 	status, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain", "-z", "--untracked-files=all")
 	if err != nil {
@@ -55,7 +54,7 @@ func (w *Workspace) checkMovable(ctx context.Context, path string) error {
 	for _, entry := range strings.Split(string(status), "\x00") {
 		// git lists untracked files one by one; a name ending in / is a repository it will not enter.
 		if dir, ok := strings.CutPrefix(entry, "?? "); ok && strings.HasSuffix(dir, "/") {
-			return fmt.Errorf("%w: %s", ports.ErrTransferNestedRepo, strings.TrimSuffix(dir, "/"))
+			return errors.Errorf("%w: %s", ports.ErrTransferNestedRepo, strings.TrimSuffix(dir, "/"))
 		}
 	}
 	return w.checkSubmodules(ctx, path)
@@ -93,7 +92,7 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		// A shallow clone lists the commits it fetched, which no remote branch here may hold.
 		fetched, _ := os.ReadFile(filepath.Join(strings.TrimSpace(string(gitDir)), "shallow"))
 		if len(status) > 0 || !strings.Contains(string(fetched), strings.TrimSpace(string(unpushed))) {
-			return fmt.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
 		}
 		if err := w.checkSubmodules(ctx, dir); err != nil {
 			return err
@@ -146,7 +145,7 @@ func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo)
 	}
 	out, err := w.run(ctx, w.binary, "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil || strings.TrimSpace(string(out)) != info.Branch {
-		return fmt.Errorf("%w: %s", ports.ErrDetachedHead, info.Branch)
+		return errors.Errorf("%w: %s", ports.ErrDetachedHead, info.Branch)
 	}
 	return nil
 }
@@ -162,7 +161,7 @@ func (w *Workspace) BundleTransfer(ctx context.Context, info ports.WorkspaceInfo
 		return "", false, false, err
 	}
 	if !strings.HasPrefix(remotePreservedRef, "refs/ao/preserved/") {
-		return "", false, false, fmt.Errorf("gitworktree: invalid preserved ref %q", remotePreservedRef)
+		return "", false, false, errors.Errorf("gitworktree: invalid preserved ref %q", remotePreservedRef)
 	}
 	if err := w.CheckTransfer(ctx, info); err != nil {
 		return "", false, false, err
@@ -207,7 +206,7 @@ func (w *Workspace) BundleTransfer(ctx context.Context, info ports.WorkspaceInfo
 		return "", false, false, err
 	}
 	if out, err := w.run(ctx, w.binary, append(append([]string{"-C", path, "bundle", "create", "--quiet", bundlePath}, tips...), "--not", "--remotes")...); err != nil {
-		return "", false, false, fmt.Errorf("gitworktree: bundle: %w: %s", err, gitSaid(out))
+		return "", false, false, errors.Errorf("gitworktree: bundle: %w: %s", err, gitSaid(out))
 	}
 	return head, uncommitted, true, nil
 }
@@ -251,7 +250,7 @@ func (w *Workspace) runInput(ctx context.Context, input []byte, args ...string) 
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("gitworktree: git %s: %w", args[2], err)
+		return nil, errors.Errorf("gitworktree: git %s: %w", args[2], err)
 	}
 	return out, nil
 }
@@ -263,17 +262,17 @@ func (w *Workspace) runInput(ctx context.Context, input []byte, args ...string) 
 func (w *Workspace) FetchTransfer(ctx context.Context, repoPath, branch, head, bundlePath, remotePreservedRef string) error {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
-		return fmt.Errorf("gitworktree: repo path: %w", err)
+		return errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return err
 	}
 	if remotePreservedRef != "" && !strings.HasPrefix(remotePreservedRef, "refs/ao/preserved/") {
-		return fmt.Errorf("gitworktree: invalid preserved ref %q", remotePreservedRef)
+		return errors.Errorf("gitworktree: invalid preserved ref %q", remotePreservedRef)
 	}
 	fetchOrigin := func(what string) error {
 		if out, err := w.run(ctx, w.binary, "-C", repo, "fetch", "--quiet", "origin"); err != nil {
-			return fmt.Errorf("%w: %s, and fetching origin failed: %s", ports.ErrTransferFetch, what, gitSaid(out))
+			return errors.Errorf("%w: %s, and fetching origin failed: %s", ports.ErrTransferFetch, what, gitSaid(out))
 		}
 		return nil
 	}
@@ -283,7 +282,7 @@ func (w *Workspace) FetchTransfer(ctx context.Context, repoPath, branch, head, b
 				return err
 			}
 			if out, err := w.run(ctx, w.binary, "-C", repo, "bundle", "verify", "--quiet", bundlePath); err != nil {
-				return fmt.Errorf("%w: neither this computer nor origin has the commits the moved work builds on: %s", ports.ErrTransferFetch, gitSaid(out))
+				return errors.Errorf("%w: neither this computer nor origin has the commits the moved work builds on: %s", ports.ErrTransferFetch, gitSaid(out))
 			}
 		}
 		// The bundle carries the branch only when origin lacks its head. The
@@ -298,7 +297,7 @@ func (w *Workspace) FetchTransfer(ctx context.Context, repoPath, branch, head, b
 		}
 		if len(refspecs) > 0 {
 			if out, err := w.run(ctx, w.binary, append([]string{"-C", repo, "fetch", "--quiet", bundlePath}, refspecs...)...); err != nil {
-				return fmt.Errorf("%w: %s", ports.ErrTransferFetch, gitSaid(out))
+				return errors.Errorf("%w: %s", ports.ErrTransferFetch, gitSaid(out))
 			}
 		}
 	}
@@ -309,7 +308,7 @@ func (w *Workspace) FetchTransfer(ctx context.Context, repoPath, branch, head, b
 		return err
 	}
 	if _, err := w.run(ctx, w.binary, "-C", repo, "cat-file", "-e", head+"^{commit}"); err != nil {
-		return fmt.Errorf("%w: origin does not have %s", ports.ErrTransferFetch, head)
+		return errors.Errorf("%w: origin does not have %s", ports.ErrTransferFetch, head)
 	}
 	return nil
 }
@@ -321,7 +320,7 @@ func (w *Workspace) FetchTransfer(ctx context.Context, repoPath, branch, head, b
 func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, head string) error {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
-		return fmt.Errorf("gitworktree: repo path: %w", err)
+		return errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	if err := w.validateBranch(ctx, repo, branch); err != nil {
 		return err
@@ -346,7 +345,7 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 		}
 		// History rewritten elsewhere replaces the branch only if nothing was committed here since it left.
 		if moved, err := w.revParse(ctx, repo, movedRef(branch)); err != nil || moved != current {
-			return fmt.Errorf("%w: %s", ports.ErrTransferBranchDiverged, branch)
+			return errors.Errorf("%w: %s", ports.ErrTransferBranchDiverged, branch)
 		}
 	}
 	// Refuses a branch checked out in a worktree, which a spawn could not use anyway.
@@ -358,7 +357,7 @@ func (w *Workspace) AlignTransferBranch(ctx context.Context, repoPath, branch, h
 func (w *Workspace) RevParse(ctx context.Context, repoPath, ref string) (string, error) {
 	repo, err := physicalAbs(repoPath)
 	if err != nil {
-		return "", fmt.Errorf("gitworktree: repo path: %w", err)
+		return "", errors.Errorf("gitworktree: repo path: %w", err)
 	}
 	return w.revParse(ctx, repo, ref)
 }
@@ -372,7 +371,7 @@ func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.Worksp
 	}
 	if tip, err := w.revParse(ctx, repo, "refs/heads/"+info.Branch); err == nil {
 		if out, err := w.run(ctx, w.binary, "-C", repo, "update-ref", movedRef(info.Branch), tip); err != nil {
-			return fmt.Errorf("gitworktree: record moved %s: %w: %s", info.Branch, err, strings.TrimSpace(string(out)))
+			return errors.Errorf("gitworktree: record moved %s: %w: %s", info.Branch, err, strings.TrimSpace(string(out)))
 		}
 	}
 	if _, err := os.Stat(info.Path); errors.Is(err, os.ErrNotExist) {
@@ -383,7 +382,7 @@ func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.Worksp
 		return err
 	}
 	if out, err := w.run(ctx, w.binary, "-C", path, "switch", "--detach"); err != nil {
-		return fmt.Errorf("gitworktree: detach %s: %w: %s", info.Branch, err, strings.TrimSpace(string(out)))
+		return errors.Errorf("gitworktree: detach %s: %w: %s", info.Branch, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -403,13 +402,13 @@ func (w *Workspace) RestoreTransferIndex(ctx context.Context, info ports.Workspa
 	}
 	if !exists {
 		if out, err := w.run(ctx, w.binary, "-C", path, "reset", "-q"); err != nil {
-			return fmt.Errorf("gitworktree: unstage moved work: %w: %s", err, strings.TrimSpace(string(out)))
+			return errors.Errorf("gitworktree: unstage moved work: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
 	defer func() { _, _ = w.run(ctx, w.binary, "-C", path, "update-ref", "-d", staged) }()
 	if out, err := w.run(ctx, w.binary, "-C", path, "read-tree", staged); err != nil {
-		return fmt.Errorf("gitworktree: restore staged work: %w: %s", err, strings.TrimSpace(string(out)))
+		return errors.Errorf("gitworktree: restore staged work: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	// Refresh the cached file stats; files that differ from the index report as such.
 	_, _ = w.run(ctx, w.binary, "-C", path, "update-index", "-q", "--refresh")

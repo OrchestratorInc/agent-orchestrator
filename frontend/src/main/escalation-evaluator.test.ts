@@ -113,3 +113,11 @@ describe("evaluateEscalation - nightly channel", () => {
 		).toBe(false);
 	});
 });
+
+describe("evaluateEscalation - rc channel", () => {
+	const base = { important: true, runningVersion: "0.15.10-rc.1", latestStableVersion: "0.15.10" };
+	it("follows the Stable 48h rule, not Nightly's important flag", () => {
+		expect(evaluateEscalation({ ...base, channel: "rc", stagedAt: 0, now: 48 * 60 * 60 * 1000 - 1 })).toBe(false);
+		expect(evaluateEscalation({ ...base, channel: "rc", stagedAt: 0, now: 48 * 60 * 60 * 1000 })).toBe(true);
+	});
+});
