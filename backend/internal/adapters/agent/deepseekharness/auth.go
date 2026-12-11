@@ -2,7 +2,6 @@ package deepseekharness
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -114,7 +114,7 @@ func deepseekCredentialsStatus(path string) (ports.AgentAuthStatus, bool, error)
 	}
 	var store any
 	if err := yaml.Unmarshal(data, &store); err != nil {
-		return ports.AgentAuthStatusUnknown, false, fmt.Errorf("parse DeepSeek Harness credential store: %w", err)
+		return ports.AgentAuthStatusUnknown, false, errors.Errorf("parse DeepSeek Harness credential store: %w", err)
 	}
 	if !supportedStoreLayout(store) {
 		return ports.AgentAuthStatusUnknown, false, nil
@@ -200,4 +200,14 @@ func secretValuePresent(value any) bool {
 	default:
 		return false
 	}
+}
+
+// CredentialsPath is the Harness credential store AO reads for sign-in and
+// writes when the user saves a DeepSeek key from AO.
+func CredentialsPath() (string, error) {
+	path, err := deepseekCredentialsPath()
+	if err == nil && path == "" {
+		err = errors.New("DeepSeek Harness home is unavailable")
+	}
+	return path, err
 }

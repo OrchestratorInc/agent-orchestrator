@@ -2,12 +2,11 @@ package runtimeselect
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -70,8 +69,8 @@ func (r *hybridRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (po
 	fallback, fallbackErr := r.legacy.Create(ctx, cfg)
 	if fallbackErr != nil {
 		return ports.RuntimeHandle{}, errors.Join(
-			fmt.Errorf("%s direct PTY host: %w", r.platform, err),
-			fmt.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
+			errors.Errorf("%s direct PTY host: %w", r.platform, err),
+			errors.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
 		)
 	}
 	return fallback, nil
@@ -144,6 +143,14 @@ func (r *hybridRuntime) GetStyledOutput(ctx context.Context, handle ports.Runtim
 	return backend.GetStyledOutput(ctx, raw, lines)
 }
 
+func (r *hybridRuntime) GetStyledViewport(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
+	backend, raw := r.route(handle)
+	if reader, ok := backend.(ports.StyledTerminalViewportReader); ok {
+		return reader.GetStyledViewport(ctx, raw, lines)
+	}
+	return backend.GetStyledOutput(ctx, raw, lines)
+}
+
 func (r *hybridRuntime) IsSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	backend, raw := r.route(handle)
 	ref = normalizeProcessRef(handle, raw, ref)
@@ -154,6 +161,15 @@ func (r *hybridRuntime) IsExactSupervisedProcessAlive(ctx context.Context, handl
 	backend, raw := r.route(handle)
 	ref = normalizeProcessRef(handle, raw, ref)
 	return backend.IsExactSupervisedProcessAlive(ctx, raw, ref)
+}
+
+func (r *hybridRuntime) RunningWorkloadCommands(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (int, error) {
+	backend, raw := r.route(handle)
+	inspector, ok := backend.(ports.WorkloadCommandInspector)
+	if !ok {
+		return 0, errors.New("runtime cannot inspect the commands an agent is running")
+	}
+	return inspector.RunningWorkloadCommands(ctx, raw, normalizeProcessRef(handle, raw, ref))
 }
 
 func normalizeProcessRef(handle, raw ports.RuntimeHandle, ref ports.SupervisedProcessRef) ports.SupervisedProcessRef {
@@ -176,7 +192,7 @@ func (r *hybridRuntime) Restart(ctx context.Context, handle ports.RuntimeHandle,
 	if backend == r.legacy {
 		restarter, ok := r.legacy.(ports.RuntimeRestarter)
 		if !ok {
-			return ports.RuntimeHandle{}, fmt.Errorf("%s legacy runtime does not support restart", r.platform)
+			return ports.RuntimeHandle{}, errors.Errorf("%s legacy runtime does not support restart", r.platform)
 		}
 		return restarter.Restart(ctx, raw, cfg)
 	}
@@ -186,6 +202,15 @@ func (r *hybridRuntime) Restart(ctx context.Context, handle ports.RuntimeHandle,
 	// Re-enter the normal creation policy so an unavailable replacement host
 	// can still recover the session on tmux and return its unprefixed handle.
 	return r.Create(ctx, cfg)
+}
+
+func (r *hybridRuntime) BoundedProcessRoots(ctx context.Context, handle ports.RuntimeHandle) ([]ports.ProcessRoot, error) {
+	backend, raw := r.route(handle)
+	inspector, ok := backend.(ports.RuntimeProcessRootBoundInspector)
+	if !ok {
+		return nil, errors.Errorf("%s runtime cannot bound its process roots", r.platform)
+	}
+	return inspector.BoundedProcessRoots(ctx, raw)
 }
 
 func (r *hybridRuntime) ProcessRootPIDs(ctx context.Context, handle ports.RuntimeHandle) ([]int, error) {
@@ -199,4 +224,30 @@ func (r *hybridRuntime) route(handle ports.RuntimeHandle) (routedBackend, ports.
 		return r.direct, handle
 	}
 	return r.legacy, handle
+}
+
+var _ ports.TerminalForegroundWatcher = (*hybridRuntime)(nil)
+
+// WatchTerminalForeground routes to the backend that owns the handle; tmux
+// handles cannot name their foreground program.
+func (r *hybridRuntime) WatchTerminalForeground(ctx context.Context, handle ports.RuntimeHandle, fn func(ports.TerminalForeground)) error {
+	backend, raw := r.route(handle)
+	watcher, ok := backend.(ports.TerminalForegroundWatcher)
+	if !ok {
+		return ports.ErrTerminalForegroundUnavailable
+	}
+	return watcher.WatchTerminalForeground(ctx, raw, fn)
+}
+
+var _ ports.TerminalTitleWatcher = (*hybridRuntime)(nil)
+
+// WatchTerminalTitle routes to the backend that owns the handle; legacy tmux
+// handles have no host to report titles.
+func (r *hybridRuntime) WatchTerminalTitle(ctx context.Context, handle ports.RuntimeHandle, fn func(string)) error {
+	backend, raw := r.route(handle)
+	watcher, ok := backend.(ports.TerminalTitleWatcher)
+	if !ok {
+		return ports.ErrTerminalTitleUnavailable
+	}
+	return watcher.WatchTerminalTitle(ctx, raw, fn)
 }

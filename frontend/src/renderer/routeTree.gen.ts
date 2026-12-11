@@ -11,14 +11,17 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ShellRouteImport } from './routes/_shell'
 import { Route as ShellIndexRouteImport } from './routes/_shell.index'
-import { Route as ShellTerminalsRouteImport } from './routes/_shell.terminals'
+import { Route as ShellUsageRouteImport } from './routes/_shell.usage'
+import { Route as ShellThreadsRouteImport } from './routes/_shell.threads'
 import { Route as ShellSettingsRouteImport } from './routes/_shell.settings'
 import { Route as ShellSessionsRouteImport } from './routes/_shell.sessions'
+import { Route as ShellNewRouteImport } from './routes/_shell.new'
 import { Route as ShellAutomationsRouteImport } from './routes/_shell.automations'
 import { Route as ShellArtifactsRouteImport } from './routes/_shell.artifacts'
 import { Route as ShellSessionsIndexRouteImport } from './routes/_shell.sessions.index'
 import { Route as ShellSessionsSessionIdRouteImport } from './routes/_shell.sessions.$sessionId'
 import { Route as ShellProjectsProjectIdRouteImport } from './routes/_shell.projects.$projectId'
+import { Route as ShellBotsBotIdRouteImport } from './routes/_shell.bots.$botId'
 import { Route as ShellProjectsProjectIdSettingsRouteImport } from './routes/_shell.projects.$projectId_.settings'
 import { Route as ShellProjectsProjectIdSessionsSessionIdRouteImport } from './routes/_shell.projects.$projectId_.sessions.$sessionId'
 import { Route as ShellHostHostIdSessionSessionIdRouteImport } from './routes/_shell.host.$hostId.session.$sessionId'
@@ -34,9 +37,14 @@ const ShellIndexRoute = ShellIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ShellRoute,
 } as any)
-const ShellTerminalsRoute = ShellTerminalsRouteImport.update({
-  id: '/terminals',
-  path: '/terminals',
+const ShellUsageRoute = ShellUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellThreadsRoute = ShellThreadsRouteImport.update({
+  id: '/threads',
+  path: '/threads',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellSettingsRoute = ShellSettingsRouteImport.update({
@@ -47,6 +55,11 @@ const ShellSettingsRoute = ShellSettingsRouteImport.update({
 const ShellSessionsRoute = ShellSessionsRouteImport.update({
   id: '/sessions',
   path: '/sessions',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellNewRoute = ShellNewRouteImport.update({
+  id: '/new',
+  path: '/new',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellAutomationsRoute = ShellAutomationsRouteImport.update({
@@ -72,6 +85,11 @@ const ShellSessionsSessionIdRoute = ShellSessionsSessionIdRouteImport.update({
 const ShellProjectsProjectIdRoute = ShellProjectsProjectIdRouteImport.update({
   id: '/projects/$projectId',
   path: '/projects/$projectId',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellBotsBotIdRoute = ShellBotsBotIdRouteImport.update({
+  id: '/bots/$botId',
+  path: '/bots/$botId',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellProjectsProjectIdSettingsRoute =
@@ -109,9 +127,12 @@ export interface FileRoutesByFullPath {
   '/': typeof ShellIndexRoute
   '/artifacts': typeof ShellArtifactsRoute
   '/automations': typeof ShellAutomationsRoute
+  '/new': typeof ShellNewRoute
   '/sessions': typeof ShellSessionsRouteWithChildren
   '/settings': typeof ShellSettingsRoute
-  '/terminals': typeof ShellTerminalsRoute
+  '/threads': typeof ShellThreadsRoute
+  '/usage': typeof ShellUsageRoute
+  '/bots/$botId': typeof ShellBotsBotIdRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/sessions/': typeof ShellSessionsIndexRoute
@@ -124,9 +145,12 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/artifacts': typeof ShellArtifactsRoute
   '/automations': typeof ShellAutomationsRoute
+  '/new': typeof ShellNewRoute
   '/settings': typeof ShellSettingsRoute
-  '/terminals': typeof ShellTerminalsRoute
+  '/threads': typeof ShellThreadsRoute
+  '/usage': typeof ShellUsageRoute
   '/': typeof ShellIndexRoute
+  '/bots/$botId': typeof ShellBotsBotIdRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/sessions': typeof ShellSessionsIndexRoute
@@ -141,10 +165,13 @@ export interface FileRoutesById {
   '/_shell': typeof ShellRouteWithChildren
   '/_shell/artifacts': typeof ShellArtifactsRoute
   '/_shell/automations': typeof ShellAutomationsRoute
+  '/_shell/new': typeof ShellNewRoute
   '/_shell/sessions': typeof ShellSessionsRouteWithChildren
   '/_shell/settings': typeof ShellSettingsRoute
-  '/_shell/terminals': typeof ShellTerminalsRoute
+  '/_shell/threads': typeof ShellThreadsRoute
+  '/_shell/usage': typeof ShellUsageRoute
   '/_shell/': typeof ShellIndexRoute
+  '/_shell/bots/$botId': typeof ShellBotsBotIdRoute
   '/_shell/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/_shell/sessions/$sessionId': typeof ShellSessionsSessionIdRoute
   '/_shell/sessions/': typeof ShellSessionsIndexRoute
@@ -160,9 +187,12 @@ export interface FileRouteTypes {
     | '/'
     | '/artifacts'
     | '/automations'
+    | '/new'
     | '/sessions'
     | '/settings'
-    | '/terminals'
+    | '/threads'
+    | '/usage'
+    | '/bots/$botId'
     | '/projects/$projectId'
     | '/sessions/$sessionId'
     | '/sessions/'
@@ -175,9 +205,12 @@ export interface FileRouteTypes {
   to:
     | '/artifacts'
     | '/automations'
+    | '/new'
     | '/settings'
-    | '/terminals'
+    | '/threads'
+    | '/usage'
     | '/'
+    | '/bots/$botId'
     | '/projects/$projectId'
     | '/sessions/$sessionId'
     | '/sessions'
@@ -191,10 +224,13 @@ export interface FileRouteTypes {
     | '/_shell'
     | '/_shell/artifacts'
     | '/_shell/automations'
+    | '/_shell/new'
     | '/_shell/sessions'
     | '/_shell/settings'
-    | '/_shell/terminals'
+    | '/_shell/threads'
+    | '/_shell/usage'
     | '/_shell/'
+    | '/_shell/bots/$botId'
     | '/_shell/projects/$projectId'
     | '/_shell/sessions/$sessionId'
     | '/_shell/sessions/'
@@ -225,11 +261,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellIndexRouteImport
       parentRoute: typeof ShellRoute
     }
-    '/_shell/terminals': {
-      id: '/_shell/terminals'
-      path: '/terminals'
-      fullPath: '/terminals'
-      preLoaderRoute: typeof ShellTerminalsRouteImport
+    '/_shell/usage': {
+      id: '/_shell/usage'
+      path: '/usage'
+      fullPath: '/usage'
+      preLoaderRoute: typeof ShellUsageRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/threads': {
+      id: '/_shell/threads'
+      path: '/threads'
+      fullPath: '/threads'
+      preLoaderRoute: typeof ShellThreadsRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/settings': {
@@ -244,6 +287,13 @@ declare module '@tanstack/react-router' {
       path: '/sessions'
       fullPath: '/sessions'
       preLoaderRoute: typeof ShellSessionsRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/new': {
+      id: '/_shell/new'
+      path: '/new'
+      fullPath: '/new'
+      preLoaderRoute: typeof ShellNewRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/automations': {
@@ -279,6 +329,13 @@ declare module '@tanstack/react-router' {
       path: '/projects/$projectId'
       fullPath: '/projects/$projectId'
       preLoaderRoute: typeof ShellProjectsProjectIdRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/bots/$botId': {
+      id: '/_shell/bots/$botId'
+      path: '/bots/$botId'
+      fullPath: '/bots/$botId'
+      preLoaderRoute: typeof ShellBotsBotIdRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/projects/$projectId_/settings': {
@@ -336,10 +393,13 @@ const ShellSessionsRouteWithChildren = ShellSessionsRoute._addFileChildren(
 interface ShellRouteChildren {
   ShellArtifactsRoute: typeof ShellArtifactsRoute
   ShellAutomationsRoute: typeof ShellAutomationsRoute
+  ShellNewRoute: typeof ShellNewRoute
   ShellSessionsRoute: typeof ShellSessionsRouteWithChildren
   ShellSettingsRoute: typeof ShellSettingsRoute
-  ShellTerminalsRoute: typeof ShellTerminalsRoute
+  ShellThreadsRoute: typeof ShellThreadsRoute
+  ShellUsageRoute: typeof ShellUsageRoute
   ShellIndexRoute: typeof ShellIndexRoute
+  ShellBotsBotIdRoute: typeof ShellBotsBotIdRoute
   ShellProjectsProjectIdRoute: typeof ShellProjectsProjectIdRoute
   ShellProjectsProjectIdSettingsRoute: typeof ShellProjectsProjectIdSettingsRoute
   ShellHostHostIdProjectProjectIdRoute: typeof ShellHostHostIdProjectProjectIdRoute
@@ -351,10 +411,13 @@ interface ShellRouteChildren {
 const ShellRouteChildren: ShellRouteChildren = {
   ShellArtifactsRoute: ShellArtifactsRoute,
   ShellAutomationsRoute: ShellAutomationsRoute,
+  ShellNewRoute: ShellNewRoute,
   ShellSessionsRoute: ShellSessionsRouteWithChildren,
   ShellSettingsRoute: ShellSettingsRoute,
-  ShellTerminalsRoute: ShellTerminalsRoute,
+  ShellThreadsRoute: ShellThreadsRoute,
+  ShellUsageRoute: ShellUsageRoute,
   ShellIndexRoute: ShellIndexRoute,
+  ShellBotsBotIdRoute: ShellBotsBotIdRoute,
   ShellProjectsProjectIdRoute: ShellProjectsProjectIdRoute,
   ShellProjectsProjectIdSettingsRoute: ShellProjectsProjectIdSettingsRoute,
   ShellHostHostIdProjectProjectIdRoute: ShellHostHostIdProjectProjectIdRoute,

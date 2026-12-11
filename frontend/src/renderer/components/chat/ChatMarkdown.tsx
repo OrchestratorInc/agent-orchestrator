@@ -1,3 +1,5 @@
+import type { Element as HastElement } from "hast";
+import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excerpt-source";
 /**
  * Markdown for agent prose.
  *
@@ -6,47 +8,60 @@
  * appeared as literal hashes, a table as a wall of pipes, a code block bracketed by
  * visible backticks.
  *
- * Two deliberate choices about what this does NOT do:
- *
- *   - Raw HTML is escaped, not rendered. Agent output is only as trustworthy as the
- *     files it just read, so `rehype-raw` is deliberately absent; markdown-only is
- *     the whole sanitization story and there is no schema to get wrong, with one
- *     exception: ```mermaid fences render as diagrams through `MermaidBlock`,
+ * Raw HTML is escaped, not rendered. Agent output is only as trustworthy as the
+ *     files it just read, so `rehype-raw` runs only where a caller passes it with a
+ *     sanitizer (GitHub review bodies); otherwise markdown-only is
+ *     the whole sanitization story and there is no schema to get wrong, with two
+ *     exceptions: ```mermaid fences render as diagrams through `MermaidBlock`,
  *     whose SVG passes through mermaid's strict mode plus DOMPurify with
- *     active-content tags forbidden. Syntax
+ *     active-content tags forbidden; and formulas render through `MathFormula`,
+ *     whose KaTeX markup is typeset with `trust: false`. Syntax
  *     highlighting keeps that property — it renders a token tree as elements
  *     rather than injecting the highlighter's HTML string.
- *   - Nothing here re-parses or re-orders content. It renders exactly the text the
- *     daemon stored, so the rendered form and the record cannot disagree. That is
- *     also why "copy as markdown" copies the stored text and not a re-serialized
- *     version of the DOM.
  *
- * Streaming is fine unstyled-first: an unclosed fence renders as a plain code
- * block with partial content, and gains its colours when the closing fence
- * arrives. See `lib/code-highlight.ts` for why it is not tokenized before then.
+ * A reply renders through Words while it streams and through react-markdown
+ * once it settles. Copy actions continue to use the stored source.
  */
 
 import {
 	createContext,
 	Fragment,
 	memo,
+	useCallback,
 	useContext,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
+	type ComponentPropsWithRef,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
+import { QueryClientContext } from "@tanstack/react-query";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { WrapText } from "lucide-react";
+import type { Root, RootContent } from "mdast";
+import type { Processor } from "unified";
+import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
+import { WrapText } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { useLatestCallback } from "../../hooks/useStable";
+import { Button } from "../ui/button";
+import { Pressable } from "../ui/pressable";
 import { isHostLocalWebLink } from "../../lib/loopback";
-import { canonicalLanguage } from "../../lib/code-highlight";
-import { fenceOf } from "../../lib/markdown-fence";
-import { EMOJI_GRAPHEME, rehypeStreamFade } from "../../lib/rehype-stream-fade";
-import { artifactLinkForPath, findSessionLinks, isAoLink, isSessionLink, remarkSessionLinks } from "../../lib/session-links";
+import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
+import { fenceOf, textOf } from "../../lib/markdown-fence";
+import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
+import { pageHidden } from "../../lib/page-hidden";
+import { ChatEntrance, isChatQuiet } from "./chat-entrance";
+import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { useUiStore } from "../../stores/ui-store";
+import { isAppLink } from "../../lib/app-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
+import type { WorkspaceSummary } from "../../types/workspace";
 import {
 	isPotentialWorkspaceFileLink,
 	isWebLink,
@@ -54,18 +69,38 @@ import {
 	workspaceFilePath,
 } from "../../lib/external-link-policy";
 import { AppLink } from "../AppLink";
-import { ArtifactLinkPreviewCard, SessionLinkPreviewCard } from "../SessionLinkPreviewCard";
+import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
+import type { MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
+import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
+import { LinkFavicon } from "../LinkPreviewCard";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
+import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
+import { canLoadLinkFavicon, preloadLinkFavicon } from "../../lib/link-preload";
+import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
+import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
 	explicitWorkspaceFilePath,
-	findWorkspaceFilePath,
+	createWorkspaceFileLookup,
+	isAbsoluteFileReference,
+	normalizeWorkspaceFileReference,
 	workspaceFileOpenTarget,
 	workspaceFileReferenceLine,
+	createWorkspaceDirLookup,
+	namedPath,
 } from "../../lib/workspace-file-path";
 import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
+import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { ChatFileIcon, FileChip } from "./ChatFileIcon";
+import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
+import { useChatWorkspaceVideoSrc } from "./chat-image-source";
+import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
+import { VideoPlayer } from "../VideoPlayer";
 import "./code-theme.css";
+import { MOTION_MS } from "@/lib/motion";
 
 // Activity titles live inside disclosure buttons: keep inline formatting, but
 // unwrap block elements and links so provider text cannot nest interactive UI.
@@ -84,58 +119,146 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
 const PLUGINS = [remarkGfm, remarkSessionLinks];
-// Reduced motion gets plain text, not a span per character that never animates.
-const prefersReducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-// How long a settled reply keeps its fade spans, so the last characters (and the final
-// flush of buffered text) finish fading in before they are dropped.
-const FADE_SHED_MS = 450;
+const MATH_PLUGINS = [...PLUGINS, remarkMath];
+const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
+const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
+const MATH_SYNTAX = /\$|\\[([]/;
+const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
 
-/**
- * Whether the prose is still arriving, for the fences inside it.
- *
- * A context rather than a prop because `COMPONENTS` has to stay module-level:
- * rebuilding that map per render would defeat react-markdown's own memoization
- * and re-parse every message on every poll.
- */
-const StreamingProse = createContext(false);
 const InsideMarkdownLink = createContext(false);
+/** Inside a file chip, code takes the chip's surface and colour, not its own. */
+const InsideFileChip = createContext(false);
+/** Inside a link to an artifact: its name reads in the UI font, as everywhere else artifacts are named. */
+const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
+/** Images read as their alt text and load nothing; links and code keep their chips. */
+const InertImages = createContext(false);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
 const OpenChatLink = createContext<{
+	sessionId?: string;
 	open?: (url: string) => void;
 	openFile?: (path: string, line?: number) => void;
+	openFileDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
+	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
+	markdownFileSource?: MarkdownFilePreviewSource;
 	openSession?: (url: string) => void;
+	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
-}>({ workspacePaths: [] });
+	findFile: (reference: string) => string | undefined;
+	findDir: (reference: string) => boolean;
+	otherWorkspace?: boolean;
+}>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
+
+export function ChatLinkSessionScope({ sessionId, children }: { sessionId?: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const parentMenu = useContext(ChatPathMenuContext);
+	const value = useMemo(
+		() => (sessionId ? { ...parent, sessionId, openFile: undefined, openFileDefault: undefined, markdownFileSource: undefined, workspacePaths: EMPTY_WORKSPACE_PATHS, findFile: () => undefined, findDir: () => false, otherWorkspace: true } : parent),
+		[parent, sessionId],
+	);
+	const menu = useMemo(() => (sessionId && parentMenu ? { ...parentMenu, sessionId } : parentMenu), [parentMenu, sessionId]);
+	return <ChatPathMenuContext.Provider value={menu}>
+		<OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>
+	</ChatPathMenuContext.Provider>;
+}
 const EMPTY_WORKSPACE_PATHS: string[] = [];
+const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
+/**
+ * The workspaces this chat's session and artifact links resolve against,
+ * read once for the chat, from the first link that asks, and shared by every
+ * link in it. Empty outside a ChatLinkProvider, or without a query client to
+ * read them with.
+ */
+const ChatLinkWorkspaces = createContext<{ workspaces: WorkspaceSummary[]; demand?: () => void }>({ workspaces: EMPTY_LINK_WORKSPACES });
+const ChatLinkWorkspacesReady = createContext(false);
+
+/**
+ * Reads the link workspaces for its ChatLinkProvider. A leaf beside the chat,
+ * not a wrapper around it, so starting the read never remounts the chat.
+ */
+function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces, onReady }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void; onReady: (ready: boolean) => void }) {
+	const { workspaces, ready } = useSessionLinkSource(hostId, kind);
+	// A source with no data answers a fresh [] on every render; one empty list
+	// keeps the provider's re-render from asking again.
+	const shared = workspaces.length === 0 ? EMPTY_LINK_WORKSPACES : workspaces;
+	useLayoutEffect(() => onWorkspaces(shared), [onWorkspaces, shared]);
+	useLayoutEffect(() => onReady(ready), [onReady, ready]);
+	return null;
+}
 
 export function ChatLinkProvider({
+	sessionId,
 	onLinkOpen,
 	onFileOpen,
+	onFileOpenDefault,
 	remoteHost,
+	hostLocalLinks,
 	sessionLinkHostId,
 	sessionLinkSourceKind,
+	markdownFileSource,
 	onSessionLinkOpen,
+	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
 	children,
 }: {
+	sessionId?: string;
 	onLinkOpen?: (url: string) => void;
 	onFileOpen?: (path: string, line?: number) => void;
+	onFileOpenDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
+	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
 	sessionLinkSourceKind?: "cloud";
+	markdownFileSource?: MarkdownFilePreviewSource;
 	onSessionLinkOpen?: (url: string) => void;
+	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
 	children: ReactNode;
 }) {
+	// Already manually memoized; keep React Compiler from skipping ChatLinkWorkspacesSource refreshes.
+	"use no memo";
+	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
+	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
+	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
+	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
+	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
+	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
+	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
+	const canOpenLink = Boolean(onLinkOpen);
+	const canOpenFile = Boolean(onFileOpen);
+	const canOpenFileDefault = Boolean(onFileOpenDefault);
+	const canOpenSession = Boolean(onSessionLinkOpen);
+	const canOpenPullRequest = Boolean(onPullRequestOpen);
 	const value = useMemo(
-		() => ({ open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths }),
-		[onLinkOpen, onFileOpen, onSessionLinkOpen, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths],
+		() => ({ sessionId, open: canOpenLink ? openLink : undefined, openFile: canOpenFile ? openFile : undefined, openFileDefault: canOpenFileDefault ? openFileDefault : undefined, openSession: canOpenSession ? openSession : undefined, openPullRequest: canOpenPullRequest ? openPullRequest : undefined, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir }),
+		[sessionId, canOpenLink, canOpenFile, canOpenFileDefault, canOpenSession, canOpenPullRequest, openLink, openFile, openFileDefault, openSession, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, findDir],
 	);
-	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+	const pathMenuValue = useMemo(
+		() => ({ sessionId, remote: Boolean(remoteHost || sessionLinkHostId || sessionLinkSourceKind === "cloud") }),
+		[sessionId, remoteHost, sessionLinkHostId, sessionLinkSourceKind],
+	);
+	// The link workspaces come from queries, read only once something in the
+	// chat asks for them. A render without a query client (an isolated tree)
+	// links nothing to an artifact rather than throwing.
+	const hasQueryClient = useContext(QueryClientContext) !== undefined;
+	const [linkWorkspacesDemanded, setLinkWorkspacesDemanded] = useState(false);
+	const [linkWorkspaces, setLinkWorkspaces] = useState(EMPTY_LINK_WORKSPACES);
+	const [linkWorkspacesReady, setLinkWorkspacesReady] = useState(false);
+	const demandLinkWorkspaces = useCallback(() => setLinkWorkspacesDemanded(true), []);
+	const linkWorkspacesValue = useMemo(() => ({ workspaces: linkWorkspaces, demand: demandLinkWorkspaces }), [linkWorkspaces, demandLinkWorkspaces]);
+	return <ChatPathMenuContext.Provider value={pathMenuValue}>
+		<OpenChatLink.Provider value={value}>
+			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}>
+				<ChatLinkWorkspacesReady.Provider value={linkWorkspacesReady}>{children}</ChatLinkWorkspacesReady.Provider>
+			</ChatLinkWorkspaces.Provider>
+		</OpenChatLink.Provider>
+		{hasQueryClient && linkWorkspacesDemanded
+			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} onReady={setLinkWorkspacesReady} />
+			: null}
+	</ChatPathMenuContext.Provider>;
 }
 
 function chatUrlTransform(url: string, key: string): string | undefined {
@@ -147,11 +270,13 @@ function chatUrlTransform(url: string, key: string): string | undefined {
 	return defaultUrlTransform(url);
 }
 
-/**
- * True while the surrounding chat is rendering its first commit. A stable ref,
- * not a value, so ending the opening never re-renders every reply.
- */
-export const ChatOpeningRef = createContext<{ readonly current: boolean }>({ current: false });
+const streamUrlTransform = (url: string, key: "href" | "src") => {
+	const safe = chatUrlTransform(url, key);
+	return safe ? islandHref(safe) : safe;
+};
+const inertLinks = (event: ReactMouseEvent<HTMLElement>) => {
+	if ((event.target as Element).closest?.("a[href]")) event.preventDefault();
+};
 
 export const ChatMarkdown = memo(function ChatMarkdown({
 	text,
@@ -159,6 +284,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted = false,
 	className,
 	safeOrigin = false,
+	inertImages = false,
+	remarkPlugins,
+	rehypePlugins,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -170,44 +298,43 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	muted?: boolean;
 	className?: string;
 	safeOrigin?: boolean;
+	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
+	inertImages?: boolean;
+	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
+	remarkPlugins?: Options["remarkPlugins"];
+	rehypePlugins?: Options["rehypePlugins"];
 }) {
-	// Replies opened from history mount settled and never wrap; live ones keep the fade a
-	// beat past the end of the stream.
-	const [fading, setFading] = useState(streaming);
-	if (streaming && !fading) setFading(true);
-	// A reply already on screen when its chat opens (switching to a chat
-	// mid-stream) is not new; only characters that arrive afterwards fade in. A
-	// reply that arrives later fades from its first character.
-	const chatOpening = useContext(ChatOpeningRef);
-	const [settledOffset] = useState(() => (chatOpening.current ? text.length : 0));
-	const streamingRehype = useMemo<Options["rehypePlugins"]>(() => [[rehypeStreamFade, { settledOffset }]], [settledOffset]);
-	useEffect(() => {
-		if (streaming) return;
-		const timer = setTimeout(() => setFading(false), FADE_SHED_MS);
-		return () => clearTimeout(timer);
-	}, [streaming]);
+	const renderMath = useUiStore((state) => state.renderMath);
+	const plugins = useMemo(() => {
+		const base = renderMath ? MATH_PLUGINS : PLUGINS;
+		return remarkPlugins ? [...base, ...remarkPlugins] : base;
+	}, [renderMath, remarkPlugins]);
+	const settledPlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
+		() => [...(rehypePlugins ?? []), [rehypeExcerptSource, { offset: 0 }]],
+		[rehypePlugins],
+	);
 
 	return (
-		<StreamingProse.Provider value={streaming}>
-			<SafeOriginContent.Provider value={safeOrigin}>
+		<SafeOriginContent.Provider value={safeOrigin}>
+			<InertImages.Provider value={inertImages}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
+					streaming && "chat-md-stream",
 					muted ? "text-sm text-muted-foreground" : "text-sm text-foreground",
 					className,
 				)}
 			>
-				<Markdown
-					remarkPlugins={PLUGINS}
-					rehypePlugins={fading && !prefersReducedMotion() ? streamingRehype : undefined}
-					components={COMPONENTS}
-					urlTransform={chatUrlTransform}
-				>
-					{text}
-				</Markdown>
+				{streaming ? (
+					<StreamingMarkdown text={text} math={renderMath} />
+				) : (
+					<Markdown remarkPlugins={plugins} rehypePlugins={settledPlugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
+						{text}
+					</Markdown>
+				)}
 			</div>
-			</SafeOriginContent.Provider>
-		</StreamingProse.Provider>
+			</InertImages.Provider>
+		</SafeOriginContent.Provider>
 	);
 });
 
@@ -230,53 +357,161 @@ let preferredWrap = false;
  * The toggle is there for the case that argument loses — a single 300-character
  * line, where scrolling means losing the rest of the block.
  */
-function CodeBlock({ code, language }: { code: string; language?: string }) {
-	const streaming = useContext(StreamingProse);
+function CodeBlock({ code, language, sourceNode }: { code: string; language?: string; sourceNode?: HastElement }) {
+	const positions = excerptElementProps(sourceNode);
 	const grammar = canonicalLanguage(language);
 	const [wrap, setWrap] = useState(preferredWrap);
 
 	return (
 		<div
-			className="chat-code group/code my-2.5 overflow-hidden rounded-lg border border-border bg-surface"
+			{...positions}
+			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
 			data-wrap={wrap ? "true" : "false"}
 		>
-			<div className="flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1">
-				<span className="text-caption text-muted-foreground">
-					{language || "text"}
-				</span>
-				{/* Hover-revealed, and focus-revealed so the keyboard can reach it. The
-				    timeline's whole point is that prose dominates; a permanent row of
-				    controls on every fence is the opposite. */}
-				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
-					<button
-						type="button"
-						onClick={() => {
-							preferredWrap = !wrap;
-							setWrap(!wrap);
-						}}
-						aria-pressed={wrap}
-						aria-label="Wrap long lines"
-						title="Wrap long lines"
-						className={cn(
-							"flex size-7 items-center justify-center rounded-md transition-[background-color,color,transform] hover:bg-interactive-hover hover:text-foreground",
-							wrap ? "text-accent" : "text-muted-foreground",
-						)}
-					>
-						<WrapText aria-hidden="true" className="size-3" />
-					</button>
-					<CopyButton text={code} label="Copy code" />
-				</div>
-			</div>
-			<pre className="scrollbar-none overflow-x-auto px-3 py-2.5">
-				<code className="font-mono text-xs leading-[1.6] text-foreground">
-					<HighlightedCode code={code} language={grammar} streaming={streaming} />
+			<ChatBoxHeader
+				data-excerpt-exclude=""
+				data-chat-find-exclude=""
+				label={language || "text"}
+				extra={
+					// Always shown, like every box's copy.
+					<div className="flex items-center gap-0.5">
+						<Button
+							type="button"
+							variant="quiet"
+							size="icon-xs"
+							onClick={() => {
+								preferredWrap = !wrap;
+								setWrap(!wrap);
+							}}
+							aria-pressed={wrap}
+							aria-label="Wrap long lines"
+							title="Wrap long lines"
+							className="[&_svg]:size-icon-sm"
+						>
+							<WrapText aria-hidden="true" />
+						</Button>
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
+					</div>
+				}
+			/>
+			<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 pt-1 pb-3">
+				<code {...positions} data-excerpt-kind="block-code" className="font-mono text-xs leading-[1.6] text-foreground">
+					<HighlightedCode code={code} language={grammar} />
 				</code>
 			</pre>
 		</div>
 	);
 }
 
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const LINKED_IMAGE: HastElement = { type: "element", tagName: "a", properties: {}, children: [{ type: "element", tagName: "img", properties: {}, children: [] }] };
+
+const StreamLink = memo(function StreamLink({ href, label, image }: { href: string; label: string; image: boolean }) {
+	const ref = useRef<HTMLSpanElement>(null);
+	const html = useMemo(() => ({ __html: label }), [label]);
+	const [images, setImages] = useState<{ content: Element; src: string; alt: string }[]>([]);
+	useLayoutEffect(() => setImages([...ref.current?.querySelectorAll(`[data-words-island="${IMAGE_ISLAND}"]`) ?? []].map((host) => {
+		host.querySelector("[data-words-island-fallback]")?.remove();
+		const { src, alt } = JSON.parse(host.getAttribute("data-words-island-data")!) as { src: string; alt: string };
+		return { content: host.querySelector("[data-words-island-content]")!, src, alt };
+	})), [label]);
+	return (
+		<MarkdownLink href={href} node={image ? LINKED_IMAGE : undefined} labelText={label.includes("<") ? undefined : unescapeHtml(label)}>
+			<span ref={ref} dangerouslySetInnerHTML={html} />
+			{images.map(({ content, src, alt }, index) => createPortal(<MarkdownImage src={src} alt={alt} />, content, index))}
+		</MarkdownLink>
+	);
+});
+
+const StreamCode = memo(function StreamCode({ text }: { text: string }) {
+	return <InlineCode>{text}</InlineCode>;
+});
+
+const StreamCopy = memo(function StreamCopy() {
+	const ref = useRef<HTMLSpanElement>(null);
+	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" /></span>;
+});
+
+const STREAM_ISLANDS: ReactiveIslands = {
+	[LINK_ISLAND]: {
+		render: ({ href, label, image }) => typeof href === "string" && typeof label === "string"
+			? <StreamLink href={href} label={label} image={image === true} />
+			: null,
+	},
+	[CODE_ISLAND]: { render: ({ text }) => typeof text === "string" ? <StreamCode text={text} /> : null },
+	[COPY_ISLAND]: { render: () => <StreamCopy /> },
+	[IMAGE_ISLAND]: { render: ({ src, alt }) => typeof src === "string" && typeof alt === "string" ? <MarkdownImage src={src} alt={alt} /> : null },
+};
+
+function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
+	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
+	"use no memo";
+	const gate = useContext(ChatEntrance);
+	const [mounted, setMounted] = useState(false);
+	useEffect(() => {
+		setMounted(true);
+		return () => setMounted(false);
+	}, []);
+	const quiet = isChatQuiet(gate);
+	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
+	const [dollarDelimiters] = useState(createDollarDelimiters);
+	const { components, plugins } = useMemo(() => {
+		const typeset = new Map<string, string>();
+		const formula = (tex: string, display: boolean) => {
+			const key = `${display ? "$$" : "$"}${tex}`;
+			let html = typeset.get(key);
+			if (html !== undefined) return html;
+			if (typeset.size >= 256) typeset.clear();
+			typeset.set(key, html = formulaHtml(katex, tex, display));
+			return html;
+		};
+		return {
+			components: {
+				svg: (html: string) => {
+					const match = MATH_SVG.exec(html);
+					if (!match) return html;
+					const tex = unescapeHtml(match[2]);
+					return formula(tex, Boolean(match[1]) && tex.endsWith("\n"));
+				},
+				div: codeBlockIsland,
+				img: imageIsland,
+				a: linkIsland,
+				inlineCode: codeIsland,
+				p: proseIslands,
+				li: proseIslands,
+				td: proseIslands,
+				th: proseIslands,
+				h1: headingIslands,
+				h2: headingIslands,
+				h3: headingIslands,
+				h4: headingIslands,
+				h5: headingIslands,
+				h6: headingIslands,
+			},
+			plugins: {
+				code: streamingCodeHighlighter,
+				renderers: [{ language: ["math", "Math", "MATH"], render: ({ code }: { code: string }) => formula(code, true) }],
+			},
+		};
+	}, [katex]);
+	return (
+		<WordsMarkdown
+			isAnimating
+			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
+			math={math}
+			components={components}
+			plugins={plugins}
+			controls={false}
+			lineNumbers={false}
+			urlTransform={streamUrlTransform}
+			islands={STREAM_ISLANDS}
+			onClickCapture={inertLinks}
+			onAuxClickCapture={inertLinks}
+		>
+			{math ? dollarDelimiters(text) : text}
+		</WordsMarkdown>
+	);
+}
 
 function compactEmoji(children: ReactNode): ReactNode {
 	if (typeof children === "string") {
@@ -303,37 +538,190 @@ function compactEmoji(children: ReactNode): ReactNode {
 	return children;
 }
 
-function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+type MarkdownLinkProps = {
+	href?: string;
+	children?: ReactNode;
+	className?: string;
+	menuPath?: string;
+	node?: HastElement;
+	/** The link's text, where it is plain text; read from node otherwise. */
+	labelText?: string;
+	/** Where a session link's hover card opens, and an extra line it shows. */
+	preview?: SessionLinkPreview;
+	sessionRoute?: string;
+};
+
+function MarkdownLink(props: MarkdownLinkProps) {
+	const { href } = props;
+	// Safe-origin text links only what it wrote as an ao:// link. Mapping its
+	// file links to artifacts first would hand the safe-origin check a link the
+	// text never wrote, so they stay text there. A chat that cannot open an
+	// artifact link keeps the file link it can open.
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, sessionLinkHostId, sessionLinkSourceKind, workspacePaths } = useContext(OpenChatLink);
-	const filePath = href && onFileOpen
-		? workspaceFilePath(href, workspacePaths) ?? findWorkspaceFilePath(href, workspacePaths) ?? explicitWorkspaceFilePath(href)
+	const { openSession } = useContext(OpenChatLink);
+	const hasQueryClient = useContext(QueryClientContext) !== undefined;
+	if (href && !safeOriginContent && openSession && hasQueryClient && isWebSessionLink(href)) return <WebSessionLink {...props} href={href} />;
+	return href && !safeOriginContent && openSession && !isWebLink(href) && !isAoLink(href) && hasArtifactDirectorySegment(href)
+		? <ArtifactFileLink {...props} href={href} />
+		: <MarkdownLinkTarget {...props} />;
+}
+
+function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
+	const workspaces = useChatLinkWorkspaces();
+	const ready = useContext(ChatLinkWorkspacesReady);
+	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
+}
+
+/**
+ * A link to the file a session artifact was written to (the worker writes it
+ * under .../artifacts/<session>/<path>), opened as that artifact when the
+ * session lists it: the file lives outside the checkout, so the workspace file
+ * view cannot read it. Its path actions still name the file linked.
+ */
+function ArtifactFileLink(props: MarkdownLinkProps & { href: string }) {
+	const artifact = artifactLinkForTarget(props.href, useChatLinkWorkspaces());
+	const rawTarget = props.href.split(/[?#]/, 1)[0]!;
+	return artifact
+		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(rawTarget)} />
+		: <MarkdownLinkTarget {...props} />;
+}
+
+/**
+ * The plain text of a markdown link, or undefined when it wraps anything but
+ * text. Settled text arrives wrapped in excerpt spans, which count as text.
+ */
+function hastLinkText(node: HastElement | undefined): string | undefined {
+	if (!node) return undefined;
+	let text = "";
+	for (const child of node.children) {
+		if (child.type === "text") text += child.value;
+		else if (child.type === "element" && child.tagName === "span") {
+			const inner = hastLinkText(child);
+			if (inner === undefined) return undefined;
+			text += inner;
+		} else return undefined;
+	}
+	return text;
+}
+
+/** Whether a markdown link wraps a picture, which marks itself. */
+function linksImage(node: HastElement | undefined): boolean {
+	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
+}
+
+/** Shared inline link styling for chat prose and the composer. */
+export const MARKDOWN_LINK_CLASS = "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75";
+
+/**
+ * A web link's site icon before its text, behind a shimmering globe until it
+ * arrives and a still one when none does. Asked for as soon as the link
+ * renders (its site root only, once per site). A fixed 14px slot, so the text
+ * never moves when the icon arrives or fails.
+ */
+export function InlineLinkFavicon({ href }: { href: string }) {
+	const cachedState = useCachedLinkFavicons(href);
+	const favicons = cachedState === "failed" ? undefined : cachedState;
+	const cached = Boolean(favicons);
+	const loadable = useMemo(() => canLoadLinkFavicon(href), [href]);
+	useEffect(() => {
+		if (!cached && loadable) preloadLinkFavicon(href);
+	}, [cached, href, loadable]);
+	return (
+		<span
+			aria-hidden="true"
+			data-link-favicon=""
+			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
+		>
+			<LinkFavicon
+				faviconUrl={favicons?.faviconUrl}
+				faviconDarkUrl={favicons?.faviconDarkUrl}
+				pending={cachedState === undefined && loadable}
+				className="size-icon-sm shrink-0"
+			/>
+		</span>
+	);
+}
+
+function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
+	const safeOriginContent = useContext(SafeOriginContent);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openFileDefault, openSession: onSessionLinkOpen, openPullRequest, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, markdownFileSource, workspacePaths, findFile, otherWorkspace } = useContext(OpenChatLink);
+	const hrefTarget = href ? href.split(/[?#]/, 1)[0]! : undefined;
+	const filePath = hrefTarget && onFileOpen
+		? workspaceFilePath(hrefTarget, workspacePaths) ?? findFile(hrefTarget) ?? explicitWorkspaceFilePath(hrefTarget)
 		: undefined;
-	const sessionLink = Boolean(href && isAoLink(href));
+	const route = sessionRoute ?? href;
+	const sessionLink = Boolean(route && isAoLink(route));
+	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
+	const placeLink = Boolean(href && isAppLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
-	const openInFiles = filePath && href && !/\.html?$/i.test(filePath) ? workspaceFileOpenTarget(href, filePath) : undefined;
-	if (remoteHost && href && (isHostLocalWebLink(href) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
-		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
+	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
+	// An HTML file opens as a page in the Browser, except one in this session's
+	// artifact directory: the file opener shows it in Artifacts, listed or not.
+	// That file is named by the link's own path, never by a workspace file that
+	// shares its name, and the link's query or fragment is cut while the target
+	// is still encoded, so a name's own "#" or "?" (%23, %3F) stays.
+	const linkedFile = hrefTarget && sessionId && onFileOpen ? explicitWorkspaceFilePath(hrefTarget) : undefined;
+	const ownArtifact = linkedFile && sessionId && sessionArtifactPath(linkedFile, sessionId) ? linkedFile : undefined;
+	const openInFiles = ownArtifact ?? (filePath && hrefTarget && !/\.html?$/i.test(filePath) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+	if (remoteHost && href && ((isHostLocalWebLink(href) && !hostLocalLinks) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
+		const unavailable = <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
 			{children}<span className="sr-only"> (remote preview unavailable)</span>
 		</span>;
+		return isPotentialWorkspaceFileLink(href)
+			? <ChatPathMenu path={normalizeWorkspaceFileReference(href)}>{unavailable}</ChatPathMenu>
+			: unavailable;
 	}
 	const browserLink = href ? !sessionLink && (isWebLink(href) || (!remoteHost && (!!filePath || isPotentialWorkspaceFileLink(href)))) : false;
+	const hostLocal = Boolean(remoteHost && href && isHostLocalWebLink(href));
+	// A GitHub pull request link shows the PR's card on hover; one whose text
+	// only names the PR is drawn as a chip with its state.
+	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
+	const text = labelText ?? hastLinkText(node);
+	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A link to a workspace file reads as that file's chip, as its name in inline code does:
+	// the file's icon, then the link's words (its path, when it has none of its own).
+	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !linksImage(node));
+	const markdownPreviewPath = !sessionLink && !ownArtifact && markdownFileSource && openInFiles && isMarkdownFilePath(openInFiles) ? openInFiles : undefined;
 	return (
 		<AppLink
 			href={href}
+			noHoverPreview={hostLocal}
+			inAppOnly={hostLocal}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
-			filePath={filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath}
+			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
+			menuPath={menuPath ?? (href && (filePath || isPotentialWorkspaceFileLink(href)) ? normalizeWorkspaceFileReference(href) : undefined)}
 			onFileOpen={onFileOpen}
-			hoverPreview={sessionLink
-				? () => isSessionLink(href!)
-					? <SessionLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
-					: <ArtifactLinkPreviewCard href={href!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
-				: undefined}
+			hoverPreview={placeLink ? undefined : sessionLink
+				? () => isSessionLink(route!)
+					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(route!))} {...preview} />
+					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+				: pullRequest
+					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
+					: markdownPreviewPath
+						? () => <MarkdownFrontmatterPreview path={markdownPreviewPath} source={markdownFileSource!} />
+					: undefined}
 			onClick={(event) => {
-				if (href && sessionLink) {
+				if (openFileDefault && (event.metaKey || event.ctrlKey) && !event.altKey) {
+					const defaultTarget = (sessionLink ? menuPath : undefined)
+						?? openInFiles
+						?? (filePath && hrefTarget && !sessionLink && !isWebLink(hrefTarget) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+					if (defaultTarget) {
+						event.preventDefault();
+						void openFileDefault(defaultTarget);
+						return;
+					}
+				}
+				if (route && sessionLink) {
 					event.preventDefault();
-					onSessionLinkOpen?.(href);
+					if (sessionRoute && (event.metaKey || event.ctrlKey || event.altKey)) void openLinkInSystemBrowser(href!);
+					else onSessionLinkOpen?.(route);
+					return;
+				}
+				// A PR a local session owns opens in its PR view; a modified click,
+				// or a PR no session owns, opens like any other link.
+				if (pullRequest && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
+					event.preventDefault();
 					return;
 				}
 				if (openInFiles && onFileOpen) {
@@ -350,25 +738,77 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			data-chat-chip={fileChip ? "" : undefined}
+			className={chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
-			<ChatImageLinkScope>
-				<InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>
-			</ChatImageLinkScope>
+			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
+				<FileChip path={filePath ?? openInFiles!}>
+					{/* The image scope keeps a linked image to one action: opening the file. */}
+					<ChatImageLinkScope>
+						<InsideMarkdownLink.Provider value>
+							<InsideFileChip.Provider value>{children}</InsideFileChip.Provider>
+						</InsideMarkdownLink.Provider>
+					</ChatImageLinkScope>
+				</FileChip>
+			) : (
+				<>
+					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
+					<ChatImageLinkScope>
+						<InsideMarkdownLink.Provider value>
+							<InsideArtifactLink.Provider value={sessionLink && !placeLink && !isSessionLink(href!)}>{children}</InsideArtifactLink.Provider>
+						</InsideMarkdownLink.Provider>
+					</ChatImageLinkScope>
+				</>
+			)}
 		</AppLink>
 	);
 }
 
 /** Render one safe in-app session or artifact link using the surrounding ChatLinkProvider. */
-export function SessionLabelLink({ href, children }: { href: string; children: ReactNode }) {
-	return <MarkdownLink href={href}>{children}</MarkdownLink>;
+export function SessionLabelLink({ href, children, className, preview }: { href: string; children: ReactNode; className?: string; preview?: SessionLinkPreview }) {
+	return <MarkdownLink href={href} className={className} preview={preview}>{children}</MarkdownLink>;
+}
+
+function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
+	const resolved = useChatWorkspaceVideoSrc(src);
+	const insideLink = useContext(InsideMarkdownLink);
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	if (!resolved || resolved === failedSrc) {
+		return <span className="text-muted-foreground">{alt || src}</span>;
+	}
+	return (
+		<span
+			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60"
+			onClick={insideLink ? (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+			} : undefined}
+		>
+			<VideoPlayer
+				autoPlay={false}
+				crossOrigin={mediaCrossOrigin(resolved)}
+				label={alt || src}
+				onError={() => setFailedSrc(resolved)}
+				src={resolved}
+				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
+				// The picture runs to the frame's top and sides; only the controls under it are inset.
+				videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"
+				controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
+			/>
+		</span>
+	);
 }
 
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
-	if (useContext(SafeOriginContent)) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
+	const safeOrigin = useContext(SafeOriginContent);
+	const inert = useContext(InertImages);
+	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost } = useContext(OpenChatLink);
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
+	}
+	if (typeof src === "string" && fileMediaKind(src.replace(/[?#].*$/, "")) === "video") {
+		return <MarkdownVideo src={src} alt={alt} />;
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
@@ -379,7 +819,7 @@ const ORIGIN_PREVIEW_COMPONENTS: Components = {
 		? <MarkdownLink href={href}>{children}</MarkdownLink>
 		: <>{children}</>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
+	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
 };
 
 /**
@@ -423,14 +863,13 @@ export const SessionLinkedText = memo(function SessionLinkedText({ text }: { tex
 });
 
 /**
- * A mermaid fence with the streaming state it was rendered under.
+ * A mermaid fence, with host-local links blocked on remote hosts.
  *
  * A separate component rather than a hook call in the `pre` override because
  * overrides are not components: hooks are illegal there, and `COMPONENTS`
  * must stay module-level so react-markdown's memoization survives polling.
  */
 function MermaidFence({ code }: { code: string }) {
-	const streaming = useContext(StreamingProse);
 	const { open: onLinkOpen, remoteHost } = useContext(OpenChatLink);
 	const blockHostLocalLink = (event: ReactMouseEvent<HTMLDivElement>) => {
 		const href = (event.target as Element).closest?.("a[href]")?.getAttribute("href");
@@ -438,79 +877,221 @@ function MermaidFence({ code }: { code: string }) {
 		event.preventDefault();
 		event.stopPropagation();
 	};
-	const diagram = <MermaidBlock code={code} streaming={streaming} onLinkOpen={onLinkOpen} />;
+	const diagram = <MermaidBlock code={code} onLinkOpen={onLinkOpen} />;
 	return remoteHost
 		? <div onClickCapture={blockHostLocalLink} onAuxClickCapture={blockHostLocalLink} onContextMenuCapture={blockHostLocalLink}>{diagram}</div>
 		: diagram;
 }
 
-/** Inline code naming a listed session artifact, linked to that artifact. */
-function ArtifactPathCode({ text, children }: { text: string; children: ReactNode }) {
-	const { sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
-	const { workspaces } = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
-	const href = artifactLinkForPath(text, workspaces);
-	return href ? <MarkdownLink href={href}>{children}</MarkdownLink> : <>{children}</>;
+/** A path this chat can open in Files, and how to open it (at a line when given); undefined when it cannot. */
+export function useWorkspaceFile(path: string | undefined) {
+	const { openFile, openFileDefault, findFile } = useContext(OpenChatLink);
+	const filePath = path && openFile ? findFile(path) : undefined;
+	if (!path || !filePath || !openFile) return undefined;
+	const target = workspaceFileOpenTarget(path, filePath);
+	return {
+		filePath,
+		target,
+		open: (line?: number) => (line == null ? openFile(target) : openFile(target, line)),
+		openDefault: openFileDefault ? () => { void openFileDefault(target); } : undefined,
+	};
 }
 
-function InlineCode({ children }: { children?: ReactNode }) {
-	const { openFile: onFileOpen, openSession, workspacePaths } = useContext(OpenChatLink);
+/**
+ * A workspace file named outside markdown: opens in Files at the line when this
+ * chat can find it, as an inline code path does; otherwise plain text.
+ */
+export function FileReference({ path, line, className, children }: { path: string; line?: number; className?: string; children: ReactNode }) {
+	const file = useWorkspaceFile(path);
+	if (!file) return <span className={className} title={path}>{children}</span>;
+	return (
+		<Pressable
+			data-chat-find-include=""
+			className={className}
+			title={path}
+			onClick={(event) => {
+				if ((event.metaKey || event.ctrlKey) && !event.altKey && file.openDefault) {
+					file.openDefault();
+					return;
+				}
+				file.open(line);
+			}}
+		>
+			{children}
+		</Pressable>
+	);
+}
+
+/** Opens a URL in this chat session's Browser panel; undefined when the chat cannot. */
+export function useChatBrowserOpen() {
+	return useContext(OpenChatLink).open;
+}
+
+/** Opens a file path in the OS default app on local desktop; undefined when unavailable. */
+export function useChatFileDefaultOpen() {
+	return useContext(OpenChatLink).openFileDefault;
+}
+
+/** The workspaces this chat's session links resolve against: the local daemon's, a remote host's, or Cloud's. */
+export function useChatLinkWorkspaces(): WorkspaceSummary[] {
+	const { workspaces, demand } = useContext(ChatLinkWorkspaces);
+	// Before paint, so a link already known to name an artifact never shows as a file link first.
+	useLayoutEffect(() => demand?.(), [demand]);
+	return workspaces;
+}
+
+/**
+ * Inline code naming a listed session artifact, linked to that artifact's
+ * preview and showing `children`; a path the session does not list shows
+ * `unlisted` (default `children`).
+ */
+export function ArtifactPathCode({ text, children, unlisted = children }: { text: string; children: ReactNode; unlisted?: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	const href = artifactLinkForPath(text, workspaces);
+	const path = explicitWorkspaceFilePath(text);
+	// Every workspace refresh, for any session's status, reaches here; the same
+	// element back lets the path menu below skip it unless the link changed.
+	return useMemo(() => {
+		if (href) return <MarkdownLink href={href} menuPath={path && isAbsoluteFileReference(path) ? path : undefined}>{children}</MarkdownLink>;
+		return path ? <ChatPathMenu path={path}><span>{unlisted}</span></ChatPathMenu> : <>{unlisted}</>;
+	}, [children, href, path, unlisted]);
+}
+
+function InlineSessionReference({ id, node, fallback }: { id: string; node?: HastElement; fallback: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	const target = useMemo(() => {
+		let match: { href: string; title: string } | undefined;
+		for (const workspace of workspaces) {
+			const session = workspace.sessions.find((entry) => entry.id === id);
+			if (!session) continue;
+			if (match) return undefined;
+			match = { href: `ao://sessions/${encodeURIComponent(workspace.id)}/${encodeURIComponent(id)}`, title: session.title || id };
+		}
+		return match;
+	}, [workspaces, id]);
+	const href = target?.href;
+	const title = target?.title;
+	return useMemo(() => {
+		if (!href) return fallback;
+		// A displayed title represents the entire source token when quoted.
+		const mapping = title === id ? { "data-excerpt-kind": "inline-code" } : { "data-excerpt-block": "" };
+		return <SessionLabelLink href={href}><span {...excerptElementProps(node)} {...mapping}>{title}</span></SessionLabelLink>;
+	}, [href, title, id, fallback, node]);
+}
+
+/**
+ * A named file or folder this chat cannot open: its icon and name on the plain code
+ * surface, in the primary text colour. Not a button, and never the file tint, which
+ * marks a name that opens.
+ */
+function NamedPathChip({ named, children, className, ...props }: ComponentPropsWithRef<"span"> & { named: NonNullable<ReturnType<typeof namedPath>> }) {
+	// The path menu's trigger hands its ref and right-click handler to this span.
+	return (
+		<span {...props} data-named-path={named.kind} className={cn("mx-0.5 rounded bg-surface py-[2px] pr-[5px] pl-1 font-mono text-xs text-card-foreground", className)}>
+			{named.kind === "dir" ? (
+				<WorkspaceEntryIcon kind="dir" name={named.name} className="mr-[5px] inline-block size-icon-sm align-[-2px]" />
+			) : (
+				<ChatFileIcon path={named.iconPath} className="mr-[5px] align-[-2px]" />
+			)}
+			{children}
+		</span>
+	);
+}
+
+function InlineCode({ children, className, node }: { children?: ReactNode; className?: string; node?: HastElement }) {
+	const positions = excerptElementProps(node);
+	const { openSession, findDir } = useContext(OpenChatLink);
+	const safeOrigin = useContext(SafeOriginContent);
 	const insideLink = useContext(InsideMarkdownLink);
+	const insideFileChip = useContext(InsideFileChip);
+	const insideArtifactLink = useContext(InsideArtifactLink);
 	const text = typeof children === "string" ? children : undefined;
-	const filePath = text && onFileOpen ? findWorkspaceFilePath(text, workspacePaths) : undefined;
+	const file = useWorkspaceFile(text);
+	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
+	// An artifact's name is not code: it reads in the UI font, like its rows and
+	// headers. It is still inline code in the source, so excerpts map it as one.
+	const name = <span {...positions} data-excerpt-kind="inline-code">{children}</span>;
+	if (insideArtifactLink) return name;
 	const code = (
-		<code className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code">
+		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]">
 			{children}
 		</code>
 	);
+	// A file chip already draws the surface: its code is the name, in the chip's own colour.
+	if (insideFileChip) return <code {...positions} data-excerpt-kind="inline-code" className="font-mono text-inherit [overflow-wrap:anywhere]">{children}</code>;
 	if (insideLink) return code;
-	if (!filePath || !onFileOpen) return text?.includes("/") && openSession ? <ArtifactPathCode text={text}>{code}</ArtifactPathCode> : code;
+	if (!file) {
+		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;
+		// A file or folder name that opens nothing here (missing, shared by two
+		// files, cut short, a folder) still wears its icon, on a plain chip.
+		const named = text ? namedPath(text, findDir) : undefined;
+		const plain = named ? <NamedPathChip named={named}><code {...positions} data-excerpt-kind="inline-code" className="[overflow-wrap:anywhere]">{children}</code></NamedPathChip> : code;
+		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={plain}>{name}</ArtifactPathCode>;
+		const path = text ? explicitWorkspaceFilePath(text) : undefined;
+		return path ? <ChatPathMenu path={path}>{plain}</ChatPathMenu> : plain;
+	}
+	const openFile = () => file.open(workspaceFileReferenceLine(text ?? ""));
+	// A file this chat can open gets its Files-tree icon on a faint brand wash,
+	// so it reads apart from code names, which keep the plain chip.
 	return (
-		<button
-			type="button"
-			onClick={() => {
-				const line = workspaceFileReferenceLine(text ?? "");
-				const target = workspaceFileOpenTarget(text ?? "", filePath);
-				if (line == null) onFileOpen(target);
-				else onFileOpen(target, line);
-			}}
-			aria-label={`Open ${filePath} in Files`}
-			className="inline rounded text-left transition-colors hover:bg-interactive-hover"
-		>
-			{code}
-		</button>
+		<ChatPathMenu path={normalizeWorkspaceFileReference(text ?? "")} onFileOpen={openFile}>
+			<Pressable
+				data-chat-find-include=""
+				data-excerpt-include=""
+				onClick={(event) => {
+					if ((event.metaKey || event.ctrlKey) && !event.altKey && file.openDefault) {
+						file.openDefault();
+						return;
+					}
+					openFile();
+				}}
+				aria-label={`Open ${file.filePath} in Files`}
+				className="group mx-0.5 inline max-w-full rounded"
+			>
+				{/* The tint sits on the chip's inline span, sized like a plain code chip (a
+				    button's box follows the line height and would grow it). Its icon stays
+				    outside the code element, whose text alone carries the excerpt offsets. */}
+				<FileChip path={file.filePath}>
+					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground [overflow-wrap:anywhere]">
+						{children}
+					</code>
+				</FileChip>
+			</Pressable>
+		</ChatPathMenu>
 	);
 }
 
 const COMPONENTS: Components = {
+	span: ({ children, node: _node, ...props }) => <span {...props}>{compactEmoji(children)}</span>,
 	// Headings step down in size but stay in the conversation's voice — an agent's
 	// "## Findings" is a paragraph label, not a page title.
-	h1: ({ children }) => (
-		<h3 className="mb-1.5 mt-4 text-subtitle font-semibold leading-snug text-foreground first:mt-0">
+	h1: ({ children, node: _node, ...props }) => (
+		<h3 {...props} className="mb-1.5 mt-4 text-subtitle font-semibold leading-snug text-foreground first:mt-0">
 			{children}
 		</h3>
 	),
-	h2: ({ children }) => (
-		<h4 className="mb-1.5 mt-3.5 text-sm font-semibold leading-snug text-foreground first:mt-0">
+	h2: ({ children, node: _node, ...props }) => (
+		<h4 {...props} className="mb-1.5 mt-3.5 text-sm font-semibold leading-snug text-foreground first:mt-0">
 			{children}
 		</h4>
 	),
-	h3: ({ children }) => (
-		<h5 className="mb-1 mt-3 text-sm font-semibold leading-snug text-foreground first:mt-0">
+	h3: ({ children, node: _node, ...props }) => (
+		<h5 {...props} className="mb-1 mt-3 text-sm font-semibold leading-snug text-foreground first:mt-0">
 			{children}
 		</h5>
 	),
-	h4: ({ children }) => (
-		<h6 className="mb-1 mt-3 text-xs font-semibold text-muted-foreground first:mt-0">
+	h4: ({ children, node: _node, ...props }) => (
+		<h6 {...props} className="mb-1 mt-3 text-xs font-semibold text-muted-foreground first:mt-0">
 			{children}
 		</h6>
 	),
 
 	// A paragraph of nothing but images is a set of pictures, not prose.
-	p: ({ children, node }) =>
+	p: ({ children, node, ...props }) =>
 		isImageOnlyParagraph(node) ? (
 			<ChatImageGallery>{children}</ChatImageGallery>
 		) : (
-			<p className="my-2 first:mt-0 last:mb-0">{compactEmoji(children)}</p>
+			<p {...props} className="my-2 first:mt-0 last:mb-0">{compactEmoji(children)}</p>
 		),
 
 	ul: ({ children }) => <ul className="my-2 ml-4 list-disc space-y-1 first:mt-0">{children}</ul>,
@@ -518,9 +1099,9 @@ const COMPONENTS: Components = {
 	ol: ({ children, start }) => (
 		<ol start={start} className="my-2 ml-4 list-decimal space-y-1 first:mt-0">{children}</ol>
 	),
-	li: ({ children, className }) => (
+	li: ({ children, className, node: _node, ...props }) => (
 		// A task-list item drops its bullet: the checkbox is the marker.
-		<li className={cn("marker:text-muted-foreground", className?.includes("task-list-item") && "list-none")}>
+		<li {...props} className={cn("marker:text-muted-foreground", className?.includes("task-list-item") && "list-none")}>
 			{compactEmoji(children)}
 		</li>
 	),
@@ -541,32 +1122,35 @@ const COMPONENTS: Components = {
 	// gave one — as a class on the inner element. It is claimed here rather than in
 	// `code` because a fence with no language carries no class at all, and matching
 	// on the class alone rendered those as inline code.
-	pre: ({ children }) => {
+	pre: ({ children, node }) => {
 		const fence = fenceOf(children);
-		if (!fence) return <>{children}</>;
+		if (!fence) return <CodeBlock code={textOf(children).replace(/\n$/, "")} sourceNode={node} />;
 		// Mermaid is a diagram, not source: it renders through the sandboxed SVG
 		// path rather than the highlighter. See `MermaidBlock.tsx`.
-		if (fence.language?.toLowerCase() === "mermaid") return <MermaidFence code={fence.code} />;
-		return <CodeBlock code={fence.code} language={fence.language} />;
+		if (fence.language?.toLowerCase() === "mermaid") return <div {...excerptElementProps(node)} data-excerpt-block="" data-excerpt-flowchart=""><MermaidFence code={fence.code} /></div>;
+		// Display formulas (`$$…$$`, `\[…\]`) arrive as `language-math` fences too,
+		// so one check covers them and explicit ```math fences.
+		if (fence.language?.toLowerCase() === "math") return <div {...excerptElementProps(node)} data-excerpt-block=""><MathFormula tex={fence.code} display /></div>;
+		return <CodeBlock code={fence.code} language={fence.language} sourceNode={node} />;
 	},
-	// Only inline code reaches here; `pre` above takes every fence.
+	// Only inline code and inline formulas reach here; `pre` above takes every fence.
 	code: InlineCode,
 
 	// Wide tables scroll inside their own container so the conversation column
 	// never scrolls sideways.
 	table: ({ children }) => (
-		<div className="my-2.5 overflow-x-auto rounded-lg border border-border">
+		<div data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-lg border border-border">
 			<table className="w-full border-collapse text-xs">{children}</table>
 		</div>
 	),
 	thead: ({ children }) => <thead className="bg-raised/40">{children}</thead>,
-	th: ({ children }) => (
-		<th className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
+	th: ({ children, node: _node, ...props }) => (
+		<th {...props} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
 			{compactEmoji(children)}
 		</th>
 	),
-	td: ({ children }) => (
-		<td className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
+	td: ({ children, node: _node, ...props }) => (
+		<td {...props} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
 	),
 
 	blockquote: ({ children }) => (
@@ -575,8 +1159,12 @@ const COMPONENTS: Components = {
 		</blockquote>
 	),
 	hr: () => <hr className="my-3 border-border" />,
-	strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
-	del: ({ children }) => <del className="text-muted-foreground">{children}</del>,
+	strong: ({ children, node: _node, ...props }) => <strong {...props} className="font-semibold text-foreground">{children}</strong>,
+	del: ({ children, node: _node, ...props }) => <del {...props} className="text-muted-foreground">{children}</del>,
+	details: ({ children, node: _node, ...props }) => <details {...props} className="my-2 first:mt-0 last:mb-0">{children}</details>,
+	summary: ({ children, node: _node, ...props }) => (
+		<summary {...props} className="text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
+	),
 
 	// Match terminal links: a plain HTTP(S) click uses the session's AO Browser;
 	// Cmd/Ctrl- or Option/Alt-click and non-web schemes use the system browser,
@@ -585,3 +1173,92 @@ const COMPONENTS: Components = {
 
 	img: MarkdownImage,
 };
+
+/**
+ * What markdown leaves literal in a person's own message. Pasted text keeps its
+ * look: `# notes` is not a heading, four spaces are not a code block, a `---`
+ * under a line is not a rule, and `<Component>` stays visible text. Images,
+ * tables, footnotes, link definitions and strikethrough are out for the same
+ * reason. The daemon's find splits these messages the same way
+ * (`FindUserBlocks`), so change both together.
+ */
+const USER_LITERAL_CONSTRUCTS = [
+	"headingAtx", "setextUnderline", "thematicBreak", "codeIndented", "htmlFlow", "htmlText",
+	"definition", "labelStartImage", "table", "strikethrough",
+	"gfmFootnoteDefinition", "gfmFootnoteCall", "gfmPotentialFootnoteCall",
+];
+
+function remarkUserSubset(this: Processor) {
+	const data = this.data();
+	(data.micromarkExtensions ??= []).push({ disable: { null: USER_LITERAL_CONSTRUCTS } });
+}
+
+type MarkdownParent = { children: RootContent[] };
+
+/** A newline the person typed is a line break, as it was in the plain bubble. */
+function splitSoftBreaks(parent: MarkdownParent) {
+	parent.children = parent.children.flatMap((child): RootContent[] => {
+		if ("children" in child) splitSoftBreaks(child as MarkdownParent);
+		if (child.type !== "text" || !child.value.includes("\n")) return [child];
+		return child.value.split("\n").flatMap((value, index): RootContent[] => [
+			...(index > 0 ? [{ type: "break" } as const] : []),
+			...(value ? [{ type: "text", value } as const] : []),
+		]);
+	});
+}
+
+function remarkSoftBreaks() {
+	return (tree: Root) => splitSoftBreaks(tree);
+}
+
+const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkUserSubset, remarkSoftBreaks];
+
+const UserTextRenderer = createContext<((text: string) => ReactNode) | undefined>(undefined);
+
+/** Hands the message's words to the bubble's own text renderer (inline images, chips), inside lists and emphasis too. */
+function UserProse({ children }: { children?: ReactNode }) {
+	const render = useContext(UserTextRenderer);
+	if (!render) return <>{children}</>;
+	if (typeof children === "string") return <>{render(children)}</>;
+	if (!Array.isArray(children)) return <>{children}</>;
+	return <>{children.map((child, index) => typeof child === "string" ? <Fragment key={index}>{render(child)}</Fragment> : child)}</>;
+}
+
+const USER_COMPONENTS: Components = {
+	...COMPONENTS,
+	// Paragraphs the person split with a blank line keep a blank line's gap.
+	p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0 [p+&]:mt-[1lh]"><UserProse>{children}</UserProse></p>,
+	li: ({ children, className }) => (
+		<li className={cn("marker:text-muted-foreground", className?.includes("task-list-item") && "list-none")}>
+			<UserProse>{children}</UserProse>
+		</li>
+	),
+	em: ({ children }) => <em><UserProse>{children}</UserProse></em>,
+	strong: ({ children }) => <strong className="font-semibold"><UserProse>{children}</UserProse></strong>,
+	// Every fence is code here, a ```mermaid one included: nothing in a person's
+	// own message runs or renders as something else.
+	pre: ({ children }) => {
+		const fence = fenceOf(children);
+		return fence ? <CodeBlock code={fence.code} language={fence.language} /> : <>{children}</>;
+	},
+};
+
+/**
+ * A person's own message with the light markdown people type: lists, task
+ * boxes, bold and italic, inline and fenced code, links and quotes. Display
+ * only: the stored text, the text sent to the agent and the Copy action all
+ * stay the raw source. Links open only when clicked.
+ */
+export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
+	text: string;
+	/** Renders each run of plain text, for inline images and chips; keep it stable. */
+	renderText?: (text: string) => ReactNode;
+}) {
+	return (
+		<UserTextRenderer.Provider value={renderText}>
+			<Markdown remarkPlugins={USER_PLUGINS} components={USER_COMPONENTS} urlTransform={chatUrlTransform}>
+				{text}
+			</Markdown>
+		</UserTextRenderer.Provider>
+	);
+});

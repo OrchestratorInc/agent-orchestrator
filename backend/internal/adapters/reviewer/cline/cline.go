@@ -3,18 +3,18 @@ package cline
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 
 	workercline "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // HostTrustWarning documents that Cline retains its normal approval flow. AO
 // deliberately avoids --auto-approve and --yolo for reviews.
-const HostTrustWarning = "experimental user-approved reviewer: Cline uses normal permission prompts; AO does not enable --auto-approve or --yolo"
+const HostTrustWarning = "experimental user-approved reviewer: Cline uses normal permission prompts; Orchestrator does not enable --auto-approve or --yolo"
 
 // Reviewer builds Cline's persistent interactive reviewer command.
 type Reviewer struct {
@@ -48,7 +48,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	systemPrompt, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("cline reviewer: read system prompt: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("cline reviewer: read system prompt: %w", err)
 	}
 	return ports.ReviewCommandSpec{Argv: []string{binary, "-s", string(systemPrompt)}, InitialMessage: inv.Prompt}, nil
 }

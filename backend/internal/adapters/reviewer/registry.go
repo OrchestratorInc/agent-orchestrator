@@ -4,8 +4,6 @@
 package reviewer
 
 import (
-	"fmt"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/amp"
@@ -29,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -82,16 +81,16 @@ func NewResolver() (*Resolver, error) {
 	for _, a := range Constructors() {
 		h := a.Harness()
 		if !h.IsKnown() {
-			return nil, fmt.Errorf("reviewer adapter %q is not in domain.AllReviewerHarnesses", h)
+			return nil, errors.Errorf("reviewer adapter %q is not in domain.AllReviewerHarnesses", h)
 		}
 		if _, dup := m[h]; dup {
-			return nil, fmt.Errorf("reviewer harness %q is registered twice", h)
+			return nil, errors.Errorf("reviewer harness %q is registered twice", h)
 		}
 		m[h] = a
 	}
 	for _, harness := range domain.AllReviewerHarnesses {
 		if _, ok := m[harness]; !ok {
-			return nil, fmt.Errorf("reviewer harness %q has no registered adapter", harness)
+			return nil, errors.Errorf("reviewer harness %q has no registered adapter", harness)
 		}
 	}
 	return &Resolver{reviewers: m}, nil
@@ -101,4 +100,12 @@ func NewResolver() (*Resolver, error) {
 func (r *Resolver) Reviewer(harness domain.ReviewerHarness) (ports.Reviewer, bool) {
 	rv, ok := r.reviewers[harness]
 	return rv, ok
+}
+
+// InvalidateBinaryResolution makes harness's reviewer resolve its executable
+// again, after an install changed which one should run.
+func (r *Resolver) InvalidateBinaryResolution(harness domain.AgentHarness) {
+	if invalidator, ok := r.reviewers[domain.ReviewerHarness(harness)].(ports.AgentBinaryResolutionInvalidator); ok {
+		invalidator.InvalidateBinaryResolution()
+	}
 }

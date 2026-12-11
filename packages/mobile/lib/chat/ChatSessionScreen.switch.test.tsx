@@ -1,0 +1,725 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fixtures = vi.hoisted(() => {
+	const interfaceSwitch = () => ({
+		status: { supported: true } as { supported?: boolean } | undefined,
+		transition: undefined as Record<string, unknown> | undefined,
+		loading: false,
+		starting: false,
+		cancelling: false,
+		acknowledgingNotice: false,
+		error: undefined as string | undefined,
+		acknowledgeNoticeError: undefined as string | undefined,
+		fetchFailed: false,
+		start: vi.fn(async () => {}),
+		cancel: vi.fn(async () => {}),
+		acknowledgeNotice: vi.fn(async (_id: string) => {}),
+		refresh: vi.fn(async () => undefined),
+	});
+	const conversation = () => ({
+		snapshot: {
+			title: "Fix the bug",
+			harness: "claude-code",
+			turns: [] as unknown[],
+			items: [] as unknown[],
+			controller: { state: "running" } as { state: string; error?: string },
+		},
+		saved: false,
+		loading: false,
+		error: undefined as string | undefined,
+		unavailable: undefined,
+		pendingActions: [] as string[],
+		pendingSends: [] as unknown[],
+		actionCodes: {},
+		actionErrors: {},
+		actionError: undefined,
+		loadingOlder: false,
+		skills: [],
+		configOptions: [],
+		models: [],
+		refresh: vi.fn(async () => {}),
+		loadTurnOptions: vi.fn(async () => {}),
+		rollback: vi.fn(async () => 0),
+		editMessage: vi.fn(async () => {}),
+	});
+	return {
+		contentShown: vi.fn(),
+		interfaceSwitch: interfaceSwitch(),
+		freshInterfaceSwitch: interfaceSwitch,
+		conversation: conversation(),
+		freshConversation: conversation,
+		refreshBoard: vi.fn(async () => {}),
+		refreshHost: vi.fn(async (_hostId: string) => {}),
+		link: { unreachable: false, health: "ok" },
+		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
+		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
+		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
+	};
+});
+
+// A stand-in that renders as a named host element, so tests read its props.
+const host = vi.hoisted(() => async (name: string) => {
+	const React = await import("react");
+	return ({ children, ...props }: { children?: import("react").ReactNode }) => React.createElement(name, props, children);
+});
+
+vi.mock("react-native", async () => ({
+	Alert: { alert: vi.fn() },
+	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
+	Platform: { OS: "ios", Version: "18.0", select: (options: Record<string, unknown>) => options.ios ?? options.default },
+	StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
+	View: await host("View"),
+	Text: await host("Text"),
+}));
+vi.mock("expo-router", async () => {
+	const Toolbar = Object.assign(await host("StackToolbar"), { Button: await host("StackToolbarButton") });
+	return { Stack: { Toolbar }, useIsFocused: () => true, useNavigation: () => fixtures.navigation, useRouter: () => fixtures.router };
+});
+vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
+vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
+vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
+vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
+vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
+vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
+vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
+vi.mock("../store", () => ({
+	useApp: () => ({
+		config: { host: "dev.local" },
+		machine: "machine-1",
+		currentHostId: "host-1",
+		connection: "open",
+		unreachable: fixtures.link.unreachable,
+		linkHealth: fixtures.link.health,
+		projects: [],
+		sessions: [],
+		refresh: fixtures.refreshBoard,
+		refreshHost: fixtures.refreshHost,
+		setWorkerPinned: vi.fn(),
+		kill: vi.fn(),
+	}),
+}));
+vi.mock("../session/useInterfaceTransition", async () => ({
+	...(await vi.importActual<typeof import("../session/interfaceTransition")>("../session/interfaceTransition")),
+	useInterfaceTransition: () => fixtures.interfaceSwitch,
+}));
+vi.mock("../session/InterfaceSwitchCard", async () => ({ InterfaceSwitchCard: await host("InterfaceSwitchCard") }));
+vi.mock("../frost", async () => ({ Frost: await host("Frost"), FROST_TAIL: 0, frostStops: () => [], pillFrostStops: () => [] }));
+vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), HeaderPillButton: await host("HeaderPillButton"), pillBackOptions: () => ({}) }));
+vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
+vi.mock("../ThemeProvider", () => {
+	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
+	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+});
+vi.mock("./api", () => ({
+	getWorkspacePaths: vi.fn(),
+	openSessionShell: vi.fn(),
+	prewarmChatAgent: vi.fn(async () => {}),
+	// The screen asks whether its turns can be forked.
+	getForkOptions: () => Promise.resolve({ allowed: false }),
+	forkSession: () => Promise.resolve(undefined),
+}));
+vi.mock("./requestDockModel", () => ({ requestDockModel: () => undefined }));
+vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer") }));
+vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
+vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
+vi.mock("./ChatTimeline", async () => ({ ChatTimeline: await host("ChatTimeline") }));
+// The transcript's one-frame deferral is not under test here.
+vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
+vi.mock("./McpServerNotice", async () => ({ McpServerNotice: await host("McpServerNotice") }));
+vi.mock("./ProviderSwitchMarker", async () => ({ ProviderSwitchLine: await host("ProviderSwitchLine") }));
+vi.mock("./useChatKeyboard", () => ({
+	useChatKeyboard: () => ({ keyboardVisible: false, rootStyle: {}, behavior: "padding", keyboardVerticalOffset: 0, composerLift: 0, restingInset: 0, dockRiseOverride: undefined }),
+}));
+vi.mock("./ConversationTitle", async () => ({ ConversationTitle: await host("ConversationTitle") }));
+vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: () => "/sheet" }));
+vi.mock("./conversationMenuModel", () => ({ conversationMenuGroups: () => [] }));
+vi.mock("./conversationChrome", () => ({ quotaWarning: () => undefined, contextReadout: () => undefined }));
+vi.mock("./autoResume", () => ({ shouldAutoResume: () => false }));
+vi.mock("./conversationBanners", () => ({
+	controllerStoppedBanner: () => ({ key: "stopped", title: "The agent stopped" }),
+	errorBanner: () => undefined,
+	mcpNoticeKey: () => "notice",
+	reauthBanner: () => undefined,
+	rolledBackBanner: () => undefined,
+	threadBanner: () => undefined,
+}));
+vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
+// The real busy tests: the agent menu's disabled state reads them.
+vi.mock("./types", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./types")>();
+	return {
+		brokenMcpServers: () => [],
+		can: () => false,
+		queueHeldByFailure: actual.queueHeldByFailure,
+		sendWaitsInQueue: actual.sendWaitsInQueue,
+	};
+});
+vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
+vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
+// Whether the chat says its content is on screen, for session-open timing.
+vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
+vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
+vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
+vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
+vi.mock("../session/startupPoll", () => ({ STARTUP_POLL_MS: 1_000 }));
+vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: unknown, session: unknown) => session }));
+vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
+vi.mock("../useSessionDevice", () => ({ useSessionDevice: () => null }));
+vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
+vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
+vi.mock("../pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
+vi.mock("../usePRSummaries", () => ({ usePRSummaries: () => ({ summaryFor: () => undefined }) }));
+vi.mock("../reviewView", () => ({ reviewRouteForPR: vi.fn(), reviewRouteForSession: vi.fn(), sessionPRReadyForReview: () => undefined }));
+vi.mock("../tokens", () => ({ space: { md: 12, xl: 20 } }));
+vi.mock("../ui", async () => ({ Button: await host("Button"), EmptyState: await host("EmptyState") }));
+vi.mock("../backNavigation", () => ({ backOr: vi.fn() }));
+vi.mock("../files/navigation", async () => {
+	const React = await import("react");
+	return { changedPathCount: () => 0, fileRoute: vi.fn(), filesRoute: vi.fn(), FilesNavigationContext: React.createContext(null) };
+});
+vi.mock("../files/useChangeSummary", () => ({ useChangeSummary: () => undefined }));
+vi.mock("./TurnArtifacts", async () => {
+	const React = await import("react");
+	return { TurnArtifactsContext: React.createContext(null), useTurnArtifactSourceFor: () => null };
+});
+// A named host for the recovery context, so tests read the Resume the notice calls.
+vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
+vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
+vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
+
+import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
+import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
+
+const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
+let renderer: ReactTestRenderer | undefined;
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
+	fixtures.conversation = fixtures.freshConversation();
+	fixtures.link = { unreachable: false, health: "ok" };
+	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
+	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
+	const error = console.error;
+	vi.spyOn(console, "error").mockImplementation((...args) => {
+		if (String(args[0]).startsWith("react-test-renderer is deprecated")) return;
+		error(...args);
+	});
+});
+
+afterEach(async () => {
+	if (renderer) await act(async () => renderer?.unmount());
+	renderer = undefined;
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+async function mount(shown: never = session) {
+	await act(async () => {
+		renderer = create(<ChatSessionScreen session={shown} />);
+	});
+}
+async function rerender() {
+	await act(async () => renderer!.update(<ChatSessionScreen session={session} />));
+}
+const find = (type: string) => renderer!.root.findAllByType(type as never);
+const card = () => find("InterfaceSwitchCard")[0];
+const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
+const approvals = () => find("LocalSessionApprovals");
+const composer = () => find("ChatComposer")[0];
+
+describe("Chat while it switches to Terminal", () => {
+	it("keeps the conversation readable behind a banner while the turn drains", async () => {
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "draining", targetMode: "tui" };
+		await mount();
+		expect(find("InterfaceSwitchCard")).toHaveLength(0);
+		expect(find("ChatTimeline")).toHaveLength(1);
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(true);
+		const [banner] = find("InlineBanner");
+		expect(banner.props).toMatchObject({ title: "Switching to Terminal UI · finishing current work", action: "Cancel" });
+		await act(async () => (banner.props.onPress as () => void)());
+		expect(fixtures.interfaceSwitch.cancel).toHaveBeenCalledTimes(1);
+		expect(composer().props.disabled).toBe(true);
+	});
+
+	it("covers the conversation with the card once the Chat controller stops", async () => {
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "draining", targetMode: "tui" };
+		await mount();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "tui" };
+		// The stop the switch asked for, not something to Resume.
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await rerender();
+		expect(card().props).toMatchObject({ title: "Switching to Terminal", message: "Stopping the Chat controller before the terminal starts.", cancellable: false });
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props.disabled).toBe(true);
+		// The card covers the messages: a session opened now has not shown them yet.
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(false);
+	});
+
+	it("keeps a waiting browser approval on screen while the switch card is up", async () => {
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "tui" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(card().props.title).toBe("Switching to Terminal");
+		expect(bannerTitles()).toEqual([]);
+		// It waits on the user either way, and times out unseen without a push.
+		expect(approvals()).toHaveLength(1);
+	});
+
+	it("holds the card through the gap before the route swaps to Terminal, then offers Retry", async () => {
+		vi.useFakeTimers();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "activating", targetMode: "tui" };
+		await mount();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "completed", targetMode: "tui" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await rerender();
+		expect(card().props).toMatchObject({ title: "Switching to Terminal", message: "Terminal UI is ready. Opening it now." });
+		expect(bannerTitles()).toEqual([]);
+		expect(composer().props.disabled).toBe(true);
+
+		await act(async () => { vi.advanceTimersByTime(INTERFACE_HANDOFF_WAIT_MS); });
+		expect(card().props).toMatchObject({ title: "Terminal UI is ready", ready: true, retryable: true });
+		await act(async () => (card().props.onRetry as () => void)());
+		expect(fixtures.refreshBoard).toHaveBeenCalledTimes(1);
+	});
+
+	it("takes its header title with it when the route swaps to Terminal", async () => {
+		fixtures.navigation.setOptions.mockClear();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "activating", targetMode: "tui" };
+		await mount();
+		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "completed", targetMode: "tui" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await rerender();
+		// The stack merges each call into the route's options, and the route keeps
+		// them when it swaps Chat for Terminal, which sets only `title`. A
+		// `headerTitle` left behind outranks that title and froze the bar on the
+		// stopped Chat controller while the board said Idle (#8283).
+		const merged = () => Object.assign({}, ...fixtures.navigation.setOptions.mock.calls.map(([options]) => options as object)) as { headerTitle?: () => { props: { state?: string } } };
+		expect(merged().headerTitle?.().props.state).toBe("stopped");
+		await act(async () => renderer!.unmount());
+		renderer = undefined;
+		expect(merged().headerTitle).toBeUndefined();
+	});
+
+	it("shows the stopped controller as before for a switch that completed before this visit", async () => {
+		fixtures.interfaceSwitch.transition = { id: "t-0", phase: "completed", targetMode: "tui" };
+		fixtures.conversation.snapshot.controller = { state: "stopped" };
+		await mount();
+		expect(find("InterfaceSwitchCard")).toHaveLength(0);
+		expect(bannerTitles()).toEqual(["The agent stopped"]);
+		expect(composer().props.disabled).toBe(false);
+	});
+});
+
+// After the phone closed the app, a chat opens on the page saved on the phone
+// until the first live read replaces it (see savedConversations.ts).
+describe("A chat showing its page saved on the phone", () => {
+	const timeline = () => find("ChatTimeline")[0];
+
+	it("offers no edit or rollback until the live read lands", async () => {
+		fixtures.conversation.saved = true;
+		await mount();
+		expect(timeline().props.onEditMessage).toBeUndefined();
+		expect(timeline().props.onRollback).toBeUndefined();
+		expect(timeline().props.onFork).toBeUndefined();
+
+		fixtures.conversation = { ...fixtures.conversation, saved: false, snapshot: { ...fixtures.conversation.snapshot } };
+		await rerender();
+		expect(timeline().props.onEditMessage).toBe(fixtures.conversation.editMessage);
+		expect(timeline().props.onRollback).toBe(fixtures.conversation.rollback);
+	});
+
+	it("loads the model catalog from the live read, not from the saved page", async () => {
+		// The saved page shows the agent ready, but the provider may not be up:
+		// a load made then could come back empty, and the live read reporting
+		// ready too would never ask again.
+		fixtures.conversation.saved = true;
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		await mount();
+		expect(fixtures.conversation.loadTurnOptions).not.toHaveBeenCalled();
+
+		fixtures.conversation = { ...fixtures.conversation, saved: false, snapshot: { ...fixtures.conversation.snapshot, controller: { state: "ready" } } };
+		await rerender();
+		expect(fixtures.conversation.loadTurnOptions).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Switching the chat's agent", () => {
+	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
+	// The board lists a project's orchestrator as a link of its own, not a worker.
+	const orchestrator = { id: "orch-1", projectId: "project-1", projectName: "Project", harness: "claude-code", status: "exited", mode: "chat", hasRuntime: true } as never;
+	const lastEnabled = () => fixtures.agentSwitchMenu.mock.calls.at(-1)?.[0].enabled;
+
+	it("offers a worker's other agents", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		await mount();
+		expect(lastEnabled()).toBe(true);
+		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("offers an orchestrator's other agents, as desktop does", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		await mount(orchestrator);
+		expect(lastEnabled()).toBe(true);
+		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("still offers them once the orchestrator's agent stopped at a usage limit", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "stopped", error: "You've hit your weekly limit" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }];
+		await mount(orchestrator);
+		expect(lastEnabled()).toBe(true);
+		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("offers them while a usage limit holds queued messages, as desktop does (#9387)", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "queued" }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
+	});
+
+	it("holds them while queued messages wait on a running turn", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "running" }, { id: "turn-3", state: "queued" }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: true });
+	});
+
+	it("holds them while a switch to another agent is on its way", async () => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation.snapshot.controller = { state: "ready" };
+		fixtures.conversation.snapshot.turns = [{ id: "turn-1", state: "failed" }, { id: "turn-2", state: "queued" }];
+		fixtures.conversation.pendingSends = [{ id: "send-1", state: "sending", providerSwitch: { targetHarness: "codex" } }];
+		await mount();
+		expect(composer().props.otherAgents).toMatchObject({ disabled: true });
+	});
+
+	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
+		await mount({ ...(orchestrator as object), isTerminal: true } as never);
+		expect(lastEnabled()).toBe(false);
+	});
+});
+
+// Resume on the usage limit notice: with another agent picked it moves the chat
+// there, as desktop does, instead of retrying on the agent that hit the limit.
+describe("Resume after a usage limit", () => {
+	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
+	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
+	const limited = async (send: (...args: unknown[]) => Promise<string>) => {
+		fixtures.agentSwitchMenu.mockReturnValue(menu);
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: {
+				...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" },
+				turns: [{ id: "turn-1", state: "failed", providerTurnId: "p-1", hasHumanPrompt: true, usageLimit: { autoResume: false } }, { id: "turn-2", state: "queued" }],
+			},
+			send, retryTurn: vi.fn(async () => {}), acknowledgeSend: vi.fn(async () => {}),
+		} as typeof fixtures.conversation;
+		await mount();
+	};
+	const conversationMock = () => fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn>; acknowledgeSend: ReturnType<typeof vi.fn> };
+	// The daemon's next snapshot: the chat is on Codex, the handoff still queued behind the limited turn.
+	const switchLanded = async (turns?: unknown[]) => {
+		const snapshot = fixtures.conversation.snapshot as unknown as { turns: unknown[] };
+		fixtures.conversation = { ...fixtures.conversation, snapshot: { ...snapshot, harness: "codex", turns: turns ?? [...snapshot.turns, { id: "turn-3", state: "queued" }] } } as typeof fixtures.conversation;
+		await rerender();
+	};
+	const pickCodex = async () => {
+		await act(async () => composer().props.otherAgents.onPick({ harness: "codex", model: "gpt-6.1-sol", modelLabel: "GPT-6.1-Sol" }));
+	};
+
+	it("sends the handoff prompt as a switch that names the limited turn", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		const [text, , , , providerSwitch, id] = send.mock.calls[0] as unknown[];
+		expect(text).toBe("The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.");
+		expect(providerSwitch).toEqual({ targetHarness: "codex", model: "gpt-6.1-sol", resumeTurnId: "turn-1" });
+		expect(id).toEqual(expect.any(String));
+		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).not.toHaveBeenCalled();
+	});
+
+	// The send's retry record would otherwise refuse the next message as unresolved.
+	it("acknowledges a delivered Resume", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().acknowledgeSend).toHaveBeenCalledWith("resume-1");
+	});
+
+	it("sends nothing for a second tap while the handoff is still queued", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		await switchLanded();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	// Storage failed to drop the record once: a later tap finishes that, and only that.
+	it("retries only the acknowledgement after it failed for a delivered Resume", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([["resume-1"], ["resume-1"]]);
+	});
+
+	// Resume is gone once the handoff starts, but its record would still refuse the next message.
+	it("finishes a failed acknowledgement after the limited turn has moved on", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		await switchLanded(turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn));
+		expect(recovery().limitedTurnId).toBeUndefined();
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([["resume-1"], ["resume-1"]]);
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+
+	// The send failed and the banner's Retry delivered it: that is the handoff, not a request to replay.
+	it("does not replay a Resume the failed-send banner delivered", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	it("keeps retrying the acknowledgement of a Resume the failed-send banner delivered", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([[id], [id]]);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	// The refresh inside the banner's Retry can start the handoff, clearing the intent,
+	// before the retry completes.
+	it("retries the acknowledgement of a banner-delivered Resume after its intent cleared", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		const started = turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn);
+		await switchLanded(started);
+		expect(recovery().limitedTurnId).toBeUndefined();
+		conversationMock().acknowledgeSend.mockRejectedValueOnce(new Error("database or disk is full"));
+		fixtures.conversation = { ...fixtures.conversation, completedRetry: { id, draftText: "" } } as typeof fixtures.conversation;
+		await rerender();
+		await switchLanded([...started]);
+		expect(conversationMock().acknowledgeSend.mock.calls).toEqual([[id], [id]]);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	// The switch went through but the send's answer was lost: the handoff may already be queued.
+	it("resolves an unconfirmed Resume under its id once the switch has landed", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		const id = send.mock.calls[0]?.[5] as string;
+		const retrySend = vi.fn(async () => {});
+		fixtures.conversation = { ...fixtures.conversation, retrySend, pendingSends: [{ id, state: "failed", providerSwitch: { targetHarness: "codex", resumeTurnId: "turn-1" } }] } as typeof fixtures.conversation;
+		await switchLanded();
+		expect(recovery().limitedTurnId).toBe("turn-1");
+		await act(async () => recovery().resume("turn-1"));
+		expect(retrySend).toHaveBeenCalledWith(id);
+		expect(conversationMock().acknowledgeSend).toHaveBeenCalledWith(id);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(conversationMock().retryTurn).not.toHaveBeenCalled();
+	});
+
+	it("treats Resume as new once the limited turn has changed", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
+		await limited(send);
+		await pickCodex();
+		await act(async () => recovery().resume("turn-1"));
+		const { turns } = fixtures.conversation.snapshot as unknown as { turns: Array<Record<string, unknown>> };
+		await switchLanded(turns.map((turn) => turn.id === "turn-2" ? { ...turn, state: "completed" } : turn));
+		expect(recovery().limitedTurnId).toBeUndefined();
+		await act(async () => recovery().resume("turn-1"));
+		expect(conversationMock().retryTurn).toHaveBeenCalledWith("turn-1");
+	});
+
+	it("keeps one id for a Resume tapped again after it failed", async () => {
+		const send = vi.fn(async (..._args: unknown[]): Promise<string> => { throw new Error("offline"); });
+		await limited(send);
+		await pickCodex();
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		await act(async () => { await recovery().resume("turn-1").catch(() => {}); });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send.mock.calls[0]?.[5]).toBe(send.mock.calls[1]?.[5]);
+	});
+
+	it("retries on the same agent when no other agent is picked", async () => {
+		const send = vi.fn(async (..._args: unknown[]) => "x");
+		await limited(send);
+		await act(async () => recovery().resume("turn-1"));
+		expect(send).not.toHaveBeenCalled();
+		expect((fixtures.conversation as unknown as { retryTurn: ReturnType<typeof vi.fn> }).retryTurn).toHaveBeenCalledWith("turn-1");
+	});
+});
+
+// A send waiting for the machine's connection (the check after a resume) is
+// drawn like any sent message: a "Waiting to send…" label read as broken for
+// what is usually a blink. A wait that fails puts the text back in the
+// composer with its error (useConversation).
+describe("A send waiting for the machine's connection", () => {
+	const waiting = { id: "send-1", draftText: "Ship it", text: "Ship it", kind: "send", state: "waiting", hasAttachments: false };
+	const waitingCopy = () => JSON.stringify(renderer!.toJSON()).includes("Waiting to send");
+
+	it("shows no waiting copy, whatever kind of send it is", async () => {
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await mount();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
+	});
+
+	it("shows no waiting copy for a plain message sent while the agent is idle", async () => {
+		const sendConversation = vi.fn(() => new Promise<string>(() => {}));
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: { ...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" } },
+			send: sendConversation,
+		} as typeof fixtures.conversation;
+		await mount();
+		await act(async () => { void composer().props.onSend("Ship it"); });
+		expect(sendConversation).toHaveBeenCalled();
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await rerender();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("Chat whose machine is down", () => {
+	// A machine that is off (a shut-down Mac mini) cannot be read: the chat keeps
+	// the saved transcript and says why it is not updating, as the board does.
+	it("shows the machine's status line over the transcript, and Retry checks the machine and reads the chat again", async () => {
+		await mount();
+		const [line] = find("FreshnessLine");
+		expect(line?.props.hostId).toBe("host-1");
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("Chat never opened on this phone, whose machine does not answer", () => {
+	const unanswered = () => {
+		const shown = fixtures.conversation as unknown as Record<string, unknown>;
+		shown.snapshot = undefined;
+		shown.error = "Couldn't reach your machine. Make sure Orchestrator is running there, then try again.";
+		shown.errorUnreachable = true;
+	};
+	const emptyTitles = () => find("EmptyState").map((state) => state.props.title);
+
+	// The first read can time out before the app's own check of the machine
+	// does: until it does, the screen says the machine is being reached again,
+	// not that the chat failed to load.
+	it("says it is reconnecting while the app has not yet found the machine down", async () => {
+		unanswered();
+		await mount();
+		expect(emptyTitles()).toEqual(["Reconnecting…"]);
+	});
+
+	it("offers Retry, which checks the machine and reads the chat again", async () => {
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		await act(async () => { await retry.props.onPress(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	// The screen stays mounted when it moves to another chat: a read of the
+	// chat Retry was tapped in would land in the next one.
+	it("does not read the previous chat when the screen moved on during Retry's machine check", async () => {
+		unanswered();
+		let hostChecked!: () => void;
+		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		await mount();
+		const previous = fixtures.conversation.refresh;
+		previous.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		let retried!: Promise<void>;
+		await act(async () => { retried = retry.props.onPress(); });
+		fixtures.conversation = fixtures.freshConversation();
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => { hostChecked(); await retried; });
+		expect(previous).not.toHaveBeenCalled();
+	});
+
+	// A slow first page or a stalled body times out while the board still
+	// reaches the machine, so no reconnect comes along to retry the read.
+	it("reads the chat again on its own while the app still reaches the machine", async () => {
+		vi.useFakeTimers();
+		unanswered();
+		await mount();
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNANSWERED_LOAD_RETRY_MS); });
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it("says the machine is offline once the app has found it down", async () => {
+		unanswered();
+		fixtures.link = { unreachable: true, health: "unreachable" };
+		await mount();
+		expect(emptyTitles()).toEqual(["This machine is offline"]);
+	});
+
+	it("still says the chat could not load when the machine answered with an error", async () => {
+		unanswered();
+		(fixtures.conversation as unknown as Record<string, unknown>).errorUnreachable = false;
+		await mount();
+		expect(emptyTitles()).toEqual(["Couldn't load the conversation"]);
+	});
+});

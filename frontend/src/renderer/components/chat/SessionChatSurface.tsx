@@ -1,7 +1,19 @@
+import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCard";
+import { apiErrorException } from "../../lib/api-error-exception";
+import type { components } from "../../../api/schema";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import { SessionChatApprovalCard } from "../approvals/ApprovalHost";
+import { useSessionAccountSwitch } from "../SessionAccountSummary";
+import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
+import { ForkSessionContext } from "../SessionForkControls";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+import { agentLabel } from "../../lib/agent-options";
+import { useImportedAgentBlock } from "../../lib/session-import";
+import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { useSideChatsAvailable } from "../../lib/side-chats";
+import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
  *
@@ -11,55 +23,65 @@ import { useSideChatsAvailable } from "../../lib/side-chats";
  * preview and live data here.
  */
 
-import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { AlertTriangle, Loader2 } from "@/components/app-icons";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { canResumeAgent } from "../../hooks/useCanResumeAgent";
+import { useLoopbackReach } from "../../hooks/useHostLoopback";
+import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
+import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
+import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
+import { useChatModelChoices } from "../../hooks/useChatModelChoices";
+import { apiClient, apiErrorCode, apiErrorMessage } from "../../lib/api-client";
+import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
+import { readChatSkills, rememberChatSettingsTemplate, rememberChatSkills } from "../../lib/chat-settings-template";
 import {
-	findActiveAgentSwitch,
-	isTerminalAgentSwitch,
-	selectDurableAgentSwitch,
-	useAgentSwitches,
-} from "../../hooks/useAgentSwitches";
-import { useObservedAgentSwitchLifecycle } from "../../hooks/useObservedAgentSwitchLifecycle";
-import { useAgentSwitchPresentationVisibility, useAgentSwitchRouteVisibility } from "../../hooks/useAgentSwitchVisibility";
-import { useQuery } from "@tanstack/react-query";
-import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
-import { useOfferedModels } from "../../hooks/useOfferedModels";
-import { useSwitchAgentState } from "../../hooks/useSwitchAgent";
-import {
+	clearConversationProviderCatalogs,
+	conversationQueryKey,
+	invalidateConversationProviderCatalogs,
+	ProviderSwitchFailed,
 	useConversation,
 	useConversationCommands,
 	useConversationConfigOptions,
 	useConversationModels,
 	useConversationSkills,
+	useAttachmentLeases,
+	useProviderSwitchCommand,
 	useStageAttachments,
 	useWorkspaceFilePaths,
 } from "../../hooks/useConversation";
-import { useAgentSwitchProviderCatalogs } from "../../hooks/useAgentSwitchProviderCatalogs";
 import { useConversationPromptSuggestion } from "../../hooks/useConversationPromptSuggestion";
 import { useRememberProjectPermissions } from "../../hooks/useRememberProjectPermissions";
+import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
-import { claudeChoiceModel } from "../../lib/agent-model-choices";
-import { isWebLink, isWorkspaceHtmlLink } from "../../lib/external-link-policy";
+import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
 import { sessionUiKey } from "../../lib/hosts";
+import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
+import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import {
-	deriveAgentSwitchPresentation,
-	agentSwitchVisibilityPresentationKind,
-	type AgentSwitchPresentation,
-} from "../../lib/agent-switch-presentation";
-import { cn } from "../../lib/utils";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
+import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
-import { can } from "../../types/conversation";
-import type { ConversationSnapshot } from "../../types/conversation";
+import { activeTurn, can } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
+
+const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
-import type { AgentSwitchSummary, WorkspaceSession } from "../../types/workspace";
-import { AgentSwitchProgressTrack } from "../AgentSwitchProgressTrack";
+import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
+import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
+import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
+import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
+import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
+import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
-import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, continuableTurnId } from "./ChatWorkspace";
+import { useTranscriptTiming } from "../../lib/performance-telemetry";
+import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest } from "./ChatWorkspace";
 import { startingConversationSnapshot } from "./OrchestratorStartingChat";
-import { hasProviderPermissionMode } from "./TurnSettingsBar";
+import { hasProviderPermissionMode, withUltracode } from "./TurnSettingsBar";
+import { useComposerReferences } from "./useComposerReferences";
 
 export interface ConversationWorkState {
 	controllerBusy: boolean;
@@ -67,41 +89,21 @@ export interface ConversationWorkState {
 	queuedTurnCount: number;
 }
 
-const HTTP_LINK_PATTERN = /https?:\/\/[^\s<>()\[\]{}"']+/i;
-const autoOpenedLinkSessions = new Set<string>();
-
-interface AssistantLinkState {
-	revision: number;
-	sequence: number;
-	streaming: boolean;
-}
-
-interface ConversationLinkBaseline {
-	latestSequence: number;
-	messages: Map<string, AssistantLinkState>;
-	pendingCompleted: Map<string, number>;
-}
-
-function cleanExtractedLink(value: string): string {
-	return value.replace(/[.,!?;:`\\]+$/, "");
-}
-
-function firstBrowserLink(text: string, workspacePaths: string[]): string | undefined {
-	const candidates: Array<{ index: number; value: string }> = [];
-	const webMatch = HTTP_LINK_PATTERN.exec(text);
-	if (webMatch) candidates.push({ index: webMatch.index, value: cleanExtractedLink(webMatch[0]) });
-	const markdownLink = /\[[^\]]+\]\(([^)\s]+)\)/.exec(text);
-	if (markdownLink?.[1]) candidates.push({ index: markdownLink.index, value: cleanExtractedLink(markdownLink[1]) });
-	for (const candidate of candidates.sort((a, b) => a.index - b.index)) {
-		if (isWebLink(candidate.value) || isWorkspaceHtmlLink(candidate.value, workspacePaths)) return candidate.value;
-	}
-	return undefined;
-}
+/**
+ * What Resume sends with the agent picked after a usage limit. The request that hit the limit
+ * is not in this text: the daemon puts it in the switch's handoff note, under "Unfinished
+ * request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
+	onSideChatsChange,
+	subagentContainer,
+	onRevealSubagents,
 	session,
 	hostId,
+	showApprovals = false,
 	assetBaseUrl,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
@@ -123,12 +125,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
+	onOpenArtifact,
+	onOpenFileAnnotation,
 	onOpenLinkInBrowser,
 	headerActions,
 	sessionTabAction,
-	sessionTabActionWide = false,
 	tabStripAction,
-	handoffDialogOpen = false,
 	workspaceTabs,
 	workspaceTabActions,
 	workspaceActiveTabKey,
@@ -136,16 +139,60 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	auxiliaryTabOrder,
 	onAuxiliaryTabOrderChange,
 	controllerTransitioning,
+	accountMoving,
+	accountMoveQueues,
 	agentResuming,
 	controllerResumeError,
+	controllerResumeOpenElsewhere,
 	newWorkDisabled,
 	arriving,
 	onConversationWorkChange,
+	interfaceSwitch,
+	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	timelineStart,
+	timelineStartWithOlder,
+	openDocked,
+	hideComposer,
 }: {
+	/**
+	 * Keeps only the timeline items this returns true for, such as a bot's chat
+	 * hiding its workers' reports. Absent shows every item.
+	 */
+	itemFilter?: (item: ConversationItem) => boolean;
+	/** The empty chat's heading, in place of the usual one (a bot's first page). */
+	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off to show no sample prompts in the empty chat. */
+	welcomePrompts?: boolean;
+	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
+	composerTray?: ReactNode;
+	/** Shown before the first message, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
+	/** Shows `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Opens with the composer docked at the bottom even while the chat is empty, so no welcome page shows (a bot's chat). */
+	openDocked?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
+	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
+	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
+	/** Whether this session has any side chat, and whether one is being created, once its list has loaded. */
+	onSideChatsChange?: (state: SideChatsState) => void;
+	/** The inspector's Subagents tab body while that tab shows; null otherwise. */
+	subagentContainer?: HTMLDivElement | null;
+	/** Brings the Subagents tab up the way the host switches any inspector tab, resizing it on the way. */
+	onRevealSubagents?: () => void;
 	session: WorkspaceSession;
 	/** Owning daemon for a remote session; omitted for the local daemon. */
 	hostId?: string;
+	/** Draw the session's pending browser approval at the end of its chat. */
+	showApprovals?: boolean;
 	assetBaseUrl?: string;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
@@ -171,26 +218,34 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
+	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
+	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
-	sessionTabActionWide?: boolean;
 	tabStripAction?: ReactNode;
-	handoffDialogOpen?: boolean;
 	workspaceTabs?: Array<{ key: string; content: ReactNode; onSelect: () => void }>;
 	workspaceTabActions?: ReactNode;
 	workspaceActiveTabKey?: string;
-	/** A file overlay hides the chat surface, so it must not acknowledge switch UI. */
+	/** A file overlay hides the chat surface, so it must not offer a suggestion. */
 	workspaceFileActive?: boolean;
 	/** Session-owned order shared with the terminal UI surface. */
 	auxiliaryTabOrder?: string[];
 	onAuxiliaryTabOrderChange?: (keys: string[]) => void;
 	/** The target controller is being installed by an interface handoff. */
 	controllerTransitioning?: boolean;
+	/** The handoff is an account move; see ChatWorkspace. */
+	accountMoving?: boolean;
+	accountMoveQueues?: boolean;
 	/** A stopped agent is being resumed in the background after the chat opened. */
 	agentResuming?: boolean;
 	controllerResumeError?: string;
+	/** controllerResumeError says another app still holds this chat. */
+	controllerResumeOpenElsewhere?: boolean;
 	/** An interface handoff fences new agent work while current-turn decisions remain available. */
 	newWorkDisabled?: boolean;
 	/** A switch from the terminal is under way and the conversation is not readable yet. */
@@ -198,9 +253,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** Reports accepted Chat work that must inform an interface-switch policy choice. */
 	onConversationWorkChange?: (state: ConversationWorkState) => void;
 }) {
+	const { t } = useTranslation();
 	const uiSessionId = sessionUiKey(session.id, hostId);
+	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
+	const hostUnreachable = Boolean(hostId) && !daemonReady;
+	const restoreRunning = useSessionRestoreInFlight(session, hostId);
+	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
 		snapshot: queriedSnapshot,
+		savedSnapshot: queriedSavedSnapshot,
 		isLoading,
 		unavailable,
 		error,
@@ -213,8 +274,42 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// its data. Treat that snapshot as unknown everywhere, especially at the work
 	// boundary that decides whether switching to Terminal needs user consent.
 	const snapshot = queriedSnapshot?.sessionId === session.id ? queriedSnapshot : undefined;
-	const commands = useConversationCommands(session.id, hostId);
-	const projectPermissions = useRememberProjectPermissions(session.workspaceId, snapshot?.harness, hostId);
+	const savedSnapshot = queriedSavedSnapshot?.sessionId === session.id ? queriedSavedSnapshot : undefined;
+	useTranscriptTiming(session.id, Boolean(snapshot), hostId);
+	const currentTurn = snapshot ? activeTurn(snapshot) : undefined;
+	const commands = useConversationCommands(session.id, hostId, !sessionIsActive(session), Boolean(currentTurn), currentTurn?.id);
+	const importBlock = useImportedAgentBlock(session, hostId ?? session.hostId).block;
+	// An orchestrator's empty chat asks for the project's first task, unless the
+	// project list (read from the shell's cache, never fetched here) shows it
+	// already has workers: a replaced orchestrator on a busy project gets the
+	// usual heading. Until the list is known it stays on "first task", so a
+	// project just added never switches heading as the list arrives.
+	const { data: cachedProjects } = useQuery<WorkspaceSummary[]>({ queryKey: workspaceQueryKeyForHost(hostId), enabled: false });
+	const orchestratorProject = session.kind === "orchestrator" ? cachedProjects?.find((project) => project.id === session.workspaceId) : undefined;
+	const orchestratorHeading = session.kind === "orchestrator" && !(orchestratorProject && workerSessions(orchestratorProject.sessions).length > 0)
+		? t("chat.welcome.orchestratorFirstHeading")
+		: undefined;
+	// Set only when this task was started from the new chat page.
+	const queryClient = useQueryClient();
+	// Whether the project has a setup script, so a start lists that step only when it
+	// runs something. Remote and cloud projects are not read here and keep the step.
+	const plansSetup = Boolean(session.provisionSteps?.some((step) => step.id === "setup"));
+	const projectScripts = useQuery({
+		queryKey: ["project", session.workspaceId],
+		enabled: plansSetup && !hostId && !session.cloud,
+		staleTime: 30_000,
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
+			if (error) throw apiErrorException(error);
+			return data?.status === "ok" ? data.project : undefined;
+		},
+	});
+	const projectConfig = projectScripts.data && "config" in projectScripts.data ? projectScripts.data.config : undefined;
+	const showSetupStep = Boolean(hostId || session.cloud) || !projectScripts.isSuccess ||
+		(projectConfig?.postCreate ?? []).some((command: string) => command.trim() !== "");
+	const launchSettings = launchSettingsFor(queryClient, session.id, hostId);
+	const openingStartedAt = openingStartFor(queryClient, session.id, hostId);
+	const projectPermissions = useRememberProjectPermissions(session.workspaceId, snapshot?.harness, hostId, session.kind);
 	const {
 		acknowledgeAcceptedTurn,
 		acknowledgeLocalEcho,
@@ -231,6 +326,205 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		snapshot?.controller?.state === "busy" || commands.busy || acceptedLocalWorkPending;
 	const hasRunningTurn = Boolean(snapshot?.turns.some((turn) => turn.state === "running"));
 	const queuedTurnCount = snapshot?.turns.filter((turn) => turn.state === "queued").length ?? 0;
+	// Choosing another agent only records the choice; the switch runs with the next message.
+	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
+	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const [sentSwitch, setSentSwitch] = useState<{
+		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
+		state?: components["schemas"]["ProviderSwitchState"];
+		readingBack?: boolean;
+		// The daemon accepted the switch but no read has said where it landed yet.
+		unconfirmed?: { attempts: number; read: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined> };
+	}>();
+	// The chat is the tab in front: not a file, terminal or reviewer tab.
+	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
+	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
+	// typed on coming back could otherwise go to an agent no longer meant.
+	useEffect(() => {
+		if (!chatInFront) setChosenSwitch(undefined);
+	}, [chatInFront]);
+	// After a daemon restart the daemon reattaches surviving Chats on its own, and
+	// that reattach emits no change event. The session's recovery check settling
+	// on "ready" is the signal to refresh the controller state this view shows.
+	const statusReadiness = session.statusReadiness;
+	const lastReadiness = useRef({ id: session.id, readiness: statusReadiness });
+	useEffect(() => {
+		const previous = lastReadiness.current;
+		lastReadiness.current = { id: session.id, readiness: statusReadiness };
+		if (hostId || previous.id !== session.id || statusReadiness !== "ready" ||
+			!previous.readiness || previous.readiness === "ready") return;
+		void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+	}, [hostId, queryClient, session.id, statusReadiness]);
+	// A switch refused inside a send; the separate switch request keeps its own.
+	const [sendSwitchError, setSendSwitchError] = useState<unknown>();
+	const switchError = providerSwitch.error ?? sendSwitchError;
+	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
+	const currentHarness = snapshot?.harness;
+	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
+	// Where the queue leaves the chat: the agent the last message waiting on a switch was sent to.
+	const queueEndHarness = useMemo(
+		() => snapshot?.turns.findLast((turn) => turn.state === "queued" && turn.switchTo)?.switchTo,
+		[snapshot?.turns],
+	);
+	const providerSwitchMarker = useMemo(
+		() => snapshot?.items.findLast((item) => item.kind === "activity" && item.detail?.event === "provider_switch"),
+		[snapshot?.items],
+	);
+	const acknowledgedSwitch = sentSwitch?.state;
+	const afterSequence = acknowledgedSwitch?.latestSequence ?? 0;
+	// Another window can switch again before this one ever sees the acknowledged agent.
+	const laterSwitch = acknowledgedSwitch && providerSwitchMarker?.kind === "activity" &&
+		providerSwitchMarker.sequence > afterSequence && providerSwitchMarker.detail?.targetHarness === currentHarness;
+	// A newer branch can page its switch record out of the snapshot.
+	const switchOutsidePage = acknowledgedSwitch?.activeBranchId && snapshot?.activeBranchId &&
+		snapshot.activeBranchId !== acknowledgedSwitch.activeBranchId && snapshot.oldestSequence > afterSequence;
+	const snapshotPredatesSwitch = acknowledgedSwitch && snapshot && snapshot.latestSequence < afterSequence;
+	const targetObserved = acknowledgedSwitch
+		? currentHarness === acknowledgedSwitch.harness && !snapshotPredatesSwitch
+		// Until a read gives an unconfirmed switch its position, any snapshot, even one naming
+		// the picked agent, can predate it.
+		: !sentSwitch?.unconfirmed && !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
+	// The send can finish before the conversation refetch. Keep the sent choice on screen
+	// until a snapshot reflects that send or a later switch, without sending the switch again.
+	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.conversationId === snapshot?.conversationId &&
+		!targetObserved && !laterSwitch && !switchOutsidePage
+		? sentSwitch.target : undefined;
+	const displayedSwitch = switchAwaitingSnapshot ?? pendingSwitch;
+	useEffect(() => {
+		if (currentHarness && sentSwitch && !switchAwaitingSnapshot) setSentSwitch(undefined);
+	}, [currentHarness, sentSwitch, switchAwaitingSnapshot]);
+	// Until a read says where an accepted switch landed, the chat is read again, backing off.
+	useEffect(() => {
+		const unconfirmed = sentSwitch?.unconfirmed;
+		if (!sentSwitch || !unconfirmed) return;
+		const choice = sentSwitch;
+		const timer = setTimeout(() => {
+			void unconfirmed.read().then((fresh) => setSentSwitch((current) => {
+				if (current !== choice) return current;
+				if (!fresh) return { ...choice, unconfirmed: { ...unconfirmed, attempts: unconfirmed.attempts + 1 } };
+				return fresh.conversationId === choice.conversationId ? { ...choice, state: fresh, unconfirmed: undefined } : undefined;
+			}));
+		}, Math.min(SWITCH_READ_RETRY_MAX_MS, SWITCH_READ_RETRY_MS * 2 ** unconfirmed.attempts));
+		return () => clearTimeout(timer);
+	}, [sentSwitch]);
+	// Catalogs are cached by session; a switch made elsewhere (another window or device)
+	// leaves the outgoing agent's, so they follow the agent the chat reports.
+	useEffect(() => {
+		if (!currentHarness) return;
+		const key = ["conversation-catalog-harness", hostId ?? "", session.id];
+		// Nothing observes this note, so on the cache's own schedule it is dropped minutes after the
+		// chat opens, and a switch that lands later (a message queued for another agent) goes unseen.
+		queryClient.setQueryDefaults(["conversation-catalog-harness"], { gcTime: Infinity });
+		const seen = queryClient.getQueryData<string>(key);
+		queryClient.setQueryData(key, currentHarness);
+		if (seen && seen !== currentHarness) {
+			clearConversationProviderCatalogs(queryClient, session.id, hostId);
+			invalidateConversationProviderCatalogs(queryClient, session.id, hostId);
+		}
+	}, [currentHarness, hostId, queryClient, session.id]);
+	const pendingHarness = pendingSwitch?.harness;
+	// The daemon's first-start chat check can take a second; run it now so the send does not wait.
+	useEffect(() => {
+		if (!pendingHarness) return;
+		void clientForSessionHost(hostId)
+			.POST("/api/v1/agents/{agent}/chat/prewarm", { params: { path: { agent: pendingHarness } } })
+			.catch(() => undefined);
+	}, [hostId, pendingHarness]);
+	// Ultracode is asked for in each message, so it is kept here, not on the agent.
+	// A task started with it on, from the new chat page, keeps it on.
+	const [ultracodeOn, setUltracodeOn] = useState(() => Boolean(launchSettings?.ultracode));
+	const ultracode = useMemo(() => ({ on: ultracodeOn, onChange: setUltracodeOn }), [ultracodeOn]);
+	// A pick whose agent the chat now runs is done, however the switch's answer went. A switch
+	// that waited in the queue lands here, so the pick's Ultracode goes on to the next messages.
+	useEffect(() => {
+		if (!chosenSwitch || chosenSwitch.harness !== currentHarness) return;
+		setUltracodeOn(Boolean(chosenSwitch.ultracode));
+		setChosenSwitch(undefined);
+	}, [chosenSwitch, currentHarness]);
+	const restoreDuplicateUltracode = useLatestCallback((owner: string, target: PendingAgentSwitch, state?: components["schemas"]["ProviderSwitchState"]) => {
+		if (owner === uiSessionId && state?.harness === target.harness && state.conversationId === snapshot?.conversationId) {
+			setUltracodeOn(Boolean(target.ultracode));
+		}
+	});
+	const autoCompactWindow = snapshot?.settings.autoCompactWindow;
+	const [applyingAutoCompact, setApplyingAutoCompact] = useState(false);
+	// Claude Code reads this when it starts, so saving it restarts the agent.
+	const saveAutoCompact = useLatestCallback((value: TurnSettings["autoCompactWindow"]) => {
+		if (!snapshot) return;
+		setApplyingAutoCompact(true);
+		void commands.chooseStartSettings({ ...snapshot.settings, autoCompactWindow: value })
+			.catch((error) => useUiStore.getState().showGlobalToast("Auto-compact change failed", apiErrorMessage(error), "error"))
+			.finally(() => setApplyingAutoCompact(false));
+	});
+	const agentBusy = controllerBusy || hasRunningTurn || queuedTurnCount > 0;
+	// The restart is only safe while the agent is not working.
+	const autoCompact = useMemo(
+		() => ({ value: autoCompactWindow, disabled: applyingAutoCompact || agentBusy, onChange: saveAutoCompact }),
+		[agentBusy, applyingAutoCompact, autoCompactWindow, saveAutoCompact],
+	);
+	const readyConnector = useConnectorRestartStore((state) => state.ready[uiSessionId]);
+	const readyConnectorLoaded = Boolean(readyConnector && snapshot?.mcpServers?.some((server) => server.name === readyConnector.key && server.status === "ready"));
+	const offerConnectorRestart = useCallback((connector?: ReadyConnector) => useConnectorRestartStore.getState().offer(uiSessionId, connector), [uiSessionId]);
+	const restartForConnector = useLatestCallback(async () => {
+		const connector = readyConnector;
+		await commands.restartAgent();
+		offerConnectorRestart();
+		if (!connector) return;
+		await Promise.resolve(commands.send(`The ${connector.key} connector is ready. Continue.`))
+			.catch((error) => useUiStore.getState().showGlobalToast(t("chat.connectorRestart.notSent"), apiErrorMessage(error), "error"));
+	});
+	const connectorRestart = useMemo(
+		() => ({ ready: readyConnectorLoaded ? undefined : readyConnector?.name, busy: agentBusy, offer: offerConnectorRestart, restart: restartForConnector }),
+		[agentBusy, offerConnectorRestart, readyConnector, readyConnectorLoaded, restartForConnector],
+	);
+	const connectorServersKey = JSON.stringify(snapshot?.mcpServers ?? NO_MCP_SERVERS);
+	const connectorServers = useMemo(() => JSON.parse(connectorServersKey) as McpServer[], [connectorServersKey]);
+	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
+	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
+	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
+	const connectorsOn = useUiStore((state) => state.developerMode);
+	const connectorsMenu = useMemo(
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
+	);
+	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
+	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
+	// That is not the agent working, so a switch then runs at once and the daemon keeps the queue.
+	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&
+		snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
+	// While the agent works, another one can still be picked: the message sent to it queues,
+	// and the daemon switches when that message's turn comes.
+	const switchWaitsForAgent = agentBusy && !queueHeldByFailure;
+	const switchBlocked = providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
+	// A new pick for the same agent keeps the permission mode picked for it.
+	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
+		if (switchAwaitingSnapshot) return;
+		setChosenSwitch((current) => next && current?.approvalMode && current.harness === next.harness && !next.approvalMode
+			? { ...next, approvalMode: current.approvalMode }
+			: next);
+	}, [switchAwaitingSnapshot]);
+	// While the agent runs in a mode it needed (Pi only bypassed), a switch away goes back
+	// to the chat's own, which its switch marker keeps.
+	const chatPermissionMode = useMemo(() => {
+		const detail = providerSwitchMarker?.kind === "activity" ? providerSwitchMarker.detail : undefined;
+		return detail?.targetHarness === currentHarness && detail?.permissionMode === snapshot?.settings.approvalMode
+			? detail?.chatPermissionMode
+			: undefined;
+	}, [currentHarness, providerSwitchMarker, snapshot?.settings.approvalMode]);
+	// The modes follow the shown switch, so a sent one keeps its starting mode until the chat catches up.
+	const permissionModes = useChatPermissionModes(hostId, displayedSwitch?.harness);
+	const pendingPermissionModes = displayedSwitch ? permissionModes?.modes.get(displayedSwitch.harness) : undefined;
+	// Why the picked agent has no modes, once its Chat check has failed.
+	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
+	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
+	const account = accountSwitch.choice;
+	const agentSwitch = useMemo(
+		() => currentHarness && !session.cloud && !newWorkDisabled
+			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
+			: undefined,
+		[account, autoCompact, chatPermissionMode, choosePendingSwitch, currentHarness, displayedSwitch, hostId, newWorkDisabled, pendingPermissionModes, session.cloud, session.workspaceId, switchBlocked, ultracode],
+	);
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {
 			acknowledgeAcceptedTurn(pendingAcceptedTurnId);
@@ -247,7 +541,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
 		for (const echo of localEchos) {
-			if (
+			if (echo.opening && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
+			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
@@ -264,170 +559,107 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// can also outlive the source, so wait for the handoff's final snapshot refresh.
 	// A background resume keeps the last-known catalogs visible so the model
 	// picker doesn't blank out while the agent spins up.
-	const controllerCatalogsEnabled = (targetChatControllerReady || agentResuming) && !controllerTransitioning && !newWorkDisabled;
-	// Agent-switch presentation for the chat surface progress track and input locks.
-	const switchMutation = useSwitchAgentState(uiSessionId);
-	const agentSwitches = useAgentSwitches(session.id, hostId).data ?? [];
-	const activeHistorySwitch = findActiveAgentSwitch(agentSwitches);
-	const selectedDurableAgentSwitch = selectDurableAgentSwitch(
-		session.activeAgentSwitch,
-		agentSwitches,
-	);
-	const admissionAgentSwitch: AgentSwitchSummary | undefined =
-		switchMutation.isPending && switchMutation.input
-			? {
-				agentHandoffStatus: "not_attempted",
-				fromHarness: switchMutation.input.session.provider,
-				id: `admission:${switchMutation.input.idempotencyKey}`,
-				state: "preparing_handoff",
-				targetHarness: switchMutation.input.targetHarness,
-			}
-			: undefined;
-	const {
-		dismissFailure: dismissAgentSwitchFailure,
-		dismissedFailureSwitchId,
-		isObserved: isAgentSwitchObserved,
-		isRetired: isAgentSwitchRetired,
-		observedTerminalSwitch,
-		settle: settleAgentSwitch,
-		transientSuccessNotice,
-		transientSuccessSwitchId,
-	} = useObservedAgentSwitchLifecycle({
-		sessionId: uiSessionId,
-		agentSwitches,
-		nonterminalCandidates: [
-			session.activeAgentSwitch,
-			activeHistorySwitch,
-			selectedDurableAgentSwitch,
-			admissionAgentSwitch,
-		],
-	});
-	const durableAgentSwitch =
-		selectedDurableAgentSwitch && !isAgentSwitchRetired(selectedDurableAgentSwitch.id)
-			? selectedDurableAgentSwitch
-			: undefined;
-	const agentSwitch = durableAgentSwitch ?? admissionAgentSwitch ?? observedTerminalSwitch;
-	useAgentSwitchRouteVisibility(`session/${uiSessionId}`, agentSwitch && agentSwitch.state !== "completed" && agentSwitch.state !== "failed" ? "active" : "history", undefined, false);
-	const switchPresentation = agentSwitch
-		? deriveAgentSwitchPresentation({
-				agentSwitch,
-				activityState: session.activity?.state,
-				currentHarness: session.provider,
-				isTerminated: Boolean(session.isTerminated),
-				// The shared presentation uses a live terminal handle as its TUI
-				// takeover proof. Chat has no terminal runtime, so its equivalent is
-				// the structured controller reaching a dispatchable state.
-				terminalHandleId: targetChatControllerReady ? "chat-controller" : undefined,
-			})
-		: undefined;
-	const agentSwitching = Boolean(
-		switchMutation.isPending ||
-			(switchPresentation?.outcome === "in_progress" ||
-				switchPresentation?.outcome === "recovery"),
-	);
-	const observedSettledSwitchId =
-		agentSwitch &&
-		(switchPresentation?.outcome === "success" || switchPresentation?.outcome === "failure") &&
-		isAgentSwitchObserved(agentSwitch.id)
-			? agentSwitch.id
-			: undefined;
-	const latestTerminalSwitch = agentSwitches.find(isTerminalAgentSwitch);
-	const controllerOwnedTerminalSwitch =
-		targetChatControllerReady &&
-		latestTerminalSwitch &&
-		((latestTerminalSwitch.state === "completed" &&
-			latestTerminalSwitch.targetHarness === session.provider) ||
-			(latestTerminalSwitch.state === "failed" &&
-				latestTerminalSwitch.fromHarness === session.provider))
-			? latestTerminalSwitch
-			: undefined;
-	// Catalog ownership follows the live controller epoch, not whether this mount
-	// happened to observe the switch in progress. A sub-second switch can arrive
-	// first as terminal history and still needs its outgoing cache reconciled.
-	const providerCatalogSettledSwitchId =
-		observedSettledSwitchId ?? controllerOwnedTerminalSwitch?.id;
-	const catalogsEnabled = useAgentSwitchProviderCatalogs({
-		sessionId: session.id,
-		hostId,
-		agentSwitching,
-		settledSwitchId: providerCatalogSettledSwitchId,
-	});
+	// A sleeping, waking or reconnecting agent cannot report its settings yet; the bar shows the saved ones.
+	const waking = snapshot?.harness === session.provider &&
+		(snapshot.controller?.state === "hibernated" || snapshot.controller?.state === "connecting" || snapshot.controller?.state === "recovering");
+	// An archived chat has no agent until a message restores it; meanwhile its bar
+	// shows the saved settings too, as a sleeping one does.
+	const archivedAgent = !sessionIsActive(session) && snapshot?.harness === session.provider && snapshot.controller?.state === "stopped";
+	// An account move restarts the agent under the other login; its bar keeps the saved settings meanwhile.
+	const savedSettingsOnly = waking || archivedAgent || Boolean(accountMoving);
+	const controllerCatalogsEnabled = !hostUnreachable && targetChatControllerReady && !controllerTransitioning && !newWorkDisabled;
 	const configOptions = useConversationConfigOptions(
 		session.id,
-		Boolean(controllerCatalogsEnabled && catalogsEnabled && snapshot && can(snapshot, "config_options")),
+		Boolean(controllerCatalogsEnabled && snapshot && can(snapshot, "config_options")),
 		hostId,
 	);
 	// A provider config catalog may cover only model, only mode, or both.
 	// Suppress native controls only for dimensions the provider catalog replaces;
 	// a model-only catalog must not hide the Approvals control.
 	const providerOptions = configOptions.options ?? [];
+	// Keep this agent's settings so the new chat page can draw the very bar a
+	// session of it will show, before that session exists.
+	// Keyed by the raw harness: the provider label folds unknown harnesses into one.
+	const templateHarness = snapshot?.harness;
+	useEffect(() => {
+		if (session.kind !== "worker" || !templateHarness || !configOptions.loaded || providerOptions.length === 0) return;
+		rememberChatSettingsTemplate(templateHarness, hostId, { options: providerOptions });
+	}, [configOptions.loaded, hostId, providerOptions, session.kind, templateHarness]);
 	const hasProviderMode = hasProviderPermissionMode(providerOptions);
 	const hasProviderModel = providerOptions.some(
 		(option) => option.category === "model" || option.id === "model",
 	);
 	// Only asked for once the conversation is actually readable: the catalog comes
 	// from the live controller, so there is nothing to fetch before then.
-	const { models: controllerModels } = useConversationModels(
+	const { models: controllerModels, loaded: controllerModelsLoaded } = useConversationModels(
 		session.id,
-		Boolean(controllerCatalogsEnabled && catalogsEnabled && snapshot) && !hasProviderModel,
+		Boolean(controllerCatalogsEnabled && snapshot) && !hasProviderModel,
 		hostId,
 	);
-	// Claude's live list is family aliases; the new-task picker's catalog carries the versions.
-	const isClaude = snapshot?.harness === "claude-code";
-	const claudeCatalog = useQuery({ ...agentModelsQueryOptions("claude-code", "", hostId), enabled: isClaude }).data;
-	const catalogModels = useMemo(() => {
-		if (!isClaude || !claudeCatalog?.models.length) return controllerModels;
-		return claudeCatalog.models
-			.filter((model) => model.id.toLowerCase() !== "default")
-			.map((model) => ({
-				id: model.id,
-				displayName: model.label || model.id,
-				default: Boolean(model.isDefault),
-			}));
-	}, [isClaude, claudeCatalog, controllerModels]);
-	// A provider's own model option (ACP config) replaces the native list above,
-	// so the same setting narrows its choices; other options pass through as is.
-	const providerModelOption = configOptions.options?.find(
-		(option) => option.type === "select" && (option.category === "model" || option.id === "model"),
+	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded);
+	// A new chat of this agent offers these "/" skills before its own session runs,
+	// and so does this chat while its agent starts, wakes or reattaches.
+	const skillsHarness = snapshot?.harness ?? session.provider;
+	const rememberedSkills = useMemo(
+		() => session.cloud ? [] : readChatSkills(skillsHarness ?? "", hostId, session.workspaceId),
+		[hostId, session.cloud, session.workspaceId, skillsHarness],
 	);
-	const providerModelChoices = useMemo(
-		() => providerModelOption?.choices.map((choice) => ({ id: choice.value })),
-		[providerModelOption],
-	);
-	// Resolve current Claude aliases before filtering so their labels cannot move
-	// to an older enabled model when the current concrete entry is switched off.
-	const resolveClaudeChoice = useMemo(
-		() => isClaude && claudeCatalog ? claudeChoiceModel(claudeCatalog.models) : undefined,
-		[isClaude, claudeCatalog],
-	);
-	const currentModels = [snapshot?.settings?.model, providerModelOption?.currentValue];
-	const { models } = useOfferedModels(snapshot?.harness, catalogModels, {
-		hostId,
-		keep: [...currentModels, ...currentModels.map((id) => id ? resolveClaudeChoice?.(id)?.id : undefined)],
-	});
-	// Claude's choices are family aliases ("sonnet"); Settings names catalog ids.
-	const claudeChoiceID = useMemo(
-		() => resolveClaudeChoice && ((choice: { id: string }) => resolveClaudeChoice(choice.id)?.id ?? choice.id),
-		[resolveClaudeChoice],
-	);
-	const { models: offeredProviderModels } = useOfferedModels(snapshot?.harness, providerModelChoices, { hostId, keep: [providerModelOption?.currentValue], modelID: claudeChoiceID });
-	const offeredConfigOptions = useMemo(() => {
-		if (!providerModelOption) return configOptions.options;
-		const offered = new Set(offeredProviderModels.map((choice) => choice.id));
-		return configOptions.options?.map((option) => option === providerModelOption
-			? { ...option, choices: option.choices.filter((choice) => offered.has(choice.value)) }
-			: option);
-	}, [configOptions.options, offeredProviderModels, providerModelOption]);
-	const { skills } = useConversationSkills(
+	const { skills, settled: skillsSettled, loading: skillsLoading } = useConversationSkills(
 		session.id,
-		Boolean(controllerCatalogsEnabled && catalogsEnabled && snapshot),
+		Boolean(controllerCatalogsEnabled && snapshot),
 		hostId,
+		rememberedSkills,
 	);
-	const { paths, truncated } = useWorkspaceFilePaths(session.id, Boolean(snapshot), hostId);
-	const stageAttachments = useStageAttachments(session.id, hostId);
-	const [annotationNavigationRequest, setAnnotationNavigationRequest] = useState<{ id: string; text: string; messageId?: string; revision?: number }>();
+	// Only the agent's believed answer is kept, an empty one included, so a skill
+	// removed from the project stops being offered from memory.
+	useEffect(() => {
+		if (session.kind !== "worker" || !snapshot?.harness || !skillsSettled) return;
+		rememberChatSkills(snapshot.harness, hostId, skills, session.workspaceId);
+	}, [hostId, session.kind, session.workspaceId, skills, skillsSettled, snapshot?.harness]);
+	const { paths, truncated, isLoading: filePathsLoading } = useWorkspaceFilePaths(session.id, Boolean(snapshot) && !session.needsResume, hostId);
+	const composerReferences = useComposerReferences(session, hostId, Boolean(snapshot) && !session.needsResume && !session.cloud);
+	// Files picked into a draft are leased to it, so a removed chip or a
+	// discarded draft frees its stored copies; a sent one keeps them.
+	const stageAttachments = useStageAttachments(session.id, hostId, !sessionIsActive(session), true);
+	const updateAttachmentLeases = useAttachmentLeases(session.id, hostId);
+	// Applied once: the chat below unmounts while the conversation reloads, and
+	// a request still held would scroll it back to the same message on return.
+	const annotationNavigation = useChatNavigationRequest<{ id: string; text: string; snapshot?: import("../../../shared/chat-excerpt").ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }>(uiSessionId);
+	const navigateToAnnotation = annotationNavigation.navigate;
+	useChatMessageFocus(uiSessionId, undefined, Boolean(snapshot), navigateToAnnotation);
+	// A search result hands its matched message over out-of-band (see
+	// session-search-reveal): the search view navigates, and this surface takes
+	// the target and holds it until the chat shows the conversation the daemon
+	// holds (applied below, once renderSnapshot is known). The existing
+	// annotation navigation then scrolls to and highlights it. For a match in a
+	// message's words, find in chat also opens on the highlighted word, starting
+	// at that message, so Enter and Shift+Enter step through its other
+	// occurrences across the whole history.
+	const findNavigation = useChatNavigationRequest<ChatFindRequest>(uiSessionId);
+	const openFind = findNavigation.navigate;
+	const [heldReveal, setHeldReveal] = useState<{ owner: string; reveal: SessionSearchReveal }>();
+	useEffect(() => {
+		// Keyed like the reveal was: this machine's sessions by id, another
+		// machine's by host and id, so a remote target never lands here.
+		const revealPending = () => {
+			const reveal = takeSessionSearchReveal(uiSessionId);
+			if (!reveal) return;
+			// The chat comes forward at once; the match waits for its conversation.
+			onSelectChat?.();
+			setHeldReveal({ owner: uiSessionId, reveal });
+		};
+		// The target that opened the session, then every later one: picking another
+		// result in this session keeps the surface mounted, so this effect does not
+		// run again to pick it up.
+		revealPending();
+		return subscribeSessionSearchReveal(uiSessionId, revealPending);
+	}, [onSelectChat, uiSessionId]);
 	const sideEnabled = useSideChatsAvailable(session, hostId) && !unavailable;
 	const sideCreationEnabled = sideEnabled && Boolean(snapshot && can(snapshot, "resume"));
+	// A background task opens in its own temporary side-panel tab.
+	const openBackgroundTask = useCallback((task: BackgroundTask) => {
+		useUiStore.getState().openTaskTab(uiSessionId, task);
+	}, [uiSessionId]);
 	const openSideInspector = () => {
 		const ui = useUiStore.getState();
 		ui.setInspectorView(uiSessionId, "sideChat");
@@ -437,112 +669,102 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
 			onSelectChat?.();
-			setAnnotationNavigationRequest({ ...annotation, id: crypto.randomUUID() });
+			navigateToAnnotation({ ...annotation, id: crypto.randomUUID() });
 		},
 		() => useUiStore.getState().setInspectorOpen(uiSessionId, false),
 		sideCreationEnabled,
+		updateAttachmentLeases,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
+	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	const sideChatCreating = sideChats.pending;
+	useEffect(() => {
+		if (sideChatsPresent !== undefined) onSideChatsChange?.({ present: sideChatsPresent, creating: sideChatCreating });
+	}, [onSideChatsChange, sideChatCreating, sideChatsPresent]);
 	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
+	const reportSubagents = useCallback(
+		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
+		[uiSessionId],
+	);
+	const subagentPanel = useMemo(
+		() => subagentContainer === undefined || !onRevealSubagents
+			? undefined
+			: { container: subagentContainer, reveal: onRevealSubagents, onAvailableChange: reportSubagents, models },
+		[models, onRevealSubagents, reportSubagents, subagentContainer],
+	);
+	// A pending action owns its destination; an unanswered creation owns only its
+	// request identity. Reselecting text must not turn a lost reply into a new fork.
+	const selectionSideScope = useMemo(() => ({ active: true,
+		processing: new Map<string, Promise<void>>(),
+		receipts: new Map<string, { creationKey: string; excerpt: ChatDraftExcerptReference }>(),
+	}), [uiSessionId, snapshot?.conversationId]);
+	const selectionSideScopeRef = useRef(selectionSideScope);
+	selectionSideScopeRef.current = selectionSideScope;
+	const selectionSideChatsRef = useRef(sideChats);
+	selectionSideChatsRef.current = sideChats;
+	useEffect(() => {
+		selectionSideScope.active = true;
+		return () => {
+			selectionSideScope.active = false;
+			selectionSideScope.processing.clear(); selectionSideScope.receipts.clear();
+		};
+	}, [selectionSideScope]);
 	const attachToSide = async (excerpt: ChatDraftExcerptReference) => {
-		openSideInspector();
-		if (sideChats.activeId) {
-			sideChats.addReference(sideChats.activeId, excerpt);
-			sideChats.show(sideChats.activeId);
-		} else {
-			await sideChats.create(excerpt);
+		const current = () => selectionSideScope.active && selectionSideScopeRef.current === selectionSideScope;
+		if (!current()) throw new Error("Side chat is no longer active.");
+		const identity = JSON.stringify([uiSessionId, excerpt.conversationId, excerpt.messageId, excerpt.revision, excerpt.text, excerpt.snapshot?.sourceRange, excerpt.snapshot?.renderedRange]);
+		const pending = selectionSideScope.processing.get(identity);
+		if (pending) return pending;
+		const destination = selectionSideChatsRef.current;
+		const destinationId = destination.activeId;
+		// Reserve before any UI update or synchronous failure can trigger activation.
+		const action = Promise.resolve().then(async () => {
+			if (!current()) throw new Error("Side chat is no longer active.");
+			openSideInspector();
+			if (destinationId) {
+				if (!selectionSideChatsRef.current.sides.some(side => side.id === destinationId)) throw new Error("Side chat is no longer active.");
+				await destination.addReference(destinationId, excerpt);
+				destination.show(destinationId);
+			} else {
+				let receipt = selectionSideScope.receipts.get(identity);
+				if (!receipt) {
+					receipt = { creationKey: crypto.randomUUID(), excerpt: { ...excerpt } };
+					selectionSideScope.receipts.set(identity, receipt);
+				}
+				try {
+					await destination.create(receipt.excerpt, false, receipt.creationKey, {
+						isCurrent: current,
+						shouldActivate: () => current() && selectionSideChatsRef.current.activeId === destinationId,
+					});
+				} catch (error) {
+					// A confirmed close is terminal, not an unanswered creation. Do not retry
+					// automatically; the next deliberate Add may allocate a fresh request.
+					if (apiErrorCode(error) === "CHAT_SIDE_CLOSED") selectionSideScope.receipts.delete(identity);
+					throw error;
+				}
+				if (!current()) throw new Error("Side chat is no longer active.");
+				selectionSideScope.receipts.delete(identity);
+			}
+		});
+		selectionSideScope.processing.set(identity, action);
+		try {
+			await action;
+		} finally {
+			selectionSideScope.processing.delete(identity);
 		}
 	};
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
-	// Links opened on the user's behalf stay quiet about a file the session does
-	// not own; only a click earns the explanation in the file pane.
-	const autoOpenLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths);
 	const openSessionLink = useSessionLinkNavigation(hostId);
-	const conversationLinkBaselines = useRef(new Map<string, ConversationLinkBaseline>());
-	useEffect(() => {
-		if (!snapshot || isLoading) return;
-		const previous = conversationLinkBaselines.current.get(uiSessionId);
-		const isInitialSnapshot = !previous;
-		const latestUserMessage = snapshot.items
-			.filter((item) => item.kind === "message" && item.role === "user")
-			.at(-1);
-		const messages = new Map<string, AssistantLinkState>();
-		const pendingCompleted = new Map(previous?.pendingCompleted);
-		let latestSequence = Math.max(previous?.latestSequence ?? -1, snapshot.latestSequence);
-		for (const item of snapshot.items) {
-			latestSequence = Math.max(latestSequence, item.sequence);
-			if (item.kind !== "message" || item.role !== "assistant") continue;
-			const prior = previous?.messages.get(item.id);
-			messages.set(item.id, {
-				revision: item.revision,
-				sequence: item.sequence,
-				streaming: item.streaming,
-			});
-			if (item.streaming) {
-				pendingCompleted.delete(item.id);
-				continue;
-			}
-			const completedCurrentTurnOnMount =
-				isInitialSnapshot && latestUserMessage && item.sequence > latestUserMessage.sequence;
-			const newlyCompleted = previous
-				? prior
-					? prior.streaming && item.revision >= prior.revision
-					: item.sequence > previous.latestSequence
-				: completedCurrentTurnOnMount;
-			if (newlyCompleted) pendingCompleted.set(item.id, item.revision);
-			else if (pendingCompleted.get(item.id) !== item.revision) pendingCompleted.delete(item.id);
-		}
-		conversationLinkBaselines.current.set(uiSessionId, { latestSequence, messages, pendingCompleted });
-		if (autoOpenedLinkSessions.has(uiSessionId)) return;
-		// Do not surprise users by opening links from history when a session is first
-		// mounted. The exception is the current turn: a fast agent can finish before
-		// the first conversation request resolves, so its response is already present
-		// in the initial snapshot and must not be mistaken for old history.
-		for (const item of snapshot.items) {
-			if (
-				item.kind !== "message" ||
-				item.role !== "assistant" ||
-				item.streaming ||
-				pendingCompleted.get(item.id) !== item.revision
-			) continue;
-			const url = firstBrowserLink(item.text, paths);
-			if (url) {
-				autoOpenedLinkSessions.add(uiSessionId);
-				pendingCompleted.delete(item.id);
-				autoOpenLinkInBrowser(url);
-				break;
-			}
-		}
-	}, [autoOpenLinkInBrowser, isLoading, paths, snapshot, uiSessionId]);
-	const observedSuccessfulSwitch = Boolean(
-		agentSwitch &&
-			observedSettledSwitchId === agentSwitch.id &&
-			switchPresentation?.outcome === "success",
-	);
-	useEffect(() => {
-		if (!observedSuccessfulSwitch || !agentSwitch || !switchPresentation) return;
-		settleAgentSwitch(agentSwitch, switchPresentation);
-	}, [agentSwitch, observedSuccessfulSwitch, settleAgentSwitch, switchPresentation]);
-	const shownSwitchPresentation =
-		switchPresentation?.outcome === "failure" && dismissedFailureSwitchId === agentSwitch?.id
-			? undefined
-			: switchPresentation?.outcome === "success"
-				? transientSuccessSwitchId === agentSwitch?.id
-					? transientSuccessNotice?.presentation
-					: undefined
-				: switchPresentation ?? transientSuccessNotice?.presentation;
-	const switchLocksChat = Boolean(
-		switchPresentation?.lockAgentTerminal && !switchPresentation.allowSourceInput,
-	);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
+	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
-		targetChatControllerReady && !controllerBusy && !localEchos.length &&
+		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&
 		!commands.rollbackPending && !commands.editMessagePending && !commands.activateBranchPending && !commands.compacting &&
 		!session.isTerminated && session.provisionState !== "failed" && session.provisionState !== "provisioning" &&
 		!isLoading && !error && !refreshError && !unavailable &&
-		!agentSwitching && !switchLocksChat && !handoffDialogOpen &&
 		!controllerTransitioning && !agentResuming && !newWorkDisabled && !arriving &&
-		!workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget,
+		chatInFront,
 	), hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
 	// A switch from the terminal shows the chat before the daemon has a
@@ -550,16 +772,181 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// arrival, even over a cached transcript, so history appears once and fades
 	// in instead of flashing, hiding, and reappearing as the controller restarts.
 	const optimisticArrival = Boolean(arriving) && !renderShellFallback;
-	const optimisticChat = (session.kind === "orchestrator" && isLoading && !renderShellFallback) || optimisticArrival;
+	// A task started from the new chat page already shows its brief, so its first
+	// read keeps that frame instead of flashing a loading state.
+	const openingSend = localEchos.some((echo) => echo.opening);
+	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
 		(optimisticArrival
 			? { ...startingConversationSnapshot(session.id, session.provider), controller: { state: "stopped" as const } }
 			: snapshot) ??
+		(renderShellFallback ? undefined : savedSnapshot) ??
 		(optimisticChat ? startingConversationSnapshot(session.id, session.provider) : undefined) ??
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const shownSnapshot = useMemo(
+		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: renderSnapshot.items.filter(itemFilter) } : renderSnapshot),
+		[itemFilter, renderSnapshot],
+	);
+	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
+	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
+		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
+		: commands.send(input);
+	// Sends a message on the agent picked in the composer: the daemon switches the chat and
+	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
+	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
+	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
+		if (!pendingSwitch) {
+			if (!currentHarness || !queueEndHarness || queueEndHarness === currentHarness) return sendWhenReady(message);
+			// A message queued ahead takes the chat to another agent. This one was written for the
+			// agent the composer shows, so it carries the switch back for when its turn comes.
+			const settings = snapshot?.settings;
+			const back = { targetHarness: currentHarness, model: settings?.model, effort: settings?.reasoningEffort, fastMode: settings?.fastMode, queueWhenBusy: true };
+			return sendWhenReady({ ...message, providerSwitch: back }).catch((error: unknown) => {
+				if (!(error instanceof ProviderSwitchFailed)) throw error;
+				// Nothing was sent, so the draft stays editable, as for any refused switch.
+				setSendSwitchError(error.reason);
+				throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+			});
+		}
+		// The bar shows the mode the agent will start in only once its modes are known
+		// (Pi runs only with permissions bypassed); nothing goes before then.
+		// A check that failed says why, instead of asking to wait for one that is not coming.
+		if (!pendingPermissionModes) {
+			const agent = agentLabel(pendingSwitch.harness);
+			const reason = { message: pendingUnavailable
+				? t("agentSwitch.chatCheckFailed", { agent, reason: pendingUnavailable })
+				: t("agentSwitch.checkingPermissionModes", { agent }) };
+			setSendSwitchError(reason);
+			throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
+		}
+		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
+		const effort = switchEffort(pendingSwitch);
+		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId, queueWhenBusy: !resumeTurnId };
+		// The transcript draws the "Switched" line from this while the daemon works,
+		// except on an untouched chat where no prior conversation is being handed over,
+		// and while the agent works, where the switch comes later.
+		const hasPriorConversation = Boolean(
+			snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+		);
+		const switchDisplay = currentHarness && hasPriorConversation && !switchWaitsForAgent
+			? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
+			: undefined;
+		// Nothing was sent if the switch fails, so the draft stays editable. A refused
+		// switch drops the pick; with no clear answer it stays until the chat shows its agent.
+		// Another agent can be picked while this request is on the way; its answer leaves that pick alone.
+		const dropSentPick = () => setChosenSwitch((current) => (current === pendingSwitch ? undefined : current));
+		const switchFailed = (error: unknown) => {
+			if (error instanceof ProviderSwitchFailed) dropSentPick();
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+		};
+		// The daemon switches and sends in one request, attachments included, so no other
+		// switch can take the message; it shows at once.
+		try {
+			const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
+			const state = sent?.providerSwitchState;
+			// The agent was still working, so the message queued and the chat has not moved yet.
+			// The pick stands for the messages sent after it, until the chat runs the picked agent.
+			if (sent?.providerSwitchPending) return sent;
+			dropSentPick();
+			const readback = sent?.providerSwitchReadback;
+			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
+			const duplicate = Boolean(sent?.duplicate);
+			if (duplicate) {
+				if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
+				else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
+				// Without an acknowledgement nothing says the picked agent still runs.
+				if (!state) return sent;
+			} else {
+				ultracode.onChange(Boolean(pendingSwitch.ultracode));
+			}
+			// A duplicate whose acknowledgement still names the picked agent keeps it on
+			// screen until the chat shows it; one naming a later agent does not.
+			if (snapshot?.harness && (!state || state.harness === targetHarness)) {
+				const sentChoice = {
+					sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
+					sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
+				};
+				setSentSwitch(sentChoice);
+				const retry = sent?.retryProviderSwitchReadback;
+				void readback?.then((fresh) => setSentSwitch((current) => {
+					if (current !== sentChoice) return current;
+					// A failed read says nothing about the accepted switch or where it landed, so
+					// the picked agent stays on screen while the chat is read again.
+					if (!fresh) return retry ? { ...sentChoice, readingBack: false, unconfirmed: { attempts: 0, read: retry } } : { ...sentChoice, readingBack: false };
+					return fresh.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
+				}));
+			}
+			return sent;
+		} catch (error) {
+			if (error instanceof ProviderSwitchFailed) {
+				setSendSwitchError(error.reason);
+				throw switchFailed(error);
+			}
+			// The switch went through and only the send failed, or no answer came. The chat is
+			// read back; once it runs the picked agent the pick drops, so a retry is an ordinary send.
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			throw error;
+		}
+	};
+	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
+	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
+	// It is a plain message, not a stopped-task continuation: a limited turn failed rather than
+	// stopped, and the daemon refuses to continue a task that was not stopped. The limited turn's
+	// id goes with the switch, so the daemon hands that request over: a failed turn is left out
+	// of the handoff otherwise, and a queued message or an earlier task would read as the latest.
+	// One id serves the same unresolved Resume, so a click after an unanswered request cannot
+	// send it twice.
+	const resumeIntent = useRef<{ key: string; clientMessageId: string }>(undefined);
+	const resumeOnPickedAgent = pendingSwitch
+		? async (limitedTurnId: string) => {
+			const key = `${renderSnapshot?.conversationId}:${renderSnapshot?.activeBranchId ?? ""}:${limitedTurnId}:${pendingSwitch.harness}`;
+			if (resumeIntent.current?.key !== key) resumeIntent.current = { key, clientMessageId: crypto.randomUUID() };
+			// Ultracode is asked for in each message, as an ordinary send does it.
+			const text = pendingSwitch.harness === "claude-code" && pendingSwitch.ultracode
+				? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT)
+				: RESUME_ON_PICKED_AGENT_PROMPT;
+			// A new Resume replaces an earlier switch's failure, as a new message does.
+			clearSwitchError();
+			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId }, limitedTurnId);
+			resumeIntent.current = undefined;
+			return sent;
+		}
+		: undefined;
+	// A held search match is applied to the conversation the daemon holds. An
+	// orchestrator with nothing cached, and a switch from the terminal, first
+	// render a placeholder under another conversation id. Find opened on that
+	// closes when the real conversation replaces it, and the scroll would look
+	// for the message in an empty transcript.
+	const conversationShown = Boolean(snapshot) && renderSnapshot === snapshot;
+	const showingSavedPage = Boolean(savedSnapshot) && renderSnapshot === savedSnapshot;
+	const savedCopy = hostUnreachable || showingSavedPage;
+	const appliedReveal = useRef<SessionSearchReveal | undefined>(undefined);
+	useEffect(() => {
+		if (!heldReveal || !conversationShown) return;
+		const { owner, reveal } = heldReveal;
+		setHeldReveal(undefined);
+		// Once per match: StrictMode runs this effect twice with the same one.
+		if (owner !== uiSessionId || appliedReveal.current === reveal) return;
+		appliedReveal.current = reveal;
+		navigateToAnnotation({ id: crypto.randomUUID(), text: reveal.text, messageId: reveal.messageId, activitySequence: reveal.activitySequence });
+		const word = reveal.text.trim();
+		if (word && reveal.find) openFind({ id: crypto.randomUUID(), query: word, messageId: reveal.messageId });
+	}, [conversationShown, heldReveal, navigateToAnnotation, openFind, uiSessionId]);
+	const settingsLoading = savedSettingsOnly || Boolean(renderSnapshot && can(renderSnapshot, "config_options") && !configOptions.loaded && !configOptions.error);
+	// The model the running agent reports, kept so this chat names it at once the next time it loads.
+	const liveModel = settingsLoading || !targetChatControllerReady || controllerTransitioning ? undefined
+		: providerOptions.find((option) => option.category === "model" || option.id === "model")?.currentValue ?? snapshot?.settings?.model;
+	useEffect(() => {
+		if (liveModel && snapshot?.harness) rememberChatLastModel(uiSessionId, snapshot.harness, liveModel);
+	}, [liveModel, snapshot?.harness, uiSessionId]);
+	const lastModel = useMemo(
+		() => settingsLoading ? readChatLastModel(uiSessionId, renderSnapshot?.harness) : undefined,
+		[renderSnapshot?.harness, settingsLoading, uiSessionId],
+	);
 	const stoppedTurnId = renderSnapshot ? continuableTurnId(renderSnapshot) : "";
 	useEffect(() => {
 		// Keep an ambiguous request's identity until durable progress confirms
@@ -577,25 +964,65 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (session.provisionState !== "failed" && !targetChatControllerReady && !renderShellFallback && !error && !unavailable) return;
 		useUiStore.getState().setProjectProvisioning(session.workspaceId, false, hostId);
 	}, [error, hostId, isLoading, renderShellFallback, session.kind, session.provisionState, session.workspaceId, targetChatControllerReady, unavailable]);
-	const visibilityPresentationKind = agentSwitchVisibilityPresentationKind(shownSwitchPresentation);
-	useAgentSwitchPresentationVisibility({
-		localRouteKey: `session/${uiSessionId}`,
-		agentSwitch,
-		presentationKind: visibilityPresentationKind,
-		visible: Boolean(
-			shownSwitchPresentation &&
-				(!isLoading || renderShellFallback) &&
-				(!unavailable || renderShellFallback) &&
-				!error &&
-				renderSnapshot &&
-				!workspaceFileActive,
-		),
-	});
 
-	if (isLoading && !renderShellFallback && !optimisticChat) {
+	// Until the agent's own settings arrive the bar shows the saved ones, disabled. With
+	// none saved yet it waits, so defaults never pass for the chat's own.
+	const settingsReady = Boolean(renderSnapshot) && !optimisticChat && (targetChatControllerReady || agentResuming || savedSettingsOnly) &&
+		(!settingsLoading || Boolean(renderSnapshot?.settings?.model || renderSnapshot?.settings?.approvalMode));
+	// The session's own settings have taken over; a later restart must not bring the launch chips back.
+	useEffect(() => {
+		if (settingsReady && !settingsLoading && launchSettings) forgetLaunchSettings(queryClient, session.id, hostId);
+	}, [hostId, launchSettings, queryClient, session.id, settingsLoading, settingsReady]);
+	// Once the opening brief's turn has settled the chat is an ordinary one; a later
+	// Undo of that turn must not bring the start-up state back.
+	const openingSettled = Boolean(snapshot?.turns[0] && snapshot.turns[0].state !== "queued" && snapshot.turns[0].state !== "running");
+	useEffect(() => {
+		if (openingStartedAt && openingSettled) forgetOpeningStart(queryClient, session.id, hostId);
+	}, [hostId, openingSettled, openingStartedAt, queryClient, session.id]);
+	// A kept chat shown again must not replay its entrances, CSS or Motion (the
+	// last prompt sent, rows that arrived while watched, open folds, the arrival
+	// fade): they played when it was on screen.
+	const surfaceRef = useRef<HTMLDivElement>(null);
+	useQuietReveal(surfaceRef);
+	const composerNotice = useMemo(
+		() => (
+			<>
+				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
+				{interfaceSwitch?.errorNotice ?? (switchError ? (
+					<ComposerErrorNotice
+						title={t("agentSwitch.couldNotSwitch")}
+						message={apiErrorMessage(switchError)}
+						onDismiss={clearSwitchError}
+					/>
+				) : accountSwitch.error ? (
+					<ComposerErrorNotice
+						title={t("settings.agentAccounts.switchFailed")}
+						message={accountSwitch.error}
+						onDismiss={accountSwitch.clearError}
+					/>
+				) : undefined)}
+			</>
+		),
+		[
+			session,
+			hostId,
+			openBackgroundTask,
+			newWorkDisabled,
+			savedCopy,
+			interfaceSwitch?.errorNotice,
+			switchError,
+			clearSwitchError,
+			accountSwitch.error,
+			accountSwitch.clearError,
+			t,
+		],
+	);
+
+	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
 			<Centered>
-				<Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 				<span className="text-xs text-muted-foreground">Loading conversation…</span>
 			</Centered>
 		);
@@ -608,7 +1035,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-warning" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{unavailable.message}
@@ -616,6 +1043,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					The worktree is untouched. Open a shell from the inspector to work in it directly.
 				</p>
+				{interfaceSwitch?.control}
 			</Centered>
 		);
 	}
@@ -623,32 +1051,63 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if ((error && !optimisticArrival) || !renderSnapshot) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-destructive" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-					{error ?? "Could not load this conversation."}
+					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
 				</p>
+				{/* The terminal can still carry on from here. */}
+				{interfaceSwitch?.control}
 			</Centered>
 		);
 	}
 
 	return (
-		<div className="relative h-full min-h-0">
-			{refreshError ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
+		<>
+		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
+			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
+			{accountSwitch.dialog}
+			<ForkSessionContext.Provider value={session}>
 			<ChatWorkspace
+				showSetupStep={showSetupStep}
 				onAddToSideChat={sideEnabled && (sideChats.activeId || sideCreationEnabled) ? attachToSide : undefined}
-				annotationNavigationRequest={annotationNavigationRequest}
+				subagentPanel={subagentPanel}
+				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
+				annotationNavigationRequest={annotationNavigation.request}
+				onAnnotationNavigationHandled={annotationNavigation.handled}
+				findRequest={findNavigation.request}
+				onFindRequestHandled={findNavigation.handled}
 				key={uiSessionId}
 				uiSessionId={uiSessionId}
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
-				snapshot={renderSnapshot}
+				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
 				promptSuggestion={promptSuggestion}
-				agentInputDisabled={switchLocksChat || handoffDialogOpen}
-				newWorkDisabled={newWorkDisabled}
+				timelineEnd={
+					<>
+						{showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : null}
+						{/* An offer to run this session's work in Orchestrator Cloud, when the engine has one for it. */}
+						{hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
+					</>
+				}
+				newWorkDisabled={newWorkDisabled || savedCopy}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
+				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				savedCopy={savedCopy}
+				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
+				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
+				onPullRequestOpen={openPullRequestLink}
 				sessionTitle={session.title}
+				welcomeHeading={welcomeHeading ?? orchestratorHeading}
+				welcomeLead={welcomeLead}
+				welcomePrompts={welcomePrompts}
+				composerTray={composerTray}
+				timelineStart={timelineStart}
+				timelineStartWithOlder={timelineStartWithOlder}
+				hideComposer={hideComposer}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -668,7 +1127,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				theme={theme}
 				headerActions={headerActions}
 				sessionTabAction={sessionTabAction}
-				sessionTabActionWide={sessionTabActionWide}
 				tabStripAction={tabStripAction}
 				workspaceTabs={workspaceTabs}
 				workspaceTabActions={workspaceTabActions}
@@ -676,19 +1134,32 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				auxiliaryTabOrder={auxiliaryTabOrder}
 				onAuxiliaryTabOrderChange={onAuxiliaryTabOrderChange}
 				controllerTransitioning={controllerTransitioning}
+				accountMoving={accountMoving}
+				accountMoveQueues={accountMoveQueues}
 				loadingQuietly={optimisticChat && !optimisticArrival && session.provisionState !== "provisioning"}
+				// A stand-in is on screen until the conversation is read; an existing
+				// session may hold messages, so its composer opens docked. One still
+				// being created has none and opens centered, like the start before it.
+				historyUnread={openDocked || (!conversationShown && !renderShellFallback && session.provisionState !== "provisioning")}
 				agentResuming={agentResuming}
 				hasOlder={hasOlder}
 				loadingOlder={isLoadingOlder}
 				onLoadOlder={loadOlder}
 				busy={commands.busy}
 				excerptsEnabled
-				onSend={async (text, attachments, clientMessageId, excerpts) => {
-					// Only claim /btw and /side where side chats can open. Elsewhere the
+				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
+				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences) => {
+					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
-					const btw = sideCreationEnabled ? /^\/(?:btw|side)(?:\s+|$)/i.exec(text) : null;
-					if (btw) {
+					if (startupHold && sideEnabled && /^\/btw(?:\s+|$)/i.test(text)) {
+						throw new AoError("CHAT_SIDE_NOT_READY", "Side chats aren't ready yet. Try /btw again in a moment.");
+					}
+					const btw = sideCreationEnabled ? /^\/btw(?:\s+|$)/i.exec(text) : null;
+     if (btw && fileReferences?.length) {
+      throw Object.assign(new Error("File annotations cannot be sent to side chats yet. Send in the main chat or remove the file annotations."), { code: "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED" });
+     }
+     if (btw) {
 						openSideInspector();
 						const side = await sideChats.create(undefined, true, clientMessageId);
 						const question = text.slice(btw[0].length).trim();
@@ -696,29 +1167,41 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 							// Retain the main draft if handing the request to the side fails.
 							await sideChats.send(side.id, question, attachments, excerpts, true, clientMessageId);
 						}
-						return;
+						// The main transcript keeps the reader's place: /btw is for asking aside.
+						return SENT_OUTSIDE_TRANSCRIPT;
 					}
-					return commands.send({
-						text,
+					const viaClaude = (displayedSwitch?.harness ?? currentHarness) === "claude-code";
+					const message = {
+						text: viaClaude && (displayedSwitch ? displayedSwitch.ultracode : ultracode.on) ? withUltracode(text) : text,
 						attachments,
 						clientMessageId,
+						fileReferences,
 						excerpts: excerpts?.map((excerpt) => ({
+							id: excerpt.id, order: excerpt.order, snapshot: excerpt.snapshot,
 							conversationId: excerpt.conversationId,
 							messageId: excerpt.messageId,
 							revision: excerpt.revision,
 							text: excerpt.text,
+							comment: excerpt.comment,
 						})),
-					}); }}
+					};
+					// A new message replaces an earlier switch's failure.
+					clearSwitchError();
+					return sendThroughPick(message);
+				}}
 				commandError={commands.error}
+				agentSwitch={agentSwitch}
+				composerNotice={composerNotice}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
+				stoppingTurn={commands.stoppingTurn}
 				onContinueTurn={() => {
 					const turnId = `${renderSnapshot.conversationId}:${renderSnapshot.activeBranchId ?? ""}:${stoppedTurnId}`;
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };
 					}
-					return commands.send({
+					return sendWhenReady({
 						text: CONTINUE_STOPPED_TURN_PROMPT,
 						continuation: true,
 						clientMessageId: continueIntent.current.clientMessageId,
@@ -727,15 +1210,24 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={() => {
 					void commands.resumeAgent().catch(() => {});
 				}}
+				connectorsMenu={connectorsMenu}
+				connectorDock={connectorDock}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
+				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
 				onOpenShell={onOpenShell}
 				openingShell={openingShell}
 				shellError={shellError}
-				settingsReady={!optimisticChat && (targetChatControllerReady || agentResuming) && (!can(renderSnapshot, "config_options") || configOptions.loaded)}
+				settingsReady={settingsReady}
+				settingsLoading={settingsLoading}
+				lastModel={lastModel}
+				openingStartedAt={openingStartedAt}
+				// A task started from the new chat page keeps its chips until the agent's own settings load.
+				draftSettings={launchSettings && (!settingsReady || settingsLoading) ? <LaunchSettingsBar {...launchSettings} /> : undefined}
 				models={models}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
-				onRememberPermissions={can(renderSnapshot, "config_options") && !configOptions.loaded
+				// A Scratchpad session has no project to remember a mode for.
+				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
 					? undefined : projectPermissions.remember}
 				rememberPermissionsPending={projectPermissions.pending}
 				rememberPermissionsError={projectPermissions.error}
@@ -748,33 +1240,44 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				compacting={commands.compacting}
 				compactUnavailable={commands.compactUnavailable}
 				onRollback={commands.rollback}
+				onPreviewRollback={commands.previewRollback}
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
 				onOpenFile={onOpenFile}
-				retryControl={commands.retryControl}
+				onOpenFileDefault={onOpenFileDefault}
+				onOpenArtifact={onOpenArtifact}
+				onOpenFileAnnotation={onOpenFileAnnotation}
+				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}
 				onActivateBranch={commands.activateBranch}
 				activateBranchPending={commands.activateBranchPending}
+				activateBranchDisabled={commands.activateBranchDisabled}
+				activateBranchTarget={commands.activateBranchTarget}
 				activateBranchError={commands.activateBranchError}
-				skills={sideCreationEnabled ? [...(["btw", "side"].map((name) => ({ name, displayName: name, description: "Open a new side chat", source: "AO" }))), ...skills.filter((skill) => skill.name !== "btw" && skill.name !== "side")] : skills}
+				skills={sideCreationEnabled ? [...(["btw"].map((name) => ({ name, displayName: name, description: "Open a new side chat", source: "AO" }))), ...skills.filter((skill) => skill.name !== "btw")] : skills}
+				skillsLoading={skillsLoading}
 				filePaths={paths}
 				filePathsTruncated={truncated}
+				filePathsLoading={filePathsLoading}
+				composerReferences={composerReferences}
 				localEchos={localEchos}
-				onStageAttachments={stageAttachments}
+				onStageAttachments={sessionIsActive(session) || commands.resumingAgent ? stageAttachments : undefined}
+				onUpdateAttachmentLeases={updateAttachmentLeases}
 				nativeImages={can(renderSnapshot, "images")}
 				// Gated on what the daemon advertises, so the control is never drawn for a
 				// harness that cannot steer. The refusal check stays as a backstop: it
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported ? commands.steer : undefined}
+				// A message for another agent is not guidance for the running turn, so it queues.
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
 				onPromoteQueuedTurn={
-					can(renderSnapshot, "steer") && !commands.steerUnsupported
+					can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold
 						? commands.promoteQueuedTurn
 						: undefined
 				}
@@ -785,97 +1288,80 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				cancelQueuedTurnPendingTurnId={commands.cancelQueuedTurnPendingTurnId}
 				editQueuedTurnPendingTurnId={commands.editQueuedTurnPendingTurnId}
 			/>
-			{shownSwitchPresentation ? (
-				<ChatAgentSwitchStatus
-					auxiliaryActive={Boolean(reviewerTarget || shellTarget)}
-					onDismiss={
-						shownSwitchPresentation.outcome === "failure" && agentSwitch
-							? () => dismissAgentSwitchFailure(agentSwitch.id)
-							: undefined
-					}
-					presentation={shownSwitchPresentation}
-				/>
-			) : null}
+			</ForkSessionContext.Provider>
 		</div>
+		</>
 	);
 });
 
-function ChatAgentSwitchStatus({
-	auxiliaryActive,
-	onDismiss,
-	presentation,
-}: {
-	auxiliaryActive: boolean;
-	onDismiss?: () => void;
-	presentation: AgentSwitchPresentation;
-}) {
-	const { t } = useTranslation();
-	const fullOverlay = presentation.lockAgentTerminal && !presentation.allowSourceInput && !auxiliaryActive;
-	const warning = presentation.outcome === "failure" || presentation.outcome === "recovery";
-	const success = presentation.outcome === "success";
-	const inProgress = presentation.outcome === "in_progress";
-	return (
-		<div
-			aria-busy={inProgress && presentation.animate ? true : undefined}
-			aria-live="polite"
-			className={cn(
-				"pointer-events-none z-20 flex",
-				fullOverlay
-					? "absolute inset-0 items-center justify-center bg-background/75 backdrop-blur-[1px]"
-					: "absolute inset-x-3 top-3 justify-center",
-			)}
-			data-outcome={presentation.outcome}
-			data-testid="chat-agent-switch-status"
-			role="status"
-		>
-			<div
-				className={cn(
-					"pointer-events-auto relative flex w-full max-w-lg items-start gap-3 rounded-lg border bg-surface/95 px-4 py-3 text-left shadow-lg",
-					onDismiss && "pr-11",
-					success
-						? "border-success/40"
-						: warning
-							? presentation.tone === "danger"
-								? "border-danger/40"
-								: "border-warning/40"
-							: "border-border",
-				)}
-			>
-				{success ? (
-					<CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-				) : warning ? (
-					<AlertTriangle
-						aria-hidden="true"
-						className={cn(
-							"mt-0.5 size-4 shrink-0",
-							presentation.tone === "danger" ? "text-danger" : "text-warning",
-						)}
-					/>
-				) : (
-					<Loader2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 animate-spin text-status-working" />
-				)}
-				<div className="min-w-0 flex-1">
-					<strong className="block text-sm text-foreground">
-						{t(presentation.titleKey, presentation.values)}
-					</strong>
-					<p className="mt-0.5 text-pretty text-xs leading-relaxed text-muted-foreground">
-						{t(presentation.descriptionKey, presentation.values)}
-					</p>
-					{inProgress ? <AgentSwitchProgressTrack stage={presentation.stage} /> : null}
-				</div>
-				{onDismiss ? (
-					<button
-						aria-label={t("common.close")}
-						className="absolute right-2 top-2 grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent/50"
-						onClick={onDismiss}
-						type="button"
-					>
-						<X aria-hidden="true" className="size-icon-sm" />
-					</button>
-				) : null}
-			</div>
-		</div>
-	);
+/** The first wait before reading an accepted switch again, doubling up to the cap. */
+const SWITCH_READ_RETRY_MS = 1_000;
+const SWITCH_READ_RETRY_MAX_MS = 30_000;
+const HOST_REFUSALS = new Set(["BAD_PASSWORD", "HOST_API_INCOMPATIBLE", "DEVICE_REVOKED", "DEVICE_CREDENTIAL_REQUIRED"]);
+
+function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, hostId?: string): Promise<void> {
+	const workspacesKey = workspaceQueryKeyForHost(hostId);
+	const directKey = ["session", held.id];
+	const resumeKey = ["resume-agent", hostId ?? "local", held.id];
+	let resumeSettled = false;
+	const listed = () => queryClient.getQueryData<WorkspaceSummary[]>(workspacesKey)
+		?.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === held.id);
+	const cached = () => listed() ?? (hostId ? undefined : queryClient.getQueryData<WorkspaceSession>(directKey));
+	const gone = () => {
+		if (listed()) return false;
+		const direct = hostId ? undefined : queryClient.getQueryState(directKey);
+		if (apiErrorCode(direct?.error) === "SESSION_NOT_FOUND") return true;
+		return queryClient.getQueryState(workspacesKey)?.status === "success" && direct?.data === undefined;
+	};
+	const refusal = () => {
+		const hostError = hostId ? queryClient.getQueryState(workspacesKey)?.error : undefined;
+		if (HOST_REFUSALS.has(apiErrorCode(hostError) ?? "")) {
+			return new AoError("CHAT_CONTROLLER_NOT_READY", apiErrorMessage(hostError, "The host no longer accepts this computer, so the message was not sent."));
+		}
+		const session = cached();
+		return gone() || (session && session.createdAt !== held.createdAt)
+			? new AoError("SESSION_NOT_FOUND", "This chat no longer exists, so the message was not sent.")
+			: undefined;
+	};
+	const recovered = () => {
+		const session = cached();
+		return Boolean(session) && session?.statusReadiness !== "checking" && queryClient.isMutating({ mutationKey: resumeKey }) === 0 &&
+			(resumeSettled || !canResumeAgent(session));
+	};
+	return new Promise((resolve, reject) => {
+		const refusedAtOnce = refusal();
+		if (refusedAtOnce) return reject(refusedAtOnce);
+		if (recovered()) return resolve();
+		const poll = setInterval(() => {
+			if (hostId) void queryClient.refetchQueries({ queryKey: workspacesKey, exact: true }, { cancelRefetch: false });
+			else if (!listed()) void queryClient.refetchQueries({ queryKey: directKey, exact: true }, { cancelRefetch: false });
+		}, 1_000);
+		const stop = () => {
+			clearInterval(poll);
+			stopQueries();
+			stopMutations();
+		};
+		const settle = () => {
+			const refused = refusal();
+			if (refused) {
+				stop();
+				return reject(refused);
+			}
+			const session = cached();
+			if (session && session.statusReadiness !== "checking") clearInterval(poll);
+			if (!recovered()) return;
+			stop();
+			resolve();
+		};
+		const stopQueries = queryClient.getQueryCache().subscribe((event) => {
+			if (event.query.queryHash === hashKey(workspacesKey) || event.query.queryHash === hashKey(directKey)) settle();
+		});
+		const stopMutations = queryClient.getMutationCache().subscribe((event) => {
+			if (!event.mutation || hashKey(event.mutation.options.mutationKey ?? []) !== hashKey(resumeKey)) return;
+			if (event.mutation.state.status === "success" || event.mutation.state.status === "error") resumeSettled = true;
+			settle();
+		});
+	});
 }
 
 function unavailableConversationSnapshot(session: WorkspaceSession): ConversationSnapshot {

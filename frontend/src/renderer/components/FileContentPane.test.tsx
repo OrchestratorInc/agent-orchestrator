@@ -1,15 +1,17 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { AppBrowserLinkContext } from "./AppLink";
 import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
 
 vi.mock("../hooks/usePierreFileHighlight", () => ({
@@ -19,6 +21,7 @@ vi.mock("../hooks/usePierreFileHighlight", () => ({
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, PUT: putMock },
 	getApiBaseUrl: () => "",
+	apiErrorCode: () => undefined,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		return fallback;
@@ -26,7 +29,7 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("./ReadOnlyFileView", () => ({
-	ReadOnlyFileView: ({ detail, editing, onEditChange }: { detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => detail.imageMediaType ? (
+	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => detail.imageMediaType ? (
 		<img alt={detail.path} src="/api/v1/sessions/sess-1/workspace/file/blob" />
 	) : editing ? (
 		<textarea
@@ -34,7 +37,7 @@ vi.mock("./ReadOnlyFileView", () => ({
 			defaultValue={detail.content}
 			onChange={(event) => onEditChange?.(event.target.value)}
 		/>
-	) : <code>{detail.content}</code>,
+	) : <code data-side={side} data-annotation-ready={String(annotationReady)}>{detail.content}</code>,
 }));
 
 function renderWithQuery(children: ReactNode) {
@@ -51,8 +54,283 @@ describe("FileContentPane", () => {
 		getMock.mockReset();
 		putMock.mockReset();
 		subscribeMock.mockClear();
+		artifactEventsMock.mockClear();
 		highlightReadyMock.mockReturnValue(true);
 		useUiStore.setState({ inspectorSessions: {} });
+	});
+
+	it("keeps inactive editor drafts without letting them handle the active tab's save shortcut", async () => {
+		const detail = {
+			sessionId: "sess-1",
+			path: "src/App.tsx",
+			status: "modified",
+			content: "original",
+			size: 8,
+			binary: false,
+			deleted: false,
+			contentTruncated: false,
+			diff: "",
+			diffTruncated: false,
+			editable: true,
+			fileFingerprint: "original-fingerprint",
+		};
+		getMock.mockResolvedValue({ data: detail });
+		putMock.mockResolvedValue({ data: { ...detail, content: "draft", fileFingerprint: "saved-fingerprint" } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const annotation = noopAnnotation();
+		const pane = (active: boolean) => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<FileContentPane active={active} annotation={annotation} initialEditing initialMode="file" path="src/App.tsx" sessionId="sess-1" split={false} />
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(pane(true));
+		fireEvent.change(await screen.findByRole("textbox", { name: "Edit src/App.tsx" }), { target: { value: "draft" } });
+		view.rerender(pane(false));
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		expect(putMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("textbox", { name: "Edit src/App.tsx" })).toHaveValue("draft");
+		view.rerender(pane(true));
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
+	});
+
+	it("renders the feedback Send bar in the host's footer instead of sticking it to scaled content", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "src/App.tsx",
+				status: "unmodified",
+				content: "complete source",
+				size: 15,
+				binary: false,
+				deleted: false,
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+			},
+		});
+		// Two written comments bring the bar up.
+		const targets = [
+			{ path: "src/App.tsx", side: "file", surface: "focused", line: 1 },
+			{ path: "src/App.tsx", side: "file", surface: "focused", line: 2 },
+		];
+		const annotation = { ...noopAnnotation(), targets, draftFor: () => "tighten this" } as unknown as FileAnnotationModel;
+		const footer = document.createElement("div");
+		document.body.append(footer);
+		renderWithQuery(<FileContentPane annotation={annotation} footerHost={footer} initialMode="file" path="src/App.tsx" sessionId="sess-1" split={false} toolbarHost={null} />);
+		const bar = await screen.findByTestId("file-feedback-bar");
+		expect(footer).toContainElement(bar);
+		expect(bar).not.toHaveClass("sticky");
+		footer.remove();
+	});
+
+	it("offers center navigation from a full-file preview", async () => {
+		const onOpenInCenter = vi.fn();
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "src/App.tsx",
+				status: "unmodified",
+				content: "complete source",
+				size: 15,
+				binary: false,
+				deleted: false,
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: false,
+			},
+		});
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" onOpenInCenter={onOpenInCenter} path="src/App.tsx" sessionId="sess-1" split={false} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Open in center: src/App.tsx" }));
+		expect(onOpenInCenter).toHaveBeenCalledWith("file");
+	});
+
+	it("opens a historical file through the snapshot API and keeps it read-only even with editable metadata", async () => {
+		const source = { kind: "snapshot" as const, view: { branch: "feature", expectedTipSha: "a".repeat(40) }, commitShas: [], label: "feature · aaaaaaa" };
+		getMock.mockResolvedValue({
+			data: {
+				historical:true, sessionId: "sess-1",
+				path: "src/App.tsx",
+				status: "unmodified",
+				content: "snapshot content",
+				size: 16,
+				binary: false,
+				deleted: false,
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "old",
+			},
+		});
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" initialEditing source={source} path="src/App.tsx" sessionId="sess-1" split={false} />);
+		expect(await screen.findByText("snapshot content")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Edit file" })).toBeDisabled();
+		expect(screen.queryByRole("textbox", { name: "Edit src/App.tsx" })).not.toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith(
+			"/api/v1/sessions/{sessionId}/workspace/file",
+			expect.objectContaining({
+				params: { path: { sessionId: "sess-1" }, query: expect.objectContaining({ path: "src/App.tsx", snapshot: true, branch: "feature", expectedTipSha: "a".repeat(40) }) },
+			}),
+		);
+		expect(subscribeMock).not.toHaveBeenCalled();
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("opens a deleted snapshot file's previous content without reading the live file", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				historical:true, sessionId: "sess-1",
+				path: "removed.txt",
+ compareBaseSha: "a".repeat(40),
+				status: "deleted",
+				content: "previous content",
+				size: 16,
+				binary: false,
+				deleted: true,
+				contentTruncated: false,
+				diff: "deleted patch",
+				diffTruncated: false,
+				editable: false,
+			},
+		});
+		renderWithQuery(
+			<FileContentPane
+				annotation={noopAnnotation()}
+				initialMode="file"
+				source={{ kind: "snapshot", view: { branch: "feature" }, label: "feature" }}
+				path="removed.txt"
+				sessionId="sess-1"
+				split={false}
+			/>,
+		);
+		expect(await screen.findByText("previous content")).toHaveAttribute("data-side","before");
+ expect(screen.getByText("Previous version at aaaaaaaaaaaa")).toBeInTheDocument();
+		expect(getMock.mock.calls.every(([route]) => route.endsWith("/workspace/file"))).toBe(true);
+	});
+
+	it("renders snapshot images through revision-aware blobs rather than live preview URLs", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				historical:true, sessionId: "sess-1",
+				path: "logo.png",
+				status: "modified",
+				content: "",
+				size: 100,
+				binary: true,
+				deleted: false,
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: false,
+			},
+		});
+		renderWithQuery(
+			<FileContentPane
+				annotation={noopAnnotation()}
+				initialMode="file"
+				source={{ kind: "snapshot", view: { prNumber: 42, sourceUrl: "https://github.com/o/r/pull/42", expectedTipSha: "b".repeat(40) }, label: "PR #42" }}
+				path="logo.png"
+				sessionId="sess-1"
+				split={false}
+			/>,
+		);
+		const image = await screen.findByAltText("logo.png");
+		const url = new URL(image.getAttribute("src")!, "http://localhost");
+		expect(url.pathname).toBe("/api/v1/sessions/sess-1/workspace/file/blob");
+		expect(url.searchParams.get("snapshot")).toBe("true");
+		expect(url.searchParams.get("prNumber")).toBe("42");
+		expect(url.searchParams.get("expectedTipSha")).toBe("b".repeat(40));
+	});
+
+	it.each(["recording.mp4", "voice.mp3"])("streams a current workspace media file %s in the Files view", async (path) => {
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path, status: "added", additions: 0, deletions: 0, size: 100_000_000, binary: true, deleted: false, content: "", contentTruncated: true, diff: "", diffTruncated: false } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} />);
+		const media = await screen.findByLabelText(path);
+		expect(media).toHaveAttribute("src", expect.stringContaining(`/api/v1/sessions/sess-1/preview/files/${path}?raw=true`));
+		// Videos play under the app's own controls; audio keeps the native ones.
+		if (media.tagName === "VIDEO") expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+		else expect(media).toHaveAttribute("controls");
+		expect(getMock.mock.calls.some(([route]) => route.endsWith("/revision"))).toBe(false);
+	});
+
+	it.each(["recording.mp4", "voice.wav"])("preserves playback on an unchanged refetch and reloads a same-size replacement of %s", async (path) => {
+		const detail = { sessionId: "sess-1", path, status: "unmodified", additions: 0, deletions: 0, size: 1000, binary: true, deleted: false, content: "", contentTruncated: false, diff: "", diffTruncated: false, fileFingerprint: "media-before" };
+		getMock.mockResolvedValue({ data: detail });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} />);
+		const player = await screen.findByLabelText<HTMLMediaElement>(path);
+		const src = player.getAttribute("src");
+		player.currentTime = 12;
+		const client = subscribeMock.mock.calls[0]![1];
+		// A focus refetch gets a new load timestamp even when its file is unchanged.
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+		onTestFinished(() => now.mockRestore());
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-file", "sess-1"] }));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(screen.getByLabelText(path)).toBe(player);
+		expect(player).toHaveAttribute("src", src);
+		expect(player.currentTime).toBe(12);
+
+		getMock.mockResolvedValue({ data: { ...detail, fileFingerprint: "media-after" } });
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-file", "sess-1"] }));
+		await waitFor(() => expect(screen.getByLabelText(path)).not.toBe(player));
+		const replacement = screen.getByLabelText<HTMLMediaElement>(path);
+		expect(getMock).toHaveBeenCalledTimes(3);
+		expect(replacement).not.toHaveAttribute("src", src);
+		expect(replacement.currentTime).toBe(0);
+	});
+
+	it.each([
+		{ path: "recording.mp4", hostId: undefined, reads: 1, follows: true },
+		{ path: "notes.txt", hostId: undefined, reads: 2, follows: false },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: false },
+	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads, follows }) => {
+		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
+		vi.stubGlobal("fetch", fetchMock);
+		onTestFinished(() => {
+			focusManager.setFocused(undefined);
+			vi.unstubAllGlobals();
+		});
+		const view = renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId={hostId} initialMode="file" path={path} sessionId="sess-1" source={{ kind: "artifact", rawUrl: `http://127.0.0.1:3001/${path}` }} split={false} />);
+		await (path === "notes.txt" ? screen.findByText("text") : screen.findByLabelText(path));
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+		});
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(reads));
+		// Without focus refetches, artifact events are what refresh it while it is open.
+		expect(artifactEventsMock.mock.calls.map(([session]) => session)).toEqual(follows ? ["sess-1"] : []);
+		view.unmount();
+		if (follows) expect(artifactEventsMock.mock.results[0]!.value).toHaveBeenCalledOnce();
+	});
+
+	it("previews a workspace SVG while keeping its source editable", async () => {
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "diagram.svg", status: "unmodified", additions: 0, deletions: 0, size: 6, binary: false, deleted: false, content: "<svg/>", contentTruncated: false, diff: "", diffTruncated: false, editable: true, fileFingerprint: "svg-1" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="rendered" path="diagram.svg" sessionId="sess-1" split={false} />);
+		expect(await screen.findByRole("img", { name: "diagram.svg" })).toHaveAttribute("src", expect.stringContaining("data:image/svg+xml"));
+		await userEvent.click(screen.getByRole("button", { name: "Edit file" }));
+		expect(screen.getByRole("textbox", { name: "Edit diagram.svg" })).toHaveValue("<svg/>");
+	});
+
+	it("refreshes a workspace image after a same-size replacement", async () => {
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "logo.png", status: "unmodified", additions: 0, deletions: 0, size: 100, binary: true, imageMediaType: "image/png", deleted: false, content: "", contentTruncated: false, diff: "", diffTruncated: false, fileFingerprint: "same-metadata" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path="logo.png" sessionId="sess-1" split={false} />);
+		const image = await screen.findByRole("img", { name: "logo.png" });
+		const previousSrc = image.getAttribute("src");
+		const client = subscribeMock.mock.calls[0]![1] as QueryClient;
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-file", "sess-1"] }));
+		await waitFor(() => expect(screen.getByRole("img", { name: "logo.png" })).not.toHaveAttribute("src", previousSrc));
+	});
+
+	it.each([{ commitSha: "abc" }, { scope: "staged" as const }, { scope: "committed" as const }])("does not substitute live media for a historical view %j", async (options) => {
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "clip.mp4", status: "modified", additions: 0, deletions: 0, size: 100, binary: true, deleted: false, content: "", contentTruncated: false, diff: "", diffTruncated: false } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path="clip.mp4" sessionId="sess-1" split={false} {...options} />);
+		await waitFor(() => expect(document.querySelector("code")).toBeInTheDocument());
+		expect(screen.queryByLabelText("clip.mp4")).not.toBeInTheDocument();
 	});
 
 	it("shows readable contents while the syntax grammar is still loading and watches a standalone file", async () => {
@@ -123,6 +401,42 @@ describe("FileContentPane", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("loads a memory file from the memory endpoint without showing the outside-workspace message", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "no-artifacts-use-repo.md",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 16,
+				binary: false,
+				deleted: false,
+				content: "# Memory Rule\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "fp-mem-1",
+			},
+		});
+
+		const cancel = vi.fn();
+		const annotation = {
+			...noopAnnotation(),
+			cancel,
+			targets: [{ path: "no-artifacts-use-repo.md", side: "file" as const, scope: "combined" as const, surface: "focused" as const }],
+		};
+		renderWithQuery(<FileContentPane annotation={annotation} initialMode="file" path="no-artifacts-use-repo.md" sessionId="sess-1" source={{ kind: "memory", rootId: "root-1" }} split={false} />);
+		expect(await screen.findByText(/# Memory Rule/)).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/file", {
+			params: { path: { sessionId: "sess-1" }, query: { path: "no-artifacts-use-repo.md", rootId: "root-1" } },
+		});
+		expect(screen.queryByText("This file is outside the session's workspace, so it can't be opened here.")).toBeNull();
+		expect(screen.queryByRole("button", { name: /add feedback/i })).toBeNull();
+		expect(cancel).not.toHaveBeenCalled();
+	});
+
 	it("renders the diff view for a changed file", async () => {
 		getMock.mockResolvedValue({
 			data: {
@@ -171,6 +485,35 @@ describe("FileContentPane", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="README.md" sessionId="sess-1" split={false} />);
 
 		expect(await screen.findByText("hello")).toBeInTheDocument();
+	});
+
+	it("opens a workspace HTML file in the session Browser from its toolbar", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "reports/index.html",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 20,
+				binary: false,
+				deleted: false,
+				content: "<h1>Report</h1>\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+			},
+		});
+		const openInBrowser = vi.fn();
+
+		renderWithQuery(
+			<AppBrowserLinkContext.Provider value={openInBrowser}>
+				<FileContentPane annotation={noopAnnotation()} path="reports/index.html" sessionId="sess-1" split={false} />
+			</AppBrowserLinkContext.Provider>,
+		);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Open in Orchestrator Browser" }));
+		expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("reports/index.html");
 	});
 
 	it("renders an image without waiting for syntax highlighting", async () => {
@@ -743,4 +1086,52 @@ describe("FileContentPane", () => {
 			expect(await screen.findByRole("tab", { name: "File" })).toHaveAttribute("aria-selected", "true");
 		});
 	});
+});
+
+
+it("resumes annotation readiness when Retry succeeds after the initial refresh fails", async () => {
+	const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+	const detail={sessionId:"sess-1",path:"src/retry.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
+	let failing=true;
+	getMock.mockImplementation(async(path:string)=>failing?{error:{message:"temporary failure"}}:{data:path.endsWith("/revision")?{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}:detail});
+	const range={requestKey:10,side:"file" as const,line:1,endLine:1,lines:[{kind:"context" as const,oldNo:1,newNo:1,text:"captured();"}]};
+	renderWithQuery(<FileContentPane annotation={noopAnnotation()} sessionId="sess-1" path="src/retry.ts" split={false} initialMode="file" annotationRange={range}/>);
+	const retry=await screen.findByRole("button",{name:"Retry"});
+	failing=false;
+	await userEvent.click(retry);
+	await waitFor(()=>expect(screen.getByText("captured();")).toHaveAttribute("data-annotation-ready","true"));
+	client.clear();
+});
+
+it("waits for fresh content on an annotation open instead of verifying cached rows", async () => {
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const old={sessionId:"sess-1",path:"src/demo.ts",status:"modified",content:"cached row",size:10,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false,fileFingerprint:"old"};
+ getMock.mockImplementation(async (path:string)=>({data:path.endsWith("/revision")?{exists:true,binary:false,truncated:false,content:old.content,size:10,revision:"old"}:old}));
+ const panel=(range?:import("../../shared/chat-file-reference").FileAnnotationRange)=><QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} sessionId="sess-1" path="src/demo.ts" split={false} initialMode="file" annotationRange={range}/></TooltipProvider></QueryClientProvider>;
+ const view=render(panel());
+ await screen.findByText("cached row");
+ const pending:Array<()=>void>=[];
+ getMock.mockImplementation((path:string)=>new Promise(resolve=>pending.push(()=>resolve({data:path.endsWith("/revision")?{exists:true,binary:false,truncated:false,content:"captured();",size:11,revision:"fresh"}:{...old,content:"captured();",size:11,fileFingerprint:"fresh"}}))));
+ const range={requestKey:9,side:"file" as const,line:2,endLine:2,lines:[{kind:"context" as const,oldNo:2,newNo:2,text:"captured();"}]};
+ view.rerender(panel(range));
+ await waitFor(()=>expect(pending.length).toBeGreaterThan(0));
+ expect(screen.getByText("cached row")).toHaveAttribute("data-annotation-ready","false");
+ await act(async()=>{for(const finish of pending)finish()});
+ await waitFor(()=>expect(screen.getByText("captured();")).toHaveAttribute("data-annotation-ready","true"));
+});
+
+
+it("offers Retry when only the live revision fails during annotation navigation", async () => {
+ const detail={sessionId:"sess-1",path:"src/revision.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
+ let failing=true;
+ getMock.mockImplementation(async(path:string)=>path.endsWith("/revision")
+  ? failing?{error:new Error("revision failed")}:{data:{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}}
+  :{data:detail});
+ const range={requestKey:21,side:"file" as const,line:1,endLine:1,lines:[{kind:"context" as const,oldNo:1,newNo:1,text:"captured();"}]};
+ renderWithQuery(<FileContentPane annotation={noopAnnotation()} sessionId="sess-1" path={detail.path} split={false} initialMode="file" annotationRange={range}/>);
+ const retry=await screen.findByRole("button",{name:"Retry"});
+ expect(screen.getByText("revision failed")).toBeInTheDocument();
+ expect(retry.closest('[data-file-annotation-retry]')).toHaveAttribute("data-file-annotation-retry","21");
+ failing=false;await userEvent.click(retry);
+ await waitFor(()=>expect(screen.getByText("captured();")).toHaveAttribute("data-annotation-ready","true"));
 });

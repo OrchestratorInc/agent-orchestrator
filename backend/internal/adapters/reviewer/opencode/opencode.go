@@ -4,7 +4,6 @@ package opencode
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,6 +28,14 @@ func New() *Reviewer {
 // Harness identifies this reviewer in the reviewer registry.
 func (r *Reviewer) Harness() domain.ReviewerHarness {
 	return domain.ReviewerOpenCode
+}
+
+// InvalidateBinaryResolution forgets the worker plugin's cached executable, so
+// the next review runs the release an install just switched to.
+func (r *Reviewer) InvalidateBinaryResolution() {
+	if invalidator, ok := r.agent.(ports.AgentBinaryResolutionInvalidator); ok {
+		invalidator.InvalidateBinaryResolution()
+	}
 }
 
 var _ ports.Reviewer = (*Reviewer)(nil)
@@ -92,7 +100,7 @@ func buildReviewerConfig(taskPromptRoot string) (string, error) {
 	}
 	data, err := json.Marshal(map[string]any{"permission": permission})
 	if err != nil {
-		return "", fmt.Errorf("encode opencode reviewer config: %w", err)
+		return "", errors.Errorf("encode opencode reviewer config: %w", err)
 	}
 	return string(data), nil
 }

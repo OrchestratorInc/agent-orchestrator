@@ -3,7 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,14 +10,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -39,6 +43,23 @@ const (
 // handshakeTimeout bounds initialize and thread open. These are local IPC calls
 // that normally settle in well under a second.
 const handshakeTimeout = 60 * time.Second
+
+// sandboxProbeTimeout bounds the probe's command/exec call. A host that denies
+// the sandbox fails this command almost immediately; the timeout only exists
+// so a wedged provider cannot hold the review trigger open. It deliberately
+// does not cover spawning app-server and the initialize handshake, which keep
+// their usual handshakeTimeout so a slow cold start is not mistaken for a
+// broken sandbox.
+const sandboxProbeTimeout = 20 * time.Second
+
+// sandboxProbeExecTimeoutMs is the timeoutMs the probe asks Codex to enforce
+// on the no-op command itself.
+const sandboxProbeExecTimeoutMs = 10_000
+
+// codexExecTimeoutExitCode is the exit code Codex's command/exec reports when
+// it kills a command for exceeding timeoutMs (the shell convention used by
+// timeout(1)). The probe's no-op cannot exit 124 on its own.
+const codexExecTimeoutExitCode = 124
 
 // codexPlugin is the subset of AO's existing Codex agent plugin that the Chat
 // driver reuses. Binary resolution and local auth probing already live there and
@@ -115,8 +136,7 @@ var _ ports.ChatDriver = (*Driver)(nil)
 // Harness reports which agent this driver serves.
 func (d *Driver) Harness() domain.AgentHarness { return domain.HarnessCodex }
 
-// capabilities is what a Codex app-server of a supported version provides. Each
-// entry here was exercised against a live app-server rather than read off a doc.
+// capabilities is what a Codex app-server of a supported version provides.
 func capabilities() ports.ChatCapabilities {
 	return ports.ChatCapabilities{
 		ports.ChatCapabilityStreaming:   true,
@@ -128,7 +148,9 @@ func capabilities() ports.ChatCapabilities {
 		ports.ChatCapabilityUsage:       true,
 		ports.ChatCapabilityDiffs:       true,
 		ports.ChatCapabilityPlans:       true,
+		ports.ChatCapabilityPlanMode:    true,
 		ports.ChatCapabilityInteractive: true,
+		ports.ChatCapabilityElicitation: true,
 		ports.ChatCapabilityModels:      true,
 		// The account's quota position is both pushed (account/rateLimits/updated)
 		// and readable on demand (account/rateLimits/read), verified against a live
@@ -149,6 +171,7 @@ func capabilities() ports.ChatCapabilities {
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
+		ports.ChatCapabilityMCPSignIn: true,
 		// Guidance into a turn already in flight, over turn/steer. Advertised only
 		// after being driven against a live app-server (TestLiveSteerKeepsTheTurnAndItsWork
 		// on codex-cli 0.146.0): the steered turn kept its id, emitted one
@@ -165,7 +188,7 @@ func capabilities() ports.ChatCapabilities {
 func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	// Authentication is owned by the daemon's active-account readiness check.
@@ -179,16 +202,16 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	versionOutput, versionErr := versionProbe(versionCtx, bin)
 	versionCancel()
 	if versionErr != nil {
-		return nil, fmt.Errorf("%w: read Codex version: %w", ports.ErrChatDriverIncompatible, versionErr)
+		return nil, errors.Errorf("%w: read Codex version: %w", ports.ErrChatDriverIncompatible, versionErr)
 	}
 	installed, ok := parseCodexVersion(versionOutput)
 	if !ok {
-		return nil, fmt.Errorf("%w: unrecognized Codex version %q (AO requires %s or newer)",
+		return nil, errors.Errorf("%w: unrecognized Codex version %q (Orchestrator requires %s or newer)",
 			ports.ErrChatDriverIncompatible, strings.TrimSpace(versionOutput), minimumCodexVersion)
 	}
 	minimum, _ := parseCodexVersion(minimumCodexVersion)
 	if installed.less(minimum) {
-		return nil, fmt.Errorf("%w: Codex %s is older than AO's tested minimum %s",
+		return nil, errors.Errorf("%w: Codex %s is older than Orchestrator's tested minimum %s",
 			ports.ErrChatDriverIncompatible, installed, minimumCodexVersion)
 	}
 
@@ -211,10 +234,102 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 		Data []json.RawMessage `json:"data"`
 	}
 	if err := conv.conn.request(probeCtx, "model/list", map[string]any{}, &models); err != nil {
-		return nil, fmt.Errorf("%w: model/list: %w", ports.ErrChatDriverIncompatible, err)
+		return nil, errors.Errorf("%w: model/list: %w", ports.ErrChatDriverIncompatible, err)
 	}
 
 	return capabilities(), nil
+}
+
+// ProbeSandbox proves the read-only sandbox a reviewer runs in can start on
+// this host.
+//
+// Reviewers cannot fall back to a looser posture: approvals are disabled and
+// every read and every submit is a sandboxed shell command. A host whose
+// seccomp, AppArmor, or user-namespace policy denies the sandbox (the reported
+// symptom is `bwrap: setting up uid map: Permission denied`) would otherwise
+// spend a whole model turn on commands that never start, then report only
+// "reviewer Chat turn ended without submitting a result".
+func (d *Driver) ProbeSandbox(ctx context.Context, cfg ports.ChatSandboxProbeConfig) error {
+	workdir := strings.TrimSpace(cfg.WorkspacePath)
+	if !filepath.IsAbs(workdir) {
+		workdir = ""
+	}
+	if workdir == "" {
+		workdir = os.TempDir()
+	}
+	conv, err := d.connect(ctx, workdir, nil, "")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conv.Close() }()
+
+	var resp struct {
+		ExitCode int64  `json:"exitCode"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+	}
+	params := map[string]any{
+		"command": sandboxProbeCommand(),
+		"cwd":     workdir,
+		// Match the reviewer turn's policy exactly (applyTurnSettings with
+		// readOnly and network left on). On Linux, networkAccess=false makes
+		// Codex add network isolation to the sandbox setup, so probing without
+		// network would exercise a different sandbox from the one the reviewer
+		// actually gets.
+		"sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": true},
+		"timeoutMs":     int64(sandboxProbeExecTimeoutMs),
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, sandboxProbeTimeout)
+	defer cancel()
+	if err := conv.conn.request(probeCtx, "command/exec", params, &resp); err != nil {
+		var refused *rpcError
+		if !errors.As(err, &refused) {
+			// A timeout or a dropped connection says nothing about the
+			// sandbox, so it is reported as the probe failure it is.
+			return errors.Errorf("sandbox probe: %w", err)
+		}
+		switch refused.Code {
+		case -32601, -32602:
+			// The provider predates command/exec (-32601) or rejects this
+			// request shape (-32602, e.g. SandboxPolicy drift in another Codex
+			// version). Either way the probe cannot answer, so the launch is
+			// left as it was rather than blocked on an unsupported preflight.
+			return nil
+		}
+		return errors.Errorf("%w: %w", ports.ErrChatSandboxUnavailable, err)
+	}
+	if resp.ExitCode == codexExecTimeoutExitCode {
+		// Codex hit its own timeoutMs before the no-op finished. Like a caller
+		// timeout, that says nothing about whether the sandbox can start.
+		return errors.Errorf("sandbox probe: provider timed out after %dms: %w", sandboxProbeExecTimeoutMs, context.DeadlineExceeded)
+	}
+	if resp.ExitCode != 0 {
+		return errors.Errorf("%w: %s", ports.ErrChatSandboxUnavailable, sandboxProbeFailure(resp.ExitCode, resp.Stdout, resp.Stderr))
+	}
+	return nil
+}
+
+// sandboxProbeCommand is a no-op that still has to be spawned inside the
+// provider sandbox. Setup failures happen before it runs, which is the point.
+func sandboxProbeCommand() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"cmd.exe", "/c", "exit", "0"}
+	}
+	return []string{"/bin/sh", "-c", "exit 0"}
+}
+
+func sandboxProbeFailure(exitCode int64, stdout, stderr string) string {
+	output := strings.TrimSpace(stderr)
+	if output == "" {
+		output = strings.TrimSpace(stdout)
+	}
+	if len(output) > 500 {
+		output = output[:500] + "..."
+	}
+	if output == "" {
+		return fmt.Sprintf("probe command exited %d", exitCode)
+	}
+	return fmt.Sprintf("probe command exited %d: %s", exitCode, output)
 }
 
 // DiscoverModels reads the account's current provider catalog without opening
@@ -287,7 +402,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	if !filepath.IsAbs(cfg.WorkspacePath) {
 		// app-server resolves a relative cwd against its own process directory,
 		// which would silently put the agent in the wrong tree.
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
 	conv, reconnected, err := d.connectSession(
@@ -303,6 +418,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, errors.New("persistent chat host already owns a provider conversation for a fresh session")
 	}
 
+	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
 	conv.readOnly = cfg.ReadOnly
 	conv.disableNetwork = cfg.DisableNetwork
@@ -340,7 +456,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	defer cancel()
 	if err := conv.conn.request(openCtx, "thread/start", params, &resp); err != nil {
 		_ = conv.Terminate()
-		return nil, fmt.Errorf("thread/start: %w", err)
+		return nil, errors.Errorf("thread/start: %w", err)
 	}
 	if resp.Thread.ID == "" {
 		_ = conv.Terminate()
@@ -350,6 +466,25 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	conv.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
 	return conv, nil
 }
+
+// addSkillRoots gives a new app-server the session's bridged skills. The roots
+// last as long as the process, so a reconnect to a live one keeps them. A Codex
+// without the method, or that refuses it, runs without the skills.
+func (d *Driver) addSkillRoots(ctx context.Context, conv *conversation, dataDir string, sessionID domain.SessionID) {
+	roots := codexagent.SkillRoots(dataDir, string(sessionID))
+	if len(roots) == 0 {
+		return
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, skillRootsTimeout)
+	defer cancel()
+	if err := conv.conn.request(requestCtx, codexproto.MethodSkillsExtraRootsSet, map[string]any{"extraRoots": roots}, nil); err != nil {
+		d.log.Warn("codex: bridged skills not added", "sessionID", sessionID, "error", err)
+	}
+}
+
+// skillRootsTimeout bounds how long a session start waits for Codex to take the
+// bridged skills.
+const skillRootsTimeout = 5 * time.Second
 
 // Reconnect attaches to a surviving provider without launching a replacement.
 func (d *Driver) Reconnect(ctx context.Context, cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
@@ -364,10 +499,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		cfg.ProviderScopeID = ""
 	}
 	if cfg.ProviderConversationID == "" {
-		return nil, fmt.Errorf("%w: no stored thread id", ports.ErrChatResumeFailed)
+		return nil, errors.Errorf("%w: no stored thread id", ports.ErrChatResumeFailed)
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 
 	conv, reconnected, err := d.connectSession(
@@ -382,10 +517,15 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// across the daemon detach without waiting for the active turn to settle.
 		conv.readOnly = cfg.ReadOnly
 		conv.launchMode = cfg.Permissions
+		// Neither the tier nor the collaboration mode the thread was left on is
+		// known; the next turn states both.
+		conv.tierUnknown, conv.planUnknown = true, true
+		conv.backgroundHistoryPending = true
 		conv.start(cfg.ProviderConversationID, cfg.Model, cfg.Effort)
 		return conv, nil
 	}
 
+	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
 	conv.readOnly = cfg.ReadOnly
 	conv.launchMode = cfg.Permissions
@@ -414,29 +554,80 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	resumeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	var resp struct {
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
+		Model           string  `json:"model"`
+		ReasoningEffort string  `json:"reasoningEffort"`
+		ServiceTier     *string `json:"serviceTier"`
 	}
 	err = conv.conn.request(resumeCtx, "thread/resume", params, &resp)
+	if err != nil && cfg.FreshIfMissing && codexThreadMissing(err) {
+		// The caller proved the thread never had a turn (a switch target that
+		// had not answered), so Codex never saved it: a new thread loses nothing.
+		delete(params, "threadId")
+		var started struct {
+			Thread struct {
+				ID string `json:"id"`
+			} `json:"thread"`
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoningEffort"`
+		}
+		if err = conv.conn.request(resumeCtx, "thread/start", params, &started); err == nil && started.Thread.ID == "" {
+			err = errors.New("thread/start returned no thread id")
+		}
+		if err != nil {
+			_ = conv.Terminate()
+			return nil, errors.Errorf("%w: start in place of a missing thread: %w", ports.ErrChatResumeFailed, err)
+		}
+		conv.start(started.Thread.ID, started.Model, started.ReasoningEffort)
+		return conv, nil
+	}
 	if err != nil {
 		_ = conv.Terminate()
-		// Deliberately not falling back to thread/start: silently opening a new
+		// Otherwise not falling back to thread/start: silently opening a new
 		// conversation would present unrelated history as continuous.
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+		var rpcErr *rpcError
+		if errors.As(err, &rpcErr) && rpcErr.Code == -32600 &&
+			rpcErr.Message == "thread "+cfg.ProviderConversationID+" already has an active writer" {
+			return nil, errors.Errorf("%w: %w", ports.ErrSessionOpenElsewhere, err)
+		}
+		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
+	// A tier sticks to the thread. One AO left it on is undone by the first turn
+	// here; one the user configured is theirs, as on a new thread.
+	conv.fastTier = resp.ServiceTier != nil && conv.configuredServiceTier(ctx) == ""
+	// thread/resume does not report the collaboration mode, and Plan sticks to
+	// the thread across a restart, so the next turn states it.
+	conv.planUnknown = true
 	conv.start(cfg.ProviderConversationID, resp.Model, resp.ReasoningEffort)
 	return conv, nil
 }
 
+// codexThreadMissing reports a thread/resume refused because Codex has no
+// saved thread under that id: none at all, or the empty rollout a thread that
+// never had a turn leaves behind ("rollout at … is empty").
+func codexThreadMissing(err error) bool {
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "no rollout found") ||
+		strings.Contains(message, "thread not found") ||
+		(strings.Contains(message, "rollout") && strings.Contains(message, "is empty"))
+}
+
+// aoToolTimeoutSec is past the daemon's two-minute computer-use call budget,
+// so the daemon's own answer reaches the agent first.
+const aoToolTimeoutSec = 150
+
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
 //
-// AO's own "ao" server (html_preview, html_render) is pre-approved. AO answers
-// no mcpServer/elicitation/request, so a prompt could only fail the call.
+// AO's own "ao" server (html_preview, html_render) is pre-approved, so its
+// tools raise no mcpServer/elicitation/request.
 // Verified live on codex-cli 0.160.1: a tool not marked read-only raised that
 // request under on-request and was refused under never/read-only, and
 // default_tools_approval_mode "approve" removed both.
+//
+// Codex gives an MCP tool call 60 s by default, under a computer-use
+// run_steps batch, which may run the driver's full 60 s before its report and
+// closing read; the daemon allows that call two minutes.
 func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
 	if effort != "" {
@@ -450,6 +641,7 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 		entry := map[string]any{}
 		if server.Name == "ao" {
 			entry["default_tools_approval_mode"] = "approve"
+			entry["tool_timeout_sec"] = aoToolTimeoutSec
 		}
 		if server.Type == "http" {
 			entry["url"] = server.URL
@@ -475,15 +667,16 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 func (d *Driver) connect(ctx context.Context, workdir string, env map[string]string, providerScopeID string) (*conversation, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	proc, err := d.spawn(ctx, bin, workdir, codexProcessEnv(ctx, bin, env))
 	if err != nil {
-		return nil, fmt.Errorf("%w: launch app-server: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, errors.Errorf("%w: launch app-server: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
 	conv := newConversation(proc, d.log, providerScopeID)
+	conv.codexHome = env["CODEX_HOME"]
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()
 		return nil, err
@@ -514,6 +707,11 @@ func (d *Driver) connectSession(
 			}
 		}
 		conv, err := d.connect(ctx, workdir, env, providerScopeID)
+		if conv != nil {
+			conv.backgroundObserved.SessionID = string(sessionID)
+			conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+			conv.backgroundObserved.Log = d.log
+		}
 		return conv, false, err
 	}
 	var bin string
@@ -521,7 +719,7 @@ func (d *Driver) connectSession(
 		var err error
 		bin, err = d.plugin.ResolveBinary(ctx)
 		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			return nil, false, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 		}
 	}
 	hostConfig := persistenthost.Config{
@@ -530,7 +728,7 @@ func (d *Driver) connectSession(
 		DataDir:       dataDir,
 		Workdir:       workdir,
 		Env:           envSlice(env),
-		Argv:          []string{bin, "app-server"},
+		Argv:          append([]string{bin}, appServerArgs(env)...),
 	}
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
@@ -539,7 +737,7 @@ func (d *Driver) connectSession(
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
 			return persistenthost.PreparedProvider{
-				Env: envSlice(preparedEnv), Argv: []string{bin, "app-server"},
+				Env: envSlice(preparedEnv), Argv: append([]string{bin}, appServerArgs(preparedEnv)...),
 			}, nil
 		}
 	}
@@ -552,9 +750,9 @@ func (d *Driver) connectSession(
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {
-			return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
+			return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatRecoveryInconclusive, err)
 		}
-		return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, false, errors.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
 		stdin:         transport.Stdin,
@@ -564,14 +762,31 @@ func (d *Driver) connectSession(
 		stop:          transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// As for ACP hosts: the host's own shutdown can take about 6 s.
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			return persistenthost.Shutdown(shutdownCtx, dataDir, string(sessionID))
 		},
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
+	conv.codexHome = env["CODEX_HOME"]
+	conv.backgroundObserved.SessionID = string(sessionID)
+	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+	conv.backgroundObserved.Log = d.log
 	if transport.Reconnected {
-		return conv, true, nil
+		// A daemon stopped mid-initialize leaves a host whose app-server never
+		// was, failing every call "Not initialized". An initialized one refuses
+		// a second initialize and keeps its state.
+		fresh, err := initializeIfNeeded(ctx, conv.conn)
+		if err != nil {
+			_ = conv.Close()
+			return nil, false, err
+		}
+		if !fresh {
+			return conv, true, nil
+		}
+		proc.reconnected = false
+		return conv, false, nil
 	}
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Terminate()
@@ -584,6 +799,17 @@ func (d *Driver) initialize(ctx context.Context, conv *conversation) error {
 	return initializeConnection(ctx, conv.conn)
 }
 
+// initializeIfNeeded initializes an app-server reached through a live host. It
+// reports whether the app-server had not been initialized before.
+func initializeIfNeeded(ctx context.Context, connection *conn) (bool, error) {
+	err := initializeConnection(ctx, connection)
+	var refused *rpcError
+	if errors.As(err, &refused) && refused.Code == -32600 && strings.EqualFold(refused.Message, "Already initialized") {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func initializeConnection(ctx context.Context, connection *conn) error {
 	initCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
@@ -591,10 +817,10 @@ func initializeConnection(ctx context.Context, connection *conn) error {
 		"clientInfo":   map[string]any{"name": clientName, "title": clientTitle, "version": clientVersion},
 		"capabilities": map[string]any{"experimentalApi": true, "optOutNotificationMethods": nil},
 	}, nil); err != nil {
-		return fmt.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
+		return errors.Errorf("%w: initialize: %w", ports.ErrChatDriverIncompatible, err)
 	}
 	if err := connection.notify("initialized", nil); err != nil {
-		return fmt.Errorf("notify initialized: %w", err)
+		return errors.Errorf("notify initialized: %w", err)
 	}
 	return nil
 }
@@ -653,9 +879,33 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, s
 	return policy, sandbox, approvalReviewer(mode)
 }
 
+// appServerArgs are the arguments that start `codex app-server` for env,
+// including overrides for a custom endpoint or an AO reviewer. env is the
+// launch overlay, before it is merged with the daemon's environment.
+func appServerArgs(env map[string]string) []string {
+	args := codexagent.EndpointArgs(env)
+	if env["AO_REVIEW_SESSION_ID"] != "" && env["AO_REVIEW_HARNESS"] == string(domain.ReviewerCodex) {
+		args = append(args, codexagent.ReviewerShellArgs(env)...)
+	}
+	return append(args, "app-server")
+}
+
+// envFromSlice reads a KEY=VALUE environment list back into a map.
+func envFromSlice(env []string) map[string]string {
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := []string{"app-server"}
+	// Non-persistent probes get a merged process environment and are not
+	// reviewer hosts. Do not treat inherited reviewer markers as an overlay.
+	args := append(codexagent.EndpointArgs(envFromSlice(env)), "app-server")
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {
@@ -664,18 +914,18 @@ func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*pr
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdin pipe: %w", err)
+		return nil, errors.Errorf("stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stdout pipe: %w", err)
+		return nil, errors.Errorf("stdout pipe: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+		return nil, errors.Errorf("stderr pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s app-server: %w", bin, err)
+		return nil, errors.Errorf("start %s app-server: %w", bin, err)
 	}
 
 	// Drain stderr so a chatty provider cannot fill the pipe buffer and wedge
@@ -736,7 +986,7 @@ func codexProcessEnv(ctx context.Context, bin string, env map[string]string) []s
 	if _, ok := overlay["PATH"]; !ok {
 		overlay["PATH"] = os.Getenv("PATH")
 	}
-	agentlaunch.AugmentRuntimePATHForLaunchBinary(ctx, overlay, []string{bin}, exec.LookPath, agentlaunch.PinnedDir(os.Executable, overlay["AO_DATA_DIR"]))
+	agentlaunch.AugmentRuntimePATHForLaunchBinary(ctx, overlay, []string{bin}, exec.LookPath, agentlaunch.PinnedDir(agentlaunch.Executable, overlay["AO_DATA_DIR"]))
 	return envSlice(overlay)
 }
 
@@ -746,7 +996,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		return nil, errors.New("source thread and exact turn anchor are required")
 	}
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errors.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
 	}
 	conv, reconnected, err := d.connectSession(ctx, cfg.SessionID, cfg.DataDir, cfg.WorkspacePath, cfg.Env, cfg.PrepareEnv, cfg.ProviderScopeID, false)
 	if err != nil {
@@ -756,6 +1006,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		_ = conv.Close()
 		return nil, errors.New("side provider host already owns a conversation")
 	}
+	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
 	conv.readOnly = cfg.ReadOnly
 	conv.disableNetwork = cfg.DisableNetwork
@@ -792,7 +1043,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	if err := conv.conn.request(openCtx, "thread/fork", params, &resp); err != nil {
 		_ = conv.Terminate()
-		return nil, fmt.Errorf("thread/fork in side host: %w", err)
+		return nil, errors.Errorf("thread/fork in side host: %w", err)
 	}
 	if resp.Thread.ID == "" || resp.Thread.ID == sourceProviderConversationID {
 		_ = conv.Terminate()
@@ -801,7 +1052,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if cfg.RecordFork != nil {
 		if err := cfg.RecordFork(context.WithoutCancel(ctx), resp.Thread.ID); err != nil {
 			_ = conv.Terminate()
-			return nil, fmt.Errorf("record Codex fork: %w", err)
+			return nil, errors.Errorf("record Codex fork: %w", err)
 		}
 	}
 	conv.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)

@@ -2,9 +2,9 @@ package legacyimport
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	yaml "gopkg.in/yaml.v3"
 )
@@ -65,13 +65,13 @@ func loadLegacyConfig(root string) (legacyConfig, error) {
 		return legacyConfig{}, nil
 	}
 	if err != nil {
-		return legacyConfig{}, fmt.Errorf("read legacy config: %w", err)
+		return legacyConfig{}, errors.Errorf("read legacy config: %w", err)
 	}
 	var cfg legacyConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		var typeErr *yaml.TypeError
 		if !errors.As(err, &typeErr) {
-			return legacyConfig{}, fmt.Errorf("parse legacy config.yaml: %w", err)
+			return legacyConfig{}, errors.Errorf("parse legacy config.yaml: %w", err)
 		}
 		// A type mismatch (e.g. a scalar where a mapping is expected) is a
 		// partial decode: keep the decoded fields and continue.

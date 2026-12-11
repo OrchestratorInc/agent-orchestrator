@@ -2,10 +2,10 @@ package attachmentstore
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -20,7 +20,7 @@ func renderName(renderID string) string { return "render-" + renderID + ".html" 
 
 func validateRenderID(renderID string) error {
 	if len(renderID) > 200 || !validNamePart(renderID, false) {
-		return fmt.Errorf("invalid render id %q", renderID)
+		return errors.Errorf("invalid render id %q", renderID)
 	}
 	return nil
 }
@@ -52,7 +52,7 @@ func (s *Store) OpenRender(ctx context.Context, id domain.SessionID, renderID st
 		return nil, nil, fs.ErrNotExist
 	}
 	defer func() { _ = sessionRoot.Close() }()
-	return openRegularFile(ctx, sessionRoot, renderName(renderID))
+	return openRegularFile(ctx, sessionRoot, renderName(renderID), MaxFileBytes)
 }
 
 // RemoveRender deletes a render whose timeline row was never recorded.

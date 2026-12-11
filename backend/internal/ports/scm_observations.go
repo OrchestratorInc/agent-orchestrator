@@ -6,8 +6,12 @@ package ports
 
 import (
 	"context"
-	"errors"
+	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // ErrSCMNotFound is the provider-neutral sentinel for successful SCM lookups
@@ -38,6 +42,11 @@ type SCMPRRef struct {
 	Number int
 	// URL is the canonical browser URL when already known locally.
 	URL string
+	// DetailsUpdatedAt is the provider updatedAt of the PR state the caller's
+	// stored details were read from. While the PR's updatedAt still equals it,
+	// a provider may leave the observation's PR.Details nil instead of reading
+	// them again. Zero asks for the details unconditionally.
+	DetailsUpdatedAt time.Time
 }
 
 // SCMGuardResult is an ETag-style cache guard result. NotModified maps to HTTP
@@ -84,7 +93,23 @@ type SCMObservation struct {
 
 	// Changed marks which semantic buckets changed compared with the DB snapshot.
 	Changed SCMChanged
+
+	// Trigger names what made the observer read this PR (SCMTrigger*), for
+	// latency telemetry. Empty when the observation came from elsewhere.
+	Trigger string `json:"-"`
 }
+
+// What made the SCM observer read a PR, reported as trigger on
+// ao.pr_feedback.delivered.
+const (
+	// SCMTriggerTick is the regular poll cadence.
+	SCMTriggerTick = "tick"
+	// SCMTriggerForcedReview is a poll asked for by an AO review submission.
+	SCMTriggerForcedReview = "forced_review"
+	// SCMTriggerSessionRefresh is an early refresh after a local command that
+	// probably changed the PR (gh pr merge, git push).
+	SCMTriggerSessionRefresh = "session_refresh"
+)
 
 // SCMChanged marks which semantic state buckets changed in the successful poll.
 type SCMChanged struct {
@@ -102,6 +127,15 @@ type SCMIdentity struct {
 	Login string
 	// Human is true when the provider identifies the account as a human user.
 	Human bool
+}
+
+// Authored reports whether author is this account: a human account whose
+// login matches, ignoring case and surrounding space. AO attaches a PR to a
+// session automatically only when the account authored it, so another
+// developer's PR on a matching branch is never attached.
+func (id SCMIdentity) Authored(author string) bool {
+	login := strings.TrimSpace(id.Login)
+	return id.Human && login != "" && strings.EqualFold(strings.TrimSpace(author), login)
 }
 
 // ScopedIdentityResolver resolves the authenticated identity for a specific
@@ -140,6 +174,14 @@ type SCMPRObservation struct {
 	HeadRepo string
 	// BaseRepo is the provider's current full name of the base repository.
 	BaseRepo string
+	// HeadFromFork is true when the head branch lives in another repository
+	// than the base, so its name says nothing about the base's branches.
+	// HeadIsDefaultBranch is true when the head is the repository's default
+	// branch, as in a main -> release sync PR. A provider that cannot tell
+	// leaves them false. Both are omitted from the metadata hash when false,
+	// so adding them did not change the hash of an ordinary PR.
+	HeadFromFork        bool `json:",omitempty"`
+	HeadIsDefaultBranch bool `json:",omitempty"`
 	// TargetBranch is the PR base/target branch name.
 	TargetBranch string
 	// HeadSHA is the current head commit SHA for the PR.
@@ -170,6 +212,10 @@ type SCMPRObservation struct {
 	ProviderMergeStateStatus string
 	// HTMLURL is the provider browser URL; it usually matches URL.
 	HTMLURL string
+	// MergeQueueRequired says the base branch merges through a merge queue.
+	MergeQueueRequired bool
+	// MergeQueue is the PR's merge queue entry, nil while it isn't queued.
+	MergeQueue *domain.MergeQueueEntry
 
 	// CreatedAtProvider is the provider's PR creation timestamp.
 	CreatedAtProvider time.Time
@@ -179,6 +225,20 @@ type SCMPRObservation struct {
 	MergedAtProvider time.Time
 	// ClosedAtProvider is the provider's close timestamp when closed.
 	ClosedAtProvider time.Time
+
+	// Details is the PR's description, labels, requested reviewers, commits and
+	// conversation comments.
+	// Nil when the provider did not read them, so the stored ones are kept.
+	// It is left out of the observer's metadata hash (json:"-"): a provider
+	// reads details only when they are missing or the PR's updatedAt moved,
+	// which the hash already covers, so a pass that skipped them must not look
+	// like a change.
+	Details *domain.PullRequestDetails `json:"-"`
+	// DetailsPending is set when the provider needed the details (none were
+	// stored, or the PR's updatedAt moved) but could not read them. The
+	// observer then keeps the PR's refresh incomplete, so the repository's
+	// cursor doesn't advance past it and the next poll reads them again.
+	DetailsPending bool `json:"-"`
 }
 
 // SCMCIObservation carries aggregate CI state plus failing-check details.
@@ -203,6 +263,44 @@ type SCMCIObservation struct {
 	Partial bool
 }
 
+// ApplyStoredLogTails fills the failed checks' log tails from stored checks of
+// the same head commit, so a re-read of an unchanged failure carries the same
+// tails as the observation that fetched them (the CI nudge's dedup signature
+// includes them). It reports false, changing nothing it cannot complete, when a
+// failed check has no stored tail.
+func (ci *SCMCIObservation) ApplyStoredLogTails(checks []domain.PullRequestCheck) bool {
+	tailsByName := map[string]string{}
+	for _, ch := range checks {
+		if ci.HeadSHA != "" && ch.CommitHash != "" && ch.CommitHash != ci.HeadSHA {
+			continue
+		}
+		if ch.LogTail != "" && ch.Status == domain.PRCheckFailed {
+			tailsByName[ch.Name] = ch.LogTail
+		}
+	}
+	if len(tailsByName) == 0 {
+		return false
+	}
+	tails := make([]string, 0, len(ci.FailedChecks))
+	for i := range ci.FailedChecks {
+		tail := tailsByName[ci.FailedChecks[i].Name]
+		if tail == "" {
+			return false
+		}
+		tails = append(tails, tail)
+	}
+	for i := range ci.FailedChecks {
+		ci.FailedChecks[i].LogTail = tailsByName[ci.FailedChecks[i].Name]
+	}
+	for i := range ci.Checks {
+		if tail := tailsByName[ci.Checks[i].Name]; tail != "" {
+			ci.Checks[i].LogTail = tail
+		}
+	}
+	ci.FailureLogTail = strings.Join(tails, "\n---\n")
+	return true
+}
+
 // SCMCheckObservation is one normalized check/status context. ProviderID is an
 // optional provider-owned identifier (for GitHub, Actions job/check-run id) used
 // by the provider to fetch logs; consumers should not attach meaning to it.
@@ -219,6 +317,11 @@ type SCMCheckObservation struct {
 	LogTail string
 	// ProviderID is an opaque provider id used for follow-up provider calls.
 	ProviderID string
+	// CompletedAt is when the provider finished the check (a status context's
+	// createdAt); zero while running or when unknown. It feeds latency
+	// telemetry only, so it stays out of the CI hash (json:"-"): a re-run must
+	// not read as a CI change, and adding it left stored hashes unchanged.
+	CompletedAt time.Time `json:"-"`
 }
 
 // SCMReviewObservation carries normalized review-decision and review-thread facts.
@@ -265,6 +368,10 @@ type SCMReviewThreadObservation struct {
 	Path string
 	// Line is the line number the thread is anchored to when supplied.
 	Line int
+	// Side is "LEFT" when Line counts in the old file (a comment on a deleted
+	// line), and empty otherwise. Left out of the JSON when empty: the review
+	// hash reads this struct, and an unchanged thread must keep its hash.
+	Side string `json:",omitempty"`
 	// Resolved is true when the provider marks the thread resolved.
 	Resolved bool
 	// IsBot is true when the thread's comments are all/primarily bot-authored.
@@ -287,6 +394,8 @@ type SCMReviewCommentObservation struct {
 	URL string
 	// IsBot is true when the provider identifies the author as a bot.
 	IsBot bool
+	// CreatedAt is the provider's comment creation time; zero when unknown.
+	CreatedAt time.Time
 }
 
 // SCMMergeabilityObservation is the normalized mergeability verdict.
@@ -301,4 +410,19 @@ type SCMMergeabilityObservation struct {
 	BehindBase bool
 	// Blockers lists normalized reasons preventing merge.
 	Blockers []string
+}
+
+// GitHubRepository is GitHub's current identity for a repository. ID survives
+// renames and transfers; FullName is the current owner/name. OwnerAvatarURL
+// is the owner's id-based avatar on avatars.githubusercontent.com, or "".
+type GitHubRepository struct {
+	ID             int64
+	FullName       string
+	OwnerAvatarURL string
+}
+
+// GitHubRepositoryResolver looks up a github.com repository by owner/name,
+// following renames and transfers to its current identity.
+type GitHubRepositoryResolver interface {
+	ResolveGitHubRepository(ctx context.Context, owner, name string) (GitHubRepository, error)
 }

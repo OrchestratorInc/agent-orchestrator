@@ -35,12 +35,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrInvalidCredential reports that the provider rejected the credential. It
@@ -99,14 +100,21 @@ type Credential struct {
 	// cross-process lock and rotates the refresh token, so a second writer
 	// could sign the user out everywhere.
 	Renewable bool
+	// RefreshExpiresAt is the refresh-token expiry Claude Code recorded. Zero
+	// when the source records none, in which case the refresh token is assumed
+	// usable.
+	RefreshExpiresAt time.Time
 }
 
 // ExpiredButRenewable reports whether this is a stored subscription login
 // whose access token is past its recorded expiry while a refresh token
-// remains. The provider will reject the access token, but that is not
-// evidence the user is signed out: Claude Code renews it on its next run.
+// remains in date. The provider will reject the access token, but that is not
+// evidence the user is signed out: Claude Code renews it on its next run. A
+// refresh token past its own expiry cannot renew anything, so that login is
+// left for the provider probe to judge.
 func (c Credential) ExpiredButRenewable(now time.Time) bool {
-	return c.Renewable && !c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt)
+	return c.Renewable && !c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt) &&
+		(c.RefreshExpiresAt.IsZero() || now.Before(c.RefreshExpiresAt))
 }
 
 // Fingerprint identifies the credential and provider configuration used by a
@@ -320,7 +328,7 @@ func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models [
 			return nil, errors.New("provider reported more models without a cursor")
 		}
 		if _, duplicate := seen[cursor]; duplicate {
-			return nil, fmt.Errorf("provider repeated model cursor %q", cursor)
+			return nil, errors.Errorf("provider repeated model cursor %q", cursor)
 		}
 		seen[cursor] = struct{}{}
 
@@ -338,7 +346,7 @@ func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models [
 			return nil, readErr
 		}
 		if response.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("pagination returned HTTP %d", response.StatusCode)
+			return nil, errors.Errorf("pagination returned HTTP %d", response.StatusCode)
 		}
 		pageModels, parseErr := spec.parseModels(pageBody)
 		if parseErr != nil {

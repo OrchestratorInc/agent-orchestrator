@@ -7,17 +7,18 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 
 	// modernc.org/sqlite is the pure-Go (CGO-free) SQLite driver — chosen so the
@@ -29,16 +30,25 @@ import (
 // Store is the SQLite-backed persistence layer.
 type Store = sqlitestore.Store
 
+// ErrSchemaNewer is returned (wrapped) by OpenWithSchemaPolicy, and so by Open,
+// when ao.db records a migration newer than any this build embeds (a newer AO
+// already migrated it) and the caller has not allowed a newer schema.
+var ErrSchemaNewer = errors.New("database schema is newer than this AO build")
+
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
 // pragmas are applied on every connection open. WAL + NORMAL lets readers run
 // concurrently with the writer; busy_timeout absorbs brief writer contention;
-// foreign_keys enforces the cascades and the CDC triggers' lookups.
+// foreign_keys enforces the cascades and the CDC triggers' lookups;
+// journal_size_limit (32 MiB, per connection) makes the writer cut the -wal file
+// back to that size when it resets the log, instead of leaving it at its
+// high-water mark until the last connection closes.
 const pragmas = "?_pragma=journal_mode(WAL)" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=foreign_keys(ON)" +
-	"&_pragma=synchronous(NORMAL)"
+	"&_pragma=synchronous(NORMAL)" +
+	"&_pragma=journal_size_limit(33554432)"
 
 const readOnlyPragmas = "?mode=ro" +
 	"&_pragma=busy_timeout(5000)" +
@@ -62,7 +72,7 @@ func checkLegacyDatabasePath(dataDir string) error {
 	if _, err := os.Stat(intended); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect intended database: %w", err)
+		return errors.Errorf("inspect intended database: %w", err)
 	}
 	raw := intended
 	if end := strings.IndexAny(raw, "?#"); end >= 0 {
@@ -91,25 +101,36 @@ func checkLegacyDatabasePath(dataDir string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect legacy database path: %w", err)
+		return errors.Errorf("inspect legacy database path: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil
 	}
 	file, err := os.Open(legacy)
 	if err != nil {
-		return fmt.Errorf("inspect legacy database: %w", err)
+		return errors.Errorf("inspect legacy database: %w", err)
 	}
 	var header [16]byte
 	n, readErr := io.ReadFull(file, header[:])
 	_ = file.Close()
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("inspect legacy database: %w", readErr)
+		return errors.Errorf("inspect legacy database: %w", readErr)
 	}
 	if n == len(header) && string(header[:]) == "SQLite format 3\x00" {
-		return fmt.Errorf("legacy SQLite path parsing stored data at %q; refusing to create an empty database at %q: stop AO and recover the legacy database explicitly before retrying", legacy, intended)
+		return errors.Errorf("legacy SQLite path parsing stored data at %q; refusing to create an empty database at %q: stop Orchestrator and recover the legacy database explicitly before retrying", legacy, intended)
 	}
 	return nil
+}
+
+// timestampFenceTimeout bounds startup repair. A failed fence never publishes
+// readers that could compare legacy timestamps as local wall-clock text.
+const timestampFenceTimeout = 5 * time.Minute
+
+type timestampOpenOptions struct {
+	driver           string
+	fenceBudget      time.Duration
+	repairDone       chan<- struct{}
+	allowNewerSchema bool
 }
 
 // Open opens (creating if absent) the SQLite database under dataDir and returns
@@ -123,35 +144,133 @@ func checkLegacyDatabasePath(dataDir string) error {
 //     that hasn't caught up to the commit and read NULL.
 //   - a READER pool (readDB, MaxOpenConns=maxReaders): all reads scale across
 //     it; WAL readers see the latest committed snapshot.
+//
+// Open refuses a database a newer AO already migrated (ErrSchemaNewer) instead
+// of running this build against a schema it does not know.
 func Open(dataDir string) (*Store, error) {
+	return OpenWithSchemaPolicy(dataDir, false)
+}
+
+// OpenWithSchemaPolicy is Open with the newer-schema refusal switchable. With
+// allowNewerSchema set (config.Config.AllowNewerSchema, from the
+// AO_ALLOW_NEWER_SCHEMA escape hatch for developers who switch branches on a
+// shared data dir) a database a newer AO migrated opens anyway, and this build
+// may misread its schema.
+func OpenWithSchemaPolicy(dataDir string, allowNewerSchema bool) (*Store, error) {
+	return openWithTimestampOptions(dataDir, timestampOpenOptions{driver: "ao-sqlite", fenceBudget: timestampFenceTimeout, allowNewerSchema: allowNewerSchema})
+}
+
+func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store, error) {
+	if opts.driver == "" {
+		opts.driver = "ao-sqlite"
+	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
+		return nil, errors.Errorf("create data dir: %w", err)
 	}
 	if err := checkLegacyDatabasePath(dataDir); err != nil {
 		return nil, err
 	}
 	dsn := databaseURI(dataDir) + pragmas
 
-	writeDB, err := sql.Open("sqlite", dsn)
+	writeDB, err := sql.Open(opts.driver, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite writer: %w", err)
+		return nil, errors.Errorf("open sqlite writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
+	if !opts.allowNewerSchema {
+		if err := refuseNewerSchema(writeDB, filepath.Join(dataDir, "ao.db")); err != nil {
+			_ = writeDB.Close()
+			return nil, err
+		}
+	}
 	if err := migrate(writeDB); err != nil {
 		_ = writeDB.Close()
 		return nil, err
 	}
-
-	readDB, err := sql.Open("sqlite", dsn)
+	readDB, err := openTimestampReaders(opts.driver, dsn)
 	if err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite reader: %w", err)
+		return nil, err
+	}
+	state := newTimestampRepairState()
+	{
+		started := time.Now()
+		slog.Info("checking legacy timestamps before opening readers")
+		ctx, cancel := context.WithTimeout(context.Background(), opts.fenceBudget)
+		result, repairErr := runTimestampRepairState(ctx, writeDB, readDB, true, state)
+		if repairErr == nil {
+			repairErr = ctx.Err()
+		}
+		cancel()
+		if repairErr != nil {
+			_ = readDB.Close()
+			_ = writeDB.Close()
+			return nil, errors.Errorf("timestamp startup repair incomplete; committed batches retained: %w", repairErr)
+		}
+		slog.Info("timestamp startup fence completed", "duration", time.Since(started), "repaired", result.Repaired, "skipped", result.Skipped, "deleted", result.Deleted)
+	}
+	store, err := withSearchIndexPools(dataDir, dsn, writeDB, readDB)
+	if err != nil {
+		_ = readDB.Close()
+		_ = writeDB.Close()
+		return nil, err
+	}
+	store.StartTimestampRepair(func(ctx context.Context) error {
+		if opts.repairDone != nil {
+			defer close(opts.repairDone)
+		}
+		_, err := runTimestampRepairState(ctx, writeDB, readDB, false, state)
+		return err
+	})
+
+	return store, nil
+}
+
+func openTimestampReaders(driverName, dsn string) (*sql.DB, error) {
+	readDB, err := sql.Open(driverName, dsn)
+	if err != nil {
+		return nil, errors.Errorf("open sqlite reader: %w", err)
 	}
 	readDB.SetMaxOpenConns(maxReaders)
 	readDB.SetMaxIdleConns(maxReaders)
+	return readDB, nil
+}
 
-	return sqlitestore.NewStore(writeDB, readDB), nil
+// withSearchIndex opens the reader pool beside an open, migrated writer, then
+// the optional session search index (search_db.go).
+//
+// The index never decides whether the store opens: one that cannot be opened
+// is recorded on the store (SessionSearchUnavailable) and search stays off,
+// while every other read and write works as usual.
+func withSearchIndex(dataDir, dsn string, writeDB *sql.DB) (*Store, error) {
+	readDB, err := openTimestampReaders("ao-sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	return withSearchIndexPools(dataDir, dsn, writeDB, readDB)
+}
+
+func withSearchIndexPools(dataDir, dsn string, writeDB, readDB *sql.DB) (*Store, error) {
+	store := sqlitestore.NewStore(writeDB, readDB)
+
+	if sessionSearchSwitchedOff() {
+		store.SetSearchUnavailable(errSessionSearchOff)
+		return store, nil
+	}
+	searchDB, reset, err := openSearchWriter(dataDir, writeDB)
+	if err != nil {
+		store.SetSearchUnavailable(errors.Errorf("open session search index: %w", err))
+		return store, nil
+	}
+	searchReaders, err := openSearchReaders(dataDir, dsn)
+	if err != nil {
+		_ = searchDB.Close()
+		store.SetSearchUnavailable(errors.Errorf("open session search readers: %w", err))
+		return store, nil
+	}
+	store.SetSearchIndex(searchDB, searchReaders, reset)
+	return store, nil
 }
 
 // OpenReadOnly opens an existing SQLite database under dataDir without creating
@@ -159,28 +278,28 @@ func Open(dataDir string) (*Store, error) {
 func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 	dsn := databaseURI(dataDir) + readOnlyPragmas
 
-	writeDB, err := sql.Open("sqlite", dsn)
+	writeDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
+		return nil, errors.Errorf("open sqlite read-only writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
 	if err := writeDB.PingContext(ctx); err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
+		return nil, errors.Errorf("open sqlite read-only writer: %w", err)
 	}
 
-	readDB, err := sql.Open("sqlite", dsn)
+	readDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
+		return nil, errors.Errorf("open sqlite read-only reader: %w", err)
 	}
 	readDB.SetMaxOpenConns(maxReaders)
 	readDB.SetMaxIdleConns(maxReaders)
 	if err := readDB.PingContext(ctx); err != nil {
 		_ = readDB.Close()
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
+		return nil, errors.Errorf("open sqlite read-only reader: %w", err)
 	}
 
 	return sqlitestore.NewStore(writeDB, readDB), nil
@@ -222,14 +341,14 @@ func computeExpectedMigrationVersion() error {
 	goose.SetBaseFS(migrationsFS)
 	goose.SetLogger(goose.NopLogger())
 	if err := goose.SetDialect("sqlite3"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+		return errors.Errorf("set goose dialect: %w", err)
 	}
 	migrations, err := goose.CollectMigrations("migrations", 0, goose.MaxVersion)
 	if err != nil {
-		return fmt.Errorf("collect migrations: %w", err)
+		return errors.Errorf("collect migrations: %w", err)
 	}
 	if len(migrations) == 0 {
-		return fmt.Errorf("no embedded migrations found")
+		return errors.Errorf("no embedded migrations found")
 	}
 	cachedMigrationVersion.version = migrations[len(migrations)-1].Version
 	return nil
@@ -250,14 +369,14 @@ func computeExpectedMigrationVersion() error {
 func OpenPreMigrated(dataDir string) (*Store, error) {
 	want, err := expectedMigrationVersion()
 	if err != nil {
-		return nil, fmt.Errorf("determine expected migration version: %w", err)
+		return nil, errors.Errorf("determine expected migration version: %w", err)
 	}
 
 	dsn := databaseURI(dataDir) + pragmas
 
-	writeDB, err := sql.Open("sqlite", dsn)
+	writeDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite writer: %w", err)
+		return nil, errors.Errorf("open sqlite writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
@@ -267,101 +386,279 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 		`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1`,
 	).Scan(&got); err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("read applied migration version: %w", err)
+		return nil, errors.Errorf("read applied migration version: %w", err)
 	}
 	if got != want {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf(
+		return nil, errors.Errorf(
 			"database schema version mismatch: database has version %d but binary expects %d; "+
 				"the template is stale — rebuild it with a full sqlite.Open call",
 			got, want,
 		)
 	}
 
-	readDB, err := sql.Open("sqlite", dsn)
+	store, err := withSearchIndex(dataDir, dsn, writeDB)
 	if err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite reader: %w", err)
+		return nil, err
 	}
-	readDB.SetMaxOpenConns(maxReaders)
-	readDB.SetMaxIdleConns(maxReaders)
-
-	return sqlitestore.NewStore(writeDB, readDB), nil
+	return store, nil
 }
 
-func migrate(db *sql.DB) error {
+// refuseNewerSchema fails with ErrSchemaNewer when the goose ledger records a
+// migration above the highest one this build embeds. goose.Up returns nil for
+// such a database, so an older build would otherwise run silently against a
+// schema it does not know (#4503). It only reads, and runs before migrate and
+// the timestamp fence, so a refused database is left exactly as found.
+//
+// Only versions above the embedded head count. Real ledgers also hold versions
+// at or below it that this build lacks: 22 (shipped, then reverted), 45, 46, 50
+// and 51 (a foreign build recorded 40-51), 55-65 and 182-184 (renumbered branch
+// migrations), and anything merged out of order. The repairs below and
+// goose.WithAllowMissing already handle those, and refusing them would strand
+// installs that start today. The cost: migration IDs are creation timestamps,
+// so a newer build is detected only when its newest migration was created after
+// this build's newest one. A migration created earlier but merged later goes
+// undetected.
+func refuseNewerSchema(db *sql.DB, dbPath string) error {
+	var gooseTable int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`,
+	).Scan(&gooseTable); err != nil {
+		return errors.Errorf("inspect migration history: %w", err)
+	}
+	if gooseTable == 0 {
+		return nil
+	}
+	head, err := expectedMigrationVersion()
+	if err != nil {
+		return errors.Errorf("determine expected migration version: %w", err)
+	}
+	// A version counts as applied when its latest ledger row says so, the same
+	// rule the repairs below use.
+	var applied int64
+	if err := db.QueryRow(`
+SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version
+WHERE is_applied = 1
+  AND id IN (SELECT MAX(id) FROM goose_db_version GROUP BY version_id)`).Scan(&applied); err != nil {
+		return errors.Errorf("read applied migration version: %w", err)
+	}
+	if applied <= head {
+		return nil
+	}
+	return errors.Errorf(
+		"%w: %s has migration %d applied, but this build only includes migrations up to %d. "+
+			"A newer AO has already migrated this data directory: update AO, or point AO_DATA_DIR at a different directory. "+
+			"Developers switching branches can set AO_ALLOW_NEWER_SCHEMA=1 to open it anyway",
+		ErrSchemaNewer, dbPath, applied, head,
+	)
+}
+
+func migrate(db *sql.DB) (err error) {
 	gooseMu.Lock()
 	defer gooseMu.Unlock()
 	goose.SetBaseFS(migrationsFS)
 	goose.SetLogger(goose.NopLogger())
 	if err := goose.SetDialect("sqlite3"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+		return errors.Errorf("set goose dialect: %w", err)
 	}
+	migrations, err := goose.CollectMigrations("migrations", 0, goose.MaxVersion)
+	if err != nil {
+		return errors.Errorf("collect migrations: %w", err)
+	}
+	versions := make([]int64, len(migrations))
+	for i, migration := range migrations {
+		versions[i] = migration.Version
+	}
+	ctx := context.Background()
+	triggers, err := prepareTimestampSchemaMigration(ctx, db, versions)
+	if err != nil {
+		return errors.Errorf("prepare timestamp tracking for schema migrations: %w", err)
+	}
+	defer func() {
+		if restoreErr := restoreTimestampProgressTriggers(ctx, db, triggers); restoreErr != nil {
+			err = errors.Join(err, errors.Errorf("restore timestamp repair triggers: %w", restoreErr))
+		}
+	}()
 	if err := repairRenumberedAgentInstallJobsMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered agent-install-jobs migration history: %w", err)
+		return errors.Errorf("repair renumbered agent-install-jobs migration history: %w", err)
+	}
+	if err := repairRenumberedProviderSwitchingMigrationHistory(db); err != nil {
+		return errors.Errorf("repair renumbered provider-switching migration history: %w", err)
 	}
 	if err := repairRenumberedChatMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered chat migration history: %w", err)
+		return errors.Errorf("repair renumbered chat migration history: %w", err)
 	}
 	if err := repairRenumberedCueMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered cue migration history: %w", err)
+		return errors.Errorf("repair renumbered cue migration history: %w", err)
 	}
 	if err := repairRenumberedTaskProvisioningMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered task-provisioning migration history: %w", err)
+		return errors.Errorf("repair renumbered task-provisioning migration history: %w", err)
 	}
 	if err := repairRenumberedUsageCostMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered usage-cost migration history: %w", err)
+		return errors.Errorf("repair renumbered usage-cost migration history: %w", err)
+	}
+	if err := repairRenumberedUsageLimitMigrationHistory(db); err != nil {
+		return errors.Errorf("repair renumbered usage-limit migration history: %w", err)
+	}
+	if err := repairRenumberedComputerUseMigrationHistory(db); err != nil {
+		return errors.Errorf("repair renumbered computer-use migration history: %w", err)
 	}
 	if err := prepareCancelledConversationTurnsMigration(db); err != nil {
-		return fmt.Errorf("prepare cancelled conversation-turn migration: %w", err)
+		return errors.Errorf("prepare cancelled conversation-turn migration: %w", err)
 	}
 	if err := repairRenumberedCodexProfileMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered Codex profile migration history: %w", err)
+		return errors.Errorf("repair renumbered Codex profile migration history: %w", err)
 	}
 	if err := repairRenumberedAgentInventoryMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered agent-inventory migration history: %w", err)
+		return errors.Errorf("repair renumbered agent-inventory migration history: %w", err)
 	}
 	if err := prepareUsageCostMigration(db); err != nil {
-		return fmt.Errorf("prepare usage cost migration: %w", err)
+		return errors.Errorf("prepare usage cost migration: %w", err)
 	}
 	if err := prepareAutoInjectReviewMigration(db); err != nil {
-		return fmt.Errorf("prepare auto-inject-review migration: %w", err)
+		return errors.Errorf("prepare auto-inject-review migration: %w", err)
 	}
 	if err := preparePRCommentReviewIDMigration(db); err != nil {
-		return fmt.Errorf("prepare PR comment review-id migration: %w", err)
-	}
-	if err := repairRenumberedAgentSwitchMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered agent-switch migration history: %w", err)
+		return errors.Errorf("prepare PR comment review-id migration: %w", err)
 	}
 	if err := repairRenumberedPRReviewPartialMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered PR review-partial migration history: %w", err)
+		return errors.Errorf("repair renumbered PR review-partial migration history: %w", err)
 	}
 	if err := repairBurnedAutomationsMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair burned automations migration history: %w", err)
+		return errors.Errorf("repair burned automations migration history: %w", err)
 	}
 	if err := prepareBurnedSchemaRepairs(db); err != nil {
-		return fmt.Errorf("prepare burned schema repairs: %w", err)
+		return errors.Errorf("prepare burned schema repairs: %w", err)
 	}
 	if err := prepareReviewPerHarnessMigration(db); err != nil {
-		return fmt.Errorf("prepare review per-harness migration: %w", err)
+		return errors.Errorf("prepare review per-harness migration: %w", err)
 	}
 	if err := prepareBrowserVerifierMigration(db); err != nil {
-		return fmt.Errorf("prepare browser verifier migration: %w", err)
+		return errors.Errorf("prepare browser verifier migration: %w", err)
 	}
 	if err := prepareQueuedTurnPromotionMigration(db); err != nil {
-		return fmt.Errorf("prepare queued-turn promotion migration: %w", err)
+		return errors.Errorf("prepare queued-turn promotion migration: %w", err)
 	}
 	if err := prepareSessionReviewerAgentConfigMigration(db); err != nil {
-		return fmt.Errorf("prepare session reviewer agent-config migration: %w", err)
+		return errors.Errorf("prepare session reviewer agent-config migration: %w", err)
 	}
 	// Builds can advance a database past a migration that is added or
 	// renumbered later (notably across fast-moving Nightly releases). Apply
 	// those embedded migrations instead of permanently wedging daemon startup
 	// on goose's out-of-order-history guard.
 	if err := goose.Up(db, "migrations", goose.WithAllowMissing()); err != nil {
-		return fmt.Errorf("run migrations: %w", err)
+		return errors.Errorf("run migrations: %w", err)
 	}
 	return reconcileSchema(db)
+}
+
+const (
+	computerUseBranchMigrationVersion int64 = 20261021135126673
+	computerUseMigrationVersion       int64 = 20261023123504180
+)
+
+// repairRenumberedComputerUseMigrationHistory keeps development databases that
+// ran this branch before its app_settings.computer_use migration moved from
+// 20261021135126673 to 20261023123504180, after main's migrations. Such a
+// database has the column and a receipt under the old number; the receipt
+// moves to the new number so goose does not add the column twice.
+func repairRenumberedComputerUseMigrationHistory(db *sql.DB) error {
+	var gooseTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil {
+		return err
+	}
+	if gooseTable == 0 {
+		return nil
+	}
+	var column int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('app_settings') WHERE name = 'computer_use'`).Scan(&column); err != nil {
+		return err
+	}
+	if column == 0 {
+		return nil
+	}
+	_, err := db.Exec(`UPDATE goose_db_version SET version_id = ?
+WHERE version_id = ? AND NOT EXISTS (SELECT 1 FROM goose_db_version WHERE version_id = ?)`,
+		computerUseMigrationVersion, computerUseBranchMigrationVersion, computerUseMigrationVersion)
+	return err
+}
+
+const (
+	usageLimitMigrationVersion      int64 = 20261019220421171
+	usageLimitResetMigrationVersion int64 = 20261019220421514
+)
+
+// Adopt identifiable quota previews without skipping main's unrelated 0213/0214.
+// Foreign 0201 receipts remain intact; collided quota receipts move with their schema.
+func repairRenumberedUsageLimitMigrationHistory(db *sql.DB) error {
+	var gooseTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil {
+		return err
+	}
+	if gooseTable == 0 {
+		return nil
+	}
+	var legacyApplied, previewApplied, canonicalApplied int
+	if err := db.QueryRow(`
+SELECT COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id = 201 ORDER BY id DESC LIMIT 1), 0),
+       COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id = 213 ORDER BY id DESC LIMIT 1), 0),
+       COALESCE((SELECT is_applied FROM goose_db_version WHERE version_id = ? ORDER BY id DESC LIMIT 1), 0)`,
+		usageLimitMigrationVersion).Scan(&legacyApplied, &previewApplied, &canonicalApplied); err != nil {
+		return err
+	}
+	if legacyApplied != 1 && previewApplied != 1 {
+		return nil
+	}
+	var quotaShape int
+	if err := db.QueryRow(`
+SELECT (SELECT COUNT(*) FROM pragma_table_info('conversation_turns')
+        WHERE (name = 'usage_limit_resets_at' AND upper(type) = 'TIMESTAMP' AND "notnull" = 0)
+           OR (name = 'usage_limit_auto_resume' AND upper(type) = 'INTEGER' AND "notnull" = 1 AND dflt_value = '0')
+           OR (name = 'usage_limit_resume_error' AND upper(type) = 'TEXT' AND "notnull" = 1 AND dflt_value = quote('')))
+     + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
+        AND name = 'conversation_turns_auto_resume' AND tbl_name = 'conversation_turns'
+        AND instr(sql, 'usage_limit_resets_at') > 0 AND instr(sql, 'usage_limit_auto_resume = 1') > 0)
+     + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'
+        AND name = 'conversation_turns_auto_resume_cdc_update' AND tbl_name = 'conversation_turns'
+        AND instr(sql, 'usage_limit_auto_resume') > 0 AND instr(sql, 'usage_limit_resume_error') > 0
+        AND instr(sql, 'INSERT INTO change_log') > 0)`).Scan(&quotaShape); err != nil {
+		return err
+	}
+	if quotaShape != 5 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// A quota-shaped preview with no stale-binary columns owns the old 0213
+	// receipt. Relocate it so Goose can apply main's shipped 0213 normally.
+	moved, err := tx.Exec(`UPDATE goose_db_version SET version_id = ? WHERE version_id = 213
+AND NOT EXISTS (SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'stale_binary_since')`, usageLimitMigrationVersion)
+	if err != nil {
+		return err
+	}
+	n, err := moved.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if canonicalApplied != 1 && n == 0 {
+		if _, err := tx.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, usageLimitMigrationVersion); err != nil {
+			return err
+		}
+	}
+	// The deadline CDC body identifies quota's old 0214; main's receipt is
+	// retained when its version-refresh column is present.
+	if _, err := tx.Exec(`UPDATE goose_db_version SET version_id = ? WHERE version_id = 214
+AND NOT EXISTS (SELECT 1 FROM pragma_table_info('app_settings') WHERE name = 'version_refresh')
+AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger'
+ AND name = 'conversation_turns_auto_resume_cdc_update'
+ AND instr(sql, 'OLD.usage_limit_resets_at IS NOT NEW.usage_limit_resets_at') > 0)`, usageLimitResetMigrationVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // repairRenumberedCueMigrationHistory preserves preview Cue databases that
@@ -1201,6 +1498,57 @@ func quoteSQLiteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
+// providerSwitchingVersion is the provider switching migration's version.
+const providerSwitchingVersion = 20261020131539535
+
+// repairRenumberedProviderSwitchingMigrationHistory moves a database that ran
+// provider switching under an earlier number in this branch's preview builds
+// to its version. It would otherwise apply the migration again,
+// and those numbers are left for main. The migration's table tells this
+// branch's entry apart from another migration that took the number.
+func repairRenumberedProviderSwitchingMigrationHistory(db *sql.DB) error {
+	var gooseTable, turnsTable, applied int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil || gooseTable == 0 {
+		return err
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_terminal_turns'`).Scan(&turnsTable); err != nil || turnsTable == 0 {
+		return err
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE version_id = ? AND is_applied = 1`, providerSwitchingVersion).Scan(&applied); err != nil || applied != 0 {
+		return err
+	}
+	// Earlier builds also used 0196, 0199 and 0200, which main has since
+	// taken. Those count as this migration's only while main's own schema for
+	// that number is absent; goose then applies main's file, as it is missing.
+	for _, old := range []struct {
+		version int64
+		mainHas string
+	}{
+		{version: 201}, {version: 216},
+		{196, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_artifact_versions'`},
+		{199, `SELECT COUNT(*) FROM pragma_table_info('conversation_messages') WHERE name = 'continuation'`},
+		{200, `SELECT COUNT(*) FROM pragma_table_info('session_artifact_versions') WHERE name = 'source'`},
+	} {
+		if old.mainHas != "" {
+			var present int
+			if err := db.QueryRow(old.mainHas).Scan(&present); err != nil {
+				return err
+			}
+			if present != 0 {
+				continue
+			}
+		}
+		res, err := db.Exec(`UPDATE goose_db_version SET version_id = ? WHERE version_id = ? AND is_applied = 1`, providerSwitchingVersion, old.version)
+		if err != nil {
+			return err
+		}
+		if moved, err := res.RowsAffected(); err != nil || moved > 0 {
+			return err
+		}
+	}
+	return nil
+}
+
 // repairRenumberedChatMigrationHistory preserves databases opened by this
 // feature branch before its Chat migrations moved from 0052-0065 to 0066-0079.
 // The files are byte-for-byte identical after the rename, so recording the new
@@ -1491,6 +1839,19 @@ SELECT (SELECT COUNT(*) FROM sqlite_master
 	if kimiUsageShape == 2 {
 		return nil
 	}
+	var openUsageShape int
+	if err := db.QueryRow(`
+SELECT (SELECT COUNT(*) FROM sqlite_master
+        WHERE type = 'table' AND name = 'usage_bindings'
+          AND instr(COALESCE(sql, ''), 'trim(harness)') > 0)
+     + (SELECT COUNT(*) FROM sqlite_master
+        WHERE type = 'table' AND name = 'usage_sources'
+          AND instr(COALESCE(sql, ''), 'trim(kind)') > 0)`).Scan(&openUsageShape); err != nil {
+		return err
+	}
+	if openUsageShape == 2 {
+		return nil
+	}
 
 	_, err := db.Exec(`DELETE FROM goose_db_version WHERE version_id = 117`)
 	return err
@@ -1579,128 +1940,6 @@ SELECT COALESCE((
 	}
 	if _, err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = ?`, collidedVersion); err != nil {
 		return err
-	}
-	return tx.Commit()
-}
-
-// repairRenumberedAgentSwitchMigrationHistory preserves databases opened by
-// earlier revisions of this feature branch. Agent switching first occupied
-// 0080/0081, later 0081/0082, and briefly 0083/0084; main now owns 0080
-// through 0084. Remap the physically present switching schema to the
-// consolidated 0085, then release only the main migration numbers whose
-// schema effects are still absent.
-func repairRenumberedAgentSwitchMigrationHistory(db *sql.DB) error {
-	var gooseTable, agentSwitchTable int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`,
-	).Scan(&gooseTable); err != nil {
-		return err
-	}
-	if gooseTable == 0 {
-		return nil
-	}
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_switches'`,
-	).Scan(&agentSwitchTable); err != nil {
-		return err
-	}
-	if agentSwitchTable == 0 {
-		return nil
-	}
-
-	reviewUpgraded, err := reviewHasSessionHarnessUnique(db)
-	if err != nil {
-		return err
-	}
-
-	var browserVerifierColumn, primeHarnessShape, reconciledKimchiPrimeHarnessShape, autoInjectReviewColumn int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'browser_capability_verifier'`,
-	).Scan(&browserVerifierColumn); err != nil {
-		return err
-	}
-	if err := db.QueryRow(`
-SELECT COUNT(*)
-FROM sqlite_master
-WHERE type = 'table'
-  AND name = 'sessions'
-  AND instr(COALESCE(sql, ''), '''prime-agent''') > 0`).Scan(&primeHarnessShape); err != nil {
-		return err
-	}
-	if err := db.QueryRow(`
-SELECT COUNT(*)
-FROM sqlite_master
-WHERE type = 'table'
-  AND name = 'sessions'
-  AND instr(COALESCE(sql, ''), '''kimchi''') > 0
-  AND instr(COALESCE(sql, ''), '''prime-agent''') > 0`).Scan(&reconciledKimchiPrimeHarnessShape); err != nil {
-		return err
-	}
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'auto_inject_review'`,
-	).Scan(&autoInjectReviewColumn); err != nil {
-		return err
-	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	// Earlier feature builds split finalized-handoff storage into 0084, while
-	// still earlier builds only had the base switching table. Repair either
-	// shape before recording the now-consolidated 0085 as applied. The status is
-	// deliberately not inferred from retained paths: old rows remain unknown.
-	for _, column := range []struct {
-		name string
-		ddl  string
-	}{
-		{name: "final_handoff_path", ddl: `ALTER TABLE agent_switches ADD COLUMN final_handoff_path TEXT NOT NULL DEFAULT ''`},
-		{name: "final_handoff_hash", ddl: `ALTER TABLE agent_switches ADD COLUMN final_handoff_hash TEXT NOT NULL DEFAULT ''`},
-		{name: "source_transcript_status", ddl: `ALTER TABLE agent_switches ADD COLUMN source_transcript_status TEXT NOT NULL DEFAULT 'not_attempted' CHECK (source_transcript_status IN ('not_attempted', 'available', 'unavailable'))`},
-		{name: "semantic_handoff_included", ddl: `ALTER TABLE agent_switches ADD COLUMN semantic_handoff_included INTEGER NOT NULL DEFAULT 0 CHECK (semantic_handoff_included IN (0, 1))`},
-	} {
-		var present int
-		if err := tx.QueryRow(
-			`SELECT COUNT(*) FROM pragma_table_info('agent_switches') WHERE name = ?`, column.name,
-		).Scan(&present); err != nil {
-			return err
-		}
-		if present == 0 {
-			if _, err := tx.Exec(column.ddl); err != nil {
-				return err
-			}
-		}
-	}
-
-	var applied85 int
-	if err := tx.QueryRow(`
-SELECT COALESCE((
-    SELECT is_applied FROM goose_db_version
-	WHERE version_id = 85 ORDER BY id DESC LIMIT 1
-), 0)`).Scan(&applied85); err != nil {
-		return err
-	}
-	if applied85 == 0 {
-		if _, err := tx.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (85, 1)`); err != nil {
-			return err
-		}
-	}
-
-	for version, mainEffectPresent := range map[int64]bool{
-		80: reviewUpgraded,
-		81: browserVerifierColumn != 0,
-		82: primeHarnessShape != 0,
-		83: reconciledKimchiPrimeHarnessShape != 0,
-		84: autoInjectReviewColumn != 0,
-	} {
-		if mainEffectPresent {
-			continue
-		}
-		if _, err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = ?`, version); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -2015,7 +2254,40 @@ BEGIN
 	// this column, so repair field databases that recorded 0132 without adding it.
 	{version: 132, table: "conversations", column: "opencode_mode",
 		addDDL: `ALTER TABLE conversations ADD COLUMN opencode_mode TEXT NOT NULL DEFAULT ''`},
+	// The Mastra development branch previously used 0213 for its harness
+	// constraint. Preserve that ledger while restoring main's physical 0213
+	// effects before later migrations and generated session reads execute.
+	{version: 213, table: "sessions", column: "stale_binary_since",
+		addDDL: `ALTER TABLE sessions ADD COLUMN stale_binary_since TIMESTAMP`},
+	{version: 213, table: "sessions", column: "stale_binary_version",
+		addDDL: `ALTER TABLE sessions ADD COLUMN stale_binary_version TEXT NOT NULL DEFAULT ''`},
+	{version: 213, table: "sessions", column: "stale_binary_launch",
+		addDDL: `ALTER TABLE sessions ADD COLUMN stale_binary_launch TEXT NOT NULL DEFAULT ''`},
+	{version: 213, table: "sessions", column: "stale_binary_switch_failed_at",
+		addDDL:  `ALTER TABLE sessions ADD COLUMN stale_binary_switch_failed_at TIMESTAMP`,
+		postAdd: []string{staleBinaryCDCTrigger}},
+	// 0199_conversation_message_continuation.sql. Fork builds recorded 199 for
+	// another migration first, and generated message reads select this column.
+	{version: 199, table: "conversation_messages", column: "continuation",
+		addDDL: `ALTER TABLE conversation_messages ADD COLUMN continuation INTEGER NOT NULL DEFAULT 0 CHECK (continuation IN (0, 1))`},
 }
+
+// staleBinaryCDCTrigger is 0213's change_log trigger. Its columns are each
+// added by their own statement, so a stop between the last ALTER and this
+// trigger leaves every column present and the trigger missing; reconcileSchema
+// therefore recreates it whenever all four columns exist.
+const staleBinaryCDCTrigger = `CREATE TRIGGER IF NOT EXISTS sessions_stale_binary_cdc_update
+AFTER UPDATE OF stale_binary_since, stale_binary_launch, stale_binary_switch_failed_at ON sessions
+WHEN OLD.stale_binary_since IS NOT NEW.stale_binary_since
+    OR OLD.stale_binary_launch IS NOT NEW.stale_binary_launch
+    OR OLD.stale_binary_switch_failed_at IS NOT NEW.stale_binary_switch_failed_at
+BEGIN
+    INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
+    VALUES (NEW.project_id, NEW.id, 'session_updated',
+        json_object('id', NEW.id, 'conversationId',
+            (SELECT id FROM conversations WHERE current_session_id = NEW.id LIMIT 1)),
+        CURRENT_TIMESTAMP);
+END`
 
 // reconcileSchema verifies that the columns in schemaRepairs physically exist
 // and replays the skipped migration's effects for any that are missing. It is
@@ -2029,21 +2301,31 @@ func reconcileSchema(db *sql.DB) error {
 		if err := db.QueryRow(
 			`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, rc.table, rc.column,
 		).Scan(&count); err != nil {
-			return fmt.Errorf("schema verification: inspect %s.%s: %w", rc.table, rc.column, err)
+			return errors.Errorf("schema verification: inspect %s.%s: %w", rc.table, rc.column, err)
 		}
 		if count > 0 {
 			continue
 		}
 		if _, err := db.Exec(rc.addDDL); err != nil {
-			return fmt.Errorf(
+			return errors.Errorf(
 				"schema repair: %s.%s is missing (a burned goose version skipped the migration that adds it, see #3475) and could not be added: %w",
 				rc.table, rc.column, err,
 			)
 		}
 		for _, stmt := range rc.postAdd {
 			if _, err := db.Exec(stmt); err != nil {
-				return fmt.Errorf("schema repair: replay skipped migration effects for %s.%s: %w", rc.table, rc.column, err)
+				return errors.Errorf("schema repair: replay skipped migration effects for %s.%s: %w", rc.table, rc.column, err)
 			}
+		}
+	}
+	var staleBinaryColumns int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN
+		('stale_binary_since', 'stale_binary_version', 'stale_binary_launch', 'stale_binary_switch_failed_at')`).Scan(&staleBinaryColumns); err != nil {
+		return errors.Errorf("schema verification: inspect stale-binary columns: %w", err)
+	}
+	if staleBinaryColumns == 4 {
+		if _, err := db.Exec(staleBinaryCDCTrigger); err != nil {
+			return errors.Errorf("schema repair: restore sessions_stale_binary_cdc_update: %w", err)
 		}
 	}
 	if err := reconcileHarnessConstraint(db); err != nil {
@@ -2055,10 +2337,10 @@ func reconcileSchema(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'revision'),
 		(SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'sessions' AND name = 'sessions_revision_update')`).Scan(&revisionColumn, &revisionTrigger); err != nil {
-		return fmt.Errorf("schema verification: inspect session revision fence: %w", err)
+		return errors.Errorf("schema verification: inspect session revision fence: %w", err)
 	}
 	if revisionColumn > 0 && revisionTrigger != 1 {
-		return errors.New("schema verification: sessions_revision_update trigger is missing; restore the session revision trigger before starting AO")
+		return errors.New("schema verification: sessions_revision_update trigger is missing; restore the session revision trigger before starting Orchestrator")
 	}
 	return nil
 }
@@ -2095,8 +2377,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if err := db.QueryRow(
 		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`,
 	).Scan(&schema); err != nil {
-		return fmt.Errorf("schema verification: inspect sessions harness constraint: %w", err)
+		return errors.Errorf("schema verification: inspect sessions harness constraint: %w", err)
 	}
+	needsNativeAssistant := !strings.Contains(schema, "'hermes'")
 	needsMuse := !strings.Contains(schema, "'muse'")
 	needsKimchi := !strings.Contains(schema, "'kimchi'")
 	needsPrimeAgent := !strings.Contains(schema, "'prime-agent'")
@@ -2107,12 +2390,83 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsMiMo := !strings.Contains(schema, "'mimo-code'")
 	needsDeepSeek := !strings.Contains(schema, "'deepseek-harness'")
 	needsOpenHands := !strings.Contains(schema, "'openhands'")
+	needsDockerAgent := !strings.Contains(schema, "'docker-agent'")
+	needsFX := !strings.Contains(schema, "'fx'")
+	needsOpenCodeV2 := !strings.Contains(schema, "'opencode-v2'")
+	needsMemcode := !strings.Contains(schema, "'memcode'")
 	needsCommandCode := !strings.Contains(schema, "'command-code'")
-	if !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode {
+	needsStakpak := !strings.Contains(schema, "'stakpak'")
+	needsMiniMaxCode := !strings.Contains(schema, "'minimax-code'")
+	needsOpenInterpreter := !strings.Contains(schema, "'open-interpreter'")
+	needsTau := !strings.Contains(schema, "'tau'")
+	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
+	if !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
-		return fmt.Errorf("schema repair: enable writable_schema for sessions harness constraint: %w", err)
+		return errors.Errorf("schema repair: enable writable_schema for sessions harness constraint: %w", err)
+	}
+	if !needsNativeAssistant {
+		// Older constraints need exact historical repairs. Temporarily remove
+		// Hermes wherever it appears before the final fake entry, apply those
+		// repairs, then append Hermes below without removing later harnesses.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''hermes'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Hermes constraint: %w", err)
+		}
+		needsNativeAssistant = true
+	}
+	if !needsStakpak {
+		// Stakpak's migration also inserts it before 'fake', so remove it the
+		// same way before the exact repairs and append it again below.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''stakpak'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Stakpak constraint: %w", err)
+		}
+		needsStakpak = true
+	}
+	if !needsDockerAgent {
+		// Docker Agent must stay last before 'fake' (its migration's Down
+		// anchors on "'docker-agent', 'fake'))"), but the appends below would
+		// land after it. Remove it the same way and append it again last.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''docker-agent'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Docker Agent constraint: %w", err)
+		}
+		needsDockerAgent = true
+	}
+	if !needsMiniMaxCode {
+		// MiniMax Code's migration runs after Docker Agent's, so it is last
+		// before 'fake' on a fresh database. Remove it the same way and append
+		// it again after Docker Agent.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''minimax-code'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize MiniMax Code constraint: %w", err)
+		}
+		needsMiniMaxCode = true
+	}
+	if !needsOpenInterpreter {
+		// Open Interpreter's migration runs after MiniMax Code's, so it is last
+		// before 'fake' on a fresh database. Remove it the same way and append
+		// it again after MiniMax Code.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''open-interpreter'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Open Interpreter constraint: %w", err)
+		}
+		needsOpenInterpreter = true
+	}
+	if !needsTau {
+		// Tau's migration runs after Open Interpreter's, so it is last before
+		// 'fake' on a fresh database. Remove it the same way and append it
+		// again after Open Interpreter.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''tau'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Tau constraint: %w", err)
+		}
+		needsTau = true
+	}
+	if !needsMastraCode {
+		// Mastra Code's migration runs after Tau's, so it is last before
+		// 'fake' on a fresh database. Remove it the same way and append it
+		// again after Tau.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''mastra-code'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize Mastra Code constraint: %w", err)
+		}
+		needsMastraCode = true
 	}
 	type replacement struct {
 		old string
@@ -2222,6 +2576,43 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		// without Command Code, so anchor there instead of enumerating shapes.
 		repairs = append(repairs, replacement{"'fake'))", "'command-code', 'fake'))"})
 	}
+	// Append only after the exact legacy recognizers have repaired older lists.
+	if needsFX {
+		repairs = append(repairs, replacement{"'fake'))", "'fx', 'fake'))"})
+	}
+	if needsOpenCodeV2 {
+		repairs = append(repairs, replacement{"'fake'))", "'opencode-v2', 'fake'))"})
+	}
+	// Add the new harness only after exact historical variants are repaired.
+	if needsNativeAssistant {
+		repairs = append(repairs, replacement{"'fake'))", "'hermes', 'fake'))"})
+	}
+	if needsMemcode {
+		repairs = append(repairs, replacement{"'fake'))", "'memcode', 'fake'))"})
+	}
+	if needsStakpak {
+		repairs = append(repairs, replacement{"'fake'))", "'stakpak', 'fake'))"})
+	}
+	// Docker Agent comes last, matching the migration order of a fresh database.
+	if needsDockerAgent {
+		repairs = append(repairs, replacement{"'fake'))", "'docker-agent', 'fake'))"})
+	}
+	// MiniMax Code's migration runs after Docker Agent's, so it follows it.
+	if needsMiniMaxCode {
+		repairs = append(repairs, replacement{"'fake'))", "'minimax-code', 'fake'))"})
+	}
+	// Open Interpreter's migration runs after MiniMax Code's, so it follows it.
+	if needsOpenInterpreter {
+		repairs = append(repairs, replacement{"'fake'))", "'open-interpreter', 'fake'))"})
+	}
+	// Tau's migration runs after Open Interpreter's, so it follows it.
+	if needsTau {
+		repairs = append(repairs, replacement{"'fake'))", "'tau', 'fake'))"})
+	}
+	// Mastra Code's migration runs after Tau's, so it follows it.
+	if needsMastraCode {
+		repairs = append(repairs, replacement{"'fake'))", "'mastra-code', 'fake'))"})
+	}
 	for _, r := range repairs {
 		if _, err := db.Exec(
 			`UPDATE sqlite_master
@@ -2230,49 +2621,73 @@ WHERE type = 'table' AND name = 'sessions'`,
 			r.old,
 			r.new,
 		); err != nil {
-			return fmt.Errorf("schema repair: widen sessions harness constraint: %w", err)
+			return errors.Errorf("schema repair: widen sessions harness constraint: %w", err)
 		}
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = RESET`); err != nil {
-		return fmt.Errorf("schema repair: reparse sessions harness constraint: %w", err)
+		return errors.Errorf("schema repair: reparse sessions harness constraint: %w", err)
 	}
 	if err := db.QueryRow(
 		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`,
 	).Scan(&schema); err != nil {
-		return fmt.Errorf("schema verification: inspect repaired sessions harness constraint: %w", err)
+		return errors.Errorf("schema verification: inspect repaired sessions harness constraint: %w", err)
 	}
 	if !strings.Contains(schema, "'muse'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Muse and did not match known pre-Muse schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Muse and did not match known pre-Muse schema")
 	}
 	if !strings.Contains(schema, "'kimchi'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Kimchi and did not match known pre-Kimchi schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Kimchi and did not match known pre-Kimchi schema")
 	}
 	if !strings.Contains(schema, "'prime-agent'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Prime Agent and did not match known pre-Prime-Agent schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Prime Agent and did not match known pre-Prime-Agent schema")
 	}
 	if !strings.Contains(schema, "'omp'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing OMP and did not match known pre-OMP schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing OMP and did not match known pre-OMP schema")
 	}
 	if !strings.Contains(schema, "'gemini'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Gemini and did not match known pre-Gemini schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Gemini and did not match known pre-Gemini schema")
 	}
 	if !strings.Contains(schema, "'unreal-agent'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Unreal Agent and did not match known pre-Unreal-Agent schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Unreal Agent and did not match known pre-Unreal-Agent schema")
 	}
 	if !strings.Contains(schema, "'mimo-code'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema")
 	}
 	if !strings.Contains(schema, "'deepseek-harness'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing DeepSeek Harness and did not match known pre-DeepSeek schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing DeepSeek Harness and did not match known pre-DeepSeek schema")
 	}
 	if !strings.Contains(schema, "'codewhale'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Codewhale")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Codewhale")
 	}
 	if !strings.Contains(schema, "'openhands'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing OpenHands and did not match known pre-OpenHands schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing OpenHands and did not match known pre-OpenHands schema")
+	}
+	if !strings.Contains(schema, "'memcode'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Memcode and did not match known pre-Memcode schema")
+	}
+	if !strings.Contains(schema, "'minimax-code'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing MiniMax Code and did not match known pre-MiniMax-Code schema")
+	}
+	if !strings.Contains(schema, "'docker-agent'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Docker Agent")
 	}
 	if !strings.Contains(schema, "'command-code'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Command Code and did not match known pre-Command-Code schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Command Code and did not match known pre-Command-Code schema")
+	}
+	if !strings.Contains(schema, "'hermes'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing hermes")
+	}
+	if !strings.Contains(schema, "'stakpak'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Stakpak")
+	}
+	if !strings.Contains(schema, "'open-interpreter'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Open Interpreter")
+	}
+	if !strings.Contains(schema, "'tau'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Tau")
+	}
+	if !strings.Contains(schema, "'mastra-code'") {
+		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-import { CheckCircle2, TriangleAlert, XCircle } from "lucide-react";
+import { CheckCircle2, TriangleAlert, XCircle } from "@/components/app-icons";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
@@ -74,10 +74,10 @@ export function SystemRequirementsChecklist({
 
 function RequirementGlyph({ requirement }: { requirement: SystemRequirement }) {
 	if (requirement.satisfied) {
-		return <CheckCircle2 className="mt-0.5 size-icon-base shrink-0 text-success" aria-hidden="true" />;
+		return <CheckCircle2 className="mt-0.5 size-icon-md shrink-0 text-success" aria-hidden="true" />;
 	}
 	if (requirement.required) {
-		return <XCircle className="mt-0.5 size-icon-base shrink-0 text-destructive" aria-hidden="true" />;
+		return <XCircle className="mt-0.5 size-icon-md shrink-0 text-destructive" aria-hidden="true" />;
 	}
-	return <TriangleAlert className="mt-0.5 size-icon-base shrink-0 text-warning" aria-hidden="true" />;
+	return <TriangleAlert className="mt-0.5 size-icon-md shrink-0 text-warning" aria-hidden="true" />;
 }

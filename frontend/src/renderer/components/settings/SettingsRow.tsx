@@ -1,7 +1,8 @@
-import { Pencil, type LucideIcon } from "lucide-react";
+import { Pencil, type AppIcon } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
+import { Pressable } from "../ui/pressable";
 
 function SettingsRowLabel({
 	icon: Icon,
@@ -9,7 +10,7 @@ function SettingsRowLabel({
 	label,
 	description,
 }: {
-	icon?: LucideIcon;
+	icon?: AppIcon;
 	leading?: ReactNode;
 	label: ReactNode;
 	description?: ReactNode;
@@ -19,18 +20,21 @@ function SettingsRowLabel({
 	) : null;
 	if (description === undefined) {
 		return (
-			<div className="flex min-w-0 flex-1 items-center gap-(--size-settings-row-icon-gap)">
+			<div className="flex min-w-0 flex-1 items-center gap-(--size-settings-row-icon-gap)" data-telemetry-zone="settings.row_label">
 				{lead}
-				{Icon ? <Icon className="size-icon-lg shrink-0 text-settings-muted" aria-hidden="true" /> : null}
+				{Icon ? <Icon className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" /> : null}
 				<span className="min-w-0 truncate text-sm leading-5 text-settings-label">{label}</span>
 			</div>
 		);
 	}
 	return (
-		<div className="flex min-w-0 flex-1 items-start gap-(--size-settings-row-icon-gap)">
+		<div className="flex min-w-0 flex-1 items-start gap-(--size-settings-row-icon-gap)" data-telemetry-zone="settings.row_label">
 			{lead}
-			{Icon ? <Icon className="mt-0.5 size-icon-lg shrink-0 text-settings-muted" aria-hidden="true" /> : null}
-			<div className="min-w-0">
+			{Icon ? <Icon className="mt-[2.5px] size-icon-md shrink-0 text-settings-muted" aria-hidden="true" /> : null}
+			{/* flex-1: the column takes the width up to the control, so a full-width
+			    child (the Updates progress track) spans it instead of shrink-wrapping
+			    to the longest text line. */}
+			<div className="min-w-0 flex-1">
 				<div className="text-sm leading-5 text-settings-label">{label}</div>
 				<div className="mt-0.5 text-pretty text-control leading-4 text-settings-muted">{description}</div>
 			</div>
@@ -65,7 +69,7 @@ export function SettingsRow({
 	className,
 	...rowProps
 }: Omit<ComponentPropsWithoutRef<"div">, "children"> & {
-	icon?: LucideIcon;
+	icon?: AppIcon;
 	leading?: ReactNode;
 	label: ReactNode;
 	description?: ReactNode;
@@ -74,6 +78,7 @@ export function SettingsRow({
 }) {
 	return (
 		<div
+			data-telemetry-zone="settings.row"
 			{...rowProps}
 			className={cn(
 				"settings-row-bar",
@@ -149,8 +154,7 @@ export function SettingsInlineInput({
 
 	if (!editing) {
 		return (
-			<button
-				type="button"
+			<Pressable
 				className={cn("settings-inline-edit-trigger", className)}
 				aria-label={t("settings.field.edit", { label })}
 				onClick={() => setEditing(true)}
@@ -159,7 +163,7 @@ export function SettingsInlineInput({
 					{value || placeholder}
 				</span>
 				<Pencil className="settings-inline-edit-icon" aria-hidden="true" />
-			</button>
+			</Pressable>
 		);
 	}
 
@@ -188,7 +192,7 @@ export function SettingsInputRow({
 	onCancel,
 	placeholder,
 }: {
-	icon?: LucideIcon;
+	icon?: AppIcon;
 	label: string;
 	id: string;
 	value: string;

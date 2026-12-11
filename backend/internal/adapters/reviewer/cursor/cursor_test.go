@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -68,7 +70,7 @@ func TestReviewCommandBuildsPersistentInteractiveInvocation(t *testing.T) {
 		t.Fatalf("ReviewCommand: %v", err)
 	}
 
-	wantPrompt := "Read and follow the AO reviewer role in `/ao/prompts/reviewer/system.md`, then complete the AO review task in `/ao/prompts/reviewer/requests/batch-1/run-1/task.md`."
+	wantPrompt := "Read and follow the Orchestrator reviewer role in `/ao/prompts/reviewer/system.md`, then complete the AO review task in `/ao/prompts/reviewer/requests/batch-1/run-1/task.md`."
 	want := []string{
 		"cursor-agent", "--trust",
 		"--add-dir", "/ao/prompts/reviewer",
@@ -605,4 +607,8 @@ func slicesContain(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	errorstest.RequireOriginStack(t, validateMCPServerIDs([]string{""}), "adapters/reviewer/cursor")
 }

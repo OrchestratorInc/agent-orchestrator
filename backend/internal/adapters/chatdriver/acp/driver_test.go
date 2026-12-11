@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -513,6 +514,64 @@ detachEvents:
 	}
 }
 
+func TestPersistentACPResumeRestoresAvailableCommands(t *testing.T) {
+	initialize, err := json.Marshal(acpsdk.InitializeResponse{
+		ProtocolVersion: acpsdk.ProtocolVersionNumber,
+		AgentCapabilities: acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, host := net.Pipe()
+	t.Cleanup(func() { _ = host.Close() })
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+		},
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "fake"}, nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: daemon, Stdout: daemon, Reconnected: true,
+			ACPState: &persistenthost.ACPState{
+				InitializeResult: initialize, SessionResult: session, SessionID: "provider-session",
+				AvailableCommands: json.RawMessage(`[{"name":"compact","description":"Compact"},{"name":"review","description":"Review the diff","input":{"hint":"scope"}}]`),
+			},
+		}, nil
+	}
+
+	opened, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	conv := opened.(*conversation)
+	t.Cleanup(func() { _ = conv.Close() })
+
+	skills, err := conv.ListSkills(context.Background())
+	if err != nil {
+		t.Fatalf("ListSkills: %v", err)
+	}
+	if len(skills) != 2 || skills[0].Name != "compact" || skills[1].Name != "review" || skills[1].InputHint != "scope" {
+		t.Fatalf("reattached skills = %#v", skills)
+	}
+	capabilities := conv.Capabilities()
+	if !capabilities[ports.ChatCapabilitySkills] || !capabilities[ports.ChatCapabilityCompaction] {
+		t.Fatalf("reattached capabilities = %#v", capabilities)
+	}
+}
+
 func TestPersistentACPResumeAdoptsLivePromptWithoutSecondSetup(t *testing.T) {
 	initialize, err := json.Marshal(acpsdk.InitializeResponse{
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,
@@ -774,6 +833,9 @@ func TestPersistentACPReconnectAcknowledgesAlreadyCommittedPrompt(t *testing.T) 
 
 type fakeAgent struct {
 	conn *acpsdk.AgentSideConnection
+	// wire is the agent's end of the connection, for a frame the SDK will not
+	// send, such as a notification whose method has no "_" prefix.
+	wire io.Writer
 
 	mu                sync.Mutex
 	initParams        acpsdk.InitializeRequest
@@ -792,6 +854,7 @@ type fakeAgent struct {
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
+	blockResume       bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -813,6 +876,8 @@ type fakeAgent struct {
 	cancelErr           error
 	cancelCalls         int
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
+	// agentInfo, when set, is reported as the handshake's agentInfo.
+	agentInfo           *acpsdk.Implementation
 	mode                string
 	modeNotFound        bool // SetSessionMode returns -32601
 	modeRequiresOption  SessionOption
@@ -821,6 +886,7 @@ type fakeAgent struct {
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	newModes            *acpsdk.SessionModeState
 	setConfig           []acpsdk.SessionConfigOption
 	setCalls            int
 	steering            bool
@@ -830,6 +896,11 @@ type fakeAgent struct {
 	steerOut            string
 	steerMethodNotFound bool // HandleExtensionMethod returns -32601 for steering
 	steerExtensionErr   error
+	// extension, when set, answers every agent extension method instead of
+	// the default _session/steering handler.
+	extension func(method string, raw json.RawMessage) (any, error)
+	// initMeta, when set, replaces the initialize response's top-level _meta.
+	initMeta map[string]any
 }
 
 type legacyKimiAgent struct {
@@ -842,6 +913,10 @@ type legacyKimiAgent struct {
 	mode               string
 	modeCalls          int
 	configCalls        int
+	// acceptConfig makes session/set_config_option succeed and record the
+	// applied value in configs instead of answering method-not-found.
+	acceptConfig bool
+	configs      map[string]string
 }
 
 func fakeLegacyKimiSpawn(agent *legacyKimiAgent) spawnFunc {
@@ -887,7 +962,7 @@ func serveLegacyKimi(agent *legacyKimiAgent, in io.Reader, out io.Writer) {
 					"sessionCapabilities": map[string]any{"resume": map[string]any{}},
 				},
 			}
-		case "session/new":
+		case "session/new", "session/resume":
 			currentModel := agent.currentModel
 			availableModels := agent.availableModels
 			if currentModel == "" {
@@ -941,10 +1016,23 @@ func serveLegacyKimi(agent *legacyKimiAgent, in io.Reader, out io.Writer) {
 			agent.modeCalls++
 			agent.mu.Unlock()
 		case "session/set_config_option":
+			var params struct {
+				ConfigID string `json:"configId"`
+				Value    any    `json:"value"`
+			}
+			_ = json.Unmarshal(request.Params, &params)
 			agent.mu.Lock()
 			agent.configCalls++
+			if agent.acceptConfig {
+				if agent.configs == nil {
+					agent.configs = make(map[string]string)
+				}
+				agent.configs[params.ConfigID] = fmt.Sprint(params.Value)
+				result = map[string]any{"configOptions": []any{}}
+			} else {
+				responseError = map[string]any{"code": -32601, "message": "Method not found"}
+			}
 			agent.mu.Unlock()
-			responseError = map[string]any{"code": -32601, "message": "Method not found"}
 		default:
 			responseError = map[string]any{"code": -32601, "message": "Method not found"}
 		}
@@ -973,6 +1061,7 @@ func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeReques
 	a.initParams = params
 	initErr := a.initErr
 	caps := a.capabilities
+	agentInfo := a.agentInfo
 	a.mu.Unlock()
 	if initErr != nil {
 		return acpsdk.InitializeResponse{}, initErr
@@ -980,6 +1069,9 @@ func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeReques
 	meta := map[string]any(nil)
 	if a.steering {
 		meta = map[string]any{"steering": map[string]any{"supported": true}}
+	}
+	if a.initMeta != nil {
+		meta = a.initMeta
 	}
 	defaultCaps := acpsdk.AgentCapabilities{
 		SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
@@ -991,10 +1083,17 @@ func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeReques
 		ProtocolVersion:   acpsdk.ProtocolVersionNumber,
 		Meta:              meta,
 		AgentCapabilities: defaultCaps,
+		AgentInfo:         agentInfo,
 	}, nil
 }
 
 func (a *fakeAgent) HandleExtensionMethod(_ context.Context, method string, raw json.RawMessage) (any, error) {
+	a.mu.Lock()
+	extension := a.extension
+	a.mu.Unlock()
+	if extension != nil {
+		return extension(method, raw)
+	}
 	if method != steeringMethod {
 		return nil, acpsdk.NewMethodNotFound(method)
 	}
@@ -1060,13 +1159,18 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 			return acpsdk.NewSessionResponse{}, err
 		}
 	}
-	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
+	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
-func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
 	a.mu.Lock()
 	a.resumeParams = params
 	a.resumeCalls++
+	block := a.blockResume
 	a.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return acpsdk.ResumeSessionResponse{}, ctx.Err()
+	}
 	return acpsdk.ResumeSessionResponse{}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
@@ -1249,7 +1353,7 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 			return Launch{Command: "fake"}, nil
 		},
 		SessionMeta: func(cfg LaunchConfig) map[string]any {
-			return map[string]any{"systemPrompt": map[string]any{"append": cfg.SystemPrompt}}
+			return map[string]any{"systemPrompt": map[string]any{"append": cfg.SystemPrompt}, "disableTools": cfg.DisableTools}
 		},
 		SessionMode: func(permission ports.PermissionMode) string {
 			if permission == ports.PermissionModeAcceptEdits {
@@ -1267,7 +1371,7 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 	driver.useTestProcess(fakeSpawn(agent))
 
 	conversation, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), SystemPrompt: "AO instructions",
+		WorkspacePath: t.TempDir(), SystemPrompt: "AO instructions", DisableTools: true,
 	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -1281,6 +1385,9 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 	agent.mu.Unlock()
 	if meta["systemPrompt"] == nil {
 		t.Fatal("session/new did not receive provider metadata")
+	}
+	if meta["disableTools"] != true {
+		t.Fatal("session/new did not receive the background tool restriction")
 	}
 
 	// Consume controller.ready from session setup.
@@ -1524,6 +1631,87 @@ waitForCompletion:
 			}
 			break
 		}
+	}
+}
+
+// Stop pressed again while the provider is still winding the turn down is the
+// same request. It used to fail with "session/cancel is already in progress",
+// which reached the user as a 500 although their first Stop was working.
+func TestACPRepeatedInterruptWhileCancellingIsIdempotent(t *testing.T) {
+	cancelReceived := make(chan struct{}, 1)
+	promptReceived := make(chan struct{}, 1)
+	completePrompt := make(chan struct{})
+	responseSent := make(chan error, 1)
+	driver := New(Config{
+		Harness: domain.HarnessOpenCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true,
+			ports.ChatCapabilityInterrupt: true,
+		},
+		Probe: func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "fake"}, nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(delayedCancelSpawn(promptReceived, cancelReceived, completePrompt, responseSent))
+
+	conversation, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conversation.Close()
+	_ = nextEvent(t, conversation.Events()) // controller.ready
+	ref, err := conversation.SendTurn(context.Background(), ports.ChatUserMessage{Text: "wait"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conversation.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	select {
+	case <-promptReceived:
+	case <-time.After(time.Second):
+		t.Fatal("provider did not receive ACP prompt request")
+	}
+	if err := conversation.Interrupt(context.Background(), ref.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	select {
+	case <-cancelReceived:
+	case <-time.After(time.Second):
+		t.Fatal("provider did not receive ACP cancel notification")
+	}
+
+	for range 3 {
+		if err := conversation.Interrupt(context.Background(), ref.ProviderTurnID); err != nil {
+			t.Fatalf("repeated Interrupt while cancelling = %v, want nil", err)
+		}
+	}
+	if err := conversation.Interrupt(context.Background(), ""); err != nil {
+		t.Fatalf("repeated untargeted Interrupt while cancelling = %v, want nil", err)
+	}
+
+	close(completePrompt)
+	if err := <-responseSent; err != nil {
+		t.Fatalf("provider prompt response: %v", err)
+	}
+	for {
+		event := nextEvent(t, conversation.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			if event.TurnState != domain.TurnStateInterrupted {
+				t.Fatalf("turn state = %q, want interrupted", event.TurnState)
+			}
+			break
+		}
+	}
+	select {
+	case <-cancelReceived:
+		t.Fatal("repeated Stop sent the provider a second session/cancel")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Once the turn has settled there is genuinely nothing to stop.
+	if err := conversation.Interrupt(context.Background(), ref.ProviderTurnID); !errors.Is(err, ports.ErrChatNoActiveTurn) {
+		t.Fatalf("Interrupt after settlement = %v, want ErrChatNoActiveTurn", err)
 	}
 }
 
@@ -1788,8 +1976,16 @@ func runOneTurn(t *testing.T, agent *fakeAgent, conv ports.ChatConversation, tex
 	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
 		t.Fatalf("StartDeferredTurn: %v", err)
 	}
+	// The turn is released only after it completes, just before the driver
+	// announces it is ready; wait for that, as a caller sending the next turn
+	// must, or the next SendTurn can find the turn still in flight.
+	completed := false
 	for {
-		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventTurnCompleted {
+			completed = true
+		}
+		if completed && event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerReady {
 			break
 		}
 	}
@@ -1907,6 +2103,81 @@ func TestACPDriverDeliversSessionPreambleOncePerSession(t *testing.T) {
 	if got := preambleText(runOneTurn(t, agent, conv, "second")); got != "" {
 		t.Fatalf("second prompt repeated standing context %q; want it delivered once per session", got)
 	}
+}
+
+// An agent command that clears the conversation in place (Hermes' /reset)
+// keeps the session id, so no relaunch re-delivers the standing context. The
+// reset prompt must go out as the bare command, which is the only form the
+// agent recognizes, and the prompt after a completed reset must carry the
+// standing context again. A reset that failed cleared nothing, so it re-arms
+// nothing.
+func TestACPDriverRearmsSessionPreambleAfterConversationReset(t *testing.T) {
+	start := func(t *testing.T, agent *fakeAgent) ports.ChatConversation {
+		t.Helper()
+		config := preambleConfig()
+		config.ResetsConversation = func(prompt []acpsdk.ContentBlock) bool {
+			return len(prompt) == 1 && prompt[0].Text != nil && prompt[0].Text.Text == "/reset"
+		}
+		driver := New(config, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+			WorkspacePath: t.TempDir(), SystemPrompt: standingInstructions,
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		t.Cleanup(func() { conv.Close() })
+		_ = nextEvent(t, conv.Events()) // controller.ready
+		return conv
+	}
+	assertBareReset := func(t *testing.T, prompt []acpsdk.ContentBlock) {
+		t.Helper()
+		if len(prompt) != 1 || prompt[0].Text == nil || prompt[0].Text.Text != "/reset" {
+			t.Fatalf("reset prompt = %#v; want the bare /reset command", prompt)
+		}
+	}
+
+	t.Run("after the first turn", func(t *testing.T) {
+		agent := &fakeAgent{promptNoPermission: true}
+		conv := start(t, agent)
+		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
+			t.Fatalf("first prompt standing context = %q", got)
+		}
+		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
+		if got := preambleText(runOneTurn(t, agent, conv, "after reset")); got != standingInstructions {
+			t.Fatalf("prompt after reset standing context = %q, want %q", got, standingInstructions)
+		}
+		if got := preambleText(runOneTurn(t, agent, conv, "later")); got != "" {
+			t.Fatalf("second prompt after reset repeated standing context %q", got)
+		}
+	})
+
+	t.Run("as the first prompt", func(t *testing.T) {
+		agent := &fakeAgent{promptNoPermission: true}
+		conv := start(t, agent)
+		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
+		if got := preambleText(runOneTurn(t, agent, conv, "first real turn")); got != standingInstructions {
+			t.Fatalf("first real prompt standing context = %q; a reset must not spend it", got)
+		}
+	})
+
+	t.Run("failed reset", func(t *testing.T) {
+		agent := &fakeAgent{promptNoPermission: true}
+		conv := start(t, agent)
+		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
+			t.Fatalf("first prompt standing context = %q", got)
+		}
+		agent.mu.Lock()
+		agent.promptErr = errors.New("reset refused")
+		agent.mu.Unlock()
+		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
+		agent.mu.Lock()
+		agent.promptErr = nil
+		agent.mu.Unlock()
+		if got := preambleText(runOneTurn(t, agent, conv, "after failed reset")); got != "" {
+			t.Fatalf("prompt after a failed reset carried standing context %q; the history it rides in was never cleared", got)
+		}
+	})
 }
 
 // A first turn that never reaches the provider must not spend the standing
@@ -2320,6 +2591,112 @@ func TestACPDriverResumeMapsProviderInternalLoadErrorToLoadFailed(t *testing.T) 
 	}
 }
 
+// When the resume's own deadline cuts session/load short, the SDK answers with
+// a synthetic -32603. That is AO running out of time, not the provider
+// rejecting the history, so Resume reports the context deadline.
+func TestACPDriverResumeReportsALoadCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
+		blockLoadCall: 1,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("Resume error = %v, AO's own deadline must not read as a provider load failure", err)
+	}
+}
+
+// A sign-in demand that arrives as the resume's deadline passes is still the
+// provider's verdict, so it must not turn into a retryable deadline.
+func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+	err := resumeLoadError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) {
+		t.Fatalf("resumeLoadError = %v, want ErrChatAuthRequired", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, a sign-in demand must not read as a deadline", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(nil))
+	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, an agent's own -32603 must stay a history load failure", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeLoadError = %v, want it marked as the agent's answer", err)
+	}
+}
+
+// session/resume takes the same rule as session/load: a resume cut short by
+// its own deadline reports that deadline.
+func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+		blockResume: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
+	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInvalidParams(nil))
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32602 || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want the agent's -32602 and no deadline", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("resumeSessionError = %v, want it marked as the agent's answer", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -2343,6 +2720,76 @@ func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	}
 	if err := normalizeACPError("ACP session/prompt", acpsdk.NewInternalError(nil)); errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("normalizeACPError(prompt -32603) = %v, must not read as a history load rejection", err)
+	}
+}
+
+func TestHistoricalUserContentDropsStandingInstructionsJoinedToTheFirstMessage(t *testing.T) {
+	standing := StandingInstructionsBlock("AO standing instructions")
+	// Cursor replays the first prompt's text blocks joined into one.
+	joined := acpsdk.TextBlock(standing.Text.Text + "\nFix the failing test")
+	if got := historicalUserContent(joined); got != "Fix the failing test" {
+		t.Fatalf("replayed first message = %q, want only what the user typed", got)
+	}
+	if got := historicalUserContent(acpsdk.TextBlock("Fix the failing test")); got != "Fix the failing test" {
+		t.Fatalf("ordinary message = %q", got)
+	}
+}
+
+func TestHistoricalUserContentDropsPlainStandingInstructionsJoinedToTheFirstMessage(t *testing.T) {
+	standing := PlainStandingInstructionsBlock("AO standing instructions")
+	// Antigravity replays the preamble and the first prompt as one message.
+	joined := acpsdk.TextBlock(standing.Text.Text + "\n\nFix the failing test")
+	if got := historicalUserContent(joined); got != "Fix the failing test" {
+		t.Fatalf("replayed first message = %q, want only what the user typed", got)
+	}
+	if got := historicalUserContent(standing); got != "" {
+		t.Fatalf("replayed preamble alone = %q, want empty", got)
+	}
+	quoted := acpsdk.TextBlock("Explain </ao_standing_instructions> in the docs")
+	if got := historicalUserContent(quoted); got != quoted.Text.Text {
+		t.Fatalf("message quoting the tag = %q, want it unchanged", got)
+	}
+}
+
+// Antigravity 1.5.14 replays the first prompt as two id-less user chunks: the
+// standing-instructions preamble, then what the user typed. The merged first
+// message must be only the user's text, or the ao_high_water checkpoint
+// never matches.
+func TestACPHistoryReplayDropsPlainStandingInstructionsChunkBeforeTheFirstPrompt(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
+		loadUpdates: []acpsdk.SessionUpdate{
+			acpsdk.UpdateUserMessage(PlainStandingInstructionsBlock("AO standing instructions")),
+			acpsdk.UpdateUserMessageText("Fix the failing test"),
+			acpsdk.UpdateAgentMessageText("Fixed."),
+		},
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "sess1", WorkspacePath: t.TempDir(), ProviderConversationID: "provider-session-1",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	events, err := conv.(ports.ChatHistoryReader).ReadHistory(context.Background())
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	var users []string
+	for _, event := range events {
+		if event.Kind == ports.ChatEventUserMessageCompleted {
+			users = append(users, event.Text)
+		}
+	}
+	if want := []string{"Fix the failing test"}; !reflect.DeepEqual(users, want) {
+		t.Fatalf("replayed user messages = %q, want %q", users, want)
 	}
 }
 
@@ -2407,7 +2854,7 @@ func TestConversationCapabilitiesTreatLoadSessionAsResume(t *testing.T) {
 	init := acpsdk.InitializeResponse{AgentCapabilities: acpsdk.AgentCapabilities{
 		LoadSession: true,
 	}}
-	if !conversationCapabilities(configured, init)[ports.ChatCapabilityResume] {
+	if !conversationCapabilities(configured, init, steeringFor(Config{}))[ports.ChatCapabilityResume] {
 		t.Fatal("loadSession-only ACP agent was reported as non-resumable")
 	}
 }
@@ -2468,6 +2915,217 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 		t.Fatalf("automatic policy emitted a parked approval: %#v", event)
 	case <-time.After(30 * time.Millisecond):
 	}
+}
+
+// Model a provider that stops requesting approval after allow_always. A local
+// mode change cannot undo that cache, so automatic grants must remain per-call.
+func TestACPDriverPermissionDowngradePromptsAfterAutomaticGrant(t *testing.T) {
+	for _, binding := range []struct {
+		name  string
+		modes []ports.PermissionMode
+	}{
+		{"auggie", []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
+		{"kiro", []ports.PermissionMode{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions}},
+	} {
+		for _, initial := range binding.modes {
+			for _, stricter := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits} {
+				t.Run(binding.name+"/"+string(initial)+"/"+string(stricter), func(t *testing.T) {
+					driver := New(Config{
+						Harness:          domain.HarnessKiro,
+						Capabilities:     ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
+						Probe:            func(context.Context) error { return nil },
+						Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+						PermissionPolicy: StandardPermissionPolicy(binding.modes...),
+					}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+					driver.useTestProcess(fakeSpawn(&fakeAgent{promptNoPermission: true}))
+					opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Permissions: initial})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer opened.Close()
+					_ = nextEvent(t, opened.Events())
+					conv := opened.(*conversation)
+					params := acpsdk.RequestPermissionRequest{
+						ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "command", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+						Options: []acpsdk.PermissionOption{
+							{OptionId: "remember-command", Kind: acpsdk.PermissionOptionKindAllowAlways},
+							{OptionId: "run-command", Kind: acpsdk.PermissionOptionKindAllowOnce},
+							{OptionId: "deny-command", Kind: acpsdk.PermissionOptionKindRejectOnce},
+						},
+					}
+					cached := false
+					providerCall := func() (acpsdk.RequestPermissionResponse, error) {
+						if cached {
+							return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected("remember-command")}, nil
+						}
+						response, err := conv.RequestPermission(t.Context(), params)
+						if response.Outcome.Selected != nil && response.Outcome.Selected.OptionId == "remember-command" {
+							cached = true
+						}
+						return response, err
+					}
+					first, err := providerCall()
+					if err != nil || first.Outcome.Selected == nil {
+						t.Fatalf("automatic approval: response=%#v, error=%v", first, err)
+					}
+					if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: stricter}); err != nil {
+						t.Fatal(err)
+					}
+					type result struct {
+						response acpsdk.RequestPermissionResponse
+						err      error
+					}
+					done := make(chan result, 1)
+					go func() { response, err := providerCall(); done <- result{response, err} }()
+					select {
+					case result := <-done:
+						t.Fatalf("command ran after downgrade without asking: response=%#v, error=%v", result.response, result.err)
+					case event := <-opened.Events():
+						if event.Kind != ports.ChatEventApprovalRequested {
+							t.Fatalf("event = %#v, want approval request", event)
+						}
+						if err := opened.ResolveRequest(t.Context(), event.RequestID, ports.ChatDecision{ID: "deny-command"}); err != nil {
+							t.Fatal(err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for approval after downgrade")
+					}
+					select {
+					case result := <-done:
+						if result.err != nil || result.response.Outcome.Selected == nil || result.response.Outcome.Selected.OptionId != "deny-command" {
+							t.Fatalf("rejection: response=%#v, error=%v", result.response, result.err)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for rejection")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
+	agent := &fakeAgent{}
+	var launched LaunchConfig
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Probe:   func(context.Context) error { return nil },
+		Launch: func(_ context.Context, cfg LaunchConfig) (Launch, error) {
+			launched = cfg
+			return Launch{Command: "fake"}, nil
+		},
+		SessionMode: func(ports.PermissionMode) string { return "auto" },
+		PermissionPolicy: func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+			return "allow-once", true
+		},
+		ReadOnly: func(LaunchConfig) ReadOnlySession {
+			return ReadOnlySession{Mode: "default", PermissionPolicy: func(ports.PermissionMode, acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+				return "reject-once", true
+			}}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto, ReadOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	if !launched.ReadOnly {
+		t.Fatal("binding launch config lost ReadOnly")
+	}
+	conv := opened.(*conversation)
+	// A later turn naming Auto must not move the provider off the pinned mode.
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+		t.Fatalf("apply turn settings: %v", err)
+	}
+	agent.mu.Lock()
+	mode := agent.mode
+	agent.mu.Unlock()
+	if mode != "default" {
+		t.Fatalf("provider mode = %q, want the read-only mode", mode)
+	}
+	response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
+		Options: []acpsdk.PermissionOption{
+			{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+			{OptionId: "reject-once", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "reject-once" {
+		t.Fatalf("permission response = %#v, want the read-only policy's rejection", response)
+	}
+}
+
+func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Probe:   func(context.Context) error { return nil },
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PermissionPolicy: func(ports.PermissionMode, acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+			return CancelPermission, true
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+	response, err := opened.(*conversation).RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
+		Options:  []acpsdk.PermissionOption{{OptionId: "allow-always", Name: "Always", Kind: acpsdk.PermissionOptionKindAllowAlways}},
+	})
+	if err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	if response.Outcome.Cancelled == nil {
+		t.Fatalf("permission response = %#v, want a cancelled outcome", response)
+	}
+}
+
+func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
+	launches := 0
+	driver := New(Config{
+		Harness: domain.HarnessCursor,
+		Probe:   func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			launches++
+			return Launch{Command: "fake"}, nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(&fakeAgent{}))
+
+	_, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), ReadOnly: true})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("Start read-only = %v, want ErrChatCapabilityUnavailable", err)
+	}
+	_, err = driver.Resume(context.Background(), ports.ChatResumeConfig{
+		WorkspacePath: t.TempDir(), ProviderConversationID: "session-1", ReadOnly: true,
+	})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("Resume read-only = %v, want ErrChatCapabilityUnavailable", err)
+	}
+	if launches != 0 {
+		t.Fatalf("refused read-only launch started %d provider processes", launches)
+	}
+	// A tool-less background task has nothing to restrict.
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), ReadOnly: true, DisableTools: true,
+	})
+	if err != nil {
+		t.Fatalf("Start tool-less read-only: %v", err)
+	}
+	opened.Close()
 }
 
 func TestACPDriverKeepsPermissionPolicyWhenLaterTurnSettingFails(t *testing.T) {
@@ -2664,6 +3322,271 @@ func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
 	}
 }
 
+// Stop closes an open question even when the provider ignores session/cancel
+// (ACP leaves answering it to the client), so the turn can end.
+func TestACPInterruptCancelsQuestionTheProviderKeepsOpen(t *testing.T) {
+	request := acpsdk.NewUnstableCreateElicitationRequestForm(acpsdk.UnstableElicitationSchema{
+		Type:       acpsdk.UnstableElicitationSchemaTypeObject,
+		Properties: map[string]any{"choice": map[string]any{"type": "string"}},
+	})
+	request.Form.Message = "Which approach?"
+	agent := &fakeAgent{elicitation: &request}
+	driver := New(Config{
+		Harness: domain.HarnessQwen,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true,
+		},
+		Probe:  func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+	_ = nextEvent(t, conv.Events())
+	ref, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "ask me"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	var requestID string
+	for requestID == "" {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventInputRequested {
+			requestID = event.RequestID
+		}
+	}
+	if err := conv.Interrupt(context.Background(), ref.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	resolved := false
+	for {
+		event := nextEvent(t, conv.Events())
+		if event.Kind == ports.ChatEventInputResolved && event.RequestID == requestID {
+			resolved = true
+		}
+		if event.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	if !resolved {
+		t.Fatal("question was not marked resolved after Stop")
+	}
+	agent.mu.Lock()
+	response := agent.elicitationResponse
+	agent.mu.Unlock()
+	if response.Accept != nil || response.Decline != nil {
+		t.Fatalf("elicitation response = %#v, want cancel", response)
+	}
+	if err := conv.(ports.ChatInputResponder).ResolveInput(context.Background(), requestID,
+		ports.ChatInputResponse{Action: "accept", Content: map[string]any{"choice": "late"}}); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("late answer error = %v, want ErrChatRequestNotPending", err)
+	}
+}
+
+// A question that reaches AO after Stop already closed the turn's questions is
+// cancelled at once instead of waiting with no deadline.
+func TestACPQuestionAfterStopIsCancelled(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cancelErr error
+		wantPark  bool
+	}{
+		{name: "cancel sent", wantPark: false},
+		{name: "cancel failed", cancelErr: errors.New("closed pipe"), wantPark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			done := make(chan struct{})
+			close(done)
+			c := &conversation{
+				log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+				pendingInputs: make(map[string]*parkedInput),
+				events:        make(chan ports.ChatEvent, 16),
+				activeTurn:    "turn-1",
+				interrupt:     &interruptAttempt{turnID: "turn-1", done: done, err: tc.cancelErr},
+			}
+			result := make(chan ports.ChatInputResponse, 1)
+			go func() {
+				response, _ := c.RequestInput(context.Background(), ports.ChatInputRequest{
+					Mode: ports.ChatInputModeForm, Message: "Which approach?",
+				})
+				result <- response
+			}()
+			if !tc.wantPark {
+				select {
+				case response := <-result:
+					if response.Action != ports.ChatInputActionCancel {
+						t.Fatalf("response = %#v, want cancel", response)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("question after Stop is still waiting")
+				}
+				select {
+				case event := <-c.Events():
+					t.Fatalf("unexpected event %s for a question Stop already closed", event.Kind)
+				default:
+				}
+				return
+			}
+			if event := nextEvent(t, c.Events()); event.Kind != ports.ChatEventInputRequested {
+				t.Fatalf("event = %s, want the question", event.Kind)
+			}
+			c.failPendingInputs()
+			<-result
+		})
+	}
+}
+
+// Stop never reports a question resolved before it was reported requested.
+func TestACPStopResolvesQuestionAfterItIsRequested(t *testing.T) {
+	c := &conversation{
+		log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		pendingInputs: make(map[string]*parkedInput),
+		events:        make(chan ports.ChatEvent, 16),
+	}
+	parked := &parkedInput{
+		turnID: "turn-1", result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
+	}
+	c.pendingInputs["q1"] = parked
+	finished := make(chan struct{})
+	go func() {
+		c.cancelTurnInputs("turn-1")
+		close(finished)
+	}()
+	select {
+	case event := <-c.Events():
+		t.Fatalf("%s emitted before the question was requested", event.Kind)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(parked.ready)
+	if event := nextEvent(t, c.Events()); event.Kind != ports.ChatEventInputResolved || event.RequestID != "q1" {
+		t.Fatalf("event = %#v, want q1 resolved", event)
+	}
+	<-finished
+	if response := <-parked.result; response.Action != ports.ChatInputActionCancel {
+		t.Fatalf("response = %#v, want cancel", response)
+	}
+}
+
+// An answer that could not be recorded puts its question back only while the
+// question's turn is still running; otherwise nothing would ever close it.
+func TestACPUnrecordedAnswerRestoresOnlyALiveTurnsQuestion(t *testing.T) {
+	interrupted := make(chan struct{})
+	close(interrupted)
+	for _, tc := range []struct {
+		name       string
+		activeTurn string
+		interrupt  *interruptAttempt
+		restored   bool
+	}{
+		{name: "turn still running", activeTurn: "turn-1", restored: true},
+		{name: "turn stopped", activeTurn: "turn-1",
+			interrupt: &interruptAttempt{turnID: "turn-1", done: interrupted}},
+		{name: "turn ended", activeTurn: ""},
+		{name: "next turn running", activeTurn: "turn-2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The host cannot be written to, so recording the answer fails, but the
+			// connection stays open and events still flow.
+			hostIn, toHost := io.Pipe()
+			_ = hostIn.CloseWithError(errors.New("host gone"))
+			fromHost, hostOut := io.Pipe()
+			t.Cleanup(func() { _ = hostOut.Close() })
+			conn := acpsdk.NewClientSideConnection(nil, toHost, fromHost)
+			parked := &parkedInput{
+				request: ports.ChatInputRequest{Mode: ports.ChatInputModeURL},
+				turnID:  "turn-1", result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
+			}
+			close(parked.ready)
+			c := &conversation{
+				conn: conn, proc: &process{terminate: func() error { return nil }},
+				log:           slog.New(slog.DiscardHandler),
+				pendingInputs: map[string]*parkedInput{"q1": parked},
+				events:        make(chan ports.ChatEvent, 16),
+				activeTurn:    tc.activeTurn, interrupt: tc.interrupt,
+			}
+			if err := c.ResolveInput(context.Background(), "q1",
+				ports.ChatInputResponse{Action: ports.ChatInputActionAccept}); err == nil {
+				t.Fatal("ResolveInput succeeded without recording the answer")
+			}
+			if tc.restored {
+				if c.pendingInputs["q1"] != parked {
+					t.Fatal("question of a running turn was not put back")
+				}
+				select {
+				case event := <-c.Events():
+					t.Fatalf("unexpected event %s for a question still open", event.Kind)
+				case response := <-parked.result:
+					t.Fatalf("question still open was answered: %#v", response)
+				default:
+				}
+				return
+			}
+			if _, pending := c.pendingInputs["q1"]; pending {
+				t.Fatal("question of a stopped or ended turn was put back")
+			}
+			if event := nextEvent(t, c.Events()); event.Kind != ports.ChatEventInputResolved || event.RequestID != "q1" {
+				t.Fatalf("event = %#v, want q1 resolved", event)
+			}
+			if response := <-parked.result; response.Action != ports.ChatInputActionCancel {
+				t.Fatalf("response = %#v, want cancel", response)
+			}
+		})
+	}
+}
+
+// A question has no deadline: answers given after the approval deadline still
+// reach the agent, instead of an empty form that reads as "no answers".
+func TestACPQuestionWaitsPastTheApprovalDeadline(t *testing.T) {
+	expired := make(chan time.Time)
+	close(expired)
+	restore := timeAfter
+	timeAfter = func(time.Duration) <-chan time.Time { return expired }
+	t.Cleanup(func() { timeAfter = restore })
+
+	c := &conversation{
+		log:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		pendingInputs: make(map[string]*parkedInput),
+		events:        make(chan ports.ChatEvent, 16),
+	}
+	result := make(chan ports.ChatInputResponse, 1)
+	go func() {
+		response, _ := c.RequestInput(context.Background(), ports.ChatInputRequest{
+			Mode: ports.ChatInputModeForm, Message: "Which approach?",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{"choice": map[string]any{"type": "string"}}},
+		})
+		result <- response
+	}()
+	requested := nextEvent(t, c.Events())
+	if requested.Kind != ports.ChatEventInputRequested {
+		t.Fatalf("first event = %#v, want the question", requested)
+	}
+	select {
+	case response := <-result:
+		t.Fatalf("question closed before it was answered: %#v", response)
+	case event := <-c.Events():
+		t.Fatalf("question closed before it was answered: %s", event.Kind)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	answer := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"choice": "native"}}
+	if err := c.ResolveInput(context.Background(), requested.RequestID, answer); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	select {
+	case response := <-result:
+		if !reflect.DeepEqual(response, answer) {
+			t.Fatalf("agent got %#v, want %#v", response, answer)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("answer never reached the agent")
+	}
+}
+
 func TestValidateInputResponseRejectsValuesOutsideTheProviderSchema(t *testing.T) {
 	request := ports.ChatInputRequest{Mode: "form", Schema: map[string]any{
 		"required": []any{"choice", "fast"},
@@ -2682,6 +3605,57 @@ func TestValidateInputResponseRejectsValuesOutsideTheProviderSchema(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := validateInputResponse(request, response); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
+				t.Fatalf("error = %v, want ErrChatDecisionNotOffered", err)
+			}
+		})
+	}
+}
+
+func TestValidateInputResponseAcceptsAMarkedOtherAnswerForARequiredQuestion(t *testing.T) {
+	question := map[string]any{"type": "string", "oneOf": []any{
+		map[string]any{"const": "Native"}, map[string]any{"const": "Bridge"},
+	}}
+	// The field shape claude-agent-acp's askUserQuestionsToCreateRequest sends.
+	other := map[string]any{"type": "string", "title": "Other", "_meta": map[string]any{
+		askUserQuestionCustomAnswerMetaKey: map[string]any{"questionId": "question_0", "isCustomAnswer": true},
+	}}
+	request := ports.ChatInputRequest{Mode: "form", Schema: map[string]any{
+		"required":   []any{"question_0"},
+		"properties": map[string]any{"question_0": question, "question_0_custom": other},
+	}}
+	for name, content := range map[string]map[string]any{
+		"choice":       {"question_0": "Native"},
+		"other answer": {"question_0_custom": "Hybrid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateInputResponse(request, ports.ChatInputResponse{Action: "accept", Content: content}); err != nil {
+				t.Fatalf("error = %v, want nil", err)
+			}
+		})
+	}
+	if err := validateInputResponse(request, ports.ChatInputResponse{
+		Action: "accept", Content: map[string]any{"question_0_custom": "  "},
+	}); !errors.Is(err, ports.ErrChatDecisionNotOffered) {
+		t.Fatalf("blank other answer: error = %v, want ErrChatDecisionNotOffered", err)
+	}
+}
+
+func TestValidateInputResponseKeepsUnmarkedCustomFieldsIndependent(t *testing.T) {
+	// A generic MCP form may have a "name_custom" (or even "question_0_custom")
+	// field of its own; without the marker it never answers the required field.
+	for _, field := range []string{"name", "question_0"} {
+		t.Run(field, func(t *testing.T) {
+			request := ports.ChatInputRequest{Mode: "form", Schema: map[string]any{
+				"required": []any{field},
+				"properties": map[string]any{
+					field:             map[string]any{"type": "string"},
+					field + "_custom": map[string]any{"type": "string"},
+				},
+			}}
+			err := validateInputResponse(request, ports.ChatInputResponse{
+				Action: "accept", Content: map[string]any{field + "_custom": "Alias"},
+			})
+			if !errors.Is(err, ports.ErrChatDecisionNotOffered) {
 				t.Fatalf("error = %v, want ErrChatDecisionNotOffered", err)
 			}
 		})
@@ -2750,6 +3724,57 @@ func TestACPDriverPreservesNestedToolAndTerminalMetadata(t *testing.T) {
 	}
 	if detail["parentProviderItemId"] != "agent-tool" || detail["terminalId"] != "child-tool" || detail["output"] != "ok\n" {
 		t.Fatalf("tool detail = %#v", detail)
+	}
+}
+
+// Only a binding whose agent keeps one list for the session marks its plan as
+// spanning turns; every other ACP plan stays a plan for the turn it arrived in.
+func TestACPDriverMarksPlansThatSpanTurns(t *testing.T) {
+	for _, spans := range []bool{false, true} {
+		t.Run(fmt.Sprintf("PlansSpanTurns=%v", spans), func(t *testing.T) {
+			agent := &fakeAgent{}
+			driver := New(Config{
+				Harness:        domain.HarnessClaudeCode,
+				Capabilities:   ports.ChatCapabilities{ports.ChatCapabilityPlans: true},
+				Probe:          func(context.Context) error { return nil },
+				Launch:         func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				PlansSpanTurns: spans,
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer opened.Close()
+			_ = nextEvent(t, opened.Events())
+			conv := opened.(*conversation)
+			conv.mu.Lock()
+			conv.activeTurn = "turn-1"
+			conv.mu.Unlock()
+
+			if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+				SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
+				Update: acpsdk.SessionUpdate{Plan: &acpsdk.SessionUpdatePlan{
+					SessionUpdate: "plan",
+					Entries: []acpsdk.PlanEntry{
+						{Content: "one", Status: acpsdk.PlanEntryStatusCompleted},
+						{Content: "two", Status: acpsdk.PlanEntryStatusPending},
+					},
+				}},
+			}); err != nil {
+				t.Fatalf("plan update: %v", err)
+			}
+			event := nextEvent(t, opened.Events())
+			if event.Kind != ports.ChatEventPlanUpdated || event.Plan == nil {
+				t.Fatalf("plan event = %#v", event)
+			}
+			if event.Plan.SpansTurns != spans {
+				t.Fatalf("plan SpansTurns = %v, want %v", event.Plan.SpansTurns, spans)
+			}
+			if len(event.Plan.Steps) != 2 || event.Plan.Steps[1].Status != domain.PlanStepPending {
+				t.Fatalf("plan steps = %#v", event.Plan.Steps)
+			}
+		})
 	}
 }
 
@@ -2997,6 +4022,27 @@ func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 	}
 }
 
+// A tool call that carries no input and no content — hermes' delegate "Agent
+// tool" call is the live case — must not store JSON nulls in its detail: the
+// timeline expanded the row onto a literal "null" body, reading as data when
+// it is only absence.
+func TestACPToolDetailOmitsMissingInputAndContent(t *testing.T) {
+	tool := &toolState{id: "agent-1", kind: acpsdk.ToolKindOther, status: acpsdk.ToolCallStatusCompleted}
+	event := (&conversation{harness: domain.HarnessHermes}).toolEvent("turn-1", tool, true)
+	var detail map[string]any
+	if err := json.Unmarshal(event.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"arguments", "input", "content", "locations"} {
+		if _, ok := detail[key]; ok {
+			t.Fatalf("detail.%s stored for a call with no input or content: %#v", key, detail)
+		}
+	}
+	if strings.Contains(string(event.Detail), "null") {
+		t.Fatalf("detail contains JSON null: %s", event.Detail)
+	}
+}
+
 // claude-agent-acp passes an MCP image result through as rawOutput in the
 // Anthropic shape, with the base64 under source.data.
 func TestACPToolDetailDropsAnthropicImageData(t *testing.T) {
@@ -3065,6 +4111,7 @@ func TestRawCommandFromInput(t *testing.T) {
 		},
 		{name: "empty command", raw: map[string]any{"command": "  "}, want: ""},
 		{name: "cmd key", raw: map[string]any{"cmd": "ls"}, want: "ls"},
+		{name: "antigravity run_command", raw: map[string]any{"CommandLine": "gh pr create --fill", "Cwd": "/ws"}, want: "gh pr create --fill"},
 		{
 			name: "edit tool input has no command",
 			raw:  map[string]any{"file_path": "/tmp/x", "old": "a", "new": "b"},
@@ -3129,6 +4176,37 @@ func TestToolEventPreservesCommandExitCode(t *testing.T) {
 			}
 			if detail["output"] != "command output\n" {
 				t.Fatalf("output changed: %#v", detail["output"])
+			}
+		})
+	}
+
+	// Antigravity names the exit code only in the header of its result text and
+	// marks the tool call completed whatever the command exited with.
+	for _, tt := range []struct {
+		name       string
+		harness    domain.AgentHarness
+		output     string
+		wantExit   *int
+		wantStatus domain.ActivityStatus
+	}{
+		{"antigravity failure", domain.HarnessAgy, "Duration: 16s\nCommand exited with code 1.\nCommand output:\nboom\n", intPtr(1), domain.ActivityStatusFailed},
+		{"antigravity success", domain.HarnessAgy, "Command exited with code 0.\nCommand output:\nok\n", intPtr(0), domain.ActivityStatusCompleted},
+		{"antigravity command printing the header", domain.HarnessAgy, "Command output:\nCommand exited with code 1.\n", nil, domain.ActivityStatusCompleted},
+		{"another harness printing the header", domain.HarnessOpenCode, "Command exited with code 1.\nCommand output:\nboom\n", nil, domain.ActivityStatusCompleted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := &toolState{id: "command-1", kind: acpsdk.ToolKindExecute, status: acpsdk.ToolCallStatusCompleted, rawOutput: tt.output, rawInput: map[string]any{"CommandLine": "gh pr create --fill"}}
+			event := (&conversation{harness: tt.harness}).toolEvent("turn-1", tool, true)
+			var detail map[string]any
+			if err := json.Unmarshal(event.Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			exit, hasExit := detail["exitCode"]
+			if event.ActivityStatus != tt.wantStatus || hasExit != (tt.wantExit != nil) || (hasExit && exit != float64(*tt.wantExit)) {
+				t.Fatalf("status/exitCode = %s/%#v, want %s/%v", event.ActivityStatus, exit, tt.wantStatus, tt.wantExit)
+			}
+			if detail["command"] != "gh pr create --fill" {
+				t.Fatalf("command = %#v, want the run_command line", detail["command"])
 			}
 		})
 	}
@@ -3235,6 +4313,74 @@ func TestACPDriverMapsCostRateLimitsAndAuthRecovery(t *testing.T) {
 	}
 }
 
+// A binding may restate a session/prompt error in the user's terms, but an
+// authentication refusal keeps its sentinel so reauthentication still works.
+func TestACPDriverRestatesPromptErrorThroughBinding(t *testing.T) {
+	agent := &fakeAgent{promptNoPermission: true}
+	var calls int
+	driver := New(Config{
+		Harness:      domain.HarnessHermes,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		PromptErrorFailure: func(err error, _ bool) error {
+			calls++
+			return ports.NewChatProviderFailure("The agent could not finish this turn", "", err)
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	_ = nextEvent(t, opened.Events())
+
+	completion := func(promptErr error) ports.ChatEvent {
+		t.Helper()
+		agent.mu.Lock()
+		agent.promptErr = promptErr
+		agent.mu.Unlock()
+		ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+		if err != nil {
+			t.Fatalf("SendTurn: %v", err)
+		}
+		if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn: %v", err)
+		}
+		// The turn is released only after TurnCompleted, just before the
+		// controller announces it is ready; wait for that, as a caller sending
+		// the next turn must, or the next SendTurn can find the turn in flight.
+		var completed *ports.ChatEvent
+		for {
+			event := nextEvent(t, opened.Events())
+			if event.Kind == ports.ChatEventTurnCompleted {
+				completed = &event
+				continue
+			}
+			if completed != nil && event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerReady {
+				return *completed
+			}
+		}
+	}
+
+	failed := completion(acpsdk.NewInternalError(map[string]any{"details": "admitted_turn_failed"}))
+	if failed.TurnState != domain.TurnStateFailed || failed.Err == nil || failed.Err.Error() != "The agent could not finish this turn" {
+		t.Fatalf("completion = (%q, %v), want the binding's failure", failed.TurnState, failed.Err)
+	}
+	if calls != 1 {
+		t.Fatalf("PromptErrorFailure calls = %d, want 1", calls)
+	}
+
+	refused := completion(acpsdk.NewAuthRequired(nil))
+	if !errors.Is(refused.Err, ports.ErrChatAuthRequired) {
+		t.Fatalf("auth refusal completion error = %v, want ErrChatAuthRequired", refused.Err)
+	}
+	if calls != 1 {
+		t.Fatalf("PromptErrorFailure ran for an authentication refusal")
+	}
+}
+
 func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	agent := &fakeAgent{
 		promptBlock:   true,
@@ -3260,12 +4406,8 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	air, _ := jetbrains["air"].(map[string]any)
 	version, versionOK := number(air["version"])
 	capabilities, _ := air["capabilities"].([]any)
-	capability := ""
-	if len(capabilities) == 1 {
-		capability, _ = capabilities[0].(string)
-	}
-	if !versionOK || version != 1 || capability != "sessionFailure" {
-		t.Fatalf("session failure capability = %#v", air)
+	if !versionOK || version != 1 || len(capabilities) != 1 || capabilities[0] != "sessionFailure" {
+		t.Fatalf("session failure and async-task capabilities = %#v", air)
 	}
 
 	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
@@ -3441,6 +4583,83 @@ func TestACPDriverExposesAndMutatesAdvertisedConfigOptions(t *testing.T) {
 	}
 }
 
+// Agent selectors must not bypass the AO agent carrying standing instructions,
+// including through a stale client or a catalog rebuilt by a model change.
+func TestACPDriverKeepsLaunchSelectedAgent(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			modes := selectConfigOption("mode", "Agent", "mode", "ao", "ao", "code")
+			model := selectConfigOption("model", "Model", "model", "m1", "m1", "m2")
+			agent := &fakeAgent{
+				newConfig: []acpsdk.SessionConfigOption{model, modes},
+				setConfig: []acpsdk.SessionConfigOption{model, modes},
+			}
+			if legacy {
+				agent.newConfig = []acpsdk.SessionConfigOption{model}
+				agent.newModes = &acpsdk.SessionModeState{
+					CurrentModeId:  "ao",
+					AvailableModes: []acpsdk.SessionMode{{Id: "ao", Name: "AO"}, {Id: "code", Name: "Code"}},
+				}
+			}
+			driver := New(Config{
+				Harness:          domain.HarnessKiro,
+				Probe:            func(context.Context) error { return nil },
+				Launch:           func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				FixedAgentMode:   true,
+				PermissionPolicy: StandardPermissionPolicy(ports.PermissionModeAuto),
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), SystemPrompt: "Follow AO rules."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			conv := opened.(*conversation)
+			checkCatalog := func() {
+				t.Helper()
+				options, err := conv.ListConfigOptions(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, option := range options {
+					if option.ID == "mode" {
+						if option.Category != "agent" || option.Current.Select != "ao" {
+							t.Fatalf("agent selector = %#v", option)
+						}
+						return
+					}
+				}
+				t.Fatal("missing agent catalog")
+			}
+			checkCatalog()
+			if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "ao"}); err != nil {
+				t.Fatalf("unchanged agent: %v", err)
+			}
+			for range 2 {
+				if _, err := conv.SetConfigOption(t.Context(), "mode", ports.ChatConfigOptionValue{Select: "code"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) || !strings.Contains(err.Error(), "standing instructions") {
+					t.Fatalf("agent switch error = %v", err)
+				}
+				// A model response can rebuild the provider catalog with category=mode.
+				if _, err := conv.SetConfigOption(t.Context(), "model", ports.ChatConfigOptionValue{Select: "m2"}); err != nil {
+					t.Fatalf("model switch: %v", err)
+				}
+				checkCatalog()
+			}
+			if err := conv.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+				t.Fatalf("approval change: %v", err)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "" || agent.options["mode"] != "" {
+				t.Fatalf("agent switch reached provider: mode=%q options=%#v", agent.mode, agent.options)
+			}
+			if agent.options["model"] != "m2" || conv.permissionMode != ports.PermissionModeAuto {
+				t.Fatal("model or approval controls stopped working")
+			}
+		})
+	}
+}
+
 func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
 	agent := &legacyKimiAgent{}
 	driver := New(Config{
@@ -3490,10 +4709,112 @@ func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
 	model, modelCalls := agent.model, agent.modelCalls
 	mode, modeCalls, configCalls := agent.mode, agent.modeCalls, agent.configCalls
 	agent.mu.Unlock()
-	if model != "kimi-code/kimi-for-coding" || modelCalls != 2 ||
+	// Start finds the session already on the model and sends nothing; the explicit set does.
+	if model != "kimi-code/kimi-for-coding" || modelCalls != 1 ||
 		mode != "default" || modeCalls != 1 || configCalls != 0 {
 		t.Fatalf("legacy setters: model=%q/%d mode=%q/%d config=%d",
 			model, modelCalls, mode, modeCalls, configCalls)
+	}
+}
+
+// A binding whose agent's session modes are pure approval policies suppresses
+// the provider mode list: AO renders its own permission picker instead, and the
+// dropped catalog must not shadow it with a second copy of the same setting.
+func TestACPDriverSuppressSessionModesDropsLegacyModeOption(t *testing.T) {
+	agent := &legacyKimiAgent{}
+	driver := New(Config{
+		Harness:              domain.HarnessKimi,
+		Capabilities:         ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:                func(context.Context) error { return nil },
+		Launch:               func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SuppressSessionModes: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Model: "kimi-code/kimi-for-coding",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
+	if err != nil {
+		t.Fatalf("ListConfigOptions: %v", err)
+	}
+	if len(options) != 1 || options[0].ID != "model" {
+		t.Fatalf("suppressed options = %#v, want the model option only", options)
+	}
+}
+
+// The same approval policy often rides a proper config option too — current
+// Hermes sends `edit_approval_policy` under category "mode" beside its legacy
+// session-mode list — so the suppression must cover that surface as well, or
+// the composer still renders the provider's three policies beside AO's four
+// permission modes.
+func TestDriverSuppressSessionModesDropsModeCategoryConfigOptions(t *testing.T) {
+	mode := acpsdk.SessionConfigOptionCategoryMode
+	model := acpsdk.SessionConfigOptionCategoryModel
+	thought := acpsdk.SessionConfigOptionCategoryThoughtLevel
+	catalog := []acpsdk.SessionConfigOption{
+		{Select: &acpsdk.SessionConfigOptionSelect{
+			Category: &mode, Id: "edit_approval_policy", Name: "Edits", CurrentValue: "ask",
+		}},
+		{Select: &acpsdk.SessionConfigOptionSelect{
+			Category: &model, Id: "model", Name: "Model", CurrentValue: "zai:glm-5.3-flash",
+		}},
+		{Boolean: &acpsdk.SessionConfigOptionBoolean{
+			Category: &thought, Id: "reasoning", Name: "Reasoning", CurrentValue: false,
+		}},
+	}
+	driver := New(Config{SuppressSessionModes: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := driver.suppressedModeOptions(catalog)
+	if len(got) != 2 || got[0].Select == nil || got[0].Select.Id != "model" || got[1].Boolean == nil {
+		t.Fatalf("suppressed catalog = %#v, want the mode-category select dropped and the rest kept", got)
+	}
+	if kept := New(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).suppressedModeOptions(catalog); len(kept) != 3 {
+		t.Fatalf("unsuppressed catalog = %#v, want every option kept", kept)
+	}
+}
+
+func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "grok-4.7", "grok-4.7", "grok-4.6"),
+		selectConfigOption("reasoning_effort", "Effort", "thought_level", "high", "high", "low"),
+	}}
+	driver := New(Config{
+		Harness: domain.HarnessGrok,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{
+				{ID: "model", Value: settings.Model},
+				{ID: "reasoning_effort", Value: settings.Effort},
+			}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	c := conv.(*conversation)
+	// Grok supplies a legacy models block as well as the modern model option.
+	// The modern catalog came through session/new above; retain the legacy
+	// fact too, without adding Grok-specific behavior to the fake wire agent.
+	c.mu.Lock()
+	c.legacyModel = true
+	c.mu.Unlock()
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{
+		Model: "grok-4.6", Effort: "low",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.options["model"] != "grok-4.6" || agent.options["reasoning_effort"] != "low" {
+		t.Fatalf("config-option setters = %v, want model and effort", agent.options)
 	}
 }
 
@@ -3534,6 +4855,136 @@ func TestACPDriverResolvesCLIModelToAdvertisedParameterizedLegacyChoice(t *testi
 	agent.mu.Unlock()
 	if model != "composer-2.5[fast=false]" || calls != 1 {
 		t.Fatalf("legacy model setter = %q across %d calls, want advertised non-fast value", model, calls)
+	}
+}
+
+func TestACPDriverKeepsItsDefaultForAnOptionalModelItDoesNotOffer(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel:       "gemini-3.8-flash-high",
+		availableModels:    []legacyModelInfo{{ModelID: "gemini-3.8-flash-high", Name: "Gemini"}},
+		rejectUnknownModel: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model, Optional: true}}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Model: "claude-opus-4-6-thinking",
+	})
+	if err != nil {
+		t.Fatalf("Start with a model the session lacks: %v", err)
+	}
+	defer conv.Close()
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.modelCalls != 0 {
+		t.Fatalf("session/set_model called %d times, want the default kept", agent.modelCalls)
+	}
+}
+
+func startLegacyVariant(t *testing.T, agent *legacyKimiAgent) {
+	t.Helper()
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model}}
+		},
+		SplitModelVariant: func(model string) (string, SessionOption, bool) {
+			return strings.TrimSuffix(model, "-medium"), SessionOption{ID: "thinking_level", Value: "medium", Optional: true}, true
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Model: "gemini-3.8-flash-medium",
+	})
+	if err != nil {
+		t.Fatalf("Start with a variant id: %v", err)
+	}
+	conv.Close()
+
+}
+
+func TestACPDriverSplitsAModelTheSessionOffersOnlyAsAVariant(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel:       "gemini-3.8-flash",
+		availableModels:    []legacyModelInfo{{ModelID: "gemini-3.8-flash", Name: "Gemini"}},
+		rejectUnknownModel: true,
+		acceptConfig:       true,
+	}
+	startLegacyVariant(t, agent)
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.modelCalls != 0 || agent.configCalls != 1 {
+		t.Fatalf("set_model calls = %d, config calls = %d, want the variant set as its own option", agent.modelCalls, agent.configCalls)
+	}
+	if got := agent.configs["thinking_level"]; got != "medium" {
+		t.Fatalf("thinking_level applied = %q, want medium (configs %v)", got, agent.configs)
+	}
+}
+
+func TestACPDriverToleratesAVariantSetterTheSessionLacks(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel:       "gemini-3.8-flash",
+		availableModels:    []legacyModelInfo{{ModelID: "gemini-3.8-flash", Name: "Gemini"}},
+		rejectUnknownModel: true,
+	}
+	startLegacyVariant(t, agent)
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.modelCalls != 0 || agent.configCalls != 1 {
+		t.Fatalf("set_model calls = %d, config calls = %d, want one tolerated config attempt", agent.modelCalls, agent.configCalls)
+	}
+	if len(agent.configs) != 0 {
+		t.Fatalf("configs = %v, want nothing applied", agent.configs)
+	}
+}
+
+func TestACPDriverSplitsAVariantOnTheModernModelSelector(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "gemini-3.8-flash", "gemini-3.8-flash"),
+		selectConfigOption("thinking_level", "Thinking", "thought_level", "low", "low", "medium", "high"),
+	}}
+	driver := New(Config{
+		Harness:      domain.HarnessAgy,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model, Optional: true}}
+		},
+		SplitModelVariant: func(model string) (string, SessionOption, bool) {
+			base, ok := strings.CutSuffix(model, "-medium")
+			return base, SessionOption{ID: "thinking_level", Value: "medium", Optional: true}, ok
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Model: "gemini-3.8-flash-medium",
+	})
+	if err != nil {
+		t.Fatalf("Start with a variant id: %v", err)
+	}
+	defer conv.Close()
+
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.options["thinking_level"] != "medium" || agent.options["model"] != "" {
+		t.Fatalf("options set = %#v, want only thinking_level=medium on the offered base model", agent.options)
 	}
 }
 
@@ -3707,6 +5158,101 @@ func TestResolveLegacyModelChoiceDistinguishesThinkingVariants(t *testing.T) {
 	}
 }
 
+// Hermes advertises provider-prefixed ids (auto:anthropic/claude-opus-4.6,
+// openrouter:anthropic/claude-opus-4.6) while its configuration names the bare
+// model. A bare value resolves through the provider-prefixed suffix, preferring
+// the auto: row when several providers list the same model.
+func TestResolveLegacyModelChoiceResolvesProviderPrefixedAdvertisedID(t *testing.T) {
+	hermes := []ports.ChatConfigOptionChoice{
+		{Value: "auto:anthropic/claude-opus-4.6"},
+		{Value: "openrouter:anthropic/claude-opus-4.6"},
+		{Value: "gemini:gemini-3.8-flash"},
+		{Value: "auto:openrouter/gpt-5.6"},
+	}
+	tests := []struct {
+		name      string
+		choices   []ports.ChatConfigOptionChoice
+		requested string
+		want      string
+	}{
+		{
+			name:      "bare config model resolves to the auto-prefixed advertised id",
+			choices:   hermes,
+			requested: "anthropic/claude-opus-4.6",
+			want:      "auto:anthropic/claude-opus-4.6",
+		},
+		{
+			name:      "bare model with a single provider match resolves to it",
+			choices:   hermes,
+			requested: "gemini-3.8-flash",
+			want:      "gemini:gemini-3.8-flash",
+		},
+		{
+			name:      "an exact advertised id still wins",
+			choices:   hermes,
+			requested: "openrouter:anthropic/claude-opus-4.6",
+			want:      "openrouter:anthropic/claude-opus-4.6",
+		},
+		{
+			name:      "a partial suffix is not a match",
+			choices:   hermes,
+			requested: "claude-opus-4.5",
+			want:      "",
+		},
+		{
+			name: "two providers without an auto row stay ambiguous",
+			choices: []ports.ChatConfigOptionChoice{
+				{Value: "openrouter:gpt-5.6"},
+				{Value: "azure:gpt-5.6"},
+			},
+			requested: "gpt-5.6",
+			want:      "",
+		},
+		{
+			name: "an auto row wins over several provider collisions",
+			choices: []ports.ChatConfigOptionChoice{
+				{Value: "openrouter:gpt-5.6"},
+				{Value: "azure:gpt-5.6"},
+				{Value: "auto:gpt-5.6"},
+			},
+			requested: "gpt-5.6",
+			want:      "auto:gpt-5.6",
+		},
+		{
+			name: "a stored auto id resolves to the provider row a loaded session offers",
+			choices: []ports.ChatConfigOptionChoice{
+				{Value: "openrouter:anthropic/claude-opus-4.6"},
+				{Value: "gemini:gemini-3.8-flash"},
+			},
+			requested: "auto:anthropic/claude-opus-4.6",
+			want:      "openrouter:anthropic/claude-opus-4.6",
+		},
+		{
+			name: "a stored auto id with two provider rows stays ambiguous",
+			choices: []ports.ChatConfigOptionChoice{
+				{Value: "openrouter:anthropic/claude-opus-4.6"},
+				{Value: "copilot:anthropic/claude-opus-4.6"},
+			},
+			requested: "auto:anthropic/claude-opus-4.6",
+			want:      "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := resolveModelChoice(domain.HarnessHermes, tt.choices, tt.requested)
+			if tt.want == "" {
+				if ok {
+					t.Fatalf("resolveLegacyModelChoice(%q) = %q, true; want rejection", tt.requested, got)
+				}
+				return
+			}
+			if !ok || got != tt.want {
+				t.Fatalf("resolveLegacyModelChoice(%q) = %q, %v; want %q, true", tt.requested, got, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestACPDriverRejectsLegacyModelAliasWithoutAdvertisedModelCatalog(t *testing.T) {
 	agent := &legacyKimiAgent{
 		currentModel: "auto",
@@ -3773,6 +5319,79 @@ func TestACPDriverRejectsAmbiguousLegacyModelAlias(t *testing.T) {
 	agent.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("legacy model setter called %d times, want 0", calls)
+	}
+}
+
+// The composer sends Hermes' bare configured model while the legacy session
+// selector only advertises provider-prefixed ids. The launch must translate the
+// bare value to the auto:-prefixed advertised id before session/set_model.
+func TestACPDriverTranslatesBareConfigModelToProviderPrefixedAdvertisedID(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel: "openrouter:anthropic/claude-opus-4.6",
+		availableModels: []legacyModelInfo{
+			{ModelID: "auto:anthropic/claude-opus-4.6", Name: "Anthropic · anthropic/claude-opus-4.6"},
+			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "OpenRouter · anthropic/claude-opus-4.6"},
+		},
+		rejectUnknownModel: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessHermes,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(), Model: "anthropic/claude-opus-4.6",
+	})
+	if err != nil {
+		t.Fatalf("Start with bare config model: %v", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	model, calls := agent.model, agent.modelCalls
+	agent.mu.Unlock()
+	if calls != 1 || model != "auto:anthropic/claude-opus-4.6" {
+		t.Fatalf("session/set_model = (%q, %d calls), want the auto:-prefixed advertised id set once", model, calls)
+	}
+}
+
+// A composer start stores Hermes' auto:<model> id, but a restored session
+// offers the provider row auto: resolved to instead. Resume must re-resolve the
+// stored id rather than fail the restore with an unoffered model.
+func TestACPDriverResumesStoredAutoModelAgainstResolvedProviderRow(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel: "openrouter:anthropic/claude-opus-4.6",
+		availableModels: []legacyModelInfo{
+			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "OpenRouter · anthropic/claude-opus-4.6"},
+			{ModelID: "gemini:gemini-3.8-flash", Name: "Gemini · gemini-3.8-flash"},
+		},
+		rejectUnknownModel: true,
+	}
+	driver := New(Config{
+		Harness: domain.HarnessHermes,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
+		},
+		Probe:  func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		WorkspacePath: t.TempDir(), ProviderConversationID: "kimi-session-1",
+		Model: "auto:anthropic/claude-opus-4.6",
+	})
+	if err != nil {
+		t.Fatalf("Resume with stored auto: model: %v", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	calls := agent.modelCalls
+	agent.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("session/set_model calls = %d, want none: the restored provider row is already current", calls)
 	}
 }
 
@@ -4025,7 +5644,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4034,6 +5653,121 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}
 	if agent.promptParams.Prompt != nil {
 		t.Fatalf("discovery sent a prompt: %#v", agent.promptParams)
+	}
+}
+
+// OpenCode keeps every session/new in the user's history, so a discovery probe
+// must not leave one behind (review comment on PR #9193).
+func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{SessionCapabilities: acpsdk.SessionCapabilities{
+			Delete: &acpsdk.SessionDeleteCapabilities{},
+		}},
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
+		},
+	}
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil },
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	var fallback []string
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+		fallback: func(_ context.Context, sessionID string) error {
+			fallback = append(fallback, sessionID)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Current.Select != "sonnet" {
+		t.Fatalf("options = %#v", got)
+	}
+	agent.mu.Lock()
+	deleted := append([]string(nil), agent.deletedForks...)
+	agent.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != "claude-session-1" {
+		t.Fatalf("deleted sessions = %v, want the probe session", deleted)
+	}
+	if len(fallback) != 0 {
+		t.Fatalf("fallback ran for %v after an ACP delete", fallback)
+	}
+}
+
+func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
+	}}
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil },
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	var fallback []string
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), &probeCleanup{
+		fallback: func(_ context.Context, sessionID string) error {
+			fallback = append(fallback, sessionID)
+			return errors.New("cleanup failed")
+		},
+	})
+	if err != nil {
+		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("options = %#v", got)
+	}
+	agent.mu.Lock()
+	deleted := append([]string(nil), agent.deletedForks...)
+	agent.mu.Unlock()
+	if len(deleted) != 0 {
+		t.Fatalf("deleted %v over ACP without the delete capability", deleted)
+	}
+	if len(fallback) != 1 || fallback[0] != "claude-session-1" {
+		t.Fatalf("fallback sessions = %v, want the probe session", fallback)
+	}
+}
+
+// Discovery must read the legacy `models` session/new field. Hermes sends no
+// configOptions and lists its whole catalog under `models`, so the composer's
+// picker offered only the configured model before launch (review comment
+// 4365736482 on PR #6635).
+func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
+	agent := &legacyKimiAgent{
+		currentModel: "auto:anthropic/claude-opus-4.6",
+		availableModels: []legacyModelInfo{
+			{ModelID: "auto:anthropic/claude-opus-4.6", Name: "Claude Opus 4.6 (auto)"},
+			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "Claude Opus 4.6 (OpenRouter)"},
+		},
+	}
+	driver := New(Config{
+		Harness: domain.HarnessHermes,
+		Launch: func(context.Context, LaunchConfig) (Launch, error) {
+			return Launch{Command: "hermes", Args: []string{"acp"}}, nil
+		},
+	}, slog.New(slog.DiscardHandler))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var model *ports.ChatConfigOption
+	for i := range got {
+		if got[i].ID == "model" {
+			model = &got[i]
+		}
+	}
+	if model == nil {
+		t.Fatalf("options = %#v, want the legacy model catalog", got)
+	}
+	if model.Current.Select != "auto:anthropic/claude-opus-4.6" || len(model.Choices) != 2 {
+		t.Fatalf("model option = %#v, want both advertised models with the current one selected", model)
+	}
+	if model.Choices[0].Value != "auto:anthropic/claude-opus-4.6" ||
+		model.Choices[1].Value != "openrouter:anthropic/claude-opus-4.6" {
+		t.Fatalf("model choices = %#v, want the advertised ids", model.Choices)
 	}
 }
 
@@ -4048,6 +5782,7 @@ func fakeSpawn(agent *fakeAgent) spawnFunc {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
 		agent.conn = acpsdk.NewAgentSideConnection(agent, agentToClientW, clientToAgentR)
+		agent.wire = agentToClientW
 		var once sync.Once
 		return &process{
 			stdin: clientToAgentW, stdout: agentToClientR,
@@ -4156,7 +5891,7 @@ func TestACPDriverSendTurnPropagatesMethodNotFound(t *testing.T) {
 }
 
 func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
-	agent := &fakeAgent{}
+	agent := &legacyKimiAgent{}
 	driver := New(Config{
 		Harness:      domain.HarnessKimi,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
@@ -4169,7 +5904,7 @@ func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
 			return ports.ErrChatPermissionModeUnsupported
 		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
+	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
 	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
 		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
@@ -4183,6 +5918,13 @@ func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
 		t.Fatalf("Start default permissions: %v", err)
 	}
 	defer conv.Close()
+	agent.mu.Lock()
+	modeCalls := agent.modeCalls
+	agent.mu.Unlock()
+	if modeCalls != 0 {
+		t.Fatalf("default-only Kimi launch sent %d session/set_mode requests", modeCalls)
+	}
+
 	_, err = conv.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text: "do work", Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeAuto},
 	})
@@ -4202,6 +5944,13 @@ func TestNormalizeMCPServersAllowsStdioWithoutCapabilities(t *testing.T) {
 		if len(servers) != 1 || servers[0].Stdio == nil {
 			t.Fatalf("servers = %#v, want one stdio server", servers)
 		}
+		encoded, err := json.Marshal(servers[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(encoded), `"args":[]`) {
+			t.Fatalf("server JSON = %s, want args [] (Claude Code skips args null)", encoded)
+		}
 	}
 }
 
@@ -4213,6 +5962,28 @@ func TestNormalizeMCPServersStillGatesOptionalTransports(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "does not support") {
 			t.Fatalf("normalizeMCPServers(type %q) error = %v, want capability error", serverType, err)
 		}
+	}
+}
+
+func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.T) {
+	config := ports.ChatMCPServerConfig{
+		Name: "linear", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear",
+		Headers: map[string]string{"Authorization": "Bearer t"},
+		Relay: &ports.ChatMCPServerConfig{
+			Name: "linear", Type: "stdio", Command: "/opt/ao-mcp",
+			Env: map[string]string{"AO_MCP_RELAY_URL": "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear"},
+		},
+	}
+	servers, err := normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{})
+	if err != nil || len(servers) != 1 || servers[0].Stdio == nil || servers[0].Http != nil {
+		t.Fatalf("without HTTP support: %+v, %v", servers, err)
+	}
+	if stdio := servers[0].Stdio; stdio.Name != "linear" || stdio.Command != "/opt/ao-mcp" || stdio.Args == nil || len(stdio.Env) != 1 {
+		t.Fatalf("relay server = %+v", stdio)
+	}
+	servers, err = normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{Http: true})
+	if err != nil || len(servers) != 1 || servers[0].Http == nil || servers[0].Stdio != nil {
+		t.Fatalf("with HTTP support: %+v, %v", servers, err)
 	}
 }
 
@@ -4464,13 +6235,15 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 	}
 
 	// Drain events and verify compaction event
-	var compactedEvent *ports.ChatEvent
+	var compactedEvent, runningEvent *ports.ChatEvent
 	for {
 		ev := nextEvent(t, opened.Events())
 		if ev.Kind == ports.ChatEventMessageDelta {
 			t.Fatalf("unexpected message delta emitted during compaction turn: %q", ev.Delta)
 		}
-		if ev.Kind == ports.ChatEventCompacted {
+		if ev.Kind == ports.ChatEventCompacted && ev.ActivityStatus == domain.ActivityStatusRunning {
+			runningEvent = &ev
+		} else if ev.Kind == ports.ChatEventCompacted {
 			compactedEvent = &ev
 		}
 		if ev.Kind == ports.ChatEventTurnCompleted {
@@ -4480,6 +6253,12 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 
 	if compactedEvent == nil {
 		t.Fatal("ChatEventCompacted was not emitted")
+	}
+	if runningEvent == nil || runningEvent.ProviderItemID == "" || runningEvent.ProviderItemID != compactedEvent.ProviderItemID {
+		t.Fatalf("running row = %+v, want one under way before the settled row, on the same item", runningEvent)
+	}
+	if compactedEvent.ActivityStatus == domain.ActivityStatusRunning {
+		t.Fatal("the last compaction row is still running")
 	}
 	if !strings.Contains(compactedEvent.Summary, "15.0k tokens") {
 		t.Errorf("summary = %q, want 15.0k tokens named", compactedEvent.Summary)
@@ -4502,6 +6281,804 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 	}
 	if detail.ContextWindow != 200000 {
 		t.Errorf("contextWindow = %d, want 200000", detail.ContextWindow)
+	}
+}
+
+func compactionFailureTestDriver(t *testing.T) (*fakeAgent, ports.ChatConversation) {
+	t.Helper()
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessOpenCodeV2,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityCompaction: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events()) // controller.ready
+	return agent, opened
+}
+
+func compactionStatusPrompt(agent *fakeAgent, statuses ...map[string]any) func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+	return func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, status := range statuses {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{
+				SessionId: params.SessionId,
+				Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+					SessionUpdate: "session_info_update",
+					Meta:          map[string]any{"opencode/compaction": status},
+				}},
+			})
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+}
+
+type compactionTurnResult struct {
+	turn ports.ChatEvent
+	// running is whether the compaction's row was reported under way first.
+	running bool
+	// compacted is whether the row settled as a finished compaction.
+	compacted bool
+	// failure is the reason a failed compaction's row carries.
+	failure string
+	// rows are the compaction rows reported, by provider item id.
+	rows map[string]bool
+	// timelineError is a separate error row, which a compaction only needs for
+	// an account problem.
+	timelineError error
+	last          ports.ChatEvent
+}
+
+func awaitCompactionTurn(t *testing.T, opened ports.ChatConversation) compactionTurnResult {
+	t.Helper()
+	result := compactionTurnResult{rows: map[string]bool{}}
+	for {
+		ev := nextEvent(t, opened.Events())
+		switch ev.Kind {
+		case ports.ChatEventCompacted:
+			result.rows[ev.ProviderItemID] = true
+			result.last = ev
+			switch ev.ActivityStatus {
+			case domain.ActivityStatusRunning:
+				result.running = true
+			case domain.ActivityStatusFailed:
+				result.failure = ev.Summary
+			default:
+				result.compacted = true
+			}
+		case ports.ChatEventError:
+			result.timelineError = ev.Err
+		case ports.ChatEventTurnCompleted:
+			result.turn = ev
+			return result
+		}
+	}
+}
+
+func TestACPCompactionReportedFailedFailsTheTurn(t *testing.T) {
+	started := map[string]any{"status": "started", "reason": "manual"}
+	for name, test := range map[string]struct {
+		failed map[string]any
+		// after are updates sent once the failure is reported.
+		after []map[string]any
+		want  string
+	}{
+		"provider message": {
+			failed: map[string]any{"status": "failed", "error": map[string]any{
+				"type": "compaction.failed", "message": "Compaction summary did not match the required template",
+			}},
+			want: "Compaction summary did not match the required template",
+		},
+		"no message": {failed: map[string]any{"status": "failed"}, want: "Compaction failed"},
+		"unknown status after the failure": {
+			failed: map[string]any{"status": "failed"},
+			after:  []map[string]any{{"status": "aborted"}, {"reason": "manual"}},
+			want:   "Compaction failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent, opened := compactionFailureTestDriver(t)
+			agent.mu.Lock()
+			agent.customPrompt = compactionStatusPrompt(agent, append([]map[string]any{started, test.failed}, test.after...)...)
+			agent.mu.Unlock()
+
+			if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+				t.Fatalf("Compact: %v", err)
+			}
+			result := awaitCompactionTurn(t, opened)
+			if result.compacted {
+				t.Fatal("ChatEventCompacted emitted for a compaction the provider reported as failed")
+			}
+			if result.turn.TurnState != domain.TurnStateFailed {
+				t.Fatalf("turn state = %v, want TurnStateFailed", result.turn.TurnState)
+			}
+			if result.turn.Err == nil || result.turn.Err.Error() != test.want {
+				t.Fatalf("turn error = %v, want %q", result.turn.Err, test.want)
+			}
+			if !result.running || result.failure != test.want || len(result.rows) != 1 {
+				t.Fatalf("compaction row = running %v, failure %q, %d rows; want one row that ran and failed with %q",
+					result.running, result.failure, len(result.rows), test.want)
+			}
+			if result.timelineError != nil {
+				t.Fatalf("timeline error = %v, want the failure on the compaction row only", result.timelineError)
+			}
+		})
+	}
+}
+
+func TestACPCompactionFailureDoesNotCarryIntoTheNextCompaction(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	agent.mu.Lock()
+	agent.customPrompt = compactionStatusPrompt(agent, map[string]any{"status": "failed"})
+	agent.mu.Unlock()
+	if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+		t.Fatalf("first Compact: %v", err)
+	}
+	if result := awaitCompactionTurn(t, opened); result.turn.TurnState != domain.TurnStateFailed {
+		t.Fatalf("first turn state = %v, want TurnStateFailed", result.turn.TurnState)
+	}
+	if ev := nextEvent(t, opened.Events()); ev.Kind != ports.ChatEventControllerState {
+		t.Fatalf("event after failed turn = %v, want controller state", ev.Kind)
+	}
+
+	agent.mu.Lock()
+	agent.customPrompt = compactionStatusPrompt(agent, map[string]any{"status": "started"}, map[string]any{"status": "completed"})
+	agent.mu.Unlock()
+	if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+		t.Fatalf("second Compact: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateCompleted || !result.compacted || result.failure != "" || result.timelineError != nil {
+		t.Fatalf("second compaction = %+v, want completed and compacted with no error", result)
+	}
+}
+
+func TestACPCompactionPromptErrorReachesTheTimeline(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	agent.mu.Lock()
+	agent.customPrompt = func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		return acpsdk.PromptResponse{}, errors.New("provider refused")
+	}
+	agent.mu.Unlock()
+	if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateFailed || !strings.Contains(result.failure, "provider refused") || result.timelineError != nil {
+		t.Fatalf("compaction = %+v, want failed with the reason on its row", result)
+	}
+}
+
+// A compaction still open when its turn ends normally never said how it went
+// (an older Qwen whose closing line AO does not recognize): its row says so,
+// rather than settling as a finished compaction.
+func TestACPCompactionTheTurnLeftOpenSaysNoResult(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	agent.mu.Lock()
+	agent.customPrompt = compactionStatusPrompt(agent, map[string]any{"status": "started"})
+	agent.mu.Unlock()
+
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateCompleted || result.compacted {
+		t.Fatalf("turn = %+v, want completed and not compacted", result)
+	}
+	if !result.running || len(result.rows) != 1 || result.failure != "No result reported" {
+		t.Fatalf("compaction = running %v, %d rows, failure %q; want one row that ran and says no result came",
+			result.running, len(result.rows), result.failure)
+	}
+}
+
+func TestACPAutomaticCompactionFailureLeavesANormalTurnCompleted(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	agent.mu.Lock()
+	agent.customPrompt = compactionStatusPrompt(agent, map[string]any{"status": "failed", "reason": "auto"})
+	agent.mu.Unlock()
+
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateCompleted || result.compacted {
+		t.Fatalf("turn = %+v, want completed and not compacted", result)
+	}
+	if result.failure != "Compaction failed" || len(result.rows) != 1 {
+		t.Fatalf("compaction rows = %v, failure %q; want one failed row", result.rows, result.failure)
+	}
+}
+
+// On AO's own /compact turn, the figures Claude gives at the compaction's
+// boundary beat the token bracket.
+func TestACPCompactionPrefersTheAgentsOwnFigures(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	agent.mu.Lock()
+	agent.customPrompt = compactionStatusPrompt(agent,
+		map[string]any{"status": "started"},
+		map[string]any{"status": "completed"},
+		map[string]any{"status": "completed", "tokensBefore": 110559.0, "tokensAfter": 56805.0},
+	)
+	agent.mu.Unlock()
+	if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if !result.compacted || len(result.rows) != 1 {
+		t.Fatalf("compaction = %+v, want one settled row", result)
+	}
+	if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":53754`) || !strings.Contains(string(result.last.Detail), `"tokensAfter":56805`) {
+		t.Fatalf("detail = %s, want Claude's own figures", result.last.Detail)
+	}
+}
+
+// A compaction that finished with no newer token report settles when the agent
+// moves on, claiming no figures it does not have.
+func TestACPFinishedCompactionSettlesWhenTheAgentWritesOn(t *testing.T) {
+	agent, opened := compactionFailureTestDriver(t)
+	session := acpsdk.SessionId(opened.ProviderConversationID())
+	agent.mu.Lock()
+	agent.customPrompt = func(ctx context.Context, _ acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+			UsageUpdate: &acpsdk.SessionUsageUpdate{Used: 180000, Size: 200000},
+		}})
+		for _, value := range []string{"started", "completed"} {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+				SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+					SessionUpdate: "session_info_update",
+					Meta:          map[string]any{"ao/compaction": map[string]any{"status": value}},
+				},
+			}})
+		}
+		_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+			AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock("Picking up where I left off.")},
+		}})
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	agent.mu.Unlock()
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	var settledBeforeReply bool
+	result := compactionTurnResult{rows: map[string]bool{}}
+	for {
+		ev := nextEvent(t, opened.Events())
+		if ev.Kind == ports.ChatEventCompacted {
+			result.rows[ev.ProviderItemID] = true
+			result.last = ev
+		}
+		if ev.Kind == ports.ChatEventMessageDelta && !settledBeforeReply {
+			settledBeforeReply = result.last.ActivityStatus != domain.ActivityStatusRunning && len(result.rows) == 1
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	if !settledBeforeReply {
+		t.Fatal("the compaction row was still running when the agent wrote on")
+	}
+	if strings.Contains(string(result.last.Detail), "tokensReclaimed") || strings.Contains(string(result.last.Detail), "tokensAfter") {
+		t.Fatalf("detail = %s, want no figure the agent never reported", result.last.Detail)
+	}
+}
+
+// An agent that reports compaction as reply text (Qwen) gets the same row: the
+// recognized chunks never reach the reply, and the agent's own figures win.
+func TestACPCompactionMessageDrivesTheRowInsteadOfTheReply(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessQwen,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		CompactionMessage: func(text string, _ map[string]any) (CompactionReport, bool) {
+			switch text {
+			case "Compressing context...":
+				return CompactionReport{Status: "started"}, true
+			case "Context compressed (48231 -> 9874).":
+				return CompactionReport{Status: "completed", TokensBefore: 48231, TokensAfter: 9874}, true
+			}
+			return CompactionReport{}, false
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events()) // controller.ready
+
+	agent.mu.Lock()
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, text := range []string{"Compressing context...", "Context compressed (48231 -> 9874).", "Done."} {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+			}})
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	agent.mu.Unlock()
+	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "/compress"})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+
+	reply := ""
+	result := compactionTurnResult{rows: map[string]bool{}}
+	for {
+		ev := nextEvent(t, opened.Events())
+		if ev.Kind == ports.ChatEventMessageDelta {
+			reply += ev.Delta
+		}
+		if ev.Kind == ports.ChatEventCompacted {
+			result.rows[ev.ProviderItemID] = true
+			result.last = ev
+			result.running = result.running || ev.ActivityStatus == domain.ActivityStatusRunning
+		}
+		if ev.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	if reply != "Done." {
+		t.Fatalf("reply = %q, want only the text that is not a compaction report", reply)
+	}
+	if !result.running || len(result.rows) != 1 || result.last.ActivityStatus == domain.ActivityStatusRunning {
+		t.Fatalf("compaction = running %v, %d rows, last %q; want one row that ran and settled",
+			result.running, len(result.rows), result.last.ActivityStatus)
+	}
+	if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":38357`) {
+		t.Fatalf("detail = %s, want Qwen's own figures", result.last.Detail)
+	}
+}
+
+// An agent that starts, then finds nothing to compact (Qwen's "noop"), records
+// no compaction: a row it opened says so, and with none open its words stay in
+// the reply.
+func TestACPSkippedCompactionRecordsNoCompaction(t *testing.T) {
+	for name, test := range map[string]struct {
+		texts     []string
+		wantRows  int
+		wantReply string
+	}{
+		"after progress": {texts: []string{"Compressing context...", "Nothing to compress."}, wantRows: 1},
+		"on its own":     {texts: []string{"Nothing to compress."}, wantReply: "Nothing to compress."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent := &fakeAgent{}
+			driver := New(Config{
+				Harness:      domain.HarnessQwen,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				CompactionMessage: func(text string, _ map[string]any) (CompactionReport, bool) {
+					switch text {
+					case "Compressing context...":
+						return CompactionReport{Status: "started"}, true
+					case "Nothing to compress.":
+						return CompactionReport{Status: "skipped"}, true
+					}
+					return CompactionReport{}, false
+				},
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			t.Cleanup(func() { _ = opened.Close() })
+			_ = nextEvent(t, opened.Events()) // controller.ready
+			agent.mu.Lock()
+			agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+				for _, text := range test.texts {
+					_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+						AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+					}})
+				}
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+			}
+			agent.mu.Unlock()
+			ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "/compress"})
+			if err != nil {
+				t.Fatalf("SendTurn: %v", err)
+			}
+			if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatalf("StartDeferredTurn: %v", err)
+			}
+			reply := ""
+			rows := map[string]domain.ActivityStatus{}
+			var last ports.ChatEvent
+			for {
+				ev := nextEvent(t, opened.Events())
+				if ev.Kind == ports.ChatEventMessageDelta {
+					reply += ev.Delta
+				}
+				if ev.Kind == ports.ChatEventCompacted {
+					rows[ev.ProviderItemID] = ev.ActivityStatus
+					last = ev
+				}
+				if ev.Kind == ports.ChatEventTurnCompleted {
+					break
+				}
+			}
+			if reply != test.wantReply {
+				t.Fatalf("reply = %q, want %q", reply, test.wantReply)
+			}
+			if len(rows) != test.wantRows {
+				t.Fatalf("compaction rows = %v, want %d", rows, test.wantRows)
+			}
+			if test.wantRows > 0 && (last.ActivityStatus != domain.ActivityStatusFailed || last.Summary != "Nothing to compact") {
+				t.Fatalf("row settled as %q %q, want failed with \"Nothing to compact\"", last.ActivityStatus, last.Summary)
+			}
+		})
+	}
+}
+
+// On AO's own compaction turn, an agent that finds nothing to compact leaves the
+// history as it was: the turn's row says so, and claims no compaction.
+func TestACPCompactionTurnWithNothingToCompactSaysSo(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessQwen,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityCompaction: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		CompactionMessage: func(text string, _ map[string]any) (CompactionReport, bool) {
+			switch text {
+			case "Compressing context...":
+				return CompactionReport{Status: "started"}, true
+			case "Nothing to compress.":
+				return CompactionReport{Status: "skipped"}, true
+			}
+			return CompactionReport{}, false
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = opened.Close() })
+	_ = nextEvent(t, opened.Events()) // controller.ready
+	agent.mu.Lock()
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, text := range []string{"Compressing context...", "Nothing to compress."} {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+			}})
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	agent.mu.Unlock()
+	if _, err := opened.(ports.ChatCompactor).Compact(context.Background()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateCompleted {
+		t.Fatalf("turn state = %v, want completed", result.turn.TurnState)
+	}
+	if result.compacted || len(result.rows) != 1 || result.failure != "Nothing to compact" {
+		t.Fatalf("compaction = compacted %v, %d rows, failure %q; want one row saying there was nothing to compact",
+			result.compacted, len(result.rows), result.failure)
+	}
+}
+
+// An agent that reports only that a compaction finished, with no start and no
+// figures, gets a row that waits for a newer context figure, so it never shows
+// the one from before the compaction as what is left.
+func TestACPCompactionOutcomeOnlyWaitsForANewerFigure(t *testing.T) {
+	for name, test := range map[string]struct {
+		// usageAfter is the context figure the agent reports once it finished.
+		usageAfter int
+		wantAfter  int64
+	}{
+		"newer figure":    {usageAfter: 24000, wantAfter: 24000},
+		"agent writes on": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent, opened := compactionFailureTestDriver(t)
+			session := acpsdk.SessionId(opened.ProviderConversationID())
+			agent.mu.Lock()
+			agent.customPrompt = func(ctx context.Context, _ acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					UsageUpdate: &acpsdk.SessionUsageUpdate{Used: 180000, Size: 200000},
+				}})
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+						SessionUpdate: "session_info_update",
+						Meta:          map[string]any{"opencode/compaction": map[string]any{"status": "completed"}},
+					},
+				}})
+				if test.usageAfter > 0 {
+					_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+						UsageUpdate: &acpsdk.SessionUsageUpdate{Used: test.usageAfter, Size: 200000},
+					}})
+				}
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock("Picking up where I left off.")},
+				}})
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+			}
+			agent.mu.Unlock()
+			ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+			if err != nil {
+				t.Fatalf("SendTurn: %v", err)
+			}
+			if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatalf("StartDeferredTurn: %v", err)
+			}
+			result := awaitCompactionTurn(t, opened)
+			if !result.compacted || len(result.rows) != 1 {
+				t.Fatalf("compaction = compacted %v, %d rows; want one settled row", result.compacted, len(result.rows))
+			}
+			var detail struct {
+				TokensAfter int64 `json:"tokensAfter"`
+			}
+			if err := json.Unmarshal(result.last.Detail, &detail); err != nil {
+				t.Fatalf("unmarshal detail: %v", err)
+			}
+			if detail.TokensAfter != test.wantAfter {
+				t.Fatalf("tokensAfter = %d, want %d (detail %s)", detail.TokensAfter, test.wantAfter, result.last.Detail)
+			}
+		})
+	}
+}
+
+// An attachment that reconnects to a running turn gets that turn's updates
+// replayed, but not a context figure from an earlier turn. Each update must
+// still emit the same events as it did the first time, since the store knows a
+// replayed event by its update and its place among that update's events.
+func TestACPReplayedCompactionUpdatesEmitTheSameEvents(t *testing.T) {
+	type step struct {
+		usage  int64
+		report CompactionReport
+	}
+	steps := []step{
+		{report: CompactionReport{Status: "started"}},
+		{usage: 24000},
+		{report: CompactionReport{Status: "completed"}},
+		{report: CompactionReport{Status: "started"}},
+		{report: CompactionReport{Status: "failed", Reason: "Conversation too long"}},
+	}
+	replay := func(c *conversation) [][]string {
+		var updates [][]string
+		for _, step := range steps {
+			var events []string
+			emit := func(event ports.ChatEvent) {
+				events = append(events, event.ProviderItemID+" "+string(event.ActivityStatus))
+			}
+			if step.usage > 0 {
+				// As the client handles a token report.
+				c.trackContext("running", step.usage, 200000)
+				c.settleFinishedCompaction(emit)
+			} else {
+				c.reportCompaction("running", step.report, emit)
+			}
+			updates = append(updates, events)
+		}
+		return updates
+	}
+	first := &conversation{}
+	first.trackContext("earlier", 180000, 200000)
+	live := replay(first)
+	replayed := replay(&conversation{})
+	if !reflect.DeepEqual(replayed, live) {
+		t.Fatalf("replayed updates emit %q, want %q as they did live", replayed, live)
+	}
+	if last := live[len(live)-1]; len(last) != 1 || last[0] != "compaction:running:2 failed" {
+		t.Fatalf("failure settled %q, want the second compaction's row", last)
+	}
+}
+
+// A compaction that starts while a finished one still waits for its figure is a
+// second compaction: the first settles, and the second runs on its own row.
+func TestACPNextCompactionStartSettlesTheFinishedOne(t *testing.T) {
+	for name, first := range map[string][]string{
+		"outcome only":     {"completed"},
+		"started finished": {"started", "completed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent, opened := compactionFailureTestDriver(t)
+			session := acpsdk.SessionId(opened.ProviderConversationID())
+			status := func(ctx context.Context, value map[string]any) {
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+						SessionUpdate: "session_info_update",
+						Meta:          map[string]any{"opencode/compaction": value},
+					},
+				}})
+			}
+			agent.mu.Lock()
+			agent.customPrompt = func(ctx context.Context, _ acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+				for _, value := range first {
+					status(ctx, map[string]any{"status": value})
+				}
+				status(ctx, map[string]any{"status": "started"})
+				status(ctx, map[string]any{"status": "completed", "tokensBefore": 120000.0, "tokensAfter": 30000.0})
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+			}
+			agent.mu.Unlock()
+			ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+			if err != nil {
+				t.Fatalf("SendTurn: %v", err)
+			}
+			if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatalf("StartDeferredTurn: %v", err)
+			}
+			var order []string
+			ran := map[string]bool{}
+			settled := map[string]ports.ChatEvent{}
+			for {
+				ev := nextEvent(t, opened.Events())
+				if ev.Kind == ports.ChatEventCompacted {
+					if _, seen := settled[ev.ProviderItemID]; !seen && !ran[ev.ProviderItemID] {
+						order = append(order, ev.ProviderItemID)
+					}
+					if ev.ActivityStatus == domain.ActivityStatusRunning {
+						ran[ev.ProviderItemID] = true
+					} else {
+						settled[ev.ProviderItemID] = ev
+					}
+				}
+				if ev.Kind == ports.ChatEventTurnCompleted {
+					break
+				}
+			}
+			if len(order) != 2 || len(settled) != 2 {
+				t.Fatalf("compaction rows = %v, settled %d; want two rows, both settled", order, len(settled))
+			}
+			firstRow, second := settled[order[0]], settled[order[1]]
+			if strings.Contains(string(firstRow.Detail), "tokensAfter") {
+				t.Fatalf("first row detail = %s, want no figure it never got", firstRow.Detail)
+			}
+			if !ran[order[1]] || !strings.Contains(string(second.Detail), `"tokensReclaimed":90000`) {
+				t.Fatalf("second row = ran %v, detail %s; want it to run, then settle on its own figures", ran[order[1]], second.Detail)
+			}
+		})
+	}
+}
+
+// Compactions are numbered per turn. An attachment that reconnects to a running
+// turn gets that turn's updates replayed, so it names the turn's compactions as
+// the attachment before it did, however many earlier turns had: a replayed one
+// reaches its stored row, and a new one gets a row of its own.
+func TestACPProviderCompactionIDsAreCountedPerTurn(t *testing.T) {
+	var ids []string
+	record := func(event ports.ChatEvent) { ids = append(ids, event.ProviderItemID) }
+	earlier := &conversation{}
+	earlier.reportCompaction("before", CompactionReport{Status: "failed"}, record)
+	earlier.reportCompaction("running", CompactionReport{Status: "started"}, record)
+	// The next attachment gets only the running turn's updates, then more.
+	next := &conversation{}
+	next.reportCompaction("running", CompactionReport{Status: "started"}, record)
+	next.reportCompaction("running", CompactionReport{Status: "failed"}, record)
+	next.reportCompaction("running", CompactionReport{Status: "started"}, record)
+	want := []string{
+		"compaction:before:1",
+		"compaction:running:1",
+		"compaction:running:1", "compaction:running:1",
+		"compaction:running:2",
+	}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("compaction rows = %v, want %v", ids, want)
+	}
+}
+
+// Claude (through AO's patched adapter) and OpenCode report a compaction they
+// start on their own as status. It gets one row that runs, then settles with
+// what the token reports either side of it show.
+func TestACPProviderCompactionRunsThenSettlesOneRow(t *testing.T) {
+	for name, test := range map[string]struct {
+		key string
+		// usageLast sends the smaller context after "completed": the row
+		// waits for it instead of settling with nothing freed.
+		usageLast bool
+		// figures sends Claude's boundary report (a second "completed" with
+		// its own figures) between the bare "completed" and the usage.
+		figures bool
+		// figuresLast sends that report after the usage instead.
+		figuresLast bool
+	}{
+		"opencode":                {key: "opencode/compaction"},
+		"usage before completion": {key: "ao/compaction"},
+		"usage after completion":  {key: "opencode/compaction", usageLast: true},
+		"claude":                  {key: "ao/compaction", usageLast: true, figures: true},
+		// A usage report that lands between the bare "completed" and the
+		// boundary's figures settles the row; the figures still reach it.
+		"figures after usage": {key: "ao/compaction", usageLast: true, figuresLast: true},
+	} {
+		key := test.key
+		t.Run(name, func(t *testing.T) {
+			agent, opened := compactionFailureTestDriver(t)
+			session := acpsdk.SessionId(opened.ProviderConversationID())
+			usage := func(ctx context.Context, used int) {
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					UsageUpdate: &acpsdk.SessionUsageUpdate{Used: used, Size: 200000},
+				}})
+			}
+			statusWith := func(ctx context.Context, value map[string]any) {
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
+					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+						SessionUpdate: "session_info_update",
+						Meta:          map[string]any{key: value},
+					},
+				}})
+			}
+			status := func(ctx context.Context, value string) { statusWith(ctx, map[string]any{"status": value}) }
+			agent.mu.Lock()
+			agent.customPrompt = func(ctx context.Context, _ acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+				usage(ctx, 180000)
+				status(ctx, "started")
+				// Claude repeats the status while it works.
+				status(ctx, "started")
+				if test.usageLast {
+					status(ctx, "completed")
+					if test.figures {
+						statusWith(ctx, map[string]any{"status": "completed", "tokensBefore": 180000.0, "tokensAfter": 24000.0})
+						// The usage after it repeats what the figures said.
+						usage(ctx, 24000)
+					} else {
+						usage(ctx, 24000)
+						if test.figuresLast {
+							statusWith(ctx, map[string]any{"status": "completed", "tokensBefore": 180000.0, "tokensAfter": 24000.0})
+						}
+					}
+				} else {
+					usage(ctx, 24000)
+					status(ctx, "completed")
+				}
+				return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+			}
+			agent.mu.Unlock()
+
+			ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
+			if err != nil {
+				t.Fatalf("SendTurn: %v", err)
+			}
+			if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatalf("StartDeferredTurn: %v", err)
+			}
+			result := awaitCompactionTurn(t, opened)
+			if result.turn.TurnState != domain.TurnStateCompleted {
+				t.Fatalf("turn state = %v, want completed", result.turn.TurnState)
+			}
+			if !result.running || !result.compacted || len(result.rows) != 1 {
+				t.Fatalf("compaction = running %v, compacted %v, %d rows; want one row that ran and settled",
+					result.running, result.compacted, len(result.rows))
+			}
+			var detail struct {
+				TokensBefore    int64 `json:"tokensBefore"`
+				TokensAfter     int64 `json:"tokensAfter"`
+				TokensReclaimed int64 `json:"tokensReclaimed"`
+				ContextWindow   int64 `json:"contextWindow"`
+			}
+			if err := json.Unmarshal(result.last.Detail, &detail); err != nil {
+				t.Fatalf("unmarshal detail: %v", err)
+			}
+			if detail.TokensBefore != 180000 || detail.TokensAfter != 24000 || detail.TokensReclaimed != 156000 || detail.ContextWindow != 200000 {
+				t.Fatalf("detail = %+v, want 180000 -> 24000 of 200000", detail)
+			}
+		})
 	}
 }
 
@@ -4698,8 +7275,9 @@ func TestACPCompactionCancelledDoesNotSettle(t *testing.T) {
 
 	for {
 		ev := nextEvent(t, opened.Events())
-		if ev.Kind == ports.ChatEventCompacted {
-			t.Fatal("ChatEventCompacted emitted on cancelled prompt")
+		if ev.Kind == ports.ChatEventCompacted && ev.ActivityStatus != domain.ActivityStatusRunning {
+			// The running row settles with the interrupted turn.
+			t.Fatalf("compaction settled as %q on a cancelled prompt", ev.ActivityStatus)
 		}
 		if ev.Kind == ports.ChatEventTurnCompleted {
 			if ev.TurnState != domain.TurnStateInterrupted {
@@ -4880,6 +7458,31 @@ func TestACPDriverAppliesLaunchSessionOptionsOnStartAndResume(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.options["agent"] != "ao-sess1" {
 		t.Errorf("after Resume: agent option = %q, want ao-sess1", agent.options["agent"])
+	}
+}
+
+func TestACPDriverFailsStartWhenRequiredLaunchOptionIsRejected(t *testing.T) {
+	catalog := []acpsdk.SessionConfigOption{selectConfigOption("required_option", "Required option", "", "accepted", "accepted", "rejected")}
+	agent := &fakeAgent{
+		newConfig: catalog,
+		configErr: acpsdk.NewInvalidParams(map[string]any{"error": "required option is unsupported"}),
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessFake,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		LaunchSessionOptions: func(LaunchConfig) []SessionOption {
+			return []SessionOption{{ID: "required_option", Value: "rejected"}}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: domain.SessionID("sess1"), WorkspacePath: t.TempDir(),
+	})
+	if err == nil || !strings.Contains(err.Error(), `required option is unsupported`) {
+		t.Fatalf("Start error = %v, want required launch option rejection", err)
 	}
 }
 
@@ -5133,4 +7736,372 @@ func TestACPHistoryReplaySplitsIDLessPromptsAfterAnswers(t *testing.T) {
 	if !reflect.DeepEqual(turns, want) {
 		t.Fatalf("replayed turns = %+v, want %+v", turns, want)
 	}
+}
+
+// A shell-executing agent bound to the session workspace (hermes) reaches every
+// child directory from its cwd, so a multi-repo workspace's additional
+// directories need no ACP capability: they are dropped, not sent, and the
+// session starts instead of failing.
+func TestACPDriverImplicitWorkspaceDirectoriesStartsWithoutProviderSupport(t *testing.T) {
+	agent := &fakeAgent{promptNoPermission: true}
+	driver := New(Config{
+		Harness:                      domain.HarnessHermes,
+		Capabilities:                 ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:                        func(context.Context) error { return nil },
+		Launch:                       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		ImplicitWorkspaceDirectories: true,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	root := t.TempDir()
+	extra := t.TempDir()
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath:         root,
+		AdditionalDirectories: []string{extra},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	agent.mu.Lock()
+	newParams := agent.newParams
+	agent.mu.Unlock()
+	if len(newParams.AdditionalDirectories) != 0 {
+		t.Fatalf("additional directories = %#v, want none sent", newParams.AdditionalDirectories)
+	}
+}
+
+// An agent that sandboxes file access to its declared roots and does not
+// advertise additional-directories support still fails a multi-repo spawn:
+// silently dropping the directories would hide work the agent cannot reach.
+func TestACPDriverUnsupportedAdditionalDirectoriesStillFail(t *testing.T) {
+	agent := &fakeAgent{promptNoPermission: true}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath:         t.TempDir(),
+		AdditionalDirectories: []string{t.TempDir()},
+	})
+	if err == nil || !strings.Contains(err.Error(), "additional workspace directories") {
+		t.Fatalf("Start err = %v, want the additional-directories refusal", err)
+	}
+}
+
+func TestProviderPrefixedModelAliasesStayHermesOnly(t *testing.T) {
+	choices := []ports.ChatConfigOptionChoice{{Value: "openrouter:model"}}
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessCursor, domain.HarnessCline} {
+		for _, requested := range []string{"model", "auto:model"} {
+			if got, ok := resolveModelChoice(harness, choices, requested); ok {
+				t.Fatalf("%s resolved %q to %q; Hermes aliases must not change other harnesses", harness, requested, got)
+			}
+		}
+		if got, ok := resolveModelChoice(harness, choices, "openrouter:model"); !ok || got != "openrouter:model" {
+			t.Fatalf("%s rejected exact model id: %q, %v", harness, got, ok)
+		}
+	}
+}
+
+func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{"", domain.HarnessCline, domain.HarnessDeepSeek, domain.HarnessDevin} {
+		t.Run(string(harness), func(t *testing.T) {
+			agent := &legacyKimiAgent{}
+			driver := New(Config{
+				Harness: harness,
+				Launch: func(context.Context, LaunchConfig) (Launch, error) {
+					return Launch{Command: "fake"}, nil
+				},
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(options) != 0 {
+				t.Fatalf("discovery for %q imported legacy options: %#v", harness, options)
+			}
+		})
+	}
+}
+
+func TestToolPayloadContractStaysHarnessSpecific(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessHermes, domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessCursor} {
+		t.Run(string(harness), func(t *testing.T) {
+			conv := &conversation{harness: harness}
+			tool := &toolState{id: "tool", kind: acpsdk.ToolKindOther, rawInput: map[string]any{"task": "inspect"}}
+			var detail map[string]json.RawMessage
+			if err := json.Unmarshal(conv.toolEvent("turn", tool, true).Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			key, absent := "input", "arguments"
+			if harness == domain.HarnessHermes {
+				key, absent = "arguments", "input"
+			}
+			if string(detail[key]) != `{"task":"inspect"}` || detail[absent] != nil {
+				t.Fatalf("%s tool payload = %s", harness, conv.toolEvent("turn", tool, true).Detail)
+			}
+			if _, exists := detail["locations"]; exists != (harness != domain.HarnessHermes) {
+				t.Fatalf("%s changed its absent-field contract: %#v", harness, detail)
+			}
+		})
+	}
+}
+
+func TestModeSuppressionAppliesToLiveCatalogReplacements(t *testing.T) {
+	catalog := []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "one", "one", "two"),
+		selectConfigOption("edit_approval_policy", "Edits", "mode", "ask", "ask", "allow"),
+	}
+	for _, suppress := range []bool{false, true} {
+		conv := &conversation{capabilities: ports.ChatCapabilities{}, suppressSessionModes: suppress}
+		conv.replaceConfigOptions(catalog)
+		options, err := conv.ListConfigOptions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 2
+		if suppress {
+			want = 1
+		}
+		if len(options) != want || options[0].ID != "model" {
+			t.Fatalf("suppress=%v: options = %#v", suppress, options)
+		}
+	}
+}
+
+func TestModelAliasAdmissionUsesTheBindingHarness(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessHermes, domain.HarnessKimi} {
+		t.Run(string(harness), func(t *testing.T) {
+			agent := &legacyKimiAgent{
+				currentModel: "other",
+				availableModels: []legacyModelInfo{
+					{ModelID: "other", Name: "Other"},
+					{ModelID: "auto:model", Name: "Model"},
+				},
+				rejectUnknownModel: true,
+			}
+			driver := New(Config{
+				Harness: harness,
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "model"})
+			if harness != domain.HarnessHermes {
+				if conv != nil {
+					_ = conv.Close()
+				}
+				if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+					t.Fatalf("non-Hermes Start error = %v, want invalid model", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conv.Close()
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.model != "auto:model" {
+				t.Fatalf("Hermes selected %q, want auto:model", agent.model)
+			}
+		})
+	}
+}
+
+func TestACPDriverHidesCommandsTheBindingNames(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		HideCommand:  HideCommands("model", "compact"),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+		Update: acpsdk.SessionUpdate{AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+			AvailableCommands: []acpsdk.AvailableCommand{
+				{Name: "goal", Description: "Keep working until a condition is met"},
+				{Name: "model", Description: "Set the AI model"},
+				{Name: "compact", Description: "Summarize the conversation"},
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("SessionUpdate: %v", err)
+	}
+
+	skills := awaitSkillCount(t, conv.(ports.ChatSkillLister), 1)
+	if skills[0].Name != "goal" {
+		t.Fatalf("skills = %#v, want only goal", skills)
+	}
+	// Hiding is presentation only: the agent's compaction stays usable.
+	if !conv.Capabilities().Has(ports.ChatCapabilityCompaction) {
+		t.Fatal("hiding compact from the menu also disabled compaction")
+	}
+}
+
+// Commands can arrive during session/new, before start() derives compaction.
+// Hiding compact from the menu must not turn compaction off on that path either.
+func TestACPEarlyHiddenCompactKeepsCompactionInStart(t *testing.T) {
+	agent := &fakeAgent{
+		newSessionUpdates: []acpsdk.SessionUpdate{{
+			AvailableCommandsUpdate: &acpsdk.SessionAvailableCommandsUpdate{
+				AvailableCommands: []acpsdk.AvailableCommand{
+					{Name: "compact", Description: "Compact history"},
+					{Name: "goal", Description: "Keep working until a condition is met"},
+				},
+			},
+		}},
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		HideCommand:  HideCommands("compact"),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+
+	if !opened.Capabilities().Has(ports.ChatCapabilityCompaction) {
+		t.Fatal("a compact hidden from the menu before start() disabled compaction")
+	}
+	skills := awaitSkillCount(t, opened.(ports.ChatSkillLister), 1)
+	if skills[0].Name != "goal" {
+		t.Fatalf("skills = %#v, want only goal", skills)
+	}
+}
+
+func TestACPAsyncTasksRequiresBindingOptIn(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		agent := &fakeAgent{}
+		driver := New(Config{Harness: domain.HarnessClaudeCode, AsyncTasks: enabled, Probe: func(context.Context) error { return nil }, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.mu.Lock()
+		air := nestedMap(nestedMap(agent.initParams.ClientCapabilities.Meta, "jetbrains"), "air")
+		capabilities, _ := air["capabilities"].([]any)
+		agent.mu.Unlock()
+		if got := len(capabilities) == 2 && capabilities[1] == "asyncTasks"; got != enabled {
+			t.Fatalf("enabled=%v capabilities=%v", enabled, capabilities)
+		}
+		_ = conv.Close()
+	}
+}
+
+// TestOMPACPThinkingOptionReachesSetConfigOption verifies that an OMP ACP
+// session forwards the user's chosen effort level to session/set_config_option
+// as the "thinking" option (the ID OMP advertises under category thought_level).
+// OMP's --thinking flag and its ACP "thinking" option both accept the same
+// level names (minimal, low, medium, high, xhigh) that the picker offers.
+func TestOMPACPThinkingOptionReachesSetConfigOption(t *testing.T) {
+	// OMP advertises "thinking" with category thought_level.
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err != nil {
+		t.Fatalf("applyTurnSettings: %v", err)
+	}
+	agent.mu.Lock()
+	got := agent.options["thinking"]
+	agent.mu.Unlock()
+	if got != "high" {
+		t.Fatalf("thinking option sent = %q, want %q", got, "high")
+	}
+}
+
+// TestOMPACPThinkingRejectionSurfacesAsError verifies that when OMP returns
+// an error for the "thinking" option (catalog/runtime disagreement), the error
+// propagates rather than being silently swallowed. This ensures the session
+// does not report an effort level it isn't running at.
+func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+		configErr: acpsdk.NewInvalidParams("unsupported thinking level"),
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err == nil {
+		t.Fatal("applyTurnSettings: want error when OMP rejects thinking level, got nil")
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	_, err := (&Driver{}).ForkIntoHost(t.Context(), "", "", ports.ChatStartConfig{})
+	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireStackless(t, errSteerUnconfirmed)
+	errorstest.RequireStackless(t, errSteerDeclined)
+	errorstest.RequireStackless(t, errSteerNotAcknowledged)
+	errorstest.RequireStackless(t, errConversationClosed)
+	errorstest.RequireStackless(t, errClientCapability)
+	errorstest.RequireStackless(t, ErrACPSetterUnsupported)
+	errorstest.RequireStackless(t, errACPFrameTooLarge)
+	errorstest.RequireStackless(t, errHostNeverStarted)
 }

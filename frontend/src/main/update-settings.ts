@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { UpdateErrorInfo } from "../shared/update-error-message";
 
 /** A refreshed target must be shown and explicitly confirmed before installation. */
 export type UpdateInstallResult = void | {
@@ -8,7 +9,8 @@ export type UpdateInstallResult = void | {
 	releaseNotes?: string;
 };
 
-export type UpdateChannel = "latest" | "nightly";
+/** "rc" (Release Candidate) is only ever persisted while Developer Mode is on. */
+export type UpdateChannel = "latest" | "nightly" | "rc";
 
 /** A pinned PR feature build. `channel` stays as the home channel; this is a separate overlay. */
 export interface FeaturePin {
@@ -17,12 +19,14 @@ export interface FeaturePin {
 
 export interface UpdateSettings {
 	enabled: boolean;
-	/** Home channel: stable or nightly. Never set this to a feature/pr value. */
+	/** Home channel: stable, nightly or release candidate. Never set this to a feature/pr value. */
 	channel: UpdateChannel;
 	nightlyAck: boolean;
 	/** When set, the updater tracks the pr<N> prerelease channel instead of `channel`. Null = not pinned. */
 	feature: FeaturePin | null;
-	/** Internal fail-closed mirror of Developer Mode for macOS Nightly updates. */
+	/** While on RC: the channel to return to once the running RC ships as Stable. */
+	rcReturnChannel?: "latest" | "nightly";
+	/** Internal fail-closed mirror of Developer Mode (macOS Nightly differential updates and the RC channel). */
 	macDifferentialUpdates?: boolean;
 }
 
@@ -66,7 +70,8 @@ export interface UpdateStatus {
 	 * "there is something to install" should read this instead of `state`.
 	 */
 	/** ready=false means native preparation is outstanding, including restored provenance. */
-	staged?: { version?: string; stagedAt: number; escalated: boolean; ready?: boolean };
+	/** releaseNotes are the staged build's own; the top-level field follows `version`. */
+	staged?: { version?: string; stagedAt: number; escalated: boolean; ready?: boolean; releaseNotes?: string };
 	// Present when automatic update checks have failed several times in a row
 	// with Chromium network-stack errors (net::ERR_*) — the app's network stack
 	// is wedged and restarting the app usually fixes it (#3526).
@@ -78,6 +83,11 @@ export interface UpdateStatus {
 	// rendering nothing at all.
 	checksFailing?: boolean;
 	checkError?: string;
+	// What `message` (on an error status) and `checkError` say, when the main
+	// process rewrote an updater failure. The renderer shows that sentence in the
+	// person's language and falls back to the English text (#5755).
+	errorInfo?: UpdateErrorInfo;
+	checkErrorInfo?: UpdateErrorInfo;
 	// Present only when state === "error" and the failure is a Chromium
 	// network-stack error (net::ERR_*). The renderer localizes restart guidance
 	// from this flag instead of receiving pre-built English prose (#3526).
@@ -106,13 +116,21 @@ function coerceFeature(raw: unknown): FeaturePin | null {
 
 function coerce(raw: unknown): UpdateSettings {
 	const o = (raw ?? {}) as Record<string, unknown>;
+	const developerMode = o.macDifferentialUpdates === true && (o.feature === null || coerceFeature(o.feature) !== null);
+	const channel: UpdateChannel = o.channel === "nightly" ? "nightly"
+		// The RC channel exists only behind Developer Mode; without its mirror it reads as Stable.
+		: o.channel === "rc" && developerMode ? "rc"
+		: "latest";
 	return {
 		enabled: o.enabled === true,
-		channel: o.channel === "nightly" ? "nightly" : "latest",
+		channel,
 		nightlyAck: o.nightlyAck === true,
 		// Legacy files with no `feature` key default to null (migration-safe).
 		feature: coerceFeature(o.feature),
-		macDifferentialUpdates: o.macDifferentialUpdates === true && (o.feature === null || coerceFeature(o.feature) !== null),
+		macDifferentialUpdates: developerMode,
+		...(channel === "rc" && (o.rcReturnChannel === "latest" || o.rcReturnChannel === "nightly")
+			? { rcReturnChannel: o.rcReturnChannel }
+			: {}),
 	};
 }
 

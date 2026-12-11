@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
 import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -8,8 +9,14 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 
+vi.mock("../components/NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
+
 const routeMocks = vi.hoisted(() => ({
 	createProjectFlowProps: null as null | {
+		firstRunClone?: boolean;
+		onFirstRunDismiss?: (action?: "local_folder" | "standalone" | "dismissed") => void;
+		onFirstRunProgress?: () => void;
+		onCreateProject?: (input: never) => Promise<void>;
 		existingProjectPaths?: readonly string[];
 		onOpenExistingProject?: (path: string) => void | Promise<void>;
 		sourceSignal?: { source: string; nonce: number } | null;
@@ -21,8 +28,14 @@ const routeMocks = vi.hoisted(() => ({
 	startGitHubAuth: vi.fn(),
 	markAutoLoginOffered: vi.fn(),
 	closeTerminal: vi.fn(),
+	createProject: vi.fn(),
 	cloudEnabled: false,
+	captureRendererEvent: vi.fn().mockResolvedValue(true),
 }));
+
+vi.mock("../lib/telemetry", () => ({ captureRendererEvent: routeMocks.captureRendererEvent }));
+// The quiet-cloud reminder reads the org's billing; its own tests cover it (components/nudges).
+vi.mock("../components/nudges/Nudges", () => ({ ReengageNudge: () => null }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -45,6 +58,11 @@ vi.mock("../hooks/useSystemRequirementsGate", () => ({
 	useStartGitHubAuthTerminal: () => ({ mutate: routeMocks.startGitHubAuth, isPending: false, isError: false }),
 }));
 
+// No agent is signed in here, so Home shows no chat-import card.
+vi.mock("../hooks/useAgentReadinessQuery", () => ({
+	useAgentReadinessQuery: () => ({ data: undefined }),
+}));
+
 vi.mock("../hooks/useShellTerminals", () => ({
 	useCloseShellTerminal: () => ({ mutate: routeMocks.closeTerminal }),
 }));
@@ -54,7 +72,7 @@ vi.mock("../lib/shell-context", () => ({
 		daemonStatus: { state: "ready" },
 		workspaceStartupState: "ready",
 		cloneProject: vi.fn(),
-		createProject: vi.fn(),
+		createProject: routeMocks.createProject,
 		initializeProjectRepository: vi.fn(),
 	}),
 	useShellMaybe: () => ({ daemonStatus: { state: "ready" } }),
@@ -83,6 +101,7 @@ const standaloneSession = (overrides: Partial<WorkspaceSession>): WorkspaceSessi
 });
 
 beforeEach(() => {
+	vi.restoreAllMocks();
 	useUiStore.setState({ developerMode: false, newTaskRequest: null });
 	routeMocks.navigate.mockReset();
 	routeMocks.workspaces = [];
@@ -92,7 +111,11 @@ beforeEach(() => {
 	routeMocks.startGitHubAuth.mockReset();
 	routeMocks.markAutoLoginOffered.mockReset();
 	routeMocks.closeTerminal.mockReset();
+	routeMocks.createProject.mockReset().mockResolvedValue(undefined);
 	routeMocks.cloudEnabled = false;
+	routeMocks.captureRendererEvent.mockClear();
+	vi.spyOn(aoBridge.appState, "getExperimentCohort").mockResolvedValue(0);
+	vi.spyOn(aoBridge.appState, "claimFirstRunExperimentExposure").mockResolvedValue(true);
 });
 
 describe("shell index route", () => {
@@ -101,46 +124,43 @@ describe("shell index route", () => {
 
 		expect(screen.getByText("Get started")).toBeInTheDocument();
 		expect(screen.queryByText("Jump back right in")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Import a repo" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open a workspace" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Start a standalone agent" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Clone to the cloud" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "New cloud project" })).not.toBeInTheDocument();
 		expect(routeMocks.navigate).not.toHaveBeenCalled();
 	});
 
 	it("opens the clone flow from the empty home page", () => {
 		render(<HomePage />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Clone a repo" }));
+		fireEvent.click(screen.getByRole("button", { name: "Import a repo" }));
 		expect(routeMocks.createProjectFlowProps?.sourceSignal?.source).toBe("clone");
 	});
 
-	it("swaps standalone for cloud project creation when Developer Mode and Cloud are enabled", () => {
-		useUiStore.setState({ developerMode: true });
+	// Cloud is on for everyone: Developer Mode does not decide it.
+	it.each([{ developerMode: false }, { developerMode: true }])("swaps standalone for cloud project creation whenever Cloud is on: %j", ({ developerMode }) => {
+		useUiStore.setState({ developerMode });
 		routeMocks.cloudEnabled = true;
 		render(<HomePage />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Clone to the cloud" }));
+		fireEvent.click(screen.getByRole("button", { name: "New cloud project" }));
 		expect(routeMocks.createProjectFlowProps?.sourceSignal?.source).toBe("cloud");
 		expect(screen.queryByRole("button", { name: "Start a standalone agent" })).not.toBeInTheDocument();
 	});
 
-	it.each([
-		{ developerMode: false, cloudEnabled: true },
-		{ developerMode: true, cloudEnabled: false },
-	])("keeps standalone creation when either toggle is off: %j", ({ developerMode, cloudEnabled }) => {
+	it.each([{ developerMode: false }, { developerMode: true }])("keeps standalone creation while Cloud is off: %j", ({ developerMode }) => {
 		useUiStore.setState({ developerMode });
-		routeMocks.cloudEnabled = cloudEnabled;
+		routeMocks.cloudEnabled = false;
 		render(<HomePage />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Start a standalone agent" }));
 		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(screen.queryByRole("button", { name: "Clone to the cloud" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "New cloud project" })).not.toBeInTheDocument();
 	});
 
 	it("shows cloud creation when standalone sessions exist without a registered project", () => {
-		useUiStore.setState({ developerMode: true });
 		routeMocks.cloudEnabled = true;
 		routeMocks.workspaces = [{
 			id: STANDALONE_WORKSPACE_ID,
@@ -151,7 +171,7 @@ describe("shell index route", () => {
 		}];
 		render(<HomePage />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Clone to the cloud" }));
+		fireEvent.click(screen.getByRole("button", { name: "New cloud project" }));
 		expect(routeMocks.createProjectFlowProps?.sourceSignal?.source).toBe("cloud");
 	});
 
@@ -171,30 +191,10 @@ describe("shell index route", () => {
 		render(<HomePage />);
 
 		expect(screen.getByText("Jump back right in")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone to the cloud" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "New cloud project" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Start a standalone agent" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Connect mobile" })).not.toBeInTheDocument();
 		expect(routeMocks.navigate).not.toHaveBeenCalled();
-	});
-
-	it("surfaces missing GitHub authentication on the seeded first-run home page", () => {
-		routeMocks.workspaces = [
-			{ id: "scratch", name: "Scratch", kind: "scratch", path: "/scratch", sessions: [] },
-		];
-		routeMocks.requirements = [
-			{ id: "gh", label: "gh", satisfied: true, required: false, detail: "/usr/bin/gh" },
-		];
-		routeMocks.authRequirement = { id: "github-auth", label: "GitHub access", satisfied: false, required: false, detail: "Sign in." };
-
-		render(<HomePage />);
-
-		expect(screen.getByText("Connect GitHub for pull requests")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Sign in with GitHub" })).toBeInTheDocument();
-		expect(
-			screen.getByRole("button", { name: /Scratch/ }).compareDocumentPosition(
-				screen.getByText("Connect GitHub for pull requests"),
-			) & Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
 	});
 
 	it("opens a project from the recent-project list", async () => {

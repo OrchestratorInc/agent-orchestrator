@@ -79,14 +79,15 @@ func buildDaemon(t *testing.T) string {
 			buildErr = err
 			return
 		}
-		out := filepath.Join(dir, "ao")
-		cmd := exec.Command("go", "build", "-o", out, "./cmd/ao")
-		cmd.Dir = ".."
-		if combined, err := cmd.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("go build ./cmd/ao: %w\n%s", err, combined)
-			return
+		for _, name := range []string{"ao", "ao-chat-host"} {
+			cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), "./cmd/"+name)
+			cmd.Dir = ".."
+			if combined, err := cmd.CombinedOutput(); err != nil {
+				buildErr = fmt.Errorf("go build ./cmd/%s: %w\n%s", name, err, combined)
+				return
+			}
 		}
-		aoBinary = out
+		aoBinary = filepath.Join(dir, "ao")
 	})
 	if buildErr != nil {
 		t.Fatalf("build daemon: %v", buildErr)
@@ -124,6 +125,9 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 		"AO_DATA_DIR="+dataDir,
 		"AO_RUN_FILE="+filepath.Join(dataDir, "running.json"),
 		"AO_PORT="+strconv.Itoa(port),
+		// Never inherit a desktop-stamped export setting from the shell that
+		// runs the tests; a test daemon must not report to PostHog.
+		"AO_TELEMETRY_REMOTE=off",
 	)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -677,6 +681,28 @@ func (d *daemon) awaitConversation(sessionID string, timeout time.Duration, what
 	d.t.Fatalf("timed out after %s waiting for %s\n%s\n%s",
 		timeout, what, describe(last), d.tailLog())
 	return last
+}
+
+// awaitSessionStatus polls until the session reads as want. A status is
+// derived from the session's activity, which the controller records after it
+// persists what caused it (a pending approval is in the conversation a moment
+// before the session reads needs_input), so a single read can land between.
+func (d *daemon) awaitSessionStatus(sessionID, want string, timeout time.Duration) {
+	d.t.Helper()
+	deadline := time.Now().Add(timeout)
+	var read struct {
+		Session struct {
+			Status string `json:"status"`
+		} `json:"session"`
+	}
+	for time.Now().Before(deadline) {
+		d.mustCall("GET", "/sessions/"+sessionID, http.StatusOK, nil, &read)
+		if read.Session.Status == want {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	d.t.Fatalf("session %s status = %q after %s, want %q\n%s", sessionID, read.Session.Status, timeout, want, d.tailLog())
 }
 
 // awaitLiveController waits for a session to be live with a controller attached.

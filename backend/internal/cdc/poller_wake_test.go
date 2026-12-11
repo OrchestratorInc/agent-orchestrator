@@ -1,0 +1,142 @@
+package cdc
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type memorySource struct {
+	mu     sync.Mutex
+	events []Event
+	reads  int
+}
+
+func (m *memorySource) add(seqs ...int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, seq := range seqs {
+		m.events = append(m.events, Event{Seq: seq})
+	}
+}
+
+func (m *memorySource) EventsAfter(_ context.Context, after int64, limit int) ([]Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	var out []Event
+	for _, e := range m.events {
+		if e.Seq > after && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (m *memorySource) LatestSeq(context.Context) (int64, error) { return 0, nil }
+
+func TestPollerWithWakePollsOnSignalAndDrainsFullBatches(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	got := make(chan int64, 10)
+	bc.Subscribe(func(e Event) { got <- e.Seq })
+	wake := make(chan struct{}, 1)
+	p := NewPoller(src, bc, PollerConfig{Interval: time.Millisecond, Batch: 2, Wake: wake})
+	p.fallback = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	src.add(1, 2, 3)
+	time.Sleep(50 * time.Millisecond)
+	src.mu.Lock()
+	reads := src.reads
+	src.mu.Unlock()
+	if reads != 0 {
+		t.Fatalf("polled %d times without a signal", reads)
+	}
+
+	wake <- struct{}{}
+	for want := int64(1); want <= 3; want++ {
+		select {
+		case seq := <-got:
+			if seq != want {
+				t.Fatalf("event seq %d, want %d", seq, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("event %d not delivered after one signal", want)
+		}
+	}
+}
+
+func TestPollerWithWakeDeliversBackToBackWritesPromptly(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	got := make(chan int64, 10)
+	bc.Subscribe(func(e Event) { got <- e.Seq })
+	wake := make(chan struct{}, 1)
+	// Far past the 2 s deadline, so waiting an Interval between burst polls fails.
+	p := NewPoller(src, bc, PollerConfig{Interval: 10 * time.Second, Wake: wake})
+	p.fallback = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	for seq := int64(1); seq <= 3; seq++ {
+		src.add(seq)
+		// As the store signals: one slot, never blocking the writer.
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		select {
+		case got := <-got:
+			if got != seq {
+				t.Fatalf("event seq %d, want %d", got, seq)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("event %d not delivered within 2s of its write", seq)
+		}
+	}
+}
+
+func TestPollerWithWakeCoalescesAWriteStorm(t *testing.T) {
+	src := &memorySource{}
+	bc := NewBroadcaster()
+	var delivered atomic.Int64
+	bc.Subscribe(func(Event) { delivered.Add(1) })
+	wake := make(chan struct{}, 1)
+	p := NewPoller(src, bc, PollerConfig{Wake: wake})
+	p.fallback = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := p.Start(ctx)
+	defer func() { cancel(); <-done }()
+
+	start := time.Now()
+	var writes int64
+	for time.Since(start) < 300*time.Millisecond {
+		writes++
+		src.add(writes)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	stormed := time.Since(start)
+	for deadline := time.Now().Add(5 * time.Second); delivered.Load() < writes && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if got := delivered.Load(); got != writes {
+		t.Fatalf("delivered %d of %d events", got, writes)
+	}
+	src.mu.Lock()
+	reads := src.reads
+	src.mu.Unlock()
+	// The +5 covers the polls that drain the storm's tail.
+	if limit := burstPolls + int(stormed/DefaultPollInterval) + 5; reads > limit {
+		t.Fatalf("%d polls for %d writes in %v, want at most %d", reads, writes, stormed, limit)
+	}
+}

@@ -25,7 +25,6 @@ package goose
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,6 +35,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -161,15 +161,9 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 	return ports.PromptDeliveryAfterStart, nil
 }
 
-// GetRestoreCommand rebuilds the argv that continues an existing Goose session:
-//
-//	[env GOOSE_MODE=<mode>] goose run --system <text> --resume --session-id <agentSessionId>
-//
-// ok is false when the hook-derived native session id has not landed yet, so
-// callers can fall back to fresh launch behavior. AO deliberately uses run
-// rather than session here: run supports --system alongside --resume, so the
-// current derived system instructions are reapplied without replaying the
-// original task or relying on Goose to persist invocation-level instructions.
+// GetRestoreCommand resumes the exact saved conversation in Goose's
+// interactive session command. Unlike run, this stays ready for new input.
+// --system is supported by session as well as run (verified session --help).
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -184,7 +178,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "run")
+	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "session")
 	systemPrompt, err := restoreSystemPromptText(cfg)
 	if err != nil {
 		return nil, false, err
@@ -227,7 +221,7 @@ func systemPromptTextFrom(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", file, err)
+		return "", errors.Errorf("read %s: %w", file, err)
 	}
 	if text := strings.TrimSpace(string(data)); text != "" {
 		return text, nil

@@ -1,11 +1,15 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -57,11 +62,17 @@ func (c *conversation) RequestPermission(
 	if len(params.Options) == 0 {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
+	if isQwenUserQuestion(params.ToolCall) {
+		return c.handleQwenUserQuestion(ctx, params)
+	}
 	c.mu.Lock()
 	policy, mode := c.permissionFor, c.permissionMode
 	c.mu.Unlock()
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
+			if selected == CancelPermission {
+				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+			}
 			for _, option := range params.Options {
 				if option.OptionId == selected {
 					return acpsdk.RequestPermissionResponse{
@@ -69,7 +80,7 @@ func (c *conversation) RequestPermission(
 					}, nil
 				}
 			}
-			return acpsdk.RequestPermissionResponse{}, fmt.Errorf(
+			return acpsdk.RequestPermissionResponse{}, errors.Errorf(
 				"provider permission policy selected unoffered option %q", selected)
 		}
 	}
@@ -178,7 +189,7 @@ func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.Activity
 		"subjectKind": string(activityKind),
 	}
 	if tool.RawInput != nil {
-		detail["input"] = cappedInput(tool.RawInput)
+		detail["input"] = cappedPayload(tool.RawInput)
 	}
 	if claude := nestedMap(tool.Meta, "claudeCode"); claude != nil {
 		copyDetail(detail, claude, "toolName", "providerToolName")
@@ -255,12 +266,18 @@ func (c *conversation) requestInput(
 		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
 	}
 	accepted, hasAccepted := c.accepted[requestID]
+	turnID := c.activeTurn
+	parked.turnID = turnID
 	if hasAccepted && accepted.Kind == persistentInteractionInput {
 		delete(c.accepted, requestID)
+	} else if c.turnInterruptedLocked(turnID) {
+		// Stop already closed this turn's questions; one that arrives after
+		// that scan would otherwise wait with no deadline.
+		c.mu.Unlock()
+		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
 	} else {
 		c.pendingInputs[requestID] = parked
 	}
-	turnID := c.activeTurn
 	c.mu.Unlock()
 
 	c.emit(ports.ChatEvent{
@@ -273,7 +290,10 @@ func (c *conversation) requestInput(
 		parked.result <- *accepted.Input
 	}
 
-	timer := timeAfter(approvalWait)
+	// Unlike an approval, a question has no deadline: it waits for an answer, the
+	// provider withdrawing it (Stop does this), or the conversation ending. An
+	// expired form reaches the agent as an empty one, which reads as the user
+	// having answered nothing.
 	select {
 	case response := <-parked.result:
 		return response, nil
@@ -282,10 +302,6 @@ func (c *conversation) requestInput(
 		if !c.providerDetaching() {
 			c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
 		}
-		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
-	case <-timer:
-		c.discardInput(requestID)
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
 		return ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, nil
 	}
 }
@@ -342,10 +358,23 @@ func (c *conversation) ResolveInput(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		// A question whose turn was stopped or has since ended is not put back:
+		// nothing would close it, since questions have no deadline.
+		stopped := !c.closed && (c.turnInterruptedLocked(request.turnID) ||
+			(request.turnID != "" && request.turnID != c.activeTurn))
+		if !c.closed && !stopped {
 			c.pendingInputs[requestID] = request
 		}
 		c.mu.Unlock()
+		if stopped {
+			// Stop's scan, or the turn's end, came while the answer was being
+			// recorded and could not see this question, so close it as Stop would.
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
+			select {
+			case request.result <- ports.ChatInputResponse{Action: ports.ChatInputActionCancel}:
+			default:
+			}
+		}
 		return err
 	}
 	command.EventID = eventID
@@ -381,11 +410,11 @@ func (c *conversation) UnstableDisconnectMcp(
 func schemaMap(schema acpsdk.UnstableElicitationSchema) (map[string]any, error) {
 	encoded, err := json.Marshal(schema)
 	if err != nil {
-		return nil, fmt.Errorf("encode ACP elicitation schema: %w", err)
+		return nil, errors.Errorf("encode ACP elicitation schema: %w", err)
 	}
 	var out map[string]any
 	if err := json.Unmarshal(encoded, &out); err != nil {
-		return nil, fmt.Errorf("normalize ACP elicitation schema: %w", err)
+		return nil, errors.Errorf("normalize ACP elicitation schema: %w", err)
 	}
 	return out, nil
 }
@@ -412,38 +441,47 @@ func validateInputResponse(request ports.ChatInputRequest, response ports.ChatIn
 			return nil
 		}
 	default:
-		return fmt.Errorf("%w: unsupported input action %q", ports.ErrChatDecisionNotOffered, response.Action)
+		return errors.Errorf("%w: unsupported input action %q", ports.ErrChatDecisionNotOffered, response.Action)
 	}
 	if request.Mode != ports.ChatInputModeForm {
-		return fmt.Errorf("%w: unsupported input mode %q", ports.ErrChatDecisionNotOffered, request.Mode)
+		return errors.Errorf("%w: unsupported input mode %q", ports.ErrChatDecisionNotOffered, request.Mode)
 	}
 	if err := validateFormContent(request.Schema, response.Content); err != nil {
-		return fmt.Errorf("%w: %s", ports.ErrChatDecisionNotOffered, err.Error())
+		return errors.Errorf("%w: %s", ports.ErrChatDecisionNotOffered, err.Error())
 	}
 	return nil
 }
 
 func validateFormContent(schema, content map[string]any) error {
+	properties, _ := schema["properties"].(map[string]any)
+	customAnswers := formCustomAnswers(properties)
 	for _, name := range formRequired(schema["required"]) {
 		if name == "" {
 			continue
 		}
-		if _, present := content[name]; !present {
-			return fmt.Errorf("required input %q is missing", name)
+		if _, present := content[name]; present {
+			continue
 		}
+		// A typed "Other" answer stands in for the choice it replaces; the adapter
+		// records it as the question's answer.
+		if custom, ok := customAnswers[name]; ok {
+			if text, _ := content[custom].(string); strings.TrimSpace(text) != "" {
+				continue
+			}
+		}
+		return errors.Errorf("required input %q is missing", name)
 	}
-	properties, _ := schema["properties"].(map[string]any)
 	for name, value := range content {
 		rawProperty, known := properties[name]
 		if !known {
-			return fmt.Errorf("input %q is not in the requested schema", name)
+			return errors.Errorf("input %q is not in the requested schema", name)
 		}
 		property, ok := rawProperty.(map[string]any)
 		if !ok {
-			return fmt.Errorf("input %q has an invalid requested schema", name)
+			return errors.Errorf("input %q has an invalid requested schema", name)
 		}
 		if err := validateFormValue(value, property); err != nil {
-			return fmt.Errorf("input %q %s", name, err.Error())
+			return errors.Errorf("input %q %s", name, err.Error())
 		}
 	}
 	return nil
@@ -485,9 +523,37 @@ func validateFormValue(value any, property map[string]any) error {
 			}
 		}
 	default:
-		return fmt.Errorf("uses unsupported type %q", typeName)
+		return errors.Errorf("uses unsupported type %q", typeName)
 	}
 	return nil
+}
+
+// askUserQuestionCustomAnswerMetaKey marks the free-text "Other" field an
+// AskUserQuestion bridge (claude-agent-acp) adds after each question, naming the
+// question it answers. Only this marker makes a field an alternative answer, so a
+// generic form's required fields stay strictly required.
+const askUserQuestionCustomAnswerMetaKey = "_askUserQuestionCustomAnswer"
+
+// formCustomAnswers maps each marked question to the field that answers it in free text.
+func formCustomAnswers(properties map[string]any) map[string]string {
+	var out map[string]string
+	for name, raw := range properties {
+		property, _ := raw.(map[string]any)
+		meta, _ := property["_meta"].(map[string]any)
+		marker, _ := meta[askUserQuestionCustomAnswerMetaKey].(map[string]any)
+		question, _ := marker["questionId"].(string)
+		if marker["isCustomAnswer"] != true || question == "" || question == name {
+			continue
+		}
+		if _, known := properties[question]; !known {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[question] = name
+	}
+	return out
 }
 
 func formRequired(value any) []string {
@@ -550,11 +616,45 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
-	// Keep replay normalization off the SDK's bounded notification queue.
-	if c.captureReplayUpdate(params) {
+	// A subagent's own session is filed under its launch, never as the parent's.
+	if c.routeChildUpdate(params) {
 		return nil
 	}
-	return c.processUpdate(params)
+	if c.spawnedSubagents != nil && c.routeSpawnedChild(params) {
+		return nil
+	}
+	if c.announcedSubagents != nil && c.routeAnnouncedChild(params) {
+		return nil
+	}
+	if c.rewriteUpdate == nil {
+		return c.sessionUpdate(params)
+	}
+	// The binding's rewrite runs first, in wire order: it can tag, drop, or add
+	// updates (see Config.RewriteUpdates). The updates share the notification's
+	// event id, so they share one index: each event gets its own suffix.
+	var err error
+	eventIndex := new(int)
+	for _, update := range c.rewriteUpdate(params.Update) {
+		params.Update = update
+		if updateErr := c.sessionUpdateFrom(params, eventIndex); updateErr != nil {
+			err = updateErr
+		}
+	}
+	return err
+}
+
+func (c *conversation) sessionUpdate(params acpsdk.SessionNotification) error {
+	return c.sessionUpdateFrom(params, nil)
+}
+
+// sessionUpdateFrom is sessionUpdate numbering events from eventIndex, nil for
+// a notification of its own.
+func (c *conversation) sessionUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) error {
+	// Keep replay normalization off the SDK's bounded notification queue.
+	if c.captureReplayUpdateFrom(params, eventIndex) {
+		return nil
+	}
+	return c.processUpdateFrom(params, eventIndex)
 }
 
 // handleNotification runs updates and host receipts in wire order, before the
@@ -564,6 +664,21 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	var err error
 	switch method {
 	case acpsdk.ClientMethodSessionUpdate:
+		// Decode for an async task only when its discriminator can be present,
+		// so ordinary frames are not decoded twice on the frame reader.
+		if bytes.Contains(params, []byte("async_task")) && c.observeAsyncTaskNotification(params) {
+			return true
+		}
+		if c.spawnedSubagents != nil && bytes.Contains(params, []byte("subagent_")) && c.spawnedSubagentNotification(params) {
+			return true
+		}
+		if c.announcedSubagents != nil && c.announcedSubagents.SessionUpdates && (bytes.Contains(params, []byte(sessionSubagentUpdate)) ||
+			bytes.Contains(params, []byte(sessionMessage)) || bytes.Contains(params, []byte(`"`+sessionLinkContent+`"`))) {
+			var consumed bool
+			if params, consumed = c.sessionSubagentFrame(params); consumed {
+				return true
+			}
+		}
 		var update acpsdk.SessionNotification
 		if err = json.Unmarshal(params, &update); err == nil {
 			err = update.Validate()
@@ -571,10 +686,20 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		if err == nil {
 			err = c.SessionUpdate(context.Background(), update)
 		}
-	case persistenthost.ACPPromptResultMethod, persistenthost.ACPInteractionCommandMethod:
+	case persistenthost.ACPPromptResultMethod, persistenthost.ACPPromptHandoffMethod,
+		persistenthost.ACPInteractionCommandMethod:
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
+	case claudeSDKMessageMethod:
+		err = c.handleClaudeSDKMessage(params)
+	case claudeMCPServersMethod:
+		err = c.handleClaudeMCPServers(params)
+	case openCodeChildUpdateMethod:
+		err = c.handleOpenCodeChildUpdate(params)
 	default:
-		return false
+		// An agent's own notification that can announce subagents (Grok's);
+		// anything else on it goes on as before.
+		return c.announcedSubagentMethod(method) && bytes.Contains(params, []byte("subagent_")) &&
+			c.announcedSubagentNotification(params)
 	}
 	if err != nil {
 		c.log.Error("failed to handle ACP notification", "method", method, "err", err)
@@ -582,39 +707,252 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 	return true
 }
 
-// processUpdate runs the full ACP -> AO normalization for one update: live
-// notifications and replayed updates during the post-load drain.
-func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
-	if c.prepareHistoryUpdate(params.Update) {
+const claudeAdapterToolServer = "claude_agent_acp"
+
+type claudeToolServer struct {
+	Name          string `json:"name"`
+	Status        string `json:"status"`
+	Error         string `json:"error"`
+	FailureReason string `json:"failureReason"`
+}
+
+func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
+	now := make(map[string]ports.ChatMCPServer, len(reported))
+	order := make([]string, 0, len(reported))
+	for _, server := range reported {
+		if server.Name == "" || server.Name == claudeAdapterToolServer {
+			continue
+		}
+		status := server.Status
+		switch status {
+		case "connected":
+			status = "ready"
+		case "pending":
+			status = "starting"
+		}
+		if _, twice := now[server.Name]; !twice {
+			order = append(order, server.Name)
+		}
+		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error, server.FailureReason)
+	}
+	c.mu.Lock()
+	before := c.reportedServers
+	c.reportedServers = now
+	c.mu.Unlock()
+	var changed []ports.ChatMCPServer
+	for _, name := range order {
+		if prev, ok := before[name]; !ok || prev != now[name] {
+			changed = append(changed, now[name])
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(before)) {
+		if _, still := now[name]; !still && before[name].Status != "disabled" {
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
+		}
+	}
+	if len(changed) > 0 {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: changed})
+	}
+}
+
+const (
+	claudeMCPServersMethod = "_ao/session/mcp_servers"
+	claudeAIServerPrefix   = "claude.ai "
+	mcpSignInElsewhere     = "signInElsewhere"
+	mcpSignInFailed        = "signInFailed"
+)
+
+func claudeToolServerReport(name, status, cause, reason string) ports.ChatMCPServer {
+	report := ports.ChatMCPServer{Name: name, Status: status, Error: cause}
+	switch {
+	case status == "needs-auth" && strings.HasPrefix(name, claudeAIServerPrefix):
+		report.FailureReason = mcpSignInElsewhere
+	case status == "needs-auth" && reason == mcpSignInFailed:
+		report.FailureReason = mcpSignInFailed
+	}
+	return report
+}
+
+func (c *conversation) handleClaudeMCPServers(params json.RawMessage) error {
+	var payload struct {
+		SessionID  string             `json:"sessionId"`
+		MCPServers []claudeToolServer `json:"mcp_servers"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if sessionID != "" && payload.SessionID == sessionID {
+		c.reportClaudeToolServers(payload.MCPServers)
+	}
+	return nil
+}
+
+// claudeSDKMessageMethod carries the raw Claude Agent SDK messages a session
+// asked for with _meta.claudeCode.emitRawSDKMessages.
+const claudeSDKMessageMethod = "_claude/sdkMessage"
+
+// handleClaudeSDKMessage reports the SDK's running and idle states. Claude Code
+// starts cycles on its own after an AO turn, for example to answer a finished
+// background task, and those cycles have no ACP prompt, so no turn events.
+func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
+	var payload struct {
+		SessionID string `json:"sessionId"`
+		Message   struct {
+			Type       string             `json:"type"`
+			Subtype    string             `json:"subtype"`
+			State      string             `json:"state"`
+			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Suggestion string             `json:"suggestion"`
+		} `json:"message"`
+		Meta map[string]any `json:"_meta"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return err
+	}
+	suggestion := payload.Message.Type == "prompt_suggestion"
+	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
 		return nil
 	}
 	c.mu.Lock()
 	sessionID := c.sessionID
-	turnID := c.activeTurn
 	c.mu.Unlock()
-	if sessionID != "" && string(params.SessionId) != sessionID {
-		return fmt.Errorf("ACP update for unexpected session %q", params.SessionId)
+	if sessionID == "" || payload.SessionID != sessionID {
+		return nil
+	}
+	// Only the live state means anything; history replay must not carry one.
+	c.historyMu.Lock()
+	loadingHistory := c.history != nil
+	c.historyMu.Unlock()
+	if loadingHistory {
+		return nil
+	}
+	if suggestion {
+		if text := strings.TrimSpace(payload.Message.Suggestion); text != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: text})
+		}
+		return nil
+	}
+	if payload.Message.Subtype == "init" {
+		c.reportClaudeToolServers(payload.Message.MCPServers)
+		return nil
+	}
+	var status domain.ThreadStatus
+	switch payload.Message.State {
+	case "running":
+		status = domain.ThreadStatusActive
+	case "idle":
+		status = domain.ThreadStatusIdle
+	default:
+		// requires_action: the approval or input request already reports it.
+		return nil
+	}
+	c.mu.Lock()
+	c.providerReportsState = true
+	c.mu.Unlock()
+	if status == domain.ThreadStatusIdle {
+		// The agent's own idle ends the cycle it ran without a prompt.
+		c.endProviderCycle()
+	}
+	event := ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: status}}
+	if eventID := stableACPEventID(payload.Meta); eventID != "" {
+		event.ProviderEventID = eventID + ":0"
+	}
+	c.emit(event)
+	return nil
+}
+
+// processUpdate runs the full ACP -> AO normalization for one update: live
+// notifications and replayed updates during the post-load drain.
+func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
+	return c.processUpdateFrom(params, nil)
+}
+
+// processUpdateFrom is processUpdate numbering its events' ids from
+// eventIndex, which it advances, so the updates one notification was rewritten
+// into give each event a distinct id. Nil numbers from 0.
+func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) error {
+	if c.prepareHistoryUpdate(params.Update) {
+		return nil
+	}
+	if c.fileSubagentRun(params, eventIndex) || c.fileOnLaunchTurn(params) {
+		return nil
+	}
+	update := params.Update
+	// Outside a turn, the update belongs to the agent's own cycle. The turn is
+	// read and the cycle entered under one hold of mu, so a turn starting in
+	// between cannot find a cycle open, or this update's items in its maps.
+	// cycleStateMu is held through a cycle update's events (see
+	// emitEndedCycle), and otherwise only until the cycle check is done.
+	replaying := c.historyReplayActive()
+	if !replaying {
+		c.cycleStateMu.Lock()
+	}
+	holdingCycleState := !replaying
+	c.mu.Lock()
+	sessionID := c.sessionID
+	turnID := c.activeTurn
+	sessionMatches := sessionID == "" || string(params.SessionId) == sessionID
+	var cycle *providerCycle
+	opened := false
+	if sessionMatches && turnID == "" && !replaying {
+		cycle, opened = c.enterProviderCycleLocked(update)
+	}
+	c.mu.Unlock()
+	if opened {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: domain.ThreadStatusActive}})
+	}
+	if holdingCycleState {
+		if cycle != nil {
+			// Deferred first, so it runs last: after the late settles below.
+			defer c.cycleStateMu.Unlock()
+		} else {
+			c.cycleStateMu.Unlock()
+		}
+	}
+	if !sessionMatches {
+		return errors.Errorf("ACP update for unexpected session %q", params.SessionId)
+	}
+	// itemTurn names this update's message and reasoning items: the turn's, or
+	// in a cycle the cycle's, so each cycle gets items of its own.
+	itemTurn := turnID
+	if cycle != nil {
+		itemTurn = cycle.id
+		defer c.armProviderCycle(cycle, update)
 	}
 	sourceID := stableACPEventID(params.Meta)
-	sourceIndex := 0
-	emit := func(event ports.ChatEvent) {
-		if sourceID != "" {
-			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, sourceIndex)
-			sourceIndex++
-		}
-		c.emit(event)
+	if eventIndex == nil {
+		eventIndex = new(int)
 	}
+	emit := c.sourceEmitterAt(sourceID, eventIndex)
 
-	update := params.Update
 	providerOutputResumed := update.AgentMessageChunk != nil ||
 		update.AgentThoughtChunk != nil ||
 		update.ToolCall != nil ||
 		update.Plan != nil
 	if providerOutputResumed {
 		c.completeProviderFailure(turnID, emit)
+		c.settleFinishedCompaction(emit)
 	}
+	// History replay ends nothing early, so replayed event identities stay the same.
+	inTurn := turnID != "" && cycle == nil && !replaying
+	var ended []endedText
+	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
+		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
+			// The agent's note that it took a steer prompt; the "↳ Steered" mark
+			// already says so.
+			break
+		}
+		if turnID != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" {
+			if report, ok := c.compactionMessage(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta); ok &&
+				c.reportCompaction(turnID, report, emit) {
+				break
+			}
+		}
 		c.mu.Lock()
 		isCompacting := c.compactingTurnID != "" && c.compactingTurnID == turnID
 		c.mu.Unlock()
@@ -626,30 +964,42 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			}
 			break
 		}
-		id := c.providerItemID(messageID(update.AgentMessageChunk.MessageId, "assistant", turnID))
-		if delta := contentText(update.AgentMessageChunk.Content); delta != "" {
-			if parentID := c.providerItemID(parentToolUseID(update.AgentMessageChunk.Meta)); parentID != "" {
-				c.mu.Lock()
-				item, existed := c.nestedMessages[id]
-				item.text += delta
-				item.parentID = parentID
-				c.nestedMessages[id] = item
-				c.mu.Unlock()
-				detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID, "nestedAgent": true})
-				if !existed {
-					emit(ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
-						ProviderItemID: id, ActivityKind: domain.ActivityKindMCPTool,
-						ActivityStatus: domain.ActivityStatusRunning, Summary: "Subagent response", Detail: detail})
-				}
-				emit(ports.ChatEvent{Kind: ports.ChatEventActivityText, ProviderTurnID: turnID,
-					ProviderItemID: id, Delta: delta})
-				break
-			}
-			c.mu.Lock()
-			c.messages[id] += delta
-			c.mu.Unlock()
-			emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
+		delta := contentText(update.AgentMessageChunk.Content)
+		if delta == "" {
+			break
 		}
+		parent := parentToolUseID(update.AgentMessageChunk.Meta)
+		parentID := c.providerItemID(parent)
+		if parentID != "" {
+			// A steer goes to the parent turn, so a subagent's reply stays one
+			// message.
+			id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, childScoped("assistant", parent), itemTurn, 0))
+			follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemNested, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+			ended = append(ended, follows...)
+			if opensAgain {
+				reopened = append(reopened, withTextEventID(nestedMessageStartedEvent(turnID, id, parentID),
+					sourceID, "reopen", textItem{itemNested, id}))
+			}
+			existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
+			defer c.emitSettledCycle(late)
+			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": parentID, "nestedAgent": true})
+			if !existed {
+				emit(ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
+					ProviderItemID: id, ActivityKind: domain.ActivityKindMCPTool,
+					ActivityStatus: domain.ActivityStatusRunning, Summary: "Subagent response", Detail: detail})
+			}
+			emit(ports.ChatEvent{Kind: ports.ChatEventActivityText, ProviderTurnID: turnID,
+				ProviderItemID: id, Delta: delta})
+			break
+		}
+		c.sealUnnamed(cycle, turnID, false, true, emit)
+		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemMessage, update.AgentMessageChunk.MessageId, emit)
+		// A reopened message needs no start event: the store re-streams it on the delta.
+		follows, _ := c.followTextItem(inTurn, "", textItem{itemMessage, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
+		ended = append(ended, follows...)
+		_, late := c.appendItemText(cycle, itemMessage, id, "", delta)
+		defer c.emitSettledCycle(late)
+		emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
 	case update.AgentThoughtChunk != nil:
 		c.mu.Lock()
 		isCompacting := c.compactingTurnID != "" && c.compactingTurnID == turnID
@@ -657,50 +1007,121 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if isCompacting {
 			break
 		}
-		id := c.providerItemID(messageID(update.AgentThoughtChunk.MessageId, "thought", turnID))
-		if delta := contentText(update.AgentThoughtChunk.Content); delta != "" {
-			c.mu.Lock()
-			_, existed := c.thoughts[id]
-			c.thoughts[id] += delta
-			c.mu.Unlock()
-			if !existed {
-				emit(ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
-					ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-					ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"})
-			}
-			emit(ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
+		delta := contentText(update.AgentThoughtChunk.Content)
+		if delta == "" {
+			break
 		}
+		parent := parentToolUseID(update.AgentThoughtChunk.Meta)
+		var id string
+		if parent != "" {
+			// A child's reasoning is its own, apart from the parent's steers and
+			// its open thought.
+			id = c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, childScoped("thought", parent), itemTurn, 0))
+		} else {
+			c.sealUnnamed(cycle, turnID, true, false, emit)
+			id = c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
+		}
+		parentID := c.providerItemID(parent)
+		follows, opensAgain := c.followTextItem(inTurn, parent, textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
+		ended = append(ended, follows...)
+		if opensAgain {
+			reopened = append(reopened, withTextEventID(reasoningStartedEvent(turnID, id, parentID),
+				sourceID, "reopen", textItem{itemThought, id}))
+		}
+		// A child's reasoning files under its launch, also once settled.
+		existed, late := c.appendItemText(cycle, itemThought, id, parentID, delta)
+		defer c.emitSettledCycle(late)
+		if !existed {
+			started := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
+				ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
+				ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
+			if parentID != "" {
+				started.Detail = reasoningDetail(parentID)
+			}
+			emit(started)
+		}
+		emit(ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
 	case update.ToolCall != nil:
-		tool := &toolState{
-			id: string(update.ToolCall.ToolCallId), title: update.ToolCall.Title,
-			kind: update.ToolCall.Kind, status: update.ToolCall.Status,
-			locations: update.ToolCall.Locations, content: update.ToolCall.Content,
-			rawInput: update.ToolCall.RawInput, rawOutput: update.ToolCall.RawOutput,
-			meta: cloneMeta(update.ToolCall.Meta),
+		if parentToolUseID(update.ToolCall.Meta) == "" {
+			c.sealUnnamed(cycle, turnID, true, true, emit)
+		}
+		tool := newToolState(update.ToolCall)
+		if !replaying && (c.proc == nil || !c.proc.reconnected || turnID != "") {
+			tool.startedAt = time.Now()
 		}
 		c.mu.Lock()
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
+		c.observeBackgroundTool(tool)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCall.Meta))...)
+		if toolTerminal(tool.status) {
+			// A subagent's output ends with the tool call it runs under.
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeChildLaunch(tool, sessionID)
+		c.observeRecordedLaunch(tool)
+		c.observeSubagentLaunch(turnID, tool, emit)
+		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeStoredLaunch(tool, turnID, update.ToolCall.Content)
+		c.noteLaunchTurn(tool, turnID)
+		c.observeJournalLaunch(tool)
 	case update.ToolCallUpdate != nil:
+		c.mu.Lock()
+		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
+		c.mu.Unlock()
+		if !knownTool && parentToolUseID(update.ToolCallUpdate.Meta) == "" {
+			c.sealUnnamed(cycle, turnID, true, true, emit)
+		}
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
 		if delta := terminalOutput(update.ToolCallUpdate.Meta); delta != "" {
 			emit(ports.ChatEvent{Kind: ports.ChatEventCommandOutputDelta, ProviderTurnID: turnID,
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
+		c.observeBackgroundTool(tool)
+		if !knownTool {
+			// An update for a tool never seen starting is that tool starting.
+			ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCallUpdate.Meta))...)
+		}
+		if toolTerminal(tool.status) {
+			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
+		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeChildLaunch(tool, sessionID)
+		c.observeRecordedLaunch(tool)
+		c.observeSubagentLaunch(turnID, tool, emit)
+		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeStoredLaunch(tool, turnID, update.ToolCallUpdate.Content)
+		c.noteLaunchTurn(tool, turnID)
+		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
-		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: normalizePlan(update.Plan.Entries)})
+		plan := normalizePlan(update.Plan.Entries)
+		ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.Plan.Meta))...)
+		plan.SpansTurns = c.plansSpanTurns
+		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 	case update.SessionInfoUpdate != nil:
 		if update.SessionInfoUpdate.Title != nil {
-			emit(ports.ChatEvent{Kind: ports.ChatEventThreadRenamed, Title: *update.SessionInfoUpdate.Title})
+			if title, ok := providerTitle(*update.SessionInfoUpdate.Title); ok {
+				emit(ports.ChatEvent{Kind: ports.ChatEventThreadRenamed, Title: title})
+			}
 		}
 		if turnID != "" {
-			if event, ok := c.sessionFailureEvent(turnID, sourceID, update.SessionInfoUpdate.Meta); ok {
-				emit(event)
+			// A retry or limit notice is live status. The live run already stored
+			// and settled it; replayed into a reconstructed turn it would come back
+			// as a new running row (direct connections give it a fresh id) on a turn
+			// that has long ended, spinning in every client.
+			if !c.historyReplayActive() {
+				if event, ok := c.sessionFailureEvent(turnID, sourceID, update.SessionInfoUpdate.Meta); ok {
+					emit(event)
+				}
 			}
+			c.trackCompactionStatus(turnID, update.SessionInfoUpdate.Meta, emit)
+		} else if cycle != nil {
+			// A compaction the agent runs between prompts, as when a background
+			// task wakes it: tracked by its cycle, its row turn-less like the rest.
+			c.trackCompactionStatus(cycle.id, update.SessionInfoUpdate.Meta, emit)
 		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
@@ -712,7 +1133,8 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		// when its configuration changes, so retaining absent entries is wrong.
 		c.replaceAvailableCommands(update.AvailableCommandsUpdate.AvailableCommands)
 	case update.UsageUpdate != nil:
-		c.trackContext(int64(update.UsageUpdate.Used), int64(update.UsageUpdate.Size))
+		c.trackContext(itemTurn, int64(update.UsageUpdate.Used), int64(update.UsageUpdate.Size))
+		c.settleFinishedCompaction(emit)
 		usage := &ports.ChatUsage{
 			ContextUsed: int64(update.UsageUpdate.Used), ContextWindow: int64(update.UsageUpdate.Size),
 			ContextKnown: true,
@@ -726,8 +1148,34 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if limits := claudeRateLimits(update.UsageUpdate.Meta); limits != nil {
 			emit(ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: limits})
 		}
+		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
+	// Named apart from the frame's numbered events, which keep the indices an
+	// earlier version journaled, a rewrite's later updates' included.
+	for _, event := range reopened {
+		c.emit(event)
+	}
+	c.completeEndedText(turnID, sourceID, ended)
 	return nil
+}
+
+// sourceEmitter emits the events one provider notification produces. A
+// notification the persistent host journaled carries a stable id, and each of
+// its events is numbered under it so a replay of the same frame is recognised.
+func (c *conversation) sourceEmitter(sourceID string) func(ports.ChatEvent) {
+	return c.sourceEmitterAt(sourceID, new(int))
+}
+
+// sourceEmitterAt is sourceEmitter numbering from sourceIndex, which the
+// updates a binding's rewrite made of one notification share.
+func (c *conversation) sourceEmitterAt(sourceID string, sourceIndex *int) func(ports.ChatEvent) {
+	return func(event ports.ChatEvent) {
+		if sourceID != "" {
+			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, *sourceIndex)
+			*sourceIndex++
+		}
+		c.emit(event)
+	}
 }
 
 func stableACPEventID(meta map[string]any) string {
@@ -742,22 +1190,241 @@ func contentText(content acpsdk.ContentBlock) string {
 	return content.Text.Text
 }
 
-func messageID(id *string, prefix, turnID string) string {
+// childScoped is a fallback item prefix for a child's message or reasoning,
+// named by the launch it files under, so each child's text is its own and not
+// the parent's or another child's in the same turn. A parent's is unchanged.
+func childScoped(prefix, parent string) string {
+	if parent == "" {
+		return prefix
+	}
+	return prefix + "-" + lengthPrefixedTuple("child", parent)
+}
+
+func (c *conversation) resetTurnItemsLocked() {
+	c.messages = make(map[string]string)
+	c.steerSegment = 0
+	c.messageSegment = 0
+	c.thoughtSegment = 0
+	c.openUnnamedMessage = ""
+	c.openUnnamedThought = ""
+	c.thoughts = make(map[string]string)
+	c.thoughtParents = make(map[string]string)
+	c.nestedMessages = make(map[string]nestedMessageState)
+	c.textStreams, c.settledText = nil, nil
+	c.tools = make(map[string]*toolState)
+}
+
+// resolveStreamItemID returns the provider item ID for a top-level streamed
+// assistant message or thought. When the agent omits messageId, it tracks the
+// open unnamed item so subsequent steers or intervening tool calls start a new
+// timeline entry instead of appending into an earlier one.
+func (c *conversation) resolveStreamItemID(
+	cycle *providerCycle,
+	turnID, itemTurn string,
+	kind itemKind,
+	rawID *string,
+	emit func(ports.ChatEvent),
+) string {
+	if rawID != nil && *rawID != "" {
+		// A named item interleaves like a tool call: later unnamed chunks of the
+		// same kind start a new item instead of reopening the one before it.
+		c.sealUnnamed(cycle, turnID, kind == itemMessage, kind == itemThought, emit)
+		return c.providerItemID(*rawID)
+	}
+	prefix := "assistant"
+	if kind == itemThought {
+		prefix = "thought"
+	}
+	var id, prevID, prevText string
+	c.mu.Lock()
+	var segment int
+	if cycle != nil {
+		if kind == itemThought {
+			segment = cycle.thoughtSegment
+		} else {
+			segment = cycle.messageSegment
+		}
+		id = c.providerItemID(segmentedMessageID(nil, prefix, itemTurn, segment))
+		if c.cycle == cycle {
+			if kind == itemThought {
+				cycle.openUnnamedThought = id
+			} else {
+				cycle.openUnnamedMessage = id
+			}
+		}
+	} else {
+		if kind == itemThought {
+			segment = c.steerSegment + c.thoughtSegment
+		} else {
+			segment = c.steerSegment + c.messageSegment
+		}
+		id = c.providerItemID(segmentedMessageID(nil, prefix, itemTurn, segment))
+		if kind == itemThought {
+			if c.openUnnamedThought != "" && c.openUnnamedThought != id {
+				prevID = c.openUnnamedThought
+				prevText = c.thoughts[prevID]
+				delete(c.thoughts, prevID)
+			}
+			c.openUnnamedThought = id
+		} else {
+			if c.openUnnamedMessage != "" && c.openUnnamedMessage != id {
+				prevID = c.openUnnamedMessage
+				prevText = c.messages[prevID]
+				delete(c.messages, prevID)
+			}
+			c.openUnnamedMessage = id
+		}
+	}
+	c.mu.Unlock()
+	if prevID != "" {
+		if kind == itemThought {
+			emit(ports.ChatEvent{
+				Kind:           ports.ChatEventActivityCompleted,
+				ProviderTurnID: turnID,
+				ProviderItemID: prevID,
+				ActivityKind:   domain.ActivityKindReasoning,
+				ActivityStatus: domain.ActivityStatusCompleted,
+				Summary:        "Reasoning",
+				Text:           prevText,
+			})
+		} else {
+			emit(ports.ChatEvent{
+				Kind:           ports.ChatEventMessageCompleted,
+				ProviderTurnID: turnID,
+				ProviderItemID: prevID,
+				Text:           prevText,
+			})
+		}
+	}
+	return id
+}
+
+// sealUnnamed completes any open id-less assistant message or thought when an
+// interleaving timeline item arrives (such as a tool call or a switch between
+// reasoning and prose) and advances its segment counter so later id-less chunks
+// begin a new timeline item after the interleaving work.
+func (c *conversation) sealUnnamed(
+	cycle *providerCycle,
+	turnID string,
+	sealMessage, sealThought bool,
+	emit func(ports.ChatEvent),
+) {
+	var msgID, msgText string
+	var thoughtID, thoughtText string
+	c.mu.Lock()
+	if cycle != nil {
+		if c.cycle == cycle {
+			if sealMessage && cycle.openUnnamedMessage != "" {
+				msgID = cycle.openUnnamedMessage
+				msgText = c.messages[msgID]
+				delete(c.messages, msgID)
+				if _, nested := c.nestedMessages[msgID]; !nested {
+					delete(cycle.items, msgID)
+				}
+				cycle.openUnnamedMessage = ""
+				cycle.messageSegment++
+			}
+			if sealThought && cycle.openUnnamedThought != "" {
+				thoughtID = cycle.openUnnamedThought
+				thoughtText = c.thoughts[thoughtID]
+				delete(c.thoughts, thoughtID)
+				delete(cycle.items, thoughtID)
+				cycle.openUnnamedThought = ""
+				cycle.thoughtSegment++
+			}
+		}
+	} else {
+		if sealMessage && c.openUnnamedMessage != "" {
+			msgID = c.openUnnamedMessage
+			msgText = c.messages[msgID]
+			delete(c.messages, msgID)
+			c.openUnnamedMessage = ""
+			c.messageSegment++
+		}
+		if sealThought && c.openUnnamedThought != "" {
+			thoughtID = c.openUnnamedThought
+			thoughtText = c.thoughts[thoughtID]
+			delete(c.thoughts, thoughtID)
+			c.openUnnamedThought = ""
+			c.thoughtSegment++
+		}
+	}
+	c.mu.Unlock()
+	if msgID != "" {
+		emit(ports.ChatEvent{
+			Kind:           ports.ChatEventMessageCompleted,
+			ProviderTurnID: turnID,
+			ProviderItemID: msgID,
+			Text:           msgText,
+		})
+	}
+	if thoughtID != "" {
+		emit(ports.ChatEvent{
+			Kind:           ports.ChatEventActivityCompleted,
+			ProviderTurnID: turnID,
+			ProviderItemID: thoughtID,
+			ActivityKind:   domain.ActivityKindReasoning,
+			ActivityStatus: domain.ActivityStatusCompleted,
+			Summary:        "Reasoning",
+			Text:           thoughtText,
+		})
+	}
+}
+
+// segmentedMessageID names a streamed message. An agent that sends no message
+// id streams without provider-assigned ids, so each steer or interleaving item
+// starts a new segment: otherwise later prose would grow an earlier message
+// above the steer or tool calls in the timeline.
+func segmentedMessageID(id *string, prefix, turnID string, segment int) string {
 	if id != nil && *id != "" {
 		return *id
+	}
+	if segment > 0 {
+		return fmt.Sprintf("%s-%s-%d", prefix, turnID, segment)
 	}
 	return prefix + "-" + turnID
 }
 
+func newToolState(call *acpsdk.SessionUpdateToolCall) *toolState {
+	return &toolState{
+		id: string(call.ToolCallId), title: call.Title,
+		kind: call.Kind, status: call.Status,
+		locations: call.Locations, content: call.Content,
+		rawInput: call.RawInput, rawOutput: call.RawOutput,
+		meta: cloneMeta(call.Meta),
+	}
+}
+
 func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *toolState {
-	id := string(update.ToolCallId)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	tool := c.tools[id]
+	tool := mergeToolState(c.tools, update)
+	if tool.startedAt.IsZero() && !c.historyReplayActive() && (c.proc == nil || !c.proc.reconnected || c.activeTurn != "") {
+		now := time.Now()
+		tool.startedAt = now
+		if canonical := c.tools[string(update.ToolCallId)]; canonical != nil {
+			canonical.startedAt = now
+		}
+	}
+	return tool
+}
+
+// mergeToolState applies one update to the tool it names in tools and returns a
+// snapshot. The caller holds c.mu.
+func mergeToolState(tools map[string]*toolState, update *acpsdk.SessionToolCallUpdate) *toolState {
+	id := string(update.ToolCallId)
+	tool := tools[id]
 	if tool == nil {
 		tool = &toolState{id: id}
-		c.tools[id] = tool
+		tools[id] = tool
 	}
+	applyToolUpdate(tool, update)
+	snapshot := *tool
+	return &snapshot
+}
+
+// applyToolUpdate applies one update to the tool it names.
+func applyToolUpdate(tool *toolState, update *acpsdk.SessionToolCallUpdate) {
 	if update.Title != nil {
 		tool.title = *update.Title
 	}
@@ -783,8 +1450,6 @@ func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *to
 	if delta := terminalOutput(update.Meta); delta != "" {
 		tool.terminalOutput += delta
 	}
-	snapshot := *tool
-	return &snapshot
 }
 
 func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool) ports.ChatEvent {
@@ -793,12 +1458,45 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		output = tool.terminalOutput
 	}
 	activityKind := activityKindFromTool(tool.kind)
+	// Read before the output is cut to its end, which can drop the header.
+	agyExit, hasAgyExit := 0, false
+	if c.harness == domain.HarnessAgy && activityKind == domain.ActivityKindCommand {
+		agyExit, hasAgyExit = agyExitCode(output)
+	}
 	// The detail is rewritten on every tool update and carried by every snapshot,
 	// so a page an agent hands html_render and the screenshot html_preview hands
-	// back are not stored whole.
+	// back are not stored whole, and neither is output or a diff that a provider
+	// re-sends in full on every update.
+	output, outputCut := commanddetail.TailChars(output, commanddetail.MaxOutputChars)
+	var content any = contentWithoutImageData(tool.content)
+	if activityKind != domain.ActivityKindMCPTool {
+		// Only an MCP-style row renders its content, and for a read or a fetch that
+		// is all the timeline shows of the result. Other rows render other fields (a
+		// command its output, a file change its files), so their content is held to
+		// the tool payload cap.
+		content = cappedPayload(content)
+	}
 	detailMap := map[string]any{
 		"protocol": "acp", "toolKind": tool.kind, "locations": tool.locations,
-		"input": cappedInput(tool.rawInput), "output": output, "content": contentWithoutImageData(tool.content),
+		"input": cappedPayload(tool.rawInput), "output": output, "content": content,
+	}
+	if outputCut {
+		detailMap["outputTruncated"] = true
+	}
+	if c.harness == domain.HarnessHermes {
+		// Hermes omits tool payloads on delegation updates. Keep those fields
+		// absent, and use the timeline's arguments key without changing other
+		// ACP providers' persisted input contract.
+		delete(detailMap, "input")
+		if input, err := json.Marshal(tool.rawInput); err == nil && string(input) != "null" {
+			detailMap["arguments"] = cappedPayload(tool.rawInput)
+		}
+		if len(tool.locations) == 0 {
+			delete(detailMap, "locations")
+		}
+		if len(tool.content) == 0 {
+			delete(detailMap, "content")
+		}
 	}
 	if activityKind == domain.ActivityKindFileChange {
 		files := make([]map[string]any, 0)
@@ -807,12 +1505,24 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 				continue
 			}
 			stats := diffFileFromSnapshot(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
-			files = append(files, map[string]any{
+			patch := acpFilePatch(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
+			file := map[string]any{
 				"path": item.Diff.Path, "status": stats.Status,
 				"additions": stats.Additions, "deletions": stats.Deletions,
-				"patch":   acpFilePatch(item.Diff.Path, item.Diff.OldText, item.Diff.NewText),
-				"oldText": item.Diff.OldText, "newText": item.Diff.NewText,
-			})
+				"patch": patch, "oldText": item.Diff.OldText, "newText": item.Diff.NewText,
+			}
+			if len(patch) > commanddetail.MaxPatchChars {
+				// A client reads the full texts only for a file with no patch, so
+				// past the cap they are not stored.
+				capped, cut := cappedACPPatch(item.Diff.Path, item.Diff.OldText, item.Diff.NewText)
+				file["patch"] = capped
+				if cut {
+					file["patchTruncated"] = true
+				}
+				delete(file, "oldText")
+				delete(file, "newText")
+			}
+			files = append(files, file)
 		}
 		if len(files) > 0 {
 			detailMap["files"] = files
@@ -824,12 +1534,19 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["parentProviderItemId"] = c.providerItemID(parentID)
 		}
 		copyDetail(detailMap, claude, "subagent", "nestedAgent")
+		copyDetail(detailMap, claude, "background", "background")
 		copyDetail(detailMap, claude, "subagentType", "subagentType")
 		copyDetail(detailMap, claude, "subagentRetry", "subagentRetry")
 		if title, ok := claude["title"].(string); ok && strings.TrimSpace(title) != "" {
 			detailMap["providerTitle"] = title
 		}
 	}
+	c.decorateSubagentLaunch(tool, detailMap)
+	c.decorateRecordedLaunch(tool, detailMap)
+	if tool.parentID != "" {
+		detailMap["parentProviderItemId"] = c.providerItemID(tool.parentID)
+	}
+	openCodeLaunchDetail(c.harness, tool, detailMap)
 	if terminal := nestedMap(tool.meta, "terminal_info"); terminal != nil {
 		copyDetail(detailMap, terminal, "terminal_id", "terminalId")
 	}
@@ -849,6 +1566,11 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 				}
 			}
 		}
+		// Antigravity marks a command completed whatever it exited with and
+		// names the exit code only in its result text.
+		if _, exists := detailMap["exitCode"]; !exists && hasAgyExit {
+			detailMap["exitCode"] = agyExit
+		}
 		if rawCommand := rawCommandFromInput(tool.rawInput); rawCommand != "" {
 			// The neutral command-detail contract (`detail.command`) is what the
 			// chat timeline renders as the row's subject. rawInput is a
@@ -861,6 +1583,11 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			// even when a provider wraps it in a shell invocation.
 			detailMap["rawCommand"] = rawCommand
 		}
+	}
+	c.decorateAnnouncedLaunch(tool, detailMap)
+	c.decorateStoredLaunch(tool, detailMap)
+	if name := c.launchToolName(tool); name != "" {
+		detailMap["providerToolName"] = name
 	}
 	detail, _ := json.Marshal(detailMap)
 	status := activityStatusFromTool(tool.status)
@@ -885,11 +1612,72 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 }
 
 func acpFilePatch(path string, oldText *string, newText string) string {
-	oldLines := []string{}
+	oldLines, newLines := acpPatchLines(oldText, newText)
+	return acpPatch(path, oldLines, newLines)
+}
+
+func acpPatchLines(oldText *string, newText string) (oldLines, newLines []string) {
+	oldLines = []string{}
 	if oldText != nil {
 		oldLines = strings.Split(strings.ReplaceAll(*oldText, "\r\n", "\n"), "\n")
 	}
-	newLines := strings.Split(strings.ReplaceAll(newText, "\r\n", "\n"), "\n")
+	return oldLines, strings.Split(strings.ReplaceAll(newText, "\r\n", "\n"), "\n")
+}
+
+// cappedACPPatch is the patch for a file past the per-file cap. The full form lists
+// every old line before any new one, so cutting it would keep only removals and read
+// as though the file had been emptied. Lines both sides share at the start and the
+// end are dropped first; if the rest still does not fit, the removed and the added
+// lines share the budget, each side keeping its first lines. Reports whether any of
+// the change itself was cut.
+func cappedACPPatch(path string, oldText *string, newText string) (string, bool) {
+	oldLines, newLines := acpPatchLines(oldText, newText)
+	for len(oldLines) > 0 && len(newLines) > 0 && oldLines[0] == newLines[0] {
+		oldLines, newLines = oldLines[1:], newLines[1:]
+	}
+	for len(oldLines) > 0 && len(newLines) > 0 && oldLines[len(oldLines)-1] == newLines[len(newLines)-1] {
+		oldLines, newLines = oldLines[:len(oldLines)-1], newLines[:len(newLines)-1]
+	}
+	// The full path is stored separately; reserve room for both sides of the change.
+	if len(path) > commanddetail.MaxPatchChars/4 {
+		path = commanddetail.Head(path, commanddetail.MaxPatchChars/4-3) + "..."
+	}
+	if patch := acpPatch(path, oldLines, newLines); len(patch) <= commanddetail.MaxPatchChars {
+		return patch, false
+	}
+	budget := commanddetail.MaxPatchChars - len(acpPatch(path, nil, nil))
+	// Half each, and whatever one side does not need goes to the other.
+	oldBudget := max(min(patchLinesSize(oldLines), budget/2), budget-patchLinesSize(newLines))
+	return acpPatch(path, keepPatchLines(oldLines, oldBudget), keepPatchLines(newLines, budget-oldBudget)), true
+}
+
+// patchLinesSize is what lines add to a patch: each line, its marker and a newline.
+func patchLinesSize(lines []string) int {
+	size := 0
+	for _, line := range lines {
+		size += len(line) + 2
+	}
+	return size
+}
+
+// keepPatchLines keeps the first lines that fit in budget bytes of patch. A first
+// line that alone does not fit is cut on a character boundary.
+func keepPatchLines(lines []string, budget int) []string {
+	kept := 0
+	for _, line := range lines {
+		if len(line)+2 > budget {
+			break
+		}
+		budget -= len(line) + 2
+		kept++
+	}
+	if kept == 0 && len(lines) > 0 && budget > 2 {
+		return []string{commanddetail.Head(lines[0], budget-2)}
+	}
+	return lines[:kept]
+}
+
+func acpPatch(path string, oldLines, newLines []string) string {
 	lines := make([]string, 0, 2+len(oldLines)+len(newLines))
 	lines = append(lines, "--- "+path, "+++ "+path)
 	for _, line := range oldLines {
@@ -901,9 +1689,10 @@ func acpFilePatch(path string, oldText *string, newText string) string {
 	return strings.Join(lines, "\n")
 }
 
-// cappedInput keeps a tool's input only while it fits the tool payload cap,
-// as the Codex driver does for MCP arguments.
-func cappedInput(raw any) any {
+// cappedPayload keeps a tool payload (its input, or content its row does not
+// render) only while it fits the tool payload cap, as the Codex driver does for
+// MCP arguments and results.
+func cappedPayload(raw any) any {
 	encoded, err := json.Marshal(raw)
 	if err != nil {
 		return nil
@@ -1008,12 +1797,31 @@ func rawCommandFromInput(raw any) string {
 	if !ok {
 		return ""
 	}
-	for _, key := range []string{"command", "cmd"} {
+	// Antigravity's run_command names its command line CommandLine.
+	for _, key := range []string{"command", "cmd", "CommandLine"} {
 		if text, ok := value[key].(string); ok && strings.TrimSpace(text) != "" {
 			return text
 		}
 	}
 	return ""
+}
+
+var agyExitLine = regexp.MustCompile(`(?m)^Command exited with code (-?\d+)\.\s*$`)
+
+// agyExitCode reads the exit code from the header Antigravity's run_command
+// puts ahead of "Command output:" in its result text. The command's own output
+// follows that marker and is not searched, so it cannot stand in for the header.
+func agyExitCode(output string) (int, bool) {
+	header := ""
+	if !strings.HasPrefix(output, "Command output:") {
+		header, _, _ = strings.Cut(output, "\nCommand output:")
+	}
+	match := agyExitLine.FindStringSubmatch(header)
+	if match == nil {
+		return 0, false
+	}
+	code, err := strconv.Atoi(match[1])
+	return code, err == nil
 }
 
 func parentToolUseID(meta map[string]any) string {
@@ -1174,6 +1982,61 @@ func claudeRateLimits(meta map[string]any) *ports.ChatRateLimits {
 		limits.PlanLabel = strings.ReplaceAll(kind, "_", " ")
 	}
 	return limits
+}
+
+const claudeUsageLimitMaxWait = 31 * 24 * time.Hour
+
+func (c *conversation) trackClaudeRateLimit(meta map[string]any, now time.Time) {
+	info := nestedMap(meta, "_claude/rateLimit")
+	if info == nil {
+		return
+	}
+	kind, _ := info["rateLimitType"].(string)
+	if kind == "" {
+		kind = "unknown"
+	}
+	status, _ := info["status"].(string)
+	overageStatus, _ := info["overageStatus"].(string)
+	usingOverage, _ := info["isUsingOverage"].(bool)
+	overageInUse, _ := info["overageInUse"].(bool)
+	overage := overageStatus == "allowed" || overageStatus == "allowed_warning" || usingOverage || overageInUse
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case status == "rejected" && !overage:
+		var reset time.Time
+		if seconds, ok := number(info["resetsAt"]); ok && seconds > 0 {
+			if at := time.Unix(int64(seconds), 0).UTC(); at.Sub(now) <= claudeUsageLimitMaxWait {
+				reset = at
+			}
+		}
+		if c.claudeRejectedLimits == nil {
+			c.claudeRejectedLimits = make(map[string]time.Time)
+		}
+		c.claudeRejectedLimits[kind] = reset
+	case status == "allowed" || status == "allowed_warning" || overage:
+		delete(c.claudeRejectedLimits, kind)
+	}
+}
+
+func (c *conversation) claudeUsageLimitReset(now time.Time) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for kind, reset := range c.claudeRejectedLimits {
+		if !reset.IsZero() && !reset.After(now) {
+			delete(c.claudeRejectedLimits, kind)
+		}
+	}
+	var latest time.Time
+	for _, reset := range c.claudeRejectedLimits {
+		if reset.IsZero() {
+			return time.Time{}, false
+		}
+		if reset.After(latest) {
+			latest = reset
+		}
+	}
+	return latest, !latest.IsZero()
 }
 
 func number(value any) (float64, bool) {

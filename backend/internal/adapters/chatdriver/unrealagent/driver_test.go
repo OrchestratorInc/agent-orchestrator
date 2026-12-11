@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -37,10 +38,10 @@ func TestDriverRequiresExplicitBypassPermissions(t *testing.T) {
 	if missing := ports.MissingCapabilitiesForPermissions(caps, ports.PermissionModeBypassPermissions); len(missing) != 0 {
 		t.Fatalf("bypass production capabilities missing %v", missing)
 	}
-	if err := validateStart(t.TempDir(), ports.PermissionModeBypassPermissions, false, nil, nil); err != nil {
+	if err := validateStart(t.TempDir(), ports.PermissionModeBypassPermissions, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateStart(t.TempDir(), ports.PermissionModeDefault, false, nil, nil); err == nil {
+	if err := validateStart(t.TempDir(), ports.PermissionModeDefault, false, nil); err == nil {
 		t.Fatal("default permissions unexpectedly accepted without an approval channel")
 	}
 }
@@ -109,4 +110,9 @@ func TestReplayFailureTerminatesFreshHost(t *testing.T) {
 	default:
 		t.Fatal("replay failure left the fresh host running")
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateStart("relative", ports.PermissionModeBypassPermissions, false, nil)
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/unrealagent")
 }

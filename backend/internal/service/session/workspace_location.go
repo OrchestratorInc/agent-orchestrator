@@ -2,8 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -21,7 +20,7 @@ import (
 func (s *Service) WorkspaceLocation(ctx context.Context, id domain.SessionID) (string, error) {
 	record, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("get session %s workspace: %w", id, err)
+		return "", errors.Errorf("get session %s workspace: %w", id, err)
 	}
 	if !ok {
 		return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -39,10 +38,10 @@ func (s *Service) WorkspaceLocation(ctx context.Context, id domain.SessionID) (s
 	}
 	// These won't clear on their own, so a 500 would only make the caller retry forever.
 	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
-		return "", apierr.Conflict("SESSION_WORKSPACE_UNREADABLE", "AO can't read this session's folder. Check its permissions.", nil)
+		return "", apierr.Conflict("SESSION_WORKSPACE_UNREADABLE", "Orchestrator can't read this session's folder. Check its permissions.", nil)
 	}
 	if err != nil {
-		return "", fmt.Errorf("stat session %s workspace: %w", id, err)
+		return "", errors.Errorf("stat session %s workspace: %w", id, err)
 	}
 	return filepath.Clean(workspacePath), nil
 }
@@ -52,10 +51,20 @@ func (s *Service) WorkspaceLocation(ctx context.Context, id domain.SessionID) (s
 func (s *Service) ArtifactLocation(ctx context.Context, id domain.SessionID) (string, error) {
 	record, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("get session %s artifact dir: %w", id, err)
+		return "", errors.Errorf("get session %s artifact dir: %w", id, err)
 	}
 	if !ok {
-		return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		// A deleted session's kept artifacts stay in its directory.
+		keeper, canKeep := s.store.(keptArtifactStore)
+		if !canKeep {
+			return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		}
+		if _, kept, err := keeper.GetKeptArtifactSession(ctx, id); err != nil {
+			return "", err
+		} else if !kept {
+			return "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		}
+		record.ID = id
 	}
 	dir := strings.TrimSpace(record.Metadata.ArtifactDir)
 	if dir == "" {
@@ -70,7 +79,7 @@ func (s *Service) ArtifactLocation(ctx context.Context, id domain.SessionID) (st
 		return "", notFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("stat session %s artifact dir: %w", id, err)
+		return "", errors.Errorf("stat session %s artifact dir: %w", id, err)
 	}
 	return filepath.Clean(dir), nil
 }

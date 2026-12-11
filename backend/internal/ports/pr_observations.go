@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -44,6 +45,9 @@ type PRCheckObservation struct {
 	Status     domain.PRCheckStatus
 	URL        string
 	LogTail    string
+	// CompletedAt is the provider's finish time, for latency telemetry only;
+	// it is not part of the nudge signature.
+	CompletedAt time.Time
 }
 
 // PRCommentObservation is one review comment observed on the PR.
@@ -58,4 +62,7 @@ type PRCommentObservation struct {
 	URL              string
 	Resolved         bool
 	AutoInjectReview bool
+	// CreatedAt is when the provider says the comment was written. Zero when
+	// the provider did not report it.
+	CreatedAt time.Time
 }

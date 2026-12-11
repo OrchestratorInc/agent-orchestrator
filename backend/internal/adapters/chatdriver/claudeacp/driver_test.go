@@ -5,13 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -89,6 +95,105 @@ func TestClaudeACPLaunchEnvPreservesInvalidModelConfiguration(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
+	env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+	if got := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; got != "1" {
+		t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want 1 so Claude has a to-do tool", got)
+	}
+}
+
+func TestClaudeACPLaunchEnvTreatsBlankTodoToolsValueAsNoChoice(t *testing.T) {
+	t.Run("project env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
+		env := claudeACPLaunchEnv(
+			map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": "  "}, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; got != "1" {
+			t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want the default 1 for a blank value", got)
+		}
+	})
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "  ")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; got != "1" {
+			t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want the default 1 for a blank value", got)
+		}
+	})
+}
+
+func TestClaudeACPLaunchEnvKeepsConfiguredTodoToolsChoice(t *testing.T) {
+	t.Run("project env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
+		env := claudeACPLaunchEnv(
+			map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"}, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; got != "0" {
+			t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want the project's value kept", got)
+		}
+	})
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "0")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got, set := env["CLAUDE_CODE_ENABLE_TODO_TOOLS"]; set {
+			t.Fatalf("CLAUDE_CODE_ENABLE_TODO_TOOLS = %q, want the inherited value left alone", got)
+		}
+	})
+}
+
+func TestClaudeACPLaunchEnvNamesOrchestratorEntrypoint(t *testing.T) {
+	t.Run("replaces an inherited value", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-ts")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENTRYPOINT"]; got != "agent-orchestrator" {
+			t.Fatalf("CLAUDE_CODE_ENTRYPOINT = %q, want agent-orchestrator", got)
+		}
+	})
+	t.Run("blank project value", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
+		env := claudeACPLaunchEnv(map[string]string{"CLAUDE_CODE_ENTRYPOINT": " "}, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENTRYPOINT"]; got != "agent-orchestrator" {
+			t.Fatalf("CLAUDE_CODE_ENTRYPOINT = %q, want agent-orchestrator for a blank value", got)
+		}
+	})
+	t.Run("project env wins", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", "sdk-ts")
+		env := claudeACPLaunchEnv(map[string]string{"CLAUDE_CODE_ENTRYPOINT": "custom"}, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ENTRYPOINT"]; got != "custom" {
+			t.Fatalf("CLAUDE_CODE_ENTRYPOINT = %q, want the project's value kept", got)
+		}
+	})
+}
+
+func TestClaudeACPLaunchEnvTurnsArtifactsOffByDefault(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ARTIFACT", "")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ARTIFACT"]; got != "0" {
+			t.Fatalf("CLAUDE_CODE_ARTIFACT = %q, want 0", got)
+		}
+	})
+	t.Run("project env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ARTIFACT", "")
+		env := claudeACPLaunchEnv(map[string]string{"CLAUDE_CODE_ARTIFACT": "1"}, "/opt/claude", "", nil)
+		if got := env["CLAUDE_CODE_ARTIFACT"]; got != "1" {
+			t.Fatalf("CLAUDE_CODE_ARTIFACT = %q, want the project's value kept", got)
+		}
+	})
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ARTIFACT", "1")
+		env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+		if got, set := env["CLAUDE_CODE_ARTIFACT"]; set {
+			t.Fatalf("CLAUDE_CODE_ARTIFACT = %q, want the inherited value left alone", got)
+		}
+	})
+	t.Run("blank project value keeps the daemon's choice", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ARTIFACT", "1")
+		env := claudeACPLaunchEnv(map[string]string{"CLAUDE_CODE_ARTIFACT": " "}, "/opt/claude", "", nil)
+		if got, set := env["CLAUDE_CODE_ARTIFACT"]; set {
+			t.Fatalf("CLAUDE_CODE_ARTIFACT = %q, want no overlay so the daemon's value reaches Claude", got)
+		}
+	})
 }
 
 func TestClaudeACPLaunchEnvAdvertisesSelectedModelWithoutProviderCatalog(t *testing.T) {
@@ -184,8 +289,49 @@ func TestClaudeACPModelConfigSkipsDiscoveryWhenUserConfigurationMustBePreserved(
 	}
 }
 
+func TestClaudeSessionMetaAddsPlanGuidanceWhenTodoToolsAreEnabled(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
+	appended := func(cfg acpdriver.LaunchConfig) string {
+		t.Helper()
+		prompt, ok := claudeSessionMeta(cfg)["systemPrompt"].(map[string]any)
+		if !ok {
+			t.Fatalf("no systemPrompt for %+v", cfg)
+		}
+		return prompt["append"].(string)
+	}
+	if got := appended(acpdriver.LaunchConfig{}); got != claudePlanGuidance {
+		t.Fatalf("append = %q, want just the plan guidance", got)
+	}
+	if got := appended(acpdriver.LaunchConfig{SystemPrompt: "AO standing instructions"}); got != "AO standing instructions\n\n"+claudePlanGuidance {
+		t.Fatalf("append = %q, want the standing instructions then the plan guidance", got)
+	}
+}
+
+func TestClaudeSessionMetaOmitsPlanGuidanceWhenTodoToolsAreOff(t *testing.T) {
+	for _, off := range []string{"0", "false", "No", "OFF"} {
+		t.Run("project env "+off, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "")
+			env := map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": off}
+			if got := claudeSessionMeta(acpdriver.LaunchConfig{Env: env}); got["systemPrompt"] != nil {
+				t.Fatalf("meta = %#v, want no system prompt: the to-do tools are off", got)
+			}
+			prompt := claudeSessionMeta(acpdriver.LaunchConfig{Env: env, SystemPrompt: "AO standing instructions"})["systemPrompt"].(map[string]any)
+			if prompt["append"] != "AO standing instructions" {
+				t.Fatalf("append = %q, want only the standing instructions", prompt["append"])
+			}
+		})
+	}
+	t.Run("daemon env", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "0")
+		if got := claudeSessionMeta(acpdriver.LaunchConfig{}); got["systemPrompt"] != nil {
+			t.Fatalf("meta = %#v, want no system prompt: the to-do tools are off", got)
+		}
+	})
+}
+
 func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
-	if got := claudeSessionMeta(acpdriver.LaunchConfig{}); got != nil {
+	t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "0")
+	if got := claudeSessionMeta(acpdriver.LaunchConfig{}); got["systemPrompt"] != nil {
 		t.Fatalf("empty prompt metadata = %#v", got)
 	}
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "AO standing instructions"})
@@ -196,9 +342,156 @@ func TestClaudeSessionMetaAppendsWithoutReplacingPreset(t *testing.T) {
 	if prompt["type"] != "preset" || prompt["preset"] != "claude_code" || prompt["append"] != "AO standing instructions" {
 		t.Fatalf("systemPrompt = %#v", prompt)
 	}
+	if options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options"); options["tools"] != nil || options["env"] != nil {
+		t.Fatalf("ordinary session received a tool restriction or background env: %#v", options)
+	}
+}
+
+func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
+	for _, window := range []string{"", "50000"} {
+		t.Run("compact window "+window, func(t *testing.T) {
+			meta := claudeSessionMeta(acpdriver.LaunchConfig{
+				SystemPrompt: "Return only task title and slug JSON.", DisableTools: true,
+				Env: map[string]string{claudeAutoCompactWindowEnv: window},
+			})
+			if prompt := meta["systemPrompt"]; prompt != "Return only task title and slug JSON." {
+				t.Fatalf("background system prompt = %#v, want only the task instructions", prompt)
+			}
+			options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
+			tools, ok := options["tools"].([]string)
+			if !ok || tools == nil || len(tools) != 0 {
+				t.Fatalf("background tools = %#v, want an explicit empty list", options["tools"])
+			}
+			if options["strictMcpConfig"] != true || !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
+				t.Fatalf("background task can inherit MCP tools: %#v", options)
+			}
+			env, _ := options["env"].(map[string]string)
+			if env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] != "1" || env["DISABLE_PROMPT_CACHING"] != "1" {
+				t.Fatalf("background env = %#v, want CLAUDE.md files and prompt caching off", env)
+			}
+			if window != "" {
+				if env[claudeAutoCompactWindowEnv] != window {
+					t.Fatalf("lost compaction environment: %#v", options)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {DisableTools: true}} {
+		got := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")["emitRawSDKMessages"]
+		want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("emitRawSDKMessages = %#v, want session state changes and the start message", got)
+		}
+	}
+}
+
+func TestClaudeSessionMetaForwardsClaudeCodePromptSuggestions(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{PromptSuggestions: true})
+	claudeCode := claudeNestedMap(meta, "claudeCode")
+	raw, _ := claudeCode["emitRawSDKMessages"].([]map[string]string)
+	if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != true ||
+		len(raw) == 0 || raw[len(raw)-1]["type"] != "prompt_suggestion" {
+		t.Fatalf("claudeCode = %#v", claudeCode)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {PromptSuggestions: true, DisableTools: true}} {
+		claudeCode := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")
+		if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != nil {
+			t.Fatalf("%+v asked for suggestions: %#v", cfg, claudeCode)
+		}
+	}
+}
+
+func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "Review the PR.", ReadOnly: true})
+	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
+	if !reflect.DeepEqual(options["allowedTools"], claudecode.ReviewerAllowedTools) ||
+		!reflect.DeepEqual(options["disallowedTools"], claudecode.ReviewerDisallowedTools) {
+		t.Fatalf("read-only options = %#v, want the reviewer tool lists", options)
+	}
+	if _, restricted := options["tools"]; restricted {
+		t.Fatalf("read-only reviewer lost its read tools: %#v", options)
+	}
+}
+
+func TestClaudeSessionMetaKeepsBackgroundTasksToolless(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{ReadOnly: true, DisableTools: true})
+	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")
+	if tools, _ := options["tools"].([]string); tools == nil || len(tools) != 0 {
+		t.Fatalf("background tools = %#v, want an explicit empty list", options["tools"])
+	}
+	if !reflect.DeepEqual(options["disallowedTools"], []string{"mcp__*"}) {
+		t.Fatalf("background disallowedTools = %#v", options["disallowedTools"])
+	}
+}
+
+func TestClaudeReadOnlySessionPinsDefaultMode(t *testing.T) {
+	session := claudeReadOnlySession(acpdriver.LaunchConfig{ReadOnly: true})
+	if session.Mode != "default" || session.PermissionPolicy == nil {
+		t.Fatalf("read-only session = %#v, want default mode with a policy", session)
+	}
+}
+
+func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
+	const worker = "proj-7"
+	// The options claude-agent-acp offers on an ordinary tool permission.
+	options := []acpsdk.PermissionOption{
+		{OptionId: "reject", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
+		{OptionId: "allow", Name: "Allow Once", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		{OptionId: "allow_always", Name: "Always Allow", Kind: acpsdk.PermissionOptionKindAllowAlways},
+	}
+	request := func(kind acpsdk.ToolKind, command string) acpsdk.RequestPermissionRequest {
+		return acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", Kind: acpsdk.Ptr(kind), RawInput: map[string]any{"command": command},
+		}}
+	}
+	post := `printf '%s' '{"event":"COMMENT"}' | gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id'`
+	submit := `printf '%s' 'ok' | ao review submit --session ` + worker + ` --run run-1 --verdict approved --body -`
+	tests := []struct {
+		name   string
+		worker string
+		req    acpsdk.RequestPermissionRequest
+		want   acpsdk.PermissionOptionId
+	}{
+		{"review POST", worker, request(acpsdk.ToolKindExecute, post), "allow"},
+		{"ao review submit for the worker", worker, request(acpsdk.ToolKindExecute, submit), "allow"},
+		{"ao review submit for another worker", "proj-8", request(acpsdk.ToolKindExecute, submit), "reject"},
+		{"launch without a worker", "", request(acpsdk.ToolKindExecute, post), "reject"},
+		{"shell write", worker, request(acpsdk.ToolKindExecute, "touch pwned"), "reject"},
+		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, post+"; rm -rf ."), "reject"},
+		{"file edit", worker, request(acpsdk.ToolKindEdit, post), "reject"},
+		{"no input", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
+			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
+		}}, "reject"},
+		{"only reject always offered", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
+			{OptionId: "never", Kind: acpsdk.PermissionOptionKindRejectAlways},
+			{OptionId: "allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)}}, "never"},
+		// Nothing selectable must still be answered, never parked for a human.
+		{"no reject option", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
+			{OptionId: "allow_always", Kind: acpsdk.PermissionOptionKindAllowAlways},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)}}, acpdriver.CancelPermission},
+		{"submit without allow once", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
+			{OptionId: "allow_always", Kind: acpsdk.PermissionOptionKindAllowAlways},
+			{OptionId: "reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
+			RawInput: map[string]any{"command": post}}}, "reject"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, handled := reviewerPermissionPolicy(tt.worker)(ports.PermissionModeAuto, tt.req)
+			if !handled || got != tt.want {
+				t.Fatalf("policy = (%q, %v), want (%q, true)", got, handled, tt.want)
+			}
+		})
+	}
 }
 
 func TestClaudeSessionMetaNeverIncludesReplayContext(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", "0")
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "AO standing instructions"})
 	prompt := meta["systemPrompt"].(map[string]any)
 	if strings.Contains(prompt["append"].(string), "replayed-conversation") {
@@ -225,6 +518,22 @@ func TestClaudeSessionOptionsUseACPConfigIDs(t *testing.T) {
 	want := []acpdriver.SessionOption{{ID: "model", Value: "sonnet"}, {ID: "effort", Value: "high"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("options = %#v, want %#v", got, want)
+	}
+}
+
+func TestClaudeSessionOptionsNeverSwapAFullIDForAnAlias(t *testing.T) {
+	got := claudeSessionOptions(ports.ChatTurnSettings{Model: "claude-haiku-5-5"})
+	want := []acpdriver.SessionOption{{ID: "model", Value: "claude-haiku-5-5", Optional: true, Name: "Haiku 5.5"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("options = %#v, want %#v", got, want)
+	}
+}
+
+func TestClaudeModelNameReadsTheVersion(t *testing.T) {
+	for id, want := range map[string]string{"claude-opus-5-5": "Opus 5.5", "claude-sonnet-5": "Sonnet 5", "claude-opus-4-5-20251101": "Opus 4.5", "opus": ""} {
+		if got := claudeModelName(id); got != want {
+			t.Errorf("claudeModelName(%q) = %q, want %q", id, got, want)
+		}
 	}
 }
 
@@ -321,7 +630,7 @@ func TestClaudePromptResponseFailureRequiresStructuredLoginAction(t *testing.T) 
 		}}},
 	}
 
-	err := claudePromptResponseFailure(response)
+	err := claudePromptResponseFailure(response, "")
 	if !errors.Is(err, ports.ErrChatAuthRequired) {
 		t.Fatalf("error = %v, want ErrChatAuthRequired", err)
 	}
@@ -332,7 +641,7 @@ func TestClaudePromptResponseFailureIgnoresAssistantAuthProse(t *testing.T) {
 		StopReason: acpsdk.StopReasonEndTurn,
 		Meta:       map[string]any{"assistantMessage": "Your OAuth token has expired; please run /login."},
 	}
-	if err := claudePromptResponseFailure(response); err != nil {
+	if err := claudePromptResponseFailure(response, ""); err != nil {
 		t.Fatalf("assistant prose classified as terminal auth failure: %v", err)
 	}
 }
@@ -344,4 +653,220 @@ func TestClaudeAuthRejectionNotifiesDaemon(t *testing.T) {
 	if called != 1 {
 		t.Fatalf("daemon callback calls = %d, want 1", called)
 	}
+}
+
+func TestClaudePromptResponseFailureRecordsVersionTooOld(t *testing.T) {
+	claudecode.ConfigureModelVersionRequirements("")
+	t.Cleanup(func() { claudecode.ConfigureModelVersionRequirements("") })
+	response := acpsdk.PromptResponse{
+		StopReason: acpsdk.StopReasonEndTurn,
+		Meta: map[string]any{"jetbrains": map[string]any{"air": map[string]any{
+			"version": float64(1),
+			"sessionFailure": map[string]any{
+				"id": "bad-request", "severity": "error", "category": "bad_request",
+				"title": `API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.239 does not support this model; version 2.1.280 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.","details":{"error_code":"claude_code_version_too_old"}}}`,
+			},
+		}}},
+	}
+
+	err := claudePromptResponseFailure(response, "us.anthropic.claude-opus-5-5-v1:0")
+	if !errors.Is(err, ports.ErrAgentVersionTooOld) {
+		t.Fatalf("error = %v, want ErrAgentVersionTooOld", err)
+	}
+	if !strings.Contains(err.Error(), "2.1.280") || !strings.Contains(err.Error(), "claude update") || strings.Contains(err.Error(), "API Error") {
+		t.Fatalf("error text = %q, want the remedy instead of the raw API error", err.Error())
+	}
+	if got, ok := claudecode.DefaultModelVersionRequirements().Required("us.anthropic.claude-opus-5-5-v1:0"); !ok || got != "2.1.280" {
+		t.Fatalf("recorded requirement = %q, %v", got, ok)
+	}
+
+	if err := claudePromptResponseFailure(response, "opus"); !errors.Is(err, ports.ErrAgentVersionTooOld) {
+		t.Fatalf("alias error = %v, want ErrAgentVersionTooOld", err)
+	}
+	if _, ok := claudecode.DefaultModelVersionRequirements().Required("opus"); ok {
+		t.Fatal("recorded a version requirement for an alias")
+	}
+}
+
+// writeClaudeTranscript records model as the answer to sessionID's last turn
+// and returns a launch config whose Claude home holds that transcript.
+func writeClaudeTranscript(t *testing.T, aoSession domain.SessionID, sessionID, model string) acpdriver.LaunchConfig {
+	t.Helper()
+	configDir := t.TempDir()
+	projectDir := filepath.Join(configDir, "projects", "-work")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := `{"type":"assistant","message":{"model":"` + model + `"}}` + "\n"
+	if err := os.WriteFile(filepath.Join(projectDir, sessionID+".jsonl"), []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return acpdriver.LaunchConfig{SessionID: aoSession, Env: map[string]string{"CLAUDE_CONFIG_DIR": configDir}}
+}
+
+var claudeTestCatalog = []ports.AgentModelInfo{
+	{ID: "opus"},
+	{ID: "claude-opus-4-8"},
+	{ID: "claude-opus-5-5"},
+	{ID: "claude-sonnet-5-5"},
+	{ID: "claude-haiku-4-5-20251001"},
+}
+
+func TestClaudeServedModelAliasResolvingToNewestIsNotAReroute(t *testing.T) {
+	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
+	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-5-5")
+	aliases := newClaudeAliasCatalog()
+	aliases.record(cfg.SessionID, claudeTestCatalog)
+
+	for _, alias := range []string{"opus", "opus[1m]", "Opus"} {
+		if served, reason := aliases.servedModel(context.Background(), cfg, sessionID, alias); served != "" || reason != "" {
+			t.Fatalf("%s resolving to the newest Opus reported a reroute: served = %q, reason = %q", alias, served, reason)
+		}
+	}
+}
+
+func TestClaudeServedModelAliasResolvingToOlderIsAReroute(t *testing.T) {
+	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
+	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-4-8")
+	aliases := newClaudeAliasCatalog()
+	aliases.record(cfg.SessionID, claudeTestCatalog)
+
+	served, reason := aliases.servedModel(context.Background(), cfg, sessionID, "opus")
+	if served != "claude-opus-4-8" {
+		t.Fatalf("served = %q, want claude-opus-4-8", served)
+	}
+	for _, want := range []string{`"opus"`, "claude-opus-4-8", "claude-opus-5-5", "claude update"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("reason = %q, want it to mention %s", reason, want)
+		}
+	}
+}
+
+func TestClaudeServedModelReportsNothingItCannotCompare(t *testing.T) {
+	const sessionID = "8320947f-5806-4579-943f-b23a943bac1f"
+	cfg := writeClaudeTranscript(t, "ao-1", sessionID, "claude-opus-4-8")
+	aliases := newClaudeAliasCatalog()
+
+	// No catalog recorded for this session: a guessed comparison is worse than none.
+	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "opus"); served != "" {
+		t.Fatalf("reported %q without a catalog", served)
+	}
+
+	aliases.record(cfg.SessionID, claudeTestCatalog)
+	// A concrete selection is never rerouted by alias resolution.
+	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "claude-opus-4-8"); served != "" {
+		t.Fatalf("concrete model reported as rerouted to %q", served)
+	}
+	// "default" names no family, so there is nothing to compare against.
+	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "default"); served != "" {
+		t.Fatalf("default reported as rerouted to %q", served)
+	}
+	// Another session's catalog does not apply.
+	other := cfg
+	other.SessionID = "ao-2"
+	if served, _ := aliases.servedModel(context.Background(), other, sessionID, "opus"); served != "" {
+		t.Fatalf("used another session's catalog, reported %q", served)
+	}
+	// A relaunch without a catalog forgets the old one.
+	aliases.record(cfg.SessionID, nil)
+	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "opus"); served != "" {
+		t.Fatalf("kept a stale catalog, reported %q", served)
+	}
+}
+
+func TestClaudeFamilyVersion(t *testing.T) {
+	cases := map[string]string{
+		"claude-opus-5-5":           "opus 5.5",
+		"claude-haiku-4-5-20251001": "haiku 4.5",
+		"claude-opus-4-20250514":    "opus 4",
+		"us.anthropic.claude-opus":  " ",
+		"opus":                      " ",
+	}
+	for id, want := range cases {
+		family, version := claudeFamilyVersion(id)
+		parts := make([]string, len(version))
+		for i, n := range version {
+			parts[i] = strconv.Itoa(n)
+		}
+		if got := family + " " + strings.Join(parts, "."); got != want {
+			t.Errorf("claudeFamilyVersion(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// isolateClaudeSettings keeps this machine's Claude settings out of a test.
+func isolateClaudeSettings(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("ANTHROPIC_CUSTOM_MODEL_OPTION", "")
+	t.Setenv("CLAUDE_MODEL_CONFIG", "")
+}
+
+// A gateway that lists no models is known to serve only the model configured
+// for it. A native alias stays with Claude Code, and none configured is none.
+func TestClaudeConfiguredModelsOfAnUnlistedGateway(t *testing.T) {
+	isolateClaudeSettings(t)
+	for _, tc := range []struct {
+		model string
+		want  []ports.AgentModelInfo
+	}{
+		{"gateway-model", []ports.AgentModelInfo{{ID: "gateway-model", Label: "gateway-model", IsDefault: true}}},
+		{"opus", nil},
+		{"", nil},
+	} {
+		env := map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": tc.model}
+		if got := claudeConfiguredModels(context.Background(), t.TempDir(), env); !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("ANTHROPIC_MODEL=%q: models = %+v, want %+v", tc.model, got, tc.want)
+		}
+	}
+}
+
+// With only the configured model, Claude Code's picker offers that model and
+// none of its own aliases, and the custom option lets it select the gateway ID.
+func TestClaudeACPLaunchEnvLimitsAnUnlistedGatewayToItsModel(t *testing.T) {
+	isolateClaudeSettings(t)
+	models := []ports.AgentModelInfo{{ID: "gateway-model", Label: "gateway-model", IsDefault: true}}
+	env := claudeACPLaunchEnv(map[string]string{"ANTHROPIC_MODEL": "gateway-model"}, "/opt/claude", "gateway-model", models)
+	var config struct {
+		AvailableModels []string `json:"availableModels"`
+	}
+	if err := json.Unmarshal([]byte(env["CLAUDE_MODEL_CONFIG"]), &config); err != nil {
+		t.Fatalf("CLAUDE_MODEL_CONFIG = %q: %v", env["CLAUDE_MODEL_CONFIG"], err)
+	}
+	if !reflect.DeepEqual(config.AvailableModels, []string{"gateway-model"}) {
+		t.Fatalf("availableModels = %v, want only the gateway's model", config.AvailableModels)
+	}
+	if env["ANTHROPIC_CUSTOM_MODEL_OPTION"] != "gateway-model" {
+		t.Fatalf("ANTHROPIC_CUSTOM_MODEL_OPTION = %q, want the gateway's model", env["ANTHROPIC_CUSTOM_MODEL_OPTION"])
+	}
+}
+
+// The model IDs added to the endpoint follow its default, so a session can
+// switch among them, and Claude Code's aliases stay out even then.
+func TestClaudeConfiguredModelsIncludeTheAddedModels(t *testing.T) {
+	isolateClaudeSettings(t)
+	env := map[string]string{
+		"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "added-2",
+		harnessendpoint.ClaudeModelListEnv: "added-1,opus,added-2",
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "added-2", Label: "added-2", IsDefault: true},
+		{ID: "added-1", Label: "added-1"},
+	}
+	if got := claudeConfiguredModels(context.Background(), t.TempDir(), env); !reflect.DeepEqual(got, want) {
+		t.Fatalf("models = %+v, want %+v", got, want)
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := checkpointUnsettled("missing boundary")
+	var mismatch *ports.ChatHistoryUnsettledError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("error = %v, want checkpoint mismatch", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
 }

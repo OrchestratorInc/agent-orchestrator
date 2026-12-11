@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { blocksRenderFrameNavigation } from "./render-frame-guard";
+import { blocksRenderFrameNavigation, createCloudArtifactFrameRegistry } from "./render-frame-guard";
 
 const page = "http://127.0.0.1:3001/api/v1/sessions/p-1/renders/r1";
 
@@ -29,7 +30,46 @@ describe("blocksRenderFrameNavigation", () => {
 		expect(blocksRenderFrameNavigation(inline, "https://phish.example/login")).toBe(true);
 	});
 
+	it("holds a remote host's render on its page", () => {
+		const remote = "http://ao-preview-0123.localhost:4000/r1";
+		const isRemoteRender = (url: string) => new URL(url).host === "ao-preview-0123.localhost:4000";
+		expect(blocksRenderFrameNavigation(remote, `${remote}#ao-theme=y`, isRemoteRender)).toBe(false);
+		expect(blocksRenderFrameNavigation(remote, "https://phish.example/login", isRemoteRender)).toBe(true);
+		expect(blocksRenderFrameNavigation(remote, "http://ao-preview-0123.localhost:4000/r2", isRemoteRender)).toBe(true);
+		expect(blocksRenderFrameNavigation(remote, "http://127.0.0.1:3001/api/v1/sessions", isRemoteRender)).toBe(true);
+		// Unrecognized, the same URL is not held: the guard depends on the predicate.
+		expect(blocksRenderFrameNavigation(remote, "https://phish.example/login")).toBe(false);
+	});
+
+	it("keeps a cloud artifact frame under its access prefix", () => {
+		const prefix = "https://api.aoagents.dev/api/cloud/v1/artifact-files/token-1/";
+		const page = `${prefix}report.html?v=2026-10-16T09%3A55%3A07Z`;
+		expect(blocksRenderFrameNavigation(page, `${prefix}appendix/notes.html`)).toBe(false);
+		expect(blocksRenderFrameNavigation(page, `${page}#totals`)).toBe(false);
+		expect(blocksRenderFrameNavigation(page, "https://api.aoagents.dev/api/cloud/v1/artifact-files/token-2/report.html")).toBe(true);
+		expect(blocksRenderFrameNavigation(page, "https://api.aoagents.dev/api/cloud/v1/me")).toBe(true);
+		expect(blocksRenderFrameNavigation(page, "http://127.0.0.1:3002/api/v1/sessions")).toBe(true);
+		expect(blocksRenderFrameNavigation(page, "https://phish.example/login")).toBe(true);
+	});
+
 	it("leaves every other frame alone", () => {
 		expect(blocksRenderFrameNavigation("https://docs.example/", "https://elsewhere.example/")).toBe(false);
+	});
+});
+
+describe("createCloudArtifactFrameRegistry", () => {
+	it("pins each frameTreeNodeId to its initial tracked name and blocks spoofing", () => {
+		const registry = createCloudArtifactFrameRegistry();
+		expect(registry.pin(10, "ao-artifact-frame-1")).toBe("ao-artifact-frame-1");
+		// Page mutating window.name cannot overwrite the pinned name.
+		expect(registry.pin(10, "ao-artifact-frame-2")).toBe("ao-artifact-frame-1");
+		expect(registry.resolve(10)).toBe("ao-artifact-frame-1");
+		// Another frame cannot claim an already-pinned name or an untracked name.
+		expect(registry.pin(11, "ao-artifact-frame-1")).toBeUndefined();
+		expect(registry.pin(11, "custom-name")).toBeUndefined();
+		expect(registry.resolve(11)).toBeUndefined();
+		expect(registry.pin(12, "ao-cloud-frame-r1")).toBe("ao-cloud-frame-r1");
+		registry.clear();
+		expect(registry.resolve(10)).toBeUndefined();
 	});
 });
