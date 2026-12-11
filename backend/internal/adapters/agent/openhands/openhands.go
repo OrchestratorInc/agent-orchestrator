@@ -16,8 +16,9 @@
 package openhands
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -133,7 +134,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, ref ports.SessionRef) (ports.S
 // environment over the daemon's own.
 func (p *Plugin) command(ctx context.Context, mode ports.PermissionMode, cfg ports.AgentConfig, allow, deny []string, env map[string]string) ([]string, error) {
 	if len(allow) != 0 || len(deny) != 0 {
-		return nil, fmt.Errorf("openhands: tool restrictions are not supported by this adapter")
+		return nil, errors.Errorf("openhands: tool restrictions are not supported by this adapter")
 	}
 	bin, err := p.ResolveBinary(ctx)
 	if err != nil {

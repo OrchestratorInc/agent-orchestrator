@@ -187,7 +187,7 @@ function PRCompactMeta({
 	return (
 		<div className={cn("flex min-w-0 items-center gap-2 text-xs leading-4 text-muted-foreground", className)} data-testid="pr-meta">
 			<span className="flex min-w-0 flex-1 items-center gap-1.5">
-				{head || base ? <GitBranchIcon aria-hidden="true" className="size-icon-2xs shrink-0" /> : null}
+				{head || base ? <GitBranchIcon aria-hidden="true" className="size-icon-xs shrink-0" /> : null}
 				{leading ? (
 					<>
 						<span className="shrink-0">{leading}</span>
@@ -487,7 +487,7 @@ function StatusRow({
 						>
 							{line ?? <span className="min-w-0 truncate">{status.label}</span>}
 							{signalCounts}
-							<ChevronIcon aria-hidden="true" className={cn("size-icon-2xs shrink-0", plain && !signalCounts && "ml-auto", plain && "text-muted-foreground")} direction={open ? "up" : "down"} />
+							<ChevronIcon aria-hidden="true" className={cn("size-icon-xs shrink-0", plain && !signalCounts && "ml-auto", plain && "text-muted-foreground")} direction={open ? "up" : "down"} />
 						</button>
 						{status.href ? (
 							<ExternalLink
@@ -495,7 +495,7 @@ function StatusRow({
 								className="-ml-1 inline-flex shrink-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								href={status.href}
 							>
-								<ArrowUpRightIcon className="size-icon-2xs shrink-0" />
+								<ArrowUpRightIcon className="size-icon-xs shrink-0" />
 							</ExternalLink>
 						) : null}
 					</>
@@ -540,7 +540,7 @@ const checkStateClass: Record<PRCheckState, string> = {
 // A row's label leads at the row's own size, with its state two sizes below it.
 const rowLabelClass = "text-foreground";
 // Joined outside cn(): tailwind-merge reads this size as a colour and drops it for one.
-const rowStateClass = "text-micro";
+const rowStateClass = "text-caption";
 // What belongs to a row sits in from it, slightly.
 const rowChildClass = "pl-1.5";
 
@@ -725,7 +725,7 @@ function FactRow({
 			{title ? <span className="sr-only">{title} </span> : null}
 			<span className="min-w-0 flex-1">{value}</span>
 			{signals && signals.length > 0 ? <ReadinessSignals signals={signals} /> : null}
-			{details ? <ChevronIcon aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" direction={open ? "up" : "down"} /> : null}
+			{details ? <ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" direction={open ? "up" : "down"} /> : null}
 		</>
 	);
 	return (
@@ -805,7 +805,7 @@ function PRCardStatusLink({
 			href={status.href}
 		>
 			{status.label}
-			<ArrowUpRightIcon className="size-icon-2xs shrink-0" />
+			<ArrowUpRightIcon className="size-icon-xs shrink-0" />
 		</ExternalLink>
 	);
 }
@@ -836,8 +836,8 @@ export function PRSummaryParts({
 		<div
 			className={cn(
 				stacked
-					? "flex flex-col gap-1.5 font-mono text-2xs leading-4"
-					: "flex flex-wrap gap-x-3 gap-y-1 font-mono text-2xs",
+					? "flex flex-col gap-1.5 font-mono text-caption leading-4"
+					: "flex flex-wrap gap-x-3 gap-y-1 font-mono text-caption",
 				className,
 			)}
 		>
@@ -911,7 +911,7 @@ function SummaryLink({
 				title={link.title}
 			>
 				<span className="truncate">{link.label}</span>
-				<ArrowUpRightIcon className="h-2.5 w-2.5 shrink-0" />
+				<ArrowUpRightIcon className="size-icon-glyph shrink-0" />
 			</ExternalLink>
 		);
 	}

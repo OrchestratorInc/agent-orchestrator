@@ -5,14 +5,13 @@ package hookutil
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
@@ -46,7 +45,7 @@ func InstallBugTriageSkill(skillsDir string) error {
 		if !managed {
 			entries, err := os.ReadDir(skillDir)
 			if err != nil {
-				return fmt.Errorf("read bug-triage skill: %w", err)
+				return errors.Errorf("read bug-triage skill: %w", err)
 			}
 			// A temp file left by a write killed before the marker landed does
 			// not make the folder the project's.
@@ -57,33 +56,33 @@ func InstallBugTriageSkill(skillsDir string) error {
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat bug-triage skill: %w", err)
+		return errors.Errorf("stat bug-triage skill: %w", err)
 	}
 	if err := os.MkdirAll(skillDir, 0o750); err != nil {
-		return fmt.Errorf("create bug-triage skill: %w", err)
+		return errors.Errorf("create bug-triage skill: %w", err)
 	}
 	// Temp files from an interrupted write would stay untracked in git status.
 	// ReadDir, not Glob: the workspace path may hold pattern characters.
 	entries, err := os.ReadDir(skillDir)
 	if err != nil {
-		return fmt.Errorf("read bug-triage skill: %w", err)
+		return errors.Errorf("read bug-triage skill: %w", err)
 	}
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), ".ao-tmp-") {
 			continue
 		}
 		if err := os.Remove(filepath.Join(skillDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove bug-triage temp file: %w", err)
+			return errors.Errorf("remove bug-triage temp file: %w", err)
 		}
 	}
 	if err := AtomicWriteFile(filepath.Join(skillDir, bugTriageMarkerFile), []byte(bugTriageSentinel+"\n"), 0o600); err != nil {
-		return fmt.Errorf("write bug-triage marker: %w", err)
+		return errors.Errorf("write bug-triage marker: %w", err)
 	}
 	if err := AtomicWriteFile(filepath.Join(skillDir, "SKILL.md"), skillassets.BugTriageSkill(), 0o600); err != nil {
-		return fmt.Errorf("write bug-triage skill: %w", err)
+		return errors.Errorf("write bug-triage skill: %w", err)
 	}
 	if err := EnsureWorkspaceGitignore(skillDir, "SKILL.md", bugTriageMarkerFile); err != nil {
-		return fmt.Errorf("bug-triage gitignore: %w", err)
+		return errors.Errorf("bug-triage gitignore: %w", err)
 	}
 	return nil
 }
@@ -96,7 +95,7 @@ func UninstallBugTriageSkill(skillsDir string) error {
 		return err
 	}
 	if err := os.RemoveAll(skillDir); err != nil {
-		return fmt.Errorf("remove bug-triage skill: %w", err)
+		return errors.Errorf("remove bug-triage skill: %w", err)
 	}
 	return nil
 }
@@ -107,7 +106,7 @@ func bugTriageManaged(skillDir string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read bug-triage marker: %w", err)
+		return false, errors.Errorf("read bug-triage marker: %w", err)
 	}
 	return strings.Contains(string(data), bugTriageSentinel), nil
 }
@@ -132,7 +131,7 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 	path := filepath.Join(dir, ".gitignore")
 	existing, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", path, err)
+		return errors.Errorf("read %s: %w", path, err)
 	}
 	if err == nil && !strings.Contains(string(existing), GitignoreSentinel) {
 		return nil
@@ -146,10 +145,10 @@ func EnsureWorkspaceGitignore(dir string, names ...string) error {
 		b.WriteString("\n")
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
+		return errors.Errorf("create %s: %w", dir, err)
 	}
 	if err := AtomicWriteFile(path, []byte(b.String()), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return errors.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

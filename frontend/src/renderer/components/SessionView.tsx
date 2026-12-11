@@ -83,7 +83,7 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
-import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
+import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
@@ -98,7 +98,7 @@ import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionBrowserUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
@@ -130,6 +130,8 @@ import { SessionTopbarHost, SessionTopbarScope } from "./SessionTopbarPortal";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
+import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
+import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
 import { useBrowserView } from "../hooks/useBrowserView";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
@@ -218,7 +220,6 @@ import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } fro
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -446,7 +447,7 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 					variant="quiet"
 				>
 					<span className="relative inline-flex">
-						<PanelRight className="size-icon-md" aria-hidden="true" />
+						<PanelRight className="size-icon-sm" aria-hidden="true" />
 						{showBrowserUnseen && !isOpen ? (
 							<span
 								aria-hidden="true"
@@ -664,7 +665,7 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 	return (
 		<div className="absolute inset-0 z-chrome grid place-items-center bg-background" data-testid="cloud-interface-switch-loader-screen" data-startup-cover="">
 			<div role="status" aria-live="polite" aria-label={label} className="flex flex-col items-center gap-3 text-muted-foreground">
-				<Loader2 aria-hidden="true" className="size-6 animate-spin" />
+				<Loader2 aria-hidden="true" className="size-icon-display animate-spin" />
 				<span className="text-sm">{label}</span>
 			</div>
 		</div>
@@ -790,10 +791,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
 	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
-	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget), hostId);
-	const accountSwitchingLabel = interfaceUi.accountMoveTarget
-		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
-		: undefined;
+	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget && !session?.cloud), hostId);
+	// A Cloud session's accounts are its creator's: they name the target, as a
+	// local session's do; anyone else sees that the account is changing.
+	const cloudCreator = useIsCloudSessionCreator(session?.cloud ? session : undefined);
+	const cloudAccounts = useCloudAgentAccounts(Boolean(interfaceUi.accountMoveTarget && session?.cloud && cloudCreator));
+	const cloudMoveAccount = session?.cloud && cloudCreator ? cloudAccounts.data?.find((account) => account.id === interfaceUi.accountMoveTarget) : undefined;
+	const accountSwitchingLabel = !interfaceUi.accountMoveTarget
+		? undefined
+		: !session?.cloud
+			? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
+			: cloudMoveAccount
+				? t("settings.agentAccounts.switching", { email: cloudAgentAccountName(cloudMoveAccount, t) })
+				: t("settings.agentAccounts.switchingAccount");
 	// Reading a cloud session counts as using it, so it is not idle-paused
 	// under someone who is watching the agent work.
 	useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
@@ -962,10 +972,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useLayoutEffect(() => {
 		setBrowserPanelVisible(inspectorView === "browser" && inspectorPanelVisibleRef.current);
 	}, [inspectorView]);
-	// The rail itself runs SHELL_SPRING (SessionInspectorRail); these timings are
-	// for the top bar chrome that follows it in CSS, on Interface v2 the left
-	// sidebar's drawer.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
@@ -1177,7 +1183,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Paused because the free hour is used, or its wake was refused for it: the
 	// free-hour-used card says so under the topbar, and nothing is starting.
 	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
-	const showLifecycleLoader = !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	// The account handoff owns restart progress while the current surface stays visible.
+	const showLifecycleLoader = !interfaceUi.accountMoveTarget && !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -1189,7 +1196,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const timer = window.setTimeout(() => { loaderVisibleLongEnoughRef.current = sessionId; }, 200);
 		return () => window.clearTimeout(timer);
 	}, [sessionId, showLifecycleLoader]);
-	const showCompletedLoader = !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
+	const showCompletedLoader = !interfaceUi.accountMoveTarget && !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
 	useEffect(() => {
 		if (!showCompletedLoader) return;
 		const timer = window.setTimeout(() => setCompletionDismissed(true), 360);
@@ -2014,7 +2021,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						type="button"
 						variant="quiet"
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">
@@ -2123,12 +2130,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				: undefined;
 	const previewUrl = session?.previewUrl?.trim() || undefined;
 	const previewRevision = session?.previewRevision;
-	const [inspectorLauncherOpen, setInspectorLauncherOpen] = useState(false);
-	const [inspectorLauncherDismissSignal, setInspectorLauncherDismissSignal] = useState(0);
 	const browserSlotVisible = Boolean(
 		session &&
 			hasInspector &&
-			(browserPoppedOut || (browserPanelVisible && inspectorView === "browser" && !inspectorLauncherOpen)),
+			(browserPoppedOut || (browserPanelVisible && inspectorView === "browser")),
 	);
 	useEffect(() => {
 		if (hostId && remoteBase && browserSlotVisible) void remoteSessionQuery.refetch();
@@ -3141,6 +3146,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 	);
 
+	const sessionForPrewarmRef = useRef(session);
+	sessionForPrewarmRef.current = session;
+	const sessionArtifactFiles = session?.artifactFiles;
+	const sessionOutputType = session?.outputType;
+	useEffect(() => {
+		if (!sessionArtifactFiles?.length) return;
+		warmSessionArtifactPreviews(sessionForPrewarmRef.current, queryClient, hostId);
+	}, [hostId, queryClient, session?.id, sessionArtifactFiles, sessionOutputType]);
+
 	const handleOpenFiles = useCallback(() => {
 		markFileViewerPerformance("files-click");
 		// Opens on the checked-out branch's default review: its uncommitted
@@ -3600,17 +3614,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		"toggle-diff",
 		() => {
 			if (browserOnly) return;
-			// The New tab launcher covers the selected view, so Files under it is not on screen.
 			const showingDiff =
 				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
-				!inspectorLauncherOpen &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
 			if (showingDiff) {
 				setInspectorOpenForSession(uiSessionId, false);
 				return;
 			}
-			if (inspectorLauncherOpen) setInspectorLauncherDismissSignal((n) => n + 1);
 			prepareFilesInspector();
 		},
 		hasInspector,
@@ -3751,8 +3762,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
-						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
+						"--session-inspector-motion-duration": "var(--duration-shell)",
+						"--session-inspector-motion-easing": "var(--ease-drawer)",
 					} as CSSProperties
 				}
 			>
@@ -3818,6 +3829,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
+									accountMoving={Boolean(interfaceUi.accountMoveTarget)}
+									accountMoveQueues={false /* Cloud acceptance during account moves is unverified. */}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									onOpenFiles={browserOnly ? undefined : prepareFilesInspector}
 									onOpenFile={openCenterFile}
@@ -4223,8 +4236,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onOpenReviewerChat={selectReviewerChat}
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
-							onLauncherOpenChange={setInspectorLauncherOpen}
-							launcherDismissSignal={inspectorLauncherDismissSignal}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
 							browserView={hostId || inspectorView === "browser" ? browserView : undefined}

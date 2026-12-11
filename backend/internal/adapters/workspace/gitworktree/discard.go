@@ -3,13 +3,13 @@ package gitworktree
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -183,7 +183,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+			return true, errors.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
@@ -203,7 +203,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	}
 	if stillRegistered {
 		w.undiscard(discarded, path)
-		return true, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
+		return true, errors.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
 	}
 	w.removeInBackground(discarded)
 	return true, nil

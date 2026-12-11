@@ -33,6 +33,7 @@ import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
 import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -99,6 +100,8 @@ type CreateTaskInput = {
 	branch?: string;
 	agent?: DelegateAgent;
 	model?: string;
+	/** A Cloud task's custom model endpoint (modelConnectionId): model is one of its models. */
+	modelConnectionId?: string;
 	effort?: string;
 	mode?: "chat" | "tui";
 	approvalMode?: ApprovalMode;
@@ -236,6 +239,8 @@ export type LaunchReplay = {
 	accountId?: string;
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** The Cloud endpoint the send ran on; absent when it ran on none. */
+	modelConnectionId?: string;
 };
 
 /**
@@ -391,6 +396,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					displayName: input.brief.trim().slice(0, 100) || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
+					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
 					...(input.effort ? { reasoningEffort: input.effort } : {}),
 					...(input.mode ? { interfaceMode: input.mode } : {}),
 					// Only a permission the user picked, as for a local task; without
@@ -656,7 +662,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Cloud projects support the control-plane agents listed in CLOUD_AGENT_PROVIDERS
 	// (the single source), with readiness derived from the user's provider connections.
 	const cloudConnectionsQuery = useProviderConnections();
-	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data), [cloudConnectionsQuery.data]);
+	// With custom model sessions, a harness with a usable endpoint of its own
+	// is ready without its own login, and its tasks run on the endpoint.
+	const endpointSessions = isCloudProject && cloudOffering.features.includes(CUSTOM_MODEL_SESSIONS_FEATURE);
+	const customModels = useCloudCustomModels(cloudOrg?.id, endpointSessions);
+	const customModelsRef = useRef(customModels);
+	customModelsRef.current = customModels;
+	const customConnections = endpointSessions ? customModels.data?.connections : undefined;
+	const endpointHarnesses = useMemo(() => endpointReadyHarnesses(customConnections), [customConnections]);
+	// Until the endpoints are known a task could start on Cloud's own route
+	// instead of the saved endpoint, so a send waits for them. A failed read
+	// finds none, and the task needs the harness's own login as without them.
+	const endpointDiscoveryPending = endpointSessions && customModels.isLoading;
+	// Each such harness's models, which the agent switch lists in place of Cloud's.
+	const endpointCatalogs = useMemo(() => Object.fromEntries([...endpointHarnesses].flatMap((agentId) => {
+		const connection = usableHarnessConnection(customConnections, agentId);
+		return connection ? [[agentId, customConnectionCatalog(connection)] as const] : [];
+	})), [customConnections, endpointHarnesses]);
+	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses), [cloudConnectionsQuery.data, endpointHarnesses]);
 	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
@@ -715,7 +738,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Cloud worker on the same CLI version and credential reported, or the ones
 	// its pinned CLI release supports. Neither depends on this computer's login.
 	const cloudCatalogAgent = isCloudProject && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent);
-	const cloudCatalogState = useCloudModelCatalog({ orgId: cloudOrg?.id, agent: selectedAgent, enabled: cloudCatalogAgent });
+	// A harness with its own endpoint runs the endpoint's models, which take
+	// the place of Cloud's list for it, as in Settings.
+	const endpointConnection = usableHarnessConnection(customConnections, selectedAgent);
+	const endpointId = endpointConnection?.id ?? "";
+	const endpointCatalog = useMemo(() => endpointConnection ? customConnectionCatalog(endpointConnection) : undefined, [endpointConnection]);
+	const harnessCatalogState = useCloudModelCatalog({ orgId: cloudOrg?.id, agent: selectedAgent, enabled: cloudCatalogAgent && !endpointConnection });
+	const cloudCatalogState = endpointCatalog
+		? { ...harnessCatalogState, catalog: endpointCatalog, gap: undefined, loading: false }
+		: harnessCatalogState;
 	const cloudModelCatalogQuery = cloudCatalogState.query;
 	const cloudCatalog = cloudCatalogState.catalog;
 	// Until the catalog arrives no listed model vouches for the effort, so a task
@@ -927,12 +958,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const cloudModels = useMemo((): AgentModelOption[] => {
 		if (cloudCatalog) {
 			const listed = offeredCloudModels;
-			const kept = keptCloudModels === "" ? [] : keptCloudModels.split("\n");
+			// An endpoint runs only the models it lists, so nothing else is kept beside them.
+			const kept = keptCloudModels === "" || endpointCatalog ? [] : keptCloudModels.split("\n");
 			const unlisted = kept.filter((id, index) => kept.indexOf(id) === index && !listed.some((item) => item.id === id));
 			return [...listed, ...unlisted.map((id) => ({ id, label: id, isDefault: false }))];
 		}
 		return localCatalogForCloud ? offeredModels.map((item) => ({ ...item, isDefault: false })) : NO_MODELS;
-	}, [cloudCatalog, keptCloudModels, localCatalogForCloud, offeredCloudModels, offeredModels]);
+	}, [cloudCatalog, endpointCatalog, keptCloudModels, localCatalogForCloud, offeredCloudModels, offeredModels]);
 	const modelCatalog: TaskComposerModelCatalog | undefined = isCloudProject
 		? {
 				...(localCatalogForCloud ? localModelCatalog : undefined),
@@ -968,6 +1000,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 			? ((cloudCatalog ? cloudDefaultModel(cloudCatalog.models, selectableModels) : undefined)
 				?? splitClaudeModels(selectableModels).current.find((item) => /opus/i.test(modelChoiceLabel(item))))?.id ?? ""
 			: "";
+	// A harness on its own endpoint opens on the endpoint's default model, else its first.
+	const endpointDefaultOption = endpointCatalog?.models.find((item) => item.default && selectableModels.some((option) => option.id === item.id))?.id ?? "";
 	const rememberedModelIsValid =
 		isConcreteModelID(rememberedModel) &&
 		!cloudModelUnavailable(rememberedModel) &&
@@ -993,6 +1027,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(orchestratorModelIsValid ? orchestratorModelForSelectedAgent : "") ||
 		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
+		endpointDefaultOption ||
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
 	const defaultModeForSelectedAgent =
@@ -1179,15 +1214,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// that works (never connected, or refused since), the task cannot start, so
 	// Create waits for the connection instead of spawning a session that fails
 	// on its first turn. The project's own agent is chosen even when it is not
-	// ready, so this is checked here and not only in the picker.
+	// ready, so this is checked here and not only in the picker. A saved custom
+	// model endpoint for the agent needs no login of its own.
 	const cloudAgentSignedOut = isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
-		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection;
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
 		hostConnected &&
 		Boolean(projectId) &&
 		!cloudCatalogLoading &&
+		!endpointDiscoveryPending &&
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
 		(!isStandalone || selectedAgent !== "") &&
 		selectedAgent !== "" &&
@@ -1213,6 +1250,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
+		if (isCloudProject && endpointId) {
+			// The endpoint's models: the control plane asks the endpoint again.
+			await customModelsRef.current.refresh(endpointId);
+			return;
+		}
 		if (isCloudProject) {
 			// A cloud task's catalog is the control plane's: ask it again, and this
 			// computer only when the answer still points here.
@@ -1222,7 +1264,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		}
 		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, modelScope, hostId), refreshed);
-	}, [cloudCatalogAgent, cloudModelCatalogQuery.refetch, cloudOrg?.id, hostId, isCloudProject, modelScope, queryClient, selectedAgent]);
+	}, [cloudCatalogAgent, cloudModelCatalogQuery.refetch, cloudOrg?.id, endpointId, hostId, isCloudProject, modelScope, queryClient, selectedAgent]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const startAgentLogin = useCallback(() => {
 		openGlobalSettings("harness", {
@@ -1266,6 +1308,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setMode(defaultModeForSelectedAgent);
 		}
 	}, [defaultModelForSelectedAgent, defaultModeForSelectedAgent, modelTouched]);
+	// An endpoint that takes over the harness, or replaces its endpoint, runs
+	// only the models it lists: a pick from the list before it starts over on
+	// the endpoint's default.
+	const pickOffEndpoint = Boolean(endpointCatalog) && model !== "" && cloudModelUnavailable(model);
+	const previousEndpointId = useRef(endpointId);
+	useEffect(() => {
+		const before = previousEndpointId.current;
+		previousEndpointId.current = endpointId;
+		if (before === endpointId || !pickOffEndpoint) return;
+		setModel("");
+		setModelTouched(false);
+	}, [endpointId, pickOffEndpoint]);
 	useEffect(() => {
 		if (!effortTouched && !restoringEffort.current) setEffort(defaultEffortForSelectedAgent || cloudDefaultEffort);
 	}, [cloudDefaultEffort, defaultEffortForSelectedAgent, effortTouched]);
@@ -1365,6 +1419,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
 			};
+			// The endpoint of the agent this task starts. A replay repeats the one
+			// it ran on, or none, whatever endpoint the agent has now.
+			const taskEndpointId = replay ? replay.modelConnectionId
+				: request.agent ? usableHarnessConnection(customConnections, request.agent)?.id : undefined;
+			if (taskEndpointId) request.modelConnectionId = taskEndpointId;
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
@@ -1639,6 +1698,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			accountId,
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
+			modelConnectionId: isCloudProject ? endpointConnection?.id : undefined,
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
@@ -1779,6 +1839,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		catalogProjectId,
 		// A Cloud task's organization: the agent switch lists Cloud's models for the account.
 		catalogCloudOrgId: isCloudProject ? cloudOrg?.id : undefined,
+		// The agents a Cloud task runs on their own endpoint, with its models.
+		catalogEndpointCatalogs: isCloudProject ? endpointCatalogs : undefined,
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} manageView={isCloudProject ? "cloud" : "local"} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability}
