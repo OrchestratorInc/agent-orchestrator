@@ -656,6 +656,32 @@ try:
     )
     file_out = p.stdout + p.stderr
     assert p.returncode == 0 and "v0.1.0-nightly.2" in file_out, (p.returncode, file_out)
+
+    if os.geteuid() != 0:
+        tag1_dir = os.path.join(file_rel, "download", "v0.1.0-nightly.1")
+        os.makedirs(tag1_dir, exist_ok=True)
+        unreadable = os.path.join(tag1_dir, asset_name)
+        with open(unreadable, "wb") as f:
+            f.write(bundle_bytes)
+        os.chmod(unreadable, 0o000)
+        h_perm = os.path.join(root, "nightly-file-perm")
+        os.makedirs(h_perm, exist_ok=True)
+        p_perm = subprocess.run(
+            ["sh", installer, "--nightly"],
+            env={
+                "HOME": h_perm,
+                "PATH": os.environ["PATH"],
+                "AO_INSTALL_BASE_URL": f"file://{file_rel}",
+                "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+                "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+                "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+            },
+            capture_output=True,
+            text=True,
+        )
+        os.chmod(unreadable, 0o600)
+        perm_out = p_perm.stdout + p_perm.stderr
+        assert p_perm.returncode != 0 and "curl exited 37" in perm_out, (p_perm.returncode, perm_out)
 finally:
     srv.shutdown()
 PY
