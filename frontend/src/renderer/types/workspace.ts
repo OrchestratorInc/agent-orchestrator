@@ -160,6 +160,8 @@ export type WorkspaceSession = {
 	botHome?: boolean;
 	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
 	botWorker?: boolean;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	title: string;
@@ -271,6 +273,8 @@ export type WorkspaceSession = {
 	lastUserMessageAt?: string;
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
+	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
+	latestMessage?: string;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
@@ -679,6 +683,7 @@ export type WorkspaceSummary = {
 	path: string;
 	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
 	repoKey?: string;
+	intakeMovePending?: boolean;
 	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
 	repo?: string;
 	folderMissing?: boolean;

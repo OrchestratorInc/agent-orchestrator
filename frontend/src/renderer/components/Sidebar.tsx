@@ -1,4 +1,5 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
+import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,7 @@ import {
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
+	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -84,9 +86,11 @@ import {
 } from "../types/workspace";
 import {
 	getSessionRowIndicator,
+	isSessionRowWorkingIndicator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, useMenuKit, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
@@ -163,7 +167,6 @@ import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "
 import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -207,7 +210,7 @@ const ROW_ACTIONS_CLASS = "absolute inset-y-0 right-1 flex items-center gap-0.5"
 const AGENT_WARM_UP_HOVER_MS = 300;
 /** How long the pointer rests on a chat row before its history is read. */
 const CHAT_PREFETCH_REST_MS = 100;
-const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-md";
+const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-sm";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 
@@ -215,7 +218,7 @@ const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 // Plain fill stays for non-interactive status rows; interactive rows use
 // {@link NavRowHighlight} via {@link NAV_ROW_HIGHLIGHT_HOST_CLASS}.
 const NAV_ROW_CLASS =
-	"h-9 gap-2.5 rounded-lg px-2.5 text-sm font-medium text-sidebar-foreground/85 hover:bg-interactive-hover hover:text-foreground active:bg-interactive-hover active:text-foreground data-[active=true]:bg-interactive-active data-[active=true]:font-medium data-[active=true]:text-foreground";
+	"h-9 gap-2.5 rounded-lg px-2.5 text-sm font-medium text-sidebar-foreground hover:bg-interactive-hover hover:text-foreground active:bg-interactive-hover active:text-foreground data-[active=true]:bg-interactive-active data-[active=true]:font-medium data-[active=true]:text-foreground";
 
 /** Expanded footer action row: growing highlight behind icon + label. */
 const FOOTER_NAV_BUTTON_CLASS = cn(
@@ -233,11 +236,11 @@ const FOOTER_BOTTOM_ROW_CLASS = "flex w-full items-center gap-0.5 pt-2";
 // The footer's icon buttons (account, Usage, Mobile, Settings): the quiet
 // Button at 30px, a step larger than the topbar's 28px icon-sm so the bottom
 // bar reads. Paired with size="none", since the size scale has no 30px step.
-const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground/85";
+const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground";
 
 // Top-of-sidebar rows (Search, Automations, Artifacts) and project rows:
 // 34px row with 10px inset, 10px icon gap, and 16px icons for crisp legibility.
-const SIDEBAR_ROW_CLASS = "h-8.5 gap-2.5 [&_svg]:size-icon-base";
+const SIDEBAR_ROW_CLASS = "h-8.5 gap-2.5 [&_svg]:size-icon-md";
 
 /** A project tree row's pill starts after the rail's arm; this keeps the
  *  indent left of the pill pressable, so the row's hit target never shrinks. */
@@ -246,7 +249,7 @@ const TREE_ROW_HIT_CLASS = "before:absolute before:inset-y-0 before:right-full b
 // Sessions/Projects section chrome: quieter 12px muted header so primary nav
 // and session rows carry the visual contrast.
 const SECTION_ROW_CLASS =
-	"flex h-7.5 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground [&_svg]:size-icon-md [&_svg]:shrink-0";
+	"flex h-7.5 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground [&_svg]:size-icon-sm [&_svg]:shrink-0";
 
 // Mirrors the daemon's display-name cap (maxDisplayNameLen) and the spawn
 // `--name` flag, so inline edits never round-trip a value the API would reject.
@@ -374,12 +377,13 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 
 
 
-/** How the sidebar collapses. Only the "icon" mode shows a rail where every list
- *  must be fully open; "offcanvas" slides the whole sidebar away, and its lists
- *  must keep their open/closed and Show more state while it is hidden. */
-// Asserted rather than annotated: an annotation narrows to "offcanvas" inside
-// the memoized Sidebar, and the "icon" branches would no longer typecheck.
-const SIDEBAR_COLLAPSIBLE = "offcanvas" as "offcanvas" | "icon";
+/** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
+ *  the lists fade away. Only the unused "icon" mode shows a rail where every
+ *  list must be fully open; "offcanvas" slides the whole sidebar away, and its
+ *  lists must keep their open/closed and Show more state while it is hidden. */
+// Asserted rather than annotated: an annotation narrows to "rail" inside the
+// memoized Sidebar, and the other branches would no longer typecheck.
+const SIDEBAR_COLLAPSIBLE = "rail" as "offcanvas" | "icon" | "rail";
 export const SIDEBAR_DEFAULT_WIDTH = 240;
 /** Floor/ceiling for sidebar resize — pass the same values to useResizable. */
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -395,7 +399,7 @@ function sidebarMinWidthKey(brand: HTMLElement): string {
 	const shellFullscreen = document.querySelector(".app-shell-root")?.classList.contains("native-fullscreen") ? "1" : "0";
 	const navClass = brand.closest('[data-slot="titlebar-nav"]')?.className ?? "";
 	const brandHidden = brand.closest('[data-slot="titlebar-brand"]')?.getAttribute("aria-hidden") ?? "";
-	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${root.dataset.newDesktopUi ?? ""}|${navClass}|${brandHidden}`;
+	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${navClass}|${brandHidden}`;
 }
 
 function measureSidebarMinWidth(
@@ -579,7 +583,7 @@ type SidebarProps = {
 	onConfigureRemoteProject?: (hostId: string, projectId: string) => void;
 	/** Removes the project optimistically; the shell owns feedback and rollback. */
 	onRemoveRemoteProject?: (hostId: string, projectId: string) => void;
-	onRetryRemoteHosts?: () => void;
+	onRetryRemoteHosts?: () => Promise<void> | void;
 	remoteWorkspaces?: WorkspaceSummary[];
 	remoteFailedHostIds?: string[];
 	onCloneProject: (input: CloneProjectInput) => Promise<void>;
@@ -612,6 +616,7 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -640,6 +645,7 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
+		isPullRequests: pathname === "/pull-requests",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -650,6 +656,7 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
+		goPullRequests,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -659,7 +666,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -690,8 +697,8 @@ export function SessionStatusDot({ session, indicator }: {
 	// A working agent shows the spinner even when its PR has a state to flag:
 	// the agent may be on another PR, and the hover card has the PR detail.
 	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
+	const working = isSessionRowWorkingIndicator(indicator);
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	// Filled until the user has opened the session since it last changed.
 	const unread = useSessionUnread(session);
 	const previous = useRef(marker);
@@ -717,7 +724,11 @@ export function SessionStatusDot({ session, indicator }: {
 					popped={popped}
 				/>
 			) : working ? (
-				<SessionActivityGlyph data-session-spinner="" data-session-status={session.status} state="working" />
+				<SessionActivityGlyph
+					data-session-spinner=""
+					data-session-status={session.status}
+					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+				/>
 			) : (
 				<SessionActivityGlyph
 					data-session-idle={stopped ? "stopped" : "idle"}
@@ -773,9 +784,7 @@ export const Sidebar = memo(function Sidebar({
 	const selection = useSelection();
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
-	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
-	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
+	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
@@ -1323,7 +1332,7 @@ export const Sidebar = memo(function Sidebar({
 					className={cn(
 						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
 						// macOS/Linux show the brand in TitlebarNav instead.
-						brandInTitlebar && "hidden",
+						(brandInTitlebar || (isCollapsed && collapsible === "rail")) && "hidden",
 						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
 						"pb-2",
 					)}
@@ -1342,7 +1351,7 @@ export const Sidebar = memo(function Sidebar({
 						<Button
 							data-telemetry-id="sidebar.collapse"
 							aria-label={isCollapsed ? t("shell.expandSidebar") : t("shell.collapseSidebar")}
-							className="hidden size-control-board rounded-lg group-data-[collapsible=icon]:inline-flex [&_svg]:size-icon-base"
+							className="hidden size-control-board rounded-lg group-data-[collapsible=icon]:inline-flex [&_svg]:size-icon-md"
 							onClick={toggleSidebar}
 							size="none"
 							type="button"
@@ -1405,6 +1414,15 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isPullRequests}
+							icon={<GitPullRequest aria-hidden="true" />}
+							label={t("pullRequests.title")}
+							onClick={selection.goPullRequests}
+							tooltip={t("pullRequests.title")}
+						/>
+					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
@@ -1575,7 +1593,7 @@ export const Sidebar = memo(function Sidebar({
 								type="button"
 							>
 								<NavRowHighlight />
-								<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
+								<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-sm [&_svg]:shrink-0">
 									<ArrowLeft aria-hidden="true" />
 									<span className="tracking-tight">{t("settings.back")}</span>
 								</span>
@@ -1620,7 +1638,7 @@ export const Sidebar = memo(function Sidebar({
 									type="button"
 								>
 									<NavRowHighlight active={selection.isUsage} />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 										<Gauge aria-hidden="true" />
 									</span>
 								</Pressable>
@@ -1639,7 +1657,7 @@ export const Sidebar = memo(function Sidebar({
 									type="button"
 								>
 									<NavRowHighlight />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 										<Smartphone aria-hidden="true" />
 									</span>
 								</Pressable>
@@ -1657,7 +1675,7 @@ export const Sidebar = memo(function Sidebar({
 									type="button"
 								>
 									<NavRowHighlight />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 										<Settings aria-hidden="true" />
 									</span>
 								</Pressable>
@@ -1683,7 +1701,7 @@ export const Sidebar = memo(function Sidebar({
 									type="button"
 								>
 									<NavRowHighlight />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 										<ArrowLeft aria-hidden="true" />
 									</span>
 								</Pressable>
@@ -1806,8 +1824,6 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
-	// The session tree rail is part of Interface v2; off, the list keeps its indent.
-	const tree = useUiStore(newDesktopUiEnabled);
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -1843,7 +1859,7 @@ const ProjectItem = memo(function ProjectItem({
 		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
 		[visibleSessions],
 	);
-	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectWorking = !projectNeedsInput && sessionIndicators.some(isSessionRowWorkingIndicator);
 	const projectHasUnread = useSessionReadStore((state) => {
 		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
@@ -2308,7 +2324,6 @@ const ProjectItem = memo(function ProjectItem({
 										// Same 32px row, gap, and icon size as Search/Automations and the
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
-										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										projectActionsPaddingClass,
 										"transition-none",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
@@ -2316,18 +2331,18 @@ const ProjectItem = memo(function ProjectItem({
 								>
 									<NavRowHighlight active={projectActive} />
 									{/* Expanded sidebar: visual folder/chevron icon (decorative — toggle button is a sibling).
-		    size-icon-md matches the Projects section row; an 18px centered box was
+		    size-icon-sm matches the Projects section row; an 18px centered box was
 		    optically indenting these icons relative to the header. */}
 									<span
 										aria-hidden="true"
-										className="relative z-[1] inline-flex size-icon-md shrink-0 translate-y-px items-center justify-center group-data-[collapsible=icon]:hidden"
+										className="relative z-[1] inline-flex size-icon-sm shrink-0 translate-y-px items-center justify-center group-data-[collapsible=icon]:hidden"
 										data-expanded={expanded ? "" : undefined}
 										data-project-folder-visual=""
 									>
 										{/* 1.2 — contextual icon swap on hover, instant (scale and opacity snap).
 										    Hover paint lives in styles.css (fine pointer only). */}
 										<span
-											className="relative inline-flex size-icon-md items-center justify-center"
+											className="relative inline-flex size-icon-sm items-center justify-center"
 											data-project-folder-icon=""
 										>
 											{!expanded && projectActivity === "input" ? (
@@ -2344,10 +2359,8 @@ const ProjectItem = memo(function ProjectItem({
 										</span>
 										<span
 											className={cn(
-												"absolute inline-flex size-icon-md scale-[0.8] items-center justify-center opacity-0",
-												// Only expanding or collapsing turns it; the hover swap is instant.
-												"transition-[rotate] duration-normal ease-out",
-												"motion-reduce:transition-none",
+												"absolute inline-flex size-icon-sm scale-[0.8] items-center justify-center opacity-0",
+												// It turns with the list, which opens and closes at once: no transition.
 												expanded && "rotate-90",
 											)}
 											data-project-chevron-icon=""
@@ -2382,7 +2395,7 @@ const ProjectItem = memo(function ProjectItem({
 									{hostLabel && (
 										<Badge
 											variant="outline"
-											className="sidebar-expanded-chrome relative z-[1] h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs group-data-[collapsible=icon]:hidden"
+											className="sidebar-expanded-chrome relative z-[1] h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption group-data-[collapsible=icon]:hidden"
 										>
 											<span className="truncate">{hostLabel}</span>
 										</Badge>
@@ -2399,7 +2412,7 @@ const ProjectItem = memo(function ProjectItem({
 										name: nameWithHost,
 									})}
 									aria-expanded={expanded}
-									className="absolute inset-y-0 left-0 z-10 w-9 cursor-pointer bg-transparent group-data-[collapsible=icon]:hidden"
+									className="absolute inset-y-0 left-0 z-10 w-9 bg-transparent group-data-[collapsible=icon]:hidden"
 									data-project-folder=""
 									tabIndex={-1}
 									onClick={onFolderClick}
@@ -2563,29 +2576,29 @@ const ProjectItem = memo(function ProjectItem({
 						</div>
 						{/* end outer relative */}
 					</div>
-					{/* project-sidebar__sessions: indented under the project parent. Under
-					    Interface v2 it is a tree: a muted spine drops from the project icon
+					{/* project-sidebar__sessions: indented under the project parent as a
+					    tree: a muted spine drops from the project icon
 					    and branches into each row (see .sidebar-tree in styles.css). The
 					    list opens, closes and gains its first session at full height in one
 					    frame, so the projects below never slide. */}
 					{expanded && sessions.length > 0 && (
 						<div
 							ref={projectSessionsRef}
-							className={cn(tree && "sidebar-tree", "sidebar-expanded-chrome overflow-hidden")}
-							data-tree-more={tree && hiddenSessionCount > 0 ? "" : undefined}
+							className="sidebar-tree sidebar-expanded-chrome overflow-hidden"
+							data-tree-more={hiddenSessionCount > 0 ? "" : undefined}
 						>
 							<SessionReorderList
 								dndId={sessionDndId(projectKey)}
 								testId={`session-list-${projectKey}`}
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									tree ? "ml-0" : "ml-3.5",
+									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
-								tree={tree}
+								tree
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
 								onOpen={openSession}
@@ -2593,9 +2606,9 @@ const ProjectItem = memo(function ProjectItem({
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
-								<div className={tree ? "sidebar-tree-item" : "pl-4"} data-tree-more={tree ? "" : undefined}>
+								<div className="sidebar-tree-item" data-tree-more="">
 									<ShowMoreRow
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "px-3"}
+										className={cn("px-2", TREE_ROW_HIT_CLASS)}
 										expanded={showAllSessions}
 										label={
 											showAllSessions
@@ -2729,9 +2742,9 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 });
 
 /** Masked title shimmer for working sidebar rows, animated on the compositor. */
-const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title }: { title: string }) {
+const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title, validating = false }: { title: string; validating?: boolean }) {
 	return (
-		<span aria-hidden="true" className="sidebar-working-shimmer">
+		<span aria-hidden="true" className={cn("sidebar-working-shimmer", validating && "sidebar-working-shimmer--validating")}>
 			<span>
 				<span>
 					<span className="session-title-track">{title}</span>
@@ -3227,7 +3240,7 @@ const SessionRow = memo(function SessionRow({
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
-	const working = indicator === "working";
+	const working = isSessionRowWorkingIndicator(indicator);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3236,7 +3249,7 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = working ? null : indicator;
+	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -3251,6 +3264,11 @@ const SessionRow = memo(function SessionRow({
 	const lastTouchAtRef = useRef(0);
 	const { boxRef: titleRef, textRef: titleTrackRef } = useTitleMarquee();
 	const suppressTouchOpenRef = useRef(false);
+	// The optimistic mark a click left on this row ends once it is really active.
+	const pendingRowRef = useRef<HTMLElement | null>(null);
+	useEffect(() => {
+		if (active) settleNavRowPending(pendingRowRef.current);
+	}, [active]);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
@@ -3270,6 +3288,7 @@ const SessionRow = memo(function SessionRow({
 		if (isListDraggingRef?.current) return;
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
+		if (!active) warmSessionArtifactPreviews(session, queryClient, session.hostId, { speculative: true });
 	};
 	const prefetchConversation = () => {
 		if (!canPrefetchChat || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
@@ -3410,7 +3429,6 @@ const SessionRow = memo(function SessionRow({
 						!isDragging &&
 							!session.cloud?.shared &&
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-						dragHandle && "cursor-grab active:cursor-grabbing",
 						isDragging && "!cursor-grabbing",
 					)}
 					onPointerDown={dragHandle?.onPointerDown}
@@ -3431,6 +3449,7 @@ const SessionRow = memo(function SessionRow({
 							suppressTouchOpenRef.current = false;
 							return;
 						}
+						if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));
 						onOpen();
 					}}
 					onKeyDown={(event) => {
@@ -3474,9 +3493,9 @@ const SessionRow = memo(function SessionRow({
 							}}
 						>
 							<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-							{shimmer ? <SidebarWorkingShimmer title={session.title} /> : null}
+							{shimmer ? <SidebarWorkingShimmer title={session.title} validating={indicator === "fixing_ci"} /> : null}
 						</span>
-						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
+						{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 						{cloud ? <CloudMark /> : null}
 					</span>
 				</Pressable>
@@ -3556,7 +3575,7 @@ const SessionMessageAge = memo(function SessionMessageAge({ session }: { session
 
 	return (
 		<time
-			className="absolute inset-y-0 right-2 z-[1] flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-micro tabular-nums text-passive opacity-100 focus-visible-in-session-row:opacity-0"
+			className="absolute inset-y-0 right-2 z-[1] flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-caption tabular-nums text-passive opacity-100 focus-visible-in-session-row:opacity-0"
 			data-session-message-age=""
 			dateTime={at}
 			title={t("shell.lastMessageAt", { time: formatTimeCompact(at) })}
@@ -3709,7 +3728,7 @@ function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
 			type="button"
 		>
 			<NavRowHighlight />
-			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
+			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-sm [&_svg]:shrink-0">
 				<LogIn aria-hidden="true" />
 				<span className="truncate tracking-tight">{t("shell.signIn")}</span>
 			</span>
@@ -3739,7 +3758,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 					type="button"
 				>
 					<NavRowHighlight />
-					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+					<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 						<LogIn aria-hidden="true" />
 					</span>
 				</Pressable>
@@ -3791,7 +3810,7 @@ function FooterAccountRow({
 						type="button"
 					>
 						<NavRowHighlight />
-						<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
+						<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-sm [&_svg]:shrink-0">
 							<Settings aria-hidden="true" />
 							<span className="truncate tracking-tight">{t("shell.settings")}</span>
 						</span>
@@ -3861,7 +3880,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 			{attention ? (
 				<TriangleAlert
 					aria-hidden="true"
-					className="absolute -right-1 -top-1 size-2.5! fill-background text-error"
+					className="absolute -right-1 -top-1 size-icon-glyph! fill-background text-error"
 					data-testid="awake-inactive-indicator"
 					strokeWidth={2.5}
 				/>
@@ -3943,13 +3962,13 @@ function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; o
 					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
 						<span className="break-words">{name}</span>
 						{plan ? (
-							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-[length:var(--font-size-xs)] font-medium leading-4 text-white">
+							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-caption font-medium leading-4 text-white">
 								{plan}
 							</span>
 						) : null}
 					</span>
 					{email && email !== name ? (
-						<span className="break-all text-[length:var(--font-size-xs)] text-muted-foreground">{email}</span>
+						<span className="break-all text-caption text-muted-foreground">{email}</span>
 					) : null}
 				</div>
 			</div>
@@ -4069,7 +4088,7 @@ function AccountAvatar({
 			accountAvatarLoads.removeEventListener(failedUrl, retry);
 		};
 	}, [failedUrl]);
-	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-md";
+	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
 	const showImage = Boolean(url) && failedUrl !== url;
 	const loaded = showImage && loadedUrl === url;
 	const markLoaded = (loadedSrc: string) => {
@@ -4110,13 +4129,13 @@ function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; 
 		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
 	if (!initials) {
 		return size === "lg" ? (
-			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-md">
+			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-sm">
 				<User />
 			</span>
 		) : <User aria-hidden="true" />;
 	}
 	return (
-		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-[length:var(--font-size-xs)] font-medium leading-none text-settings-label")}>
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-caption font-medium leading-none text-settings-label")}>
 			{initials}
 		</span>
 	);
@@ -4144,7 +4163,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 							type="button"
 						>
 							<NavRowHighlight />
-							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
 								<AccountAvatar user={session?.user} />
 							</span>
 						</Pressable>
@@ -4218,7 +4237,7 @@ function SectionDisclosure({
 			{collapsible ? (
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3.5! shrink-0 transition-transform duration-normal", open && "rotate-90")}
+					className={cn("size-icon-sm! shrink-0", open && "rotate-90")}
 				/>
 			) : null}
 		</>
@@ -4406,7 +4425,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 				) : (
 					// Starts below the 50px title-bar band, whose tint on macOS would cut off the field's top edge.
 					<div className="relative mt-1">
-						<Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+						<Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-icon-sm -translate-y-1/2 text-muted-foreground" />
 						<Input
 							aria-activedescendant={searching && selectedIndex >= 0 ? optionId(selectedIndex) : undefined}
 							aria-autocomplete="list"
@@ -4648,7 +4667,7 @@ function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSumma
 	const kit = useMenuKit();
 	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
 	const live = workspace.sessions.filter(sessionIsActive);
-	if (live.length === 0 || targets.length === 0) return null;
+	if ((!live.length && !workspace.intakeMovePending) || targets.length === 0) return null;
 	const orchestrator = live.some(isOrchestratorSession);
 	return (
 		<kit.Sub>

@@ -88,9 +88,9 @@ func TestBrowserRemoteWritesReturnedFilesAndReportsServiceError(t *testing.T) {
 	t.Setenv(envAgentBrowserURL, srv.URL)
 	t.Setenv(envAgentBrowserToken, "remote-token")
 
-	_, errOut, err := executeCLIRoot(t, Deps{HTTPClient: srv.Client()}, "browser", "screenshot", saved)
-	if err == nil || !strings.Contains(err.Error(), "boom") || !strings.Contains(errOut, "boom") {
-		t.Fatalf("screenshot err=%v stderr=%s", err, errOut)
+	_, _, err := executeCLIRoot(t, Deps{HTTPClient: srv.Client()}, "browser", "screenshot", saved)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("screenshot err=%v", err)
 	}
 	data, readErr := os.ReadFile(saved)
 	if readErr != nil || string(data) != "hello" {

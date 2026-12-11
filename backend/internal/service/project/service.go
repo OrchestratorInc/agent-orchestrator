@@ -190,6 +190,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			FolderMissing:     folderMissing,
 			Repo:              domain.CloneURL(row.RepoOriginURL),
 			RepoKey:           summaryRepoKey(row),
+			IntakeMovePending: row.Config.TrackerIntake.MoveHostID != "" && !row.Config.TrackerIntake.Enabled,
 		})
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)

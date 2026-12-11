@@ -79,7 +79,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"including while the Browser panel is hidden.",
 		Args: noArgs,
 	}
-	cmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "print the structured response as JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",

@@ -130,7 +130,7 @@ function PreviewFavicon({ src, className }: { src: string; className: string }) 
  * that arrives after that still replaces the still globe. Both fill
  * the same box, so nothing around it moves when it settles.
  */
-export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, className = "size-3.5 shrink-0" }: {
+export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, className = "size-icon-sm shrink-0" }: {
 	faviconUrl?: string;
 	faviconDarkUrl?: string;
 	/** The icon's address is still being looked up. */

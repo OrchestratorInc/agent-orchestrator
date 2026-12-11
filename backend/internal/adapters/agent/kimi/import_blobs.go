@@ -8,12 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"mime"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -51,7 +51,7 @@ func readKimiBlobs(ctx context.Context, root *os.Root, agentDir string, wire []b
 	for key := range refs {
 		data, err := readKimiFile(ctx, root, filepath.Join(agentDir, "blobs", key), min(int64(kimiBlobFileBudget), remaining))
 		if err != nil {
-			return nil, fmt.Errorf("kimi: invalid media blob: %w", err)
+			return nil, errors.Errorf("kimi: invalid media blob: %w", err)
 		}
 		// 2.4.1 hashes the base64 text, then stores decoded bytes. Recreate its
 		// canonical encoding without holding a second full payload in memory.

@@ -170,7 +170,7 @@ describe("TurnOutcome", () => {
 		expect(retry).toHaveAccessibleName("Retry this turn");
 		expect(retry).not.toHaveAttribute("title");
 		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
-		expect(retry.querySelector("svg")).toHaveClass("size-3.5");
+		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
 	});
 
 	it("shows a refused login with no way to log in as the plain failure", () => {
@@ -1077,12 +1077,12 @@ describe("ProviderSwitchMarker", () => {
 		expect(to).toHaveAttribute("src", codexLogo);
 		// Marks are decorative: the separator still names the switch in words.
 		expect(screen.getByRole("separator", { name: "Switched from Claude Code to Codex" })).toBeInTheDocument();
-		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base')).toHaveLength(2);
+		expect(container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md')).toHaveLength(2);
 	});
 
 	it("keeps the mark beside a recorded model's name", () => {
 		const { container } = render(switched("claude-code", "codex", { targetModel: "gpt-6", targetEffort: "high" }));
-		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-base');
+		const marks = container.querySelectorAll('[role="separator"] [aria-hidden="true"].size-icon-md');
 		expect(marks).toHaveLength(2);
 		expect(marks[1]).toHaveAttribute("src", codexLogo);
 		expect(marks[1]?.nextElementSibling).toHaveTextContent("GPT Six");

@@ -220,11 +220,13 @@ export function useMoveProject() {
 		const from: ProjectRef = { hostId: sourceHost, projectId: workspace.id };
 		const to: ProjectRef = { hostId: target.hostId, projectId: target.projectId };
 		// Intake stops here first, so it starts no worker that this move leaves behind.
-		const intake = await pauseIntake(from);
+		const intake = await pauseIntake(from, to);
 		if (intake === null) return stopped(t("moveProject.incomplete", { project: workspace.name }), t("moveProject.intakeNotPaused", { host: sourceLabel }));
 		// The project stays here in part, so its intake runs here again.
 		const restore = async () => {
-			if (intake) await setIntake(from, intake).catch(() => undefined);
+			if (!intake) return;
+			const off = await readProject(to).then(({ project }) => !project.config?.trackerIntake?.enabled, () => false);
+			if (off) await setIntake(from, intake).catch(() => undefined);
 		};
 		const moved = new Set<string>();
 		// Each pass reads the sessions afresh, so a worker that intake started just before it stopped moves too.
@@ -253,7 +255,7 @@ export function useMoveProject() {
 				() => readProject(to).then(({ project }) => project.config?.trackerIntake?.enabled === true, () => undefined),
 			);
 			if (there === false) await restore();
-			intakeMoved = there === true;
+			intakeMoved = there === true && await setIntake(from, { ...intake, enabled: false }).then(() => true, () => false);
 		}
 		refresh();
 		const note = !intakeMoved ? t("moveProject.intakeFailed", { host: target.label }) : intake ? t("moveProject.intakeMoved", { host: target.label }) : undefined;
@@ -291,15 +293,20 @@ async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
 	if (error) throw error;
 }
 
-/**
- * Turns a project's issue intake off and returns its settings: undefined when
- * it was off, null when it could not be read or turned off.
- */
-async function pauseIntake(at: ProjectRef): Promise<Intake | null | undefined> {
+/** Save the destination in the same write that pauses intake. Only that move can resume it. */
+async function pauseIntake(at: ProjectRef, to: ProjectRef): Promise<Intake | null | undefined> {
 	try {
 		const intake = (await readProject(at)).project.config?.trackerIntake;
-		if (!intake?.enabled) return undefined;
-		await setIntake(at, { ...intake, enabled: false });
+		if (!intake?.enabled && !intake?.moveHostId) return undefined;
+		const hostId = to.hostId === LOCAL_HOST
+			? (await clientForSessionHost(undefined).GET("/api/v1/identity")).data?.hostId
+			: to.hostId;
+		if (!hostId) return null;
+		if (!intake.enabled) {
+			if (intake.moveHostId !== hostId || intake.moveProjectId !== to.projectId) return null;
+			return { ...intake, enabled: true, moveHostId: undefined, moveProjectId: undefined };
+		}
+		await setIntake(at, { ...intake, enabled: false, moveHostId: hostId, moveProjectId: to.projectId });
 		return intake;
 	} catch {
 		return null;

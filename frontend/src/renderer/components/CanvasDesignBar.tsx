@@ -73,7 +73,7 @@ function ColorControl({ label, value, onPick }: { label: string; value: string |
 					<span
 						aria-hidden="true"
 						className={cn(
-							"size-4 rounded-[4px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_18%,transparent)]",
+							"size-4 rounded-xs shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--foreground)_18%,transparent)]",
 							!hex && "bg-[repeating-linear-gradient(135deg,transparent_0_3px,color-mix(in_oklab,var(--foreground)_30%,transparent)_3px_4px)]",
 						)}
 						style={hex ? { backgroundColor: hex } : undefined}

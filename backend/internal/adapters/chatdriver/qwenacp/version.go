@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -20,7 +21,7 @@ var versionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
 func versionProbe(ctx context.Context, bin string) error {
 	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("read Qwen Code version: %w", err)
+		return errors.Errorf("read Qwen Code version: %w", err)
 	}
 	return validateVersionOutput(string(output))
 }
@@ -28,12 +29,12 @@ func versionProbe(ctx context.Context, bin string) error {
 func validateVersionOutput(output string) error {
 	installed, ok := parseVersion(output)
 	if !ok {
-		return fmt.Errorf("unrecognized Qwen Code version %q (Orchestrator requires %s or newer)",
+		return errors.Errorf("unrecognized Qwen Code version %q (Orchestrator requires %s or newer)",
 			strings.TrimSpace(output), minimumQwenVersion)
 	}
 	minimum, _ := parseVersion(minimumQwenVersion)
 	if installed.less(minimum) {
-		return fmt.Errorf("installed Qwen Code %s is older than Orchestrator's tested minimum %s",
+		return errors.Errorf("installed Qwen Code %s is older than Orchestrator's tested minimum %s",
 			installed, minimumQwenVersion)
 	}
 	return nil

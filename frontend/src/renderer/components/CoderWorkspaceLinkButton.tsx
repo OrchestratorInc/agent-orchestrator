@@ -68,7 +68,7 @@ export function CoderWorkspaceTopbarButton({ url, style }: { url?: string; style
 						variant="quiet"
 						onClick={() => void openLinkInSystemBrowser(url)}
 					>
-						<SquareArrowOutUpRight className="size-icon-md" aria-hidden="true" />
+						<SquareArrowOutUpRight className="size-icon-sm" aria-hidden="true" />
 						{name ? <span data-compact-label className="max-w-48 truncate font-mono text-xs">{name}</span> : null}
 					</Button>
 				</span>

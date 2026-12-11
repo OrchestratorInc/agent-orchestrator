@@ -742,8 +742,7 @@ func transferArrivalNote(id domain.SessionID, t domain.SessionTransfer) string {
 	return b.String()
 }
 
-// CommitTransfer marks a prepared session as moved and ends it here. Its
-// worktree is removed; uncommitted work stays in git at its preserved ref.
+// CommitTransfer ends the source session and removes a worker's worktree.
 // When dest resumed the conversation, this computer's copy is deleted. A live
 // orchestrator of the project is told, so it does not start the work again.
 // Only a pending move to dest can be committed; committing it twice succeeds.
@@ -778,7 +777,12 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		m.removeMovedConversation(ctx, rec)
 	}
 	if !rec.IsTerminated {
-		if _, err := m.Kill(ctx, id); err != nil && !errors.Is(err, ErrTerminated) {
+		cleanup := cleanupNow
+		if rec.Kind == domain.KindOrchestrator {
+			// The destination creates its own orchestrator folder. Even a clean source can contain ignored files.
+			cleanup = keepWorkspace
+		}
+		if _, err := m.kill(ctx, id, cleanup); err != nil && !errors.Is(err, ErrTerminated) {
 			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {
@@ -788,8 +792,6 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			}
 		}
 	}
-	// An orchestrator's uncommitted work did not move: Kill keeps a dirty
-	// folder, and nothing removes it by force.
 	if rec.Kind != domain.KindOrchestrator {
 		m.archiveMovedWorktree(ctx, rec)
 		// The session can later move back to this computer.

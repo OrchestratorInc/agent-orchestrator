@@ -131,6 +131,9 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	return files;
 }
 
+/** The workspace revision a shown diff was read at. */
+type DiffRevision = { workspaceVersion?: string; fileFingerprint?: string };
+
 function isDeferredByDefault(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
 	const name = file.path.split("/").pop()?.toLowerCase() ?? "";
@@ -199,6 +202,7 @@ export function WorkspaceReviewPane({
 	onAllCollapsedChange,
 	scrollRequest,
 	session,
+	prUrl,
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
@@ -232,6 +236,8 @@ export function WorkspaceReviewPane({
 	scrollRequest?: { path: string; key: number };
 	/** The session under review, for its PRs' comments; without it the diff shows none. */
 	session?: WorkspaceSession;
+	/** A review of one PR: only its comments show. Without it, every session PR's comments do. */
+	prUrl?: string;
 	/** "View in diff": bring this review thread into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -256,7 +262,7 @@ export function WorkspaceReviewPane({
 	const [pendingThread, setPendingThread] = useState<DiffThread | null>(null);
 	const [highlightedThread, setHighlightedThread] = useState<string | null>(null);
 	const [fileListOpen, setFileListOpen] = useState(false);
-	const threads = useDiffThreads({ enabled: prView, hostId, session, showResolved: viewOptions.resolvedComments, target });
+	const threads = useDiffThreads({ enabled: prView, hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
 	// Set when a file row's overflow menu hands off to another surface (an editor,
 	// a preview, the feedback composer) so closing the menu doesn't pull focus
@@ -346,14 +352,33 @@ export function WorkspaceReviewPane({
 		}
 	}, [activeBatchCount, regularBatches.length, patchQueries]);
 
-	const { metadataByPath, endOfFilePaths } = useMemo(() => {
+	// An agent edit moves workspaceVersion, which keys every batch anew. Until a
+	// batch's new read lands, its files keep the same review's last diffs, and
+	// feedback on those rows names the revision they show.
+	const patchReview = JSON.stringify([viewedSessionKey, scope, selectionKey, ignoreWhitespace]);
+	const lastParsed = useRef<{ review: string; metadataByPath: Map<string, FileDiffMetadata>; endOfFilePaths: Set<string>; revisionByPath: Map<string, DiffRevision> }>(undefined);
+	const { metadataByPath, endOfFilePaths, revisionByPath } = useMemo(() => {
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
-		for (const query of patchQueries) {
+		const revisions = new Map<string, DiffRevision>();
+		const fingerprints = new Map(files.map((file) => [file.path, file.fileFingerprint]));
+		const last = lastParsed.current?.review === patchReview ? lastParsed.current : undefined;
+		for (const [index, query] of patchQueries.entries()) {
+			if (!query.data && last) {
+				for (const path of batches[index] ?? []) {
+					const metadata = last.metadataByPath.get(path);
+					const revision = last.revisionByPath.get(path);
+					if (!metadata || !revision) continue;
+					result.set(path, metadata);
+					revisions.set(path, revision);
+					if (last.endOfFilePaths.has(path)) endOfFile.add(path);
+				}
+			}
 			for (const group of query.data?.groups ?? []) {
 				try {
 					for (const metadata of parseGroupPatch(query.data?.workspaceVersion, scope, selectionKey, group.repository, group.patch)) {
 						result.set(metadata.name, metadata);
+						revisions.set(metadata.name, { workspaceVersion, fileFingerprint: fingerprints.get(metadata.name) });
 						// A truncated group can cut its last patch short, which would look
 						// like that file ending early.
 						if (!group.truncated && endsAtLastHunk(metadata)) endOfFile.add(metadata.name);
@@ -364,8 +389,11 @@ export function WorkspaceReviewPane({
 				}
 			}
 		}
-		return { metadataByPath: result, endOfFilePaths: endOfFile };
-	}, [patchQueries, scope, selectionKey]);
+		return { metadataByPath: result, endOfFilePaths: endOfFile, revisionByPath: revisions };
+	}, [batches, files, patchQueries, patchReview, scope, selectionKey, workspaceVersion]);
+	useEffect(() => {
+		lastParsed.current = { review: patchReview, metadataByPath, endOfFilePaths, revisionByPath };
+	}, [endOfFilePaths, metadataByPath, patchReview, revisionByPath]);
 	const serverDeferredByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of patchQueries) {
@@ -378,12 +406,13 @@ export function WorkspaceReviewPane({
 	// A batch still in flight (or still queued behind activeBatchCount) is the
 	// only reason a requested file can legitimately have no patch yet. Once its
 	// batch settles, a file with no diff is a failure the user can retry or step
-	// around, not a load that will finish on its own.
+	// around, not a load that will finish on its own. A read refused because the
+	// workspace moved on is still loading: the next version's read follows.
 	const pendingDiffPaths = useMemo(() => {
 		const result = new Set<string>();
 		batches.forEach((paths, index) => {
 			const query = patchQueries[index];
-			if (!query || query.isPending || query.isFetching) for (const path of paths) result.add(path);
+			if (!query || query.isPending || query.isFetching || isStaleWorkspaceSnapshotError(query.error)) for (const path of paths) result.add(path);
 		});
 		return result;
 	}, [batches, patchQueries]);
@@ -397,7 +426,8 @@ export function WorkspaceReviewPane({
 		// Pierre portals the custom header into this host's light DOM; the selected
 		// code is in its shadow root. Search this host to keep the file lookup local.
 		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
-		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: file.fileFingerprint, workspaceVersion }) ?? false : false;
+		const revision = file ? revisionByPath.get(file.path) : undefined;
+		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint, workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion }) ?? false : false;
 	}, askInChat !== undefined && captureSource !== undefined);
 
 	const loadDiffFiles = useCallback(
@@ -428,13 +458,17 @@ export function WorkspaceReviewPane({
 	const endOfFileContents = useQueries({
 		queries: endOfFileFiles.map((file) => {
 			const metadata = metadataByPath.get(file.path);
+			// A diff kept from an older version uses only contents already read
+			// for it: a read now would return the new version's lines.
+			const revision = revisionByPath.get(file.path);
+			const kept = revision != null && revision.workspaceVersion !== workspaceVersion;
 			return {
-				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, file.fileFingerprint ?? "", metadata ? patchIdentity(metadata) : "", hostId),
+				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, (kept ? revision.fileFingerprint : file.fileFingerprint) ?? "", metadata ? patchIdentity(metadata) : "", hostId),
 				queryFn: ({ signal }) => {
 					if (!metadata) throw new Error(t("files.error.loadFile"));
 					return prefetchFullContext(viewedSessionKey, (activeSignal) => loadDiffFiles(metadata, activeSignal), signal);
 				},
-				enabled: metadata != null,
+				enabled: metadata != null && !kept,
 				retry: false,
 				staleTime: Infinity,
 			};
@@ -531,6 +565,7 @@ export function WorkspaceReviewPane({
 	const beginLineAnnotation = useCallback((itemId: string, lineNumber: number, side: "deletions" | "additions") => {
 		const file = summaryById.get(itemId);
 		if (!file) return;
+		const revision = revisionByPath.get(file.path);
 		annotation.begin({
 			path: file.path,
 			previousPath: file.previousPath,
@@ -539,11 +574,11 @@ export function WorkspaceReviewPane({
 			oldLine: side === "deletions" ? lineNumber : undefined,
 			newLine: side === "additions" ? lineNumber : undefined,
 			scope,
-			workspaceVersion,
-			fileFingerprint: file.fileFingerprint,
+			workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion,
+			fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint,
 			surface: "review",
 		});
-	}, [annotation, workspaceVersion, scope, summaryById]);
+	}, [annotation, revisionByPath, workspaceVersion, scope, summaryById]);
 	const toggleCollapsed = useCallback((file: WorkspaceFileSummary) => {
 		const path = file.path;
 		// An explicit expansion opts deferred files into loading, just like
@@ -800,7 +835,8 @@ export function WorkspaceReviewPane({
 		}
 		patchQueries.forEach((query) => void query.refetch());
 	};
-	const firstError = patchQueries.find((query) => query.error)?.error;
+	// A stale read is not shown: the effect above refreshes the version and the new reads replace it.
+	const firstError = patchQueries.find((query) => query.error && !isStaleWorkspaceSnapshotError(query.error))?.error;
 	const groupError = patchQueries.flatMap((query) => query.data?.groups ?? []).flatMap((group) => group.errors ?? [])[0];
 	const loading = patchQueries.some((query) => query.isPending);
 	const fileOpenContext: FileOpenOptions = {...(target.source ? {source:target.source} : target.sha ? {commitSha:target.sha}:{}),scope};
@@ -837,11 +873,11 @@ export function WorkspaceReviewPane({
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
-								className="flex h-full min-w-0 flex-1 items-center gap-2 text-[length:var(--font-size-base)] focus-visible:underline"
+								className="flex h-full min-w-0 flex-1 items-center gap-2 text-control focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
-								<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
-								<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
+								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
+								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
 								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
@@ -1030,14 +1066,14 @@ export function WorkspaceReviewPane({
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
 										<PopoverAnchor asChild>
-											<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 cursor-pointer items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
-												<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-normal group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
-												<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
+											<div data-pointer-control="" data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
+												<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground transition-transform duration-normal group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
+												<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 												<div className="flex min-w-0 shrink items-baseline gap-3">
 													<Pressable
 														aria-expanded={!isCollapsed}
 														aria-label={isCollapsed ? t("files.expandFile", { file: file.path }) : t("files.collapseFile", { file: file.path })}
-														className="flex min-w-0 shrink items-baseline text-[length:var(--font-size-base)] focus-visible:underline"
+														className="flex min-w-0 shrink items-baseline text-control focus-visible:underline"
 														title={file.path}
 													>
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}

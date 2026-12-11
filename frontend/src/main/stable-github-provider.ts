@@ -41,3 +41,25 @@ export class StableGitHubProvider extends GitHubProvider {
     return { ...info, releaseNotes: notes };
   }
 }
+
+/**
+ * Release Candidate feed when strict discovery found nothing newer to offer.
+ *
+ * The stock GitHub provider would scan releases.atom (ten entries, any tag
+ * shape with an "rc" identifier) instead. RC builds are only ever offered
+ * through the exact-tag discovery in auto-updater, so this answers "the running
+ * build is current" and never resolves, downloads or downgrades anything.
+ */
+export class NoReleaseCandidateProvider extends GitHubProvider {
+  private readonly runningVersion: string;
+
+  constructor(options: CustomPublishOptions, updater: AppUpdater, runtime: ProviderRuntimeOptions) {
+    // Never requests anything, so the coordinates are informational only.
+    super({ provider: "github", owner: String(options.owner), repo: String(options.repo) }, updater, runtime);
+    this.runningVersion = updater.currentVersion.version;
+  }
+
+  override async getLatestVersion() {
+    return { tag: "", version: this.runningVersion, files: [], path: "", sha512: "", releaseDate: "" };
+  }
+}

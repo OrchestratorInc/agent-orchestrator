@@ -70,7 +70,7 @@ export function ContinueInCloudButton({ session }: { session: WorkspaceSession }
 						disabled={signingIn || moving}
 						onClick={onClick}
 					>
-						<Cloud className="size-icon-md" aria-hidden="true" />
+						<Cloud className="size-icon-sm" aria-hidden="true" />
 						<span data-compact-label>{t("cloudSuggest.continueInCloud")}</span>
 					</Button>
 				</span>

@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { forgetShareRecords } from "./artifactShareLinks";
 import { forgetBoard } from "./boardSnapshot";
 import { forgetCloudBoard } from "./cloud/cloudBoard";
 import { CLOUD_HOST_ID } from "./cloud/mapping";
@@ -48,6 +49,8 @@ export async function forgetAccountState(accountId: string): Promise<void> {
 	forgetHostReviews(CLOUD_HOST_ID);
 	await forgetAll("a signed-out account", [
 		() => forgetCloudBoard(accountId),
+		// Which links this account published from the phone.
+		() => forgetShareRecords(),
 		() => forgetSpawnDraftFor({ accountId }),
 		() => forgetSentReviewComments(CLOUD_HOST_ID),
 		() => AsyncStorage.removeItem(LAST_ROUTE_KEY),
