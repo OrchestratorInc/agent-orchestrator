@@ -415,20 +415,27 @@ func remoteURLMatchesPR(rawURL string, pr domain.PullRequest, renames map[string
 	if err != nil {
 		return false
 	}
+	if !strings.EqualFold(identity.Provider, pr.Provider) || !strings.EqualFold(identity.Host, pr.Host) {
+		return false
+	}
+	// The remote's own name matches first, as a PR stored before a rename
+	// keeps the old name. A repository renamed twice can be recorded as A→B
+	// and B→C, so each later name is tried in turn, stopping if they loop.
 	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
-	// A repository renamed twice can be recorded as A→B and B→C, so follow
-	// the names to the last one, stopping if they loop.
 	host := strings.ToLower(identity.Host)
-	seen := map[string]bool{got: true}
-	for {
-		current, ok := renames[host+"/"+got]
-		if !ok || seen[current] {
-			break
+	seen := map[string]bool{}
+	for !seen[got] {
+		if got == want {
+			return true
 		}
-		seen[current] = true
+		seen[got] = true
+		current, ok := renames[host+"/"+got]
+		if !ok {
+			return false
+		}
 		got = current
 	}
-	return strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want
+	return false
 }
 
 // ensurePRRevisionObjects fetches provider-owned review refs only when the
