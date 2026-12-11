@@ -611,7 +611,7 @@ describe("activityToolStep", () => {
 		const grokOutput = JSON.stringify({ action: { type: "search", query: "Go slices", sources: [{ url: "https://go.dev/blog/slices-intro" }] } });
 		const grokStep = activityToolStep(commandActivity({
 			summary: "Web search:",
-			detail: { protocol: "acp", providerToolName: "WebSearch", toolKind: "fetch", input: { backend: true, variant: "WebSearch" }, output: grokOutput },
+			detail: { providerToolName: "WebSearch", toolKind: "fetch", input: { backend: true, variant: "WebSearch" }, output: grokOutput },
 		}))!;
 		expect(text(grokStep, "done")).toBe("Searched the web for Go slices");
 		expect(text(grokStep, "live")).toBe("Searching the web for Go slices");

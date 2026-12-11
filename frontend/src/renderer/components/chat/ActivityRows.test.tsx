@@ -478,7 +478,6 @@ describe("step rows and their threads", () => {
 					activityKind: "mcp_tool",
 					summary: "Web search:",
 					detail: {
-						protocol: "acp",
 						providerToolName: "WebSearch",
 						toolKind: "fetch",
 						input: { backend: true, variant: "WebSearch" },
