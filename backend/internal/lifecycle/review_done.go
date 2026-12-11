@@ -281,52 +281,133 @@ func reviewFeedbackClientID(key, sig string, attempt int) string {
 	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
 }
 
-func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
-	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
+// reviewFeedbackRelayID names one relay by every item it carries, not by its
+// first item alone. Attempt counts are not always durable, so two different
+// batches can start from the same lead item and attempt; the batch membership
+// keeps their ids apart, and a turn read back by this id can only be the one
+// that carried exactly these items.
+func reviewFeedbackRelayID(items []nudgeItem, due []bool, attempt int) string {
+	h := sha256.New()
+	for i, it := range items {
+		if due[i] {
+			_, _ = fmt.Fprintf(h, "%d:%s\x00%d:%s\x00", len(it.key), it.key, len(it.sig), it.sig)
+		}
+	}
+	return fmt.Sprintf("review-feedback:%x:%d", h.Sum(nil), attempt)
+}
+
+// relayIDLocked is the client message id of the relay that carried the item's
+// current signature. State written before relays were recorded has none; the
+// id the one-comment relay used then is the fallback. Caller holds react.mu.
+func (m *Manager) relayIDLocked(it nudgeItem) string {
+	if r, ok := m.react.relays[it.key]; ok && r.Sig == it.sig && r.ID != "" {
+		return r.ID
+	}
+	return reviewFeedbackClientID(it.key, it.sig, m.react.attempts[it.key]-1)
+}
+
+// chatReviewFeedbackState reads one relay's Chat turn by client message id.
+func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, clientID string) (delivered, queued bool, err error) {
+	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, clientID)
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }
 
-// Caller holds key's send lock, which serializes this key's
+// Caller holds every item key's send lock, which serializes the items'
 // settle-send-record span. react.mu is taken only around the shared maps and
 // the persisted payload, so a slow Chat store read or relay never blocks
 // other keys. A queued Chat relay is an attempt, not delivery. Its stable id
 // lets another observation or a restart settle it without a second paste.
-// Only turns that never started retry within the attempt cap.
-func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int) (sendOnceOutcome, error) {
+// Only turns that never started retry within the attempt cap. The relay
+// covers every item still due as one message, and each item records the
+// relay's id, so only items sent in the same relay settle together: separate
+// relays are read on their own state even when their attempt counts are equal.
+func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL string, items []nudgeItem, build func(due []bool) string, maxAttempts int) (sendOnceOutcome, error) {
+	seen := make([]bool, len(items))
+	attempts := make([]int, len(items))
+	relays := make([]string, len(items))
 	m.react.mu.Lock()
-	attempts, seen := m.react.attempts[key], m.react.seen[key]
+	for i, it := range items {
+		seen[i] = m.react.seen[it.key] == it.sig
+		attempts[i] = m.react.attempts[it.key]
+		if !seen[i] && attempts[i] > 0 {
+			relays[i] = m.relayIDLocked(it)
+		}
+	}
 	m.react.mu.Unlock()
-	if attempts > 0 {
-		delivered, queued, err := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts-1)
+
+	var settled []int
+	// record stores what this pass settled and, after a relay, the attempt it
+	// spent on each sent item and the relay that carried it, then persists the
+	// PR's payload.
+	record := func(sent []bool, relay string, delivered bool) error {
+		if len(settled) == 0 && sent == nil {
+			return nil
+		}
+		m.react.mu.Lock()
+		defer m.react.mu.Unlock()
+		for _, i := range settled {
+			m.react.seen[items[i].key] = items[i].sig
+		}
+		for i, it := range items {
+			if sent != nil && sent[i] {
+				m.react.attempts[it.key] = attempts[i] + 1
+				m.react.relays[it.key] = feedbackRelay{Sig: it.sig, ID: relay}
+				if delivered {
+					m.react.seen[it.key] = it.sig
+				}
+			}
+		}
+		return m.persistPRSignaturesLocked(ctx, prURL)
+	}
+
+	checked := map[string]bool{}
+	for i := range items {
+		relay := relays[i]
+		if relay == "" || seen[i] || checked[relay] {
+			continue
+		}
+		checked[relay] = true
+		delivered, queued, err := chatReviewFeedbackState(ctx, chat, id, relay)
 		if err != nil || queued {
-			return sendOnceSuppressed, err
+			// Keep what an earlier relay already settled this pass.
+			return sendOnceSuppressed, errors.Join(err, record(nil, "", false))
 		}
 		if delivered {
-			if seen == sig {
-				return sendOnceAccounted, nil
+			for j := range items {
+				if !seen[j] && relays[j] == relay {
+					seen[j] = true
+					settled = append(settled, j)
+				}
 			}
-			m.react.mu.Lock()
-			defer m.react.mu.Unlock()
-			m.react.seen[key] = sig
-			return sendOnceAccounted, m.persistPRSignaturesLocked(ctx, prURL)
 		}
 	}
-	if seen == sig || (maxAttempts > 0 && attempts >= maxAttempts) {
-		return sendOnceAccounted, nil
+	due := make([]bool, len(items))
+	lead := -1
+	for i := range items {
+		if seen[i] || (maxAttempts > 0 && attempts[i] >= maxAttempts) {
+			continue
+		}
+		due[i] = true
+		if lead < 0 {
+			lead = i
+		}
 	}
-	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, reviewFeedbackClientID(key, sig, attempts)), id, msg)
+	if lead < 0 {
+		return sendOnceAccounted, record(nil, "", false)
+	}
+	relay := reviewFeedbackRelayID(items, due, attempts[lead])
+	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, relay), id, build(due))
 	if outcome != sessionguard.Sent {
-		return sendOnceSuppressed, sendErr
+		return sendOnceSuppressed, errors.Join(sendErr, record(nil, "", false))
 	}
-	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
-	m.react.mu.Lock()
-	m.react.attempts[key] = attempts + 1
-	if delivered && readErr == nil {
-		m.react.seen[key] = sig
-	}
-	persistErr := m.persistPRSignaturesLocked(ctx, prURL)
-	m.react.mu.Unlock()
+	// Sent with an error means the write was attempted: Chat may already hold
+	// the relay. Record it either way, so the next observation looks this id up
+	// instead of pasting the batch again, and settle only what a readback of
+	// this relay's own turn confirms. The id covers every item in the batch, so
+	// a turn found under it can only be one that carried exactly these items.
+	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, relay)
+	persistErr := record(due, relay, delivered && readErr == nil)
 	if err := errors.Join(sendErr, readErr, persistErr); err != nil {
 		return sendOnceAccounted, err
 	}
