@@ -394,8 +394,8 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	if _, err := m.CommitTransfer(ctx, "mer-1", "trorch001", done); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(ws.calls, "ForceDestroy:mer-1") || len(ws.released) > 0 {
-		t.Fatalf("the orchestrator's folder or branch was touched: calls %v, released %v", ws.calls, ws.released)
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") || len(ws.released) > 0 {
+		t.Fatalf("destroyed %d, calls %v, released %v", ws.destroyed, ws.calls, ws.released)
 	}
 
 	dest, destStore, _, _ := newMoveManager(t)
