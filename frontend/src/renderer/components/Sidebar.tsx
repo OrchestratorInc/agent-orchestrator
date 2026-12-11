@@ -87,6 +87,8 @@ import {
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { sessionPaneTargetFor } from "../lib/session-pane-target";
+import { liftSessionRow } from "../lib/drag-references";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
@@ -3396,7 +3398,13 @@ const SessionRow = memo(function SessionRow({
 							"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 						isDragging && "!cursor-grabbing",
 					)}
-					onPointerDown={dragHandle?.onPointerDown}
+					data-pane-drag-chip
+					onPointerDown={(event) => {
+						dragHandle?.onPointerDown(event);
+						// Pulled out of the sidebar's side, a local session lifts into the
+						// center or onto a composer; up and down stays the reorder.
+						if (!session.hostId && !session.cloud) liftSessionRow(event, session);
+					}}
 					onMouseEnter={() => {
 						if (!canPrefetchChat || isListDraggingRef?.current) return;
 						prefetchWhenResting();
@@ -3412,6 +3420,14 @@ const SessionRow = memo(function SessionRow({
 						if (event.detail > 1) return;
 						if (suppressTouchOpenRef.current) {
 							suppressTouchOpenRef.current = false;
+							return;
+						}
+						// A plain click opens the session, or focuses its pane when it is
+						// already in the split on screen.
+						const splitTarget = !session.hostId && !session.cloud ? sessionPaneTargetFor(session.id) : null;
+						const paneTarget = splitTarget?.showing(session.id) ? splitTarget : null;
+						if (paneTarget) {
+							paneTarget.open(session.id, "right");
 							return;
 						}
 						if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));

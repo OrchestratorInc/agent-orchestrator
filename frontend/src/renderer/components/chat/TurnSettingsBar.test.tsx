@@ -876,7 +876,12 @@ describe("ACP session config options", () => {
 			/>,
 		);
 
-		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		// A narrow composer hides the label; the tooltip and description keep the mode.
+		const trigger = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		const mode = trigger.getAttribute("aria-description");
+		expect(mode).toBeTruthy();
+		expect(trigger).toHaveAttribute("title", `Approval policy for the next turn: ${mode}`);
+		await user.click(trigger);
 		expect(screen.getByText("Asks before file edits; shell commands run without asking")).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: /Use agent permissions/ })).toHaveAttribute("aria-checked", "true");
 	});

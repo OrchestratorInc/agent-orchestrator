@@ -4110,6 +4110,79 @@ html[data-new-desktop-ui] .subagent-thread {
 	--composer-bg-solid: var(--color-bg-elevated);
 }
 
+/* Narrow composers, like a chat in a split pane, keep one row of controls:
+   labels fold to their icons, and every control stays. Each keeps its title
+   and accessible name, and the menus still show the values. */
+.chat-composer-footer {
+	container: composer-footer / inline-size;
+}
+
+@container composer-footer (max-width: 400px) {
+	.chat-composer-footer [data-composer-label] {
+		display: none;
+	}
+}
+
+/* The permission picker never drops: its icon shows the mode, and a risky
+   one keeps its warning tint. The model and mode stay one click away. */
+@container composer-footer (max-width: 280px) {
+	.chat-composer-footer [data-composer-model],
+	.chat-composer-footer [data-composer-mic],
+	.chat-composer-footer [data-option-caret] {
+		display: none;
+	}
+}
+
+/* A narrow field keeps its placeholder on one line instead of wrapping into
+   the space the draft will use. */
+.composer-field-frame {
+	container: composer-field / inline-size;
+}
+
+[data-placeholder-short] {
+	display: none;
+}
+
+@container composer-field (max-width: 400px) {
+	/* An empty narrow field is one line tall, as the compact composer's, so a
+	   split pane's conversation keeps the room; it still grows as you type. */
+	[contenteditable="true"][role="combobox"],
+	[data-composer-placeholder] {
+		min-height: calc(var(--spacing) * 9);
+	}
+
+	[data-placeholder-full] {
+		display: none;
+	}
+
+	[data-placeholder-short] {
+		display: inline;
+	}
+
+	[data-composer-placeholder] > .grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* A suggested next message shows its first two lines rather than filling
+	   a narrow pane (one line read as a fragment of placeholder copy); the
+	   rest scrolls, and Tab still takes all of it. The last visible line's end
+	   fades, so a longer suggestion never reads as complete. The field holds
+	   its top padding and two lines of the suggestion (the field's size,
+	   leading-relaxed 1.625). */
+	.composer-field:has([data-testid="prompt-suggestion"]) {
+		max-height: calc(var(--spacing) + 3.25em);
+		mask:
+			linear-gradient(to left, transparent, black calc(var(--spacing) * 8)) bottom / 100% 1.625em no-repeat,
+			linear-gradient(black, black) top / 100% calc(100% - 1.625em) no-repeat;
+	}
+
+	[data-composer-placeholder] > .grid > * {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .composer-tile-remove {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
@@ -8039,6 +8112,7 @@ body.is-pane-dragging webview {
 
 [data-pane-drag-source] [data-terminal-tab-frame],
 [data-pane-drag-source] [data-pane-drag-chip],
+[data-pane-drag-source][data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
 	opacity: 0.4;
 	transition: opacity var(--duration-fast) var(--ease-out);
@@ -8080,6 +8154,11 @@ body.is-pane-dragging webview {
 
 .pane-drag-ghost.center-panel-shell--tab-pills > [data-terminal-tab-frame]::after {
 	content: none;
+}
+
+/* A list row (a sidebar session) lifts as the rounded row it is. */
+.pane-drag-ghost[data-row] {
+	border-radius: var(--radius-lg);
 }
 
 .pane-drag-ghost[data-lifted] {

@@ -39,7 +39,9 @@ import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 
 import {
 	cloneElement,
+	createContext,
 	useCallback,
+	useContext,
 	useEffect,
 	useId,
 	useImperativeHandle,
@@ -163,7 +165,9 @@ import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/ca
 import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
-import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import { isComposerShown, noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
+import { dragReferenceFor } from "../../lib/drag-references";
+import { registerPaneDropTarget } from "../../lib/pane-drag";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
@@ -269,6 +273,11 @@ const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
 const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+/** A narrow composer's short form of the running placeholders with no "lead, hints" form. */
+const RUNNING_PLACEHOLDER_SHORT: Record<string, string> = {
+	"Next message you send will be queued": "Queue a follow-up",
+	"Next message you send will steer the agent": "Steer the agent",
+};
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -343,6 +352,14 @@ function useDockEntrance(shown: string | null): boolean {
 
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
+
+/**
+ * Off where a composer sits beside others on screen, such as another session's
+ * chat in a split pane: it then never takes the caret on its own (opening, the
+ * window coming back), which would pull typing away from the chat in use. A
+ * click on it, or on its chat, still puts the caret in it.
+ */
+export const ComposerTakesFocusContext = createContext(true);
 
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
@@ -1524,10 +1541,11 @@ export const ChatComposer = memo(function ChatComposer({
 	// enabled, the window coming back) leaves it in the aside pane's reply box:
 	// opening a mention or an aside reply focuses that box. A person clicking
 	// back into the conversation still moves it (the focus handle).
+	const takesFocus = useContext(ComposerTakesFocusContext);
 	const autoFocusEditor = useCallback(() => {
-		if (asideReplyBoxHasFocus()) return;
+		if (!takesFocus || asideReplyBoxHasFocus()) return;
 		focusEditor();
-	}, [focusEditor]);
+	}, [focusEditor, takesFocus]);
 
 	const previousAutoFocusKey = useRef(autoFocusKey);
 	useEffect(() => {
@@ -3186,6 +3204,39 @@ export const ChatComposer = memo(function ChatComposer({
 		return registerComposerDropTarget(dropTarget);
 	}, [canAttach, dropTarget]);
 
+	// A session or pull request row dragged out of its list (see
+	// lib/drag-references) lands here as the chip the `@` menu puts in. It ranks
+	// above the split, so a row over a pane's composer mentions it there and
+	// anywhere else in the pane splits.
+	const chipDropRef = useRef({ open: false, ownSessionId: draftSessionId, label: "" });
+	chipDropRef.current = { open: !disabled && !typingLocked, ownSessionId: draftSessionId, label: t("composer.dropReference") };
+	useEffect(() => registerPaneDropTarget({
+		priority: 20,
+		canDrag: (key) => {
+			const reference = dragReferenceFor(key);
+			const { open, ownSessionId } = chipDropRef.current;
+			return Boolean(reference && open && !(reference.kind === "session" && reference.sessionId === ownSessionId));
+		},
+		resolve: (key, x, y) => {
+			const reference = dragReferenceFor(key);
+			const form = formRef.current;
+			if (!reference || !form || !isComposerShown(form)) return null;
+			const box = form.getBoundingClientRect();
+			if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+			return {
+				rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+				label: chipDropRef.current.label,
+				id: "composer",
+				commit: () => {
+					editor.current?.insertChip(reference.kind === "session"
+						? { kind: "session", href: reference.href, title: reference.title, provider: reference.provider }
+						: reference);
+					editor.current?.focus();
+				},
+			};
+		},
+	}), []);
+
 	// Only modifier transitions re-render: React bails out when the value is unchanged.
 	useEffect(() => {
 		const onKey = (event: globalThis.KeyboardEvent) => {
@@ -3523,6 +3574,7 @@ export const ChatComposer = memo(function ChatComposer({
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
+					placeholderShort={!disabledPlaceholder && !disabled && nextMessageQueues ? RUNNING_PLACEHOLDER_SHORT[runningPlaceholder] : undefined}
 					menuOpen={menuOpen}
 					menuId={menuId}
 					activeIndex={activeIndex}
@@ -3574,7 +3626,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</p>
 				) : null}
 
-				<div className="flex h-7 items-center gap-1.5">
+				<div className="chat-composer-footer flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
 						{canAttach ? (
 							<>
@@ -3732,7 +3784,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<span className="inline-flex">
+									<span className="inline-flex" data-composer-mic={dictating ? undefined : ""}>
 										<Button
 											type="button"
 											variant={dictating ? "primary" : "quiet"}

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Cloud, Code2, Columns2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play, Rows2 } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
@@ -13,6 +13,7 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { isBotSession } from "../lib/bots";
 import { useLeaveShareSupported } from "../lib/leave-share";
+import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionIsActive, type WorkspaceSession } from "../types/workspace";
@@ -106,6 +107,18 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	};
 
 	const entries: MenuEntry[] = [...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
+	// While split panes are on, another session's menu shows it beside the
+	// session on screen, to watch and answer both at once. One already shown
+	// as a pane has nothing to split.
+	const splitTarget = session.hostId || session.cloud ? null : sessionPaneTargetFor(session.id);
+	const paneTarget = splitTarget?.showing(session.id) ? null : splitTarget;
+	if (paneTarget) {
+		entries.push(
+			{ kind: "item", id: "session-split-right", icon: <Columns2 aria-hidden="true" />, label: t("tabMenu.splitRight"), onSelect: () => paneTarget.open(session.id, "right"), accelerator: "s" },
+			{ kind: "item", id: "session-split-down", icon: <Rows2 aria-hidden="true" />, label: t("tabMenu.splitDown"), onSelect: () => paneTarget.open(session.id, "bottom"), accelerator: "d" },
+			{ kind: "separator", id: "session-split-sep" },
+		);
+	}
 	if (canRenameAndPin) {
 		entries.push(
 			{

@@ -117,6 +117,8 @@ type ActiveDrag = {
 	shownId: string | null;
 	hide: (() => void) | null;
 	sideways: boolean;
+	/** Lifts only out of a vertical list's sides, never by holding still. */
+	column: boolean;
 	resolution: PaneDropResolution | null;
 	onDetach?: () => void;
 	/** A pane header lifts on the first real movement, not at the strip's edge. */
@@ -139,11 +141,20 @@ export function beginPaneTabDrag(
 	key: string,
 	source: HTMLElement,
 	onDetach?: () => void,
-	options?: { immediate?: boolean },
+	options?: {
+		immediate?: boolean;
+		/**
+		 * A vertical list the item lives in, such as the sidebar's sessions:
+		 * moving along it is the list's own reorder, so the item lifts only once
+		 * pulled out of its left or right side, and never by holding still.
+		 */
+		column?: Element;
+	},
 ): void {
 	if (event.button !== 0 || active) return;
 	if (!canDragKey(key)) return;
-	const strip = (source.closest("[role=tablist], [data-tab-strip]") ?? source).getBoundingClientRect();
+	const column = options?.column;
+	const strip = (column ?? source.closest("[role=tablist], [data-tab-strip]") ?? source).getBoundingClientRect();
 	const drag: ActiveDrag = {
 		key,
 		pointerId: event.pointerId,
@@ -165,6 +176,7 @@ export function beginPaneTabDrag(
 		shownId: null,
 		hide: null,
 		sideways: !options?.immediate && leavesSideways(key),
+		column: Boolean(column),
 		resolution: null,
 		onDetach,
 		immediate: Boolean(options?.immediate),
@@ -180,10 +192,13 @@ export function beginPaneTabDrag(
 				window.clearTimeout(drag.holdTimer);
 				drag.holdTimer = null;
 			}
+			const outsideSideways = drag.x > drag.strip.right + DETACH_DISTANCE_PX || drag.x < drag.strip.left - DETACH_DISTANCE_PX;
 			const outside = drag.immediate
 				? Math.hypot(drag.x - drag.startX, drag.y - drag.startY) > LIFT_DISTANCE_PX
-				: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX
-					|| (drag.sideways && (drag.x > drag.strip.right + DETACH_DISTANCE_PX || drag.x < drag.strip.left - DETACH_DISTANCE_PX));
+				: drag.column
+					? outsideSideways
+					: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX
+						|| (drag.sideways && outsideSideways);
 			if (!outside) return;
 			detach(drag);
 		}
@@ -219,7 +234,7 @@ export function beginPaneTabDrag(
 		window.removeEventListener("blur", onBlur);
 	};
 	// A pane header lifts by moving; a press that stays put is just a click.
-	if (!drag.immediate) drag.holdTimer = window.setTimeout(() => {
+	if (!drag.immediate && !drag.column) drag.holdTimer = window.setTimeout(() => {
 		drag.holdTimer = null;
 		if (active !== drag || drag.detached) return;
 		detach(drag);
@@ -229,8 +244,10 @@ export function beginPaneTabDrag(
 }
 
 function detach(drag: ActiveDrag): void {
-	drag.detached = true;
+	// The source's own drag stops first, while this one is not yet lifted: a
+	// list that cancels its reorder with Escape must not cancel this drag too.
 	drag.onDetach?.();
+	drag.detached = true;
 	// The ghost is a copy of the tab itself at its exact size, measured from
 	// the tab's frame rather than the wrapper the press landed on.
 	const frameSelector = "[data-terminal-tab-frame], [data-pane-drag-chip]";
@@ -251,6 +268,7 @@ function detach(drag: ActiveDrag): void {
 	// macOS tabs (floating bar or native fullscreen) are pills; carry that over so
 	// the ghost looks like the tab it lifted.
 	if (drag.source.closest(".center-panel-shell--tab-pills")) ghost.classList.add("center-panel-shell--tab-pills");
+	if (drag.column) ghost.setAttribute("data-row", "");
 	ghost.setAttribute("aria-hidden", "true");
 	ghost.style.width = `${box.width}px`;
 	ghost.style.height = `${box.height}px`;

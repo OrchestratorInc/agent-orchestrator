@@ -137,6 +137,8 @@ export type ComposerEditorHandle = {
 	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
+	/** Inserts a session or pull request chip at the caret (or the end), as picking it from the `@` menu does. */
+	insertChip(reference: ComposerReference): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -522,6 +524,21 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	}
 	if (!$isRangeSelection(selection)) return;
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
+}
+
+function $insertComposerChip(reference: ComposerReference): void {
+	let selection = $getSelection();
+	if (!$isRangeSelection(selection)) {
+		$getRoot().selectEnd();
+		selection = $getSelection();
+	}
+	if (!$isRangeSelection(selection)) return;
+	// A chip reads as its name only on its own, so it is kept off the word before it.
+	const { anchor } = selection;
+	const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
+	const nodes: LexicalNode[] = [$createTokenNode("file", reference), $createTextNode(" ")];
+	if (before && !/\s$/.test(before)) nodes.unshift($createTextNode(" "));
+	selection.insertNodes(nodes);
 }
 
 function $serializeComposer(): string {
@@ -1383,6 +1400,11 @@ const EditorBridge = forwardRef<
 					$insertComposerReference(path, display, wire);
 				}, { discrete: true });
 			},
+			insertChip: (reference) => {
+				editor.update(() => {
+					$insertComposerChip(reference);
+				}, { discrete: true });
+			},
 			insertText: (text) => {
 				editor.update(() => {
 					let selection = $getSelection();
@@ -1577,19 +1599,33 @@ const EditorBridge = forwardRef<
  */
 const PLACEHOLDER_FADE_MS = 80;
 
-function FadingPlaceholder({ text }: { text: string }) {
-	const [shown, setShown] = useState(text);
+function FadingPlaceholder({ text, shortText }: { text: string; shortText?: string }) {
+	const [shownPair, setShown] = useState({ text, shortText });
+	const shown = shownPair.text;
 	useEffect(() => {
-		if (text === shown) return;
-		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
+		if (text === shown) {
+			// Only the short form changed: no fade, the words on screen are the same.
+			if (shortText !== shownPair.shortText) setShown({ text, shortText });
+			return;
+		}
+		const timer = setTimeout(() => setShown({ text, shortText }), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
-	}, [text, shown]);
+	}, [text, shortText, shown, shownPair.shortText]);
+	// The given short form, or the lead phrase before the hints.
+	const lead = shownPair.shortText ?? shown.split(", ")[0];
+	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
-			{shown}
+			{/* A narrow field shows only the lead phrase ("Ask anything"), not the hints after it. */}
+			{short ? (
+				<>
+					<span data-placeholder-full="">{shown}</span>
+					<span data-placeholder-short="">{short}</span>
+				</>
+			) : shown}
 		</span>
 	);
 }
@@ -1607,6 +1643,8 @@ export const ComposerEditor = forwardRef<
 		dictating?: boolean;
 		label: string;
 		placeholder: string;
+		/** What a narrow field shows instead, when the placeholder has no "lead, hints" form. */
+		placeholderShort?: string;
 		promptSuggestion?: ComposerPromptSuggestion;
 		menuOpen: boolean;
 		menuId: string;
@@ -1632,6 +1670,7 @@ export const ComposerEditor = forwardRef<
 		dictating,
 		label,
 		placeholder,
+		placeholderShort,
 		promptSuggestion,
 		menuOpen,
 		menuId,
@@ -1683,7 +1722,7 @@ export const ComposerEditor = forwardRef<
 
 	const placeholderNode = useCallback(
 		() => (
-			<div aria-hidden="true" className={cn(
+			<div aria-hidden="true" data-composer-placeholder="" className={cn(
 				"py-1 leading-relaxed text-muted-foreground",
 				compact ? "text-sm!" : "text-base!",
 				COMPOSER_TEXT_INSET,
@@ -1696,7 +1735,7 @@ export const ComposerEditor = forwardRef<
 					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
 					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
 						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
-							<FadingPlaceholder text={placeholder} />
+							<FadingPlaceholder shortText={placeholderShort} text={placeholder} />
 						</span>
 						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
 							{t("chat.dictation.placeholder")}
@@ -1705,13 +1744,15 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[compact, dictating, placeholder, suggestion, t],
+		[compact, dictating, placeholder, placeholderShort, suggestion, t],
 	);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			{/* The frame is what narrow-composer rules measure, so they can also size the field. */}
+			<div className="composer-field-frame">
+			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
 					contentEditable={
@@ -1770,6 +1811,7 @@ export const ComposerEditor = forwardRef<
 					onComplete={onComplete}
 					onEnter={onEnter}
 				/>
+			</div>
 			</div>
 			</ComposerImages.Provider>
 		</LexicalComposer>
