@@ -3059,6 +3059,22 @@ func TestListPRsByRepoErrors(t *testing.T) {
 
 // The guard covers closed and merged PRs, so a merge changes it even when the
 // merged PR was not the last one updated.
+// A failed HEAD has no body, and only the body names a secondary rate limit.
+// The guard asks again with GET so the limit is not read as a bad token.
+func TestRepoPRListGuardClassifiesAFailedHEADFromItsBody(t *testing.T) {
+	f := newFakeGH(t)
+	limited := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit."}`))
+	}
+	f.on(http.MethodHead, "/repos/acme/repo/pulls", limited)
+	f.on(http.MethodGet, "/repos/acme/repo/pulls", limited)
+	_, err := newProviderForTest(t, f).RepoPRListGuard(ctx(), prListRepo, "")
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("err = %v, want a rate limit", err)
+	}
+}
+
 func TestRepoPRListGuardCoversEveryState(t *testing.T) {
 	f := newFakeGH(t)
 	var query url.Values

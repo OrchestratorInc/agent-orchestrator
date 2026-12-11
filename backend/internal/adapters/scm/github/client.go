@@ -188,6 +188,10 @@ func (c *Client) doRESTWithETag(ctx context.Context, method, path string, q url.
 		hasNext := strings.Contains(resp.Header.Get("Link"), `rel="next"`)
 		return RESTResponse{StatusCode: resp.StatusCode, HasNextPage: hasNext, ETag: resp.Header.Get("ETag"), Body: b}, nil
 	}
+	if method == http.MethodHead {
+		// Only the error body tells a secondary rate limit from an auth failure.
+		return c.doRESTWithETag(ctx, http.MethodGet, path, q, etag)
+	}
 	err = classifyError(resp, b)
 	if errors.Is(err, ErrAuthFailed) {
 		c.invalidateToken()
