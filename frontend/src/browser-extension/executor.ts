@@ -66,6 +66,9 @@ export class Executor {
 			if (frameId === 0) this.navigationCounts.set(tabId, (this.navigationCounts.get(tabId) ?? 0) + 1);
 		};
 		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
+		this.deps.chrome.tabs.onRemoved.addListener((tabId) => {
+			this.navigationCounts.delete(tabId);
+		});
 	}
 
 	private extrasFor(sessionId: string): SessionExtras {

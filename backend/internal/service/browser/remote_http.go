@@ -14,7 +14,7 @@ import (
 
 const (
 	remoteMaxResponseBytes = 256 << 20
-	remoteHTTPTimeout      = 2 * time.Minute
+	remoteHTTPTimeout      = 3 * time.Minute
 )
 
 // HTTPRemoteBrowser forwards commands to the host's agent-browser service with its token.

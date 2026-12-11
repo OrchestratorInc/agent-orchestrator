@@ -335,7 +335,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 
 const attachmentUploadHeader = "X-AO-Attachment-Upload"
 
-const browserCommandBudget = 2 * time.Minute
+// Covers Chrome mode's 120s first-use session consent prompt plus command execution.
+const browserCommandBudget = 3 * time.Minute
 
 // moveCaptureRoute reports a move route that reads a session's whole worktree
 // or fetches origin, either of which can outlast the default request budget.

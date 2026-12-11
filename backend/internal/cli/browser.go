@@ -816,7 +816,8 @@ func (c *commandContext) browserAction(ctx context.Context, action string, args 
 	return out, err
 }
 
-const browserCommandTimeout = 2*time.Minute + 10*time.Second
+// Outlasts the daemon's 3-minute browserCommandBudget (Chrome consent + execution).
+const browserCommandTimeout = 3*time.Minute + 10*time.Second
 
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
 	resp, err := c.browserAction(cmd.Context(), action, args)
