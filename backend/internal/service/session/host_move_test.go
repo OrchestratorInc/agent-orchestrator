@@ -292,6 +292,16 @@ func TestHostMoveAsksAgainBeforeLeavingTheMovePending(t *testing.T) {
 	}
 }
 
+func TestHostMoveKeepsSourceStoppedWhenCopyRecoveryIsUnconfirmed(t *testing.T) {
+	f := newMoveFixture(t)
+	f.archive = filepath.Join(t.TempDir(), "missing")
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "tunnel error page" }
+	st := f.run(HostMoveRequest{})
+	if st.Code != "RECEIVE_UNCONFIRMED" || strings.Join(f.calls, "|") != "prepare host-b web-b" {
+		t.Fatalf("status = %+v, calls = %q", st, f.calls)
+	}
+}
+
 func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	f := newMoveFixture(t)
 	f.activity = domain.ActivityActive

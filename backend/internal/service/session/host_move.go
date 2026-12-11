@@ -265,8 +265,10 @@ func (m *hostMover) move(ctx context.Context) error {
 			m.step("copy")
 			if err = m.copyArchive(ctx, t.TransferID); err != nil {
 				// Another app moving this session may have delivered it while this copy failed.
-				if !isUnreachable(err) {
-					received, _ = m.receiveUnlessNotCopied(ctx, t)
+				var recoveryErr error
+				received, recoveryErr = m.receiveUnlessNotCopied(ctx, t)
+				if recoveryErr != nil {
+					return apierr.Unavailable("RECEIVE_UNCONFIRMED", recoveryErr.Error())
 				}
 			}
 		}
@@ -408,9 +410,12 @@ func (m *hostMover) receive(ctx context.Context, t domain.SessionTransfer) (*rec
 	body := map[string]any{"projectId": m.in.ProjectID, "transfer": t}
 	for attempt := 0; ; attempt++ {
 		var out receiveResult
-		err := m.call(ctx, http.MethodPost, "/api/v1/sessions/transfer/receive", body, &out, 5*time.Minute)
-		if err == nil {
+		err := m.call(ctx, http.MethodPost, "/api/v1/sessions/transfer/receive", body, &out, (10+domain.MaxScriptStepTimeoutMinutes)*time.Minute)
+		if err == nil && out.Session.ID != "" {
 			return &out, nil
+		}
+		if err == nil {
+			err = &hostcall.UnreachableError{Err: errors.New("missing destination session")}
 		}
 		if !isUnreachable(err) && apiCode(err) != "TRANSFER_UNCONFIRMED" {
 			return nil, err
@@ -483,7 +488,10 @@ func readAnswer(resp *http.Response, out any) error {
 		if out == nil || len(data) == 0 {
 			return nil
 		}
-		return json.Unmarshal(data, out)
+		if err := json.Unmarshal(data, out); err != nil {
+			return &hostcall.UnreachableError{Err: err}
+		}
+		return nil
 	}
 	var remote struct {
 		Code    string `json:"code"`
