@@ -24,7 +24,7 @@ func subagentParent(t *testing.T, st *fakeStore, permissions domain.PermissionMo
 }
 
 func subagentConfig(parent domain.SessionID) ports.SpawnConfig {
-	return ports.SpawnConfig{Kind: domain.KindSubagent, ParentSessionID: parent, Harness: domain.HarnessCodex, Prompt: "review the change", Async: true}
+	return ports.SpawnConfig{Kind: domain.KindSubagent, ParentSessionID: parent, SenderSessionID: parent, Harness: domain.HarnessCodex, Prompt: "review the change", Async: true}
 }
 
 func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {

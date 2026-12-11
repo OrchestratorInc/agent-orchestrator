@@ -357,12 +357,16 @@ A subagent is a helper a session starts. It can run any installed agent, works i
 
 | Command | Purpose |
 | --- | --- |
-| `ao subagent start "<brief>"` | Start one. Its result arrives in the session on its own; `--wait` waits for it and prints it instead. Flags: `--agent`, `--model`, `--effort`, `--permission`, `--name`, `--worktree`, `--session`, `--timeout`, `--json`. |
+| `ao subagent start "<brief>"` | Start one, for the session it runs in or the one `--session` names. An agent is woken with the result; a script gets it with `--wait`, which prints only the result. Flags: `--agent`, `--model`, `--effort`, `--permission`, `--name`, `--worktree`, `--session`, `--timeout`, `--json`. |
 | `ao subagent ls [session-id]` | List a session's subagents, or every session's when run outside one. |
 | `ao subagent wait [id]...` | Wait until subagents finish and print their results. With no id, all of this session's that are working. |
 
 ```bash
-ao subagent start "Review the uncommitted changes for bugs" --agent codex --wait
+# An agent, inside its session
+ao subagent start "Review the uncommitted changes for bugs" --agent codex
+
+# A script, anywhere
+ao subagent start "Review the last commit for bugs" --agent codex --session my-app-1 --wait
 ```
 
 `ao send` and the `ao session` commands take a subagent's id too.

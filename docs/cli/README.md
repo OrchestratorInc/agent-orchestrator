@@ -240,6 +240,47 @@ in the middle of a turn, it sends nothing and exits `1`: run
 `ao session wait <id>`, then send again. A Chat session also takes `--steer`,
 which steers the running turn; a terminal session does not.
 
+### Start a subagent from a script
+
+A subagent is a helper for one session, on any installed agent. It works in
+that session's folder and within its permissions, and shows in its Subagents
+tab. Name the session; the result comes back to the script, not to the
+session's agent:
+
+```sh
+ao subagent start "Review the last commit for bugs" --agent codex --session notes-app-1 --wait
+```
+
+Standard output holds only the result, so it can be piped; `--json` prints
+`{sessionId, parentSessionId, name, agent, state, result}`. The exit codes are
+those of `ao session wait`. To run several at once, start each without
+`--wait` and collect them by id:
+
+```sh
+a=$(ao subagent start "Review src/ for bugs" --agent codex --session notes-app-1 --json | jq -r .sessionId)
+b=$(ao subagent start "Which tests are missing?" --agent claude-code --session notes-app-1 --json | jq -r .sessionId)
+ao subagent wait "$a" "$b"
+```
+
+With no session to name, start one first. It needs no task of its own:
+
+```sh
+session=$(ao spawn --project notes-app --name "Nightly checks" --agent claude-code --mode chat --json | jq -r .session.id)
+```
+
+Over the API, with a token of level `operate`:
+
+```sh
+curl -X POST http://127.0.0.1:3001/api/v1/sessions \
+  -H "Authorization: Bearer $AO_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"kind":"subagent","parentSessionId":"notes-app-1","projectId":"notes-app","harness":"codex","prompt":"Review the last commit for bugs"}'
+
+curl http://127.0.0.1:3001/api/v1/sessions/notes-app-2/subagent-result -H "Authorization: Bearer $AO_TOKEN"
+```
+
+The second call answers `working` until the subagent finishes, then `done`
+with its `result`; also `needs_input`, `failed` or `stopped`.
+
 ### Check before you act: `--dry-run`
 
 `--dry-run` asks whether this caller may run a command and changes nothing. It
@@ -353,8 +394,8 @@ User:
 [via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
 ```
 
-A token cannot send as a session or start a child of a session: the daemon
-drops those fields from its calls. Without a token, `ao send` from a terminal
+A token cannot send as a session or start a child of a session, other than a
+subagent: the daemon drops those fields from its calls. Without a token, `ao send` from a terminal
 labels the message `[via ao send]`, or with the name of the agent CLI it runs
 in. A message sent from inside a session is labelled `[from <session-id>]`.
 
@@ -675,7 +716,7 @@ the report. Re-running skips rows that already exist.
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao session answer <id> [<answer>...]` | `GET /api/v1/sessions/{id}/conversation`, then `POST .../conversation/approvals/{requestId}/resolve` or `.../inputs/{requestId}/resolve` |
-| `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
+| `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |
 | `ao subagent wait [<id>...]`        | `GET /api/v1/sessions/{id}/subagent-result` until each has finished. Read by the session that started it, a result is not delivered to that session again. |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |

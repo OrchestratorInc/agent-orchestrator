@@ -604,6 +604,10 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if !found {
 			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PARENT_REQUIRED", "A subagent is started from a running session", nil)
 		}
+		// A token's grant was checked against the project it named.
+		if cfg.ProjectID != "" && cfg.ProjectID != parent.ProjectID {
+			return domain.Session{}, 0, 0, apierr.Invalid("SUBAGENT_PROJECT_MISMATCH", "The session it is for is in another project", nil)
+		}
 		cfg.ProjectID, cfg.Async = parent.ProjectID, true
 		if cfg.Harness == "" {
 			cfg.Harness = parent.Harness

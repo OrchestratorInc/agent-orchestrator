@@ -745,8 +745,12 @@ type SpawnSessionRequest struct {
 	// Isolation is where a subagent works: its parent's folder (shared, the
 	// default) or its own worktree at the parent's commit.
 	Isolation string `json:"isolation,omitempty" enum:"shared,worktree"`
-	// AwaitResult says the caller reads the subagent's result itself, so the
-	// parent need not be able to receive it.
+	// SenderSessionID is the session whose agent starts a subagent. The result
+	// is sent to the parent only when it is the parent; any other caller reads
+	// it from subagent-result.
+	SenderSessionID domain.SessionID `json:"senderSessionId,omitempty"`
+	// AwaitResult says the sender reads the subagent's result itself, so it
+	// need not be able to receive it.
 	AwaitResult bool                `json:"awaitResult,omitempty"`
 	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
 	Branch      string              `json:"branch,omitempty"`

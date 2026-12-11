@@ -70,6 +70,11 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 	if sessions.lastSpawn.Prompt != "[via api-bot -1-] fix the login test" || sessions.lastSpawn.ParentSessionID != "" {
 		t.Errorf("a token's first prompt: %q, parent %q; a token is not a session, so it names no parent", sessions.lastSpawn.Prompt, sessions.lastSpawn.ParentSessionID)
 	}
+	post("/api/v1/sessions", `{"projectId":"ao","kind":"subagent","prompt":"review it","parentSessionId":"ao-1","senderSessionId":"ao-1"}`, secret)
+	if sessions.lastSpawn.ParentSessionID != "ao-1" || sessions.lastSpawn.SenderSessionID != "" {
+		t.Errorf("a token's subagent: parent %q, sender %q; it works for the session it names, which did not ask for it",
+			sessions.lastSpawn.ParentSessionID, sessions.lastSpawn.SenderSessionID)
+	}
 	post("/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"fix the login test"}`, secret)
 	if sessions.delegationInput.Brief != "[via api-bot -1-] fix the login test" {
 		t.Errorf("a token's worker brief: %q", sessions.delegationInput.Brief)

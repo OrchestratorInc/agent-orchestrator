@@ -67,7 +67,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case m.isBotSession(parent):
 		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
-	case !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
+	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
@@ -170,7 +170,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return rollback(ErrSpawnPrompt, err)
 	}
 	m.markFreshSessionStatusReady(id)
-	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt); err != nil {
+	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, cfg.SenderSessionID); err != nil {
 		return rollback(ErrSpawnDeliverPrompt, err)
 	}
 	if rec, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {

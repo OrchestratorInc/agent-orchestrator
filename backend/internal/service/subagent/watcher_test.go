@@ -168,7 +168,7 @@ func TestWatcherKeepsAPersonsOwnQuestionsFromTheParent(t *testing.T) {
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
 	// The hello was queued while the task ran, so it ended the newest turn.
 	f.outcomes["sub"] = []domain.SubagentOutcome{
-		{TurnID: "task", State: domain.TurnStateCompleted, FinalMessage: strings.Repeat("two bugs ", 1000), FromUser: true},
+		{TurnID: "task", State: domain.TurnStateCompleted, FinalMessage: strings.Repeat("two bugs ", 1000)},
 		{TurnID: "hello", State: domain.TurnStateCompleted, FinalMessage: "Hi!", FromUser: true},
 		{TurnID: "follow-up", State: domain.TurnStateFailed},
 		{TurnID: "retry", State: domain.TurnStateCompleted, FinalMessage: "three bugs", FromUser: true},
@@ -186,6 +186,27 @@ func TestWatcherKeepsAPersonsOwnQuestionsFromTheParent(t *testing.T) {
 	}
 	if note := f.filed["subagent:task"].Note; !strings.Contains(note, "offset 3 and limit 1") {
 		t.Errorf("the cut result does not say which turn to read: %s", note[len(note)-100:])
+	}
+}
+
+func TestWatcherKeepsWhatAScriptStartedFromTheSession(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateRunning, FromUser: true}}
+	f.pending = []domain.PendingInteraction{{ID: "q1", Kind: domain.ActivityKindUserInput, Summary: "Which?"}}
+	w := f.watcher()
+	f.event(w, "sub")
+	f.pass(w, 5*time.Second)
+	if len(f.filed) != 0 {
+		t.Fatalf("filed = %+v, want its question left to the script", f.filed)
+	}
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
+	f.outcomes["sub"][0].State, f.outcomes["sub"][0].FinalMessage = domain.TurnStateCompleted, "two bugs"
+	f.event(w, "sub")
+	f.pass(w, 10*time.Second)
+	if got, ok := f.filed["subagent:t1"]; !ok || !got.Silent {
+		t.Fatalf("filed = %+v, want the result kept quiet", f.filed)
 	}
 }
 

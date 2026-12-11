@@ -25,7 +25,9 @@ type subagentStartOptions struct {
 }
 
 type subagentStartRequest struct {
+	ProjectID           string `json:"projectId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId"`
+	SenderSessionID     string `json:"senderSessionId,omitempty"`
 	Kind                string `json:"kind"`
 	Prompt              string `json:"prompt"`
 	Harness             string `json:"harness,omitempty"`
@@ -39,9 +41,10 @@ type subagentStartRequest struct {
 }
 
 type subagentResult struct {
-	SessionID string `json:"sessionId"`
-	Name      string `json:"name,omitempty"`
-	Agent     string `json:"agent,omitempty"`
+	SessionID       string `json:"sessionId"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Agent           string `json:"agent,omitempty"`
 	// State is working, needs_input, done, stopped or failed.
 	State  string `json:"state"`
 	Result string `json:"result,omitempty"`
@@ -57,8 +60,7 @@ type subagentListEntry struct {
 }
 
 const subagentWaitExits = `Exit codes: 0 done; 1 one failed or was stopped; 3 one waits for an answer;
-4 still working when --timeout ended, and its result still arrives in the
-session that started it; 5 refused by the grant.`
+4 still working when --timeout ended: wait again; 5 refused by the grant.`
 
 func newSubagentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
@@ -88,15 +90,19 @@ func newSubagentStartCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start <brief>",
 		Short: "Start a subagent on a task",
-		Long: `Start a subagent on a task. It knows only the brief, so write a complete one;
-- reads it from standard input.
+		Long: `Start a subagent on a task, for this session or the one --session names. It
+knows only the brief, so write a complete one; - reads it from standard input.
 
-Its result arrives in the session that started it. With --wait, the command
-waits for it and prints it instead.
+Its result goes to whoever starts it. An agent in the session is woken with it.
+A script or another program waits for it, with --wait or ` + "`ao subagent wait`" + `;
+it does not go to the session.
 
 ` + subagentWaitExits,
-		Example: `  ao subagent start "Review the uncommitted changes for bugs" --agent codex
-  ao subagent start "Which tests are missing?" --agent codex --wait`,
+		Example: `  An agent, inside its session:
+    ao subagent start "Review the uncommitted changes for bugs" --agent codex
+
+  A script, anywhere:
+    ao subagent start "Review the uncommitted changes for bugs" --agent codex --session my-app-1 --wait`,
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.startSubagent(cmd, args[0], opts)
@@ -142,21 +148,30 @@ func (c *commandContext) startSubagent(cmd *cobra.Command, brief string, opts su
 		return usageError{errors.New("a subagent works for a session: run this inside one, or name one with --session")}
 	}
 	req := subagentStartRequest{
-		ParentSessionID: parent, Kind: "subagent", Prompt: brief, AwaitResult: opts.wait,
+		ParentSessionID: parent, SenderSessionID: c.fromSession, Kind: "subagent", Prompt: brief, AwaitResult: opts.wait,
 		Harness: strings.TrimSpace(opts.agent), Model: strings.TrimSpace(opts.model), Effort: strings.TrimSpace(opts.effort),
 		ApprovalMode: strings.TrimSpace(opts.permission), DisplayName: name, DisplayNameExplicit: name != "",
 	}
 	if opts.worktree {
 		req.Isolation = "worktree"
 	}
+	if opts.session != "" {
+		// A token limited to projects has to name the one it reaches.
+		session, err := c.fetchScopedSession(cmd.Context(), parent, "")
+		if err != nil {
+			return fmt.Errorf("%s: %w", parent, err)
+		}
+		req.ProjectID = session.ProjectID
+	}
 	var res sessionResponse
 	if err := c.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
 		return err
 	}
-	started := subagentResult{SessionID: res.Session.ID, Name: res.Session.DisplayName, Agent: res.Session.Harness, State: "working"}
+	started := subagentResult{SessionID: res.Session.ID, ParentSessionID: parent, Name: res.Session.DisplayName, Agent: res.Session.Harness, State: "working"}
+	line := fmt.Sprintf("started subagent %s (%s) for %s", started.SessionID, started.Agent, parent)
 	switch {
 	case opts.wait:
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "started subagent %s\n", started.SessionID)
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), line)
 		var asJSON func([]subagentResult) any
 		if opts.json {
 			asJSON = func(results []subagentResult) any { return results[0] }
@@ -165,11 +180,11 @@ func (c *commandContext) startSubagent(cmd *cobra.Command, brief string, opts su
 	case opts.json:
 		return writeJSON(cmd.OutOrStdout(), started)
 	}
-	where := "session " + parent
+	next := c.onHost(fmt.Sprintf("Get its result with `ao subagent wait %s`.", started.SessionID))
 	if parent == c.fromSession {
-		where = "this session on its own: finish other work and end your turn, do not wait or poll"
+		next = "Its result arrives in this session on its own: finish other work and end your turn, do not wait or poll."
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "started subagent %s %q. Its result arrives in %s.\n", started.SessionID, started.Name, where)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s. %s\n", line, next)
 	return err
 }
 
@@ -353,7 +368,7 @@ It returns early when one waits for an answer.
 			}
 			waiting := []subagentResult{}
 			for _, session := range sessions {
-				waiting = append(waiting, subagentResult{SessionID: session.ID, Name: session.DisplayName, Agent: session.Harness, State: "working"})
+				waiting = append(waiting, subagentResult{SessionID: session.ID, ParentSessionID: session.ParentSessionID, Name: session.DisplayName, Agent: session.Harness, State: "working"})
 			}
 			var asJSON func([]subagentResult) any
 			if jsonOutput {

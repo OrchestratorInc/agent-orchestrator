@@ -18,7 +18,7 @@ func subagentServer(t *testing.T, results map[string]string, posted *map[string]
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session := func(id string) string {
-			return fmt.Sprintf(`{"id":%q,"kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","activity":{"state":"idle"}}`, id)
+			return fmt.Sprintf(`{"id":%q,"projectId":"mer","kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","activity":{"state":"idle"}}`, id)
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions")
 		switch id, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/"); {
@@ -82,9 +82,26 @@ func TestSubagentStartWaitsForTheResult(t *testing.T) {
 	if err != nil || out != "two bugs\n" {
 		t.Fatalf("out = %q, err = %v, want only the result on standard output", out, err)
 	}
-	want := map[string]any{"parentSessionId": "mer-1", "kind": "subagent", "prompt": "review it", "harness": "codex", "isolation": "worktree", "awaitResult": true}
+	want := map[string]any{"parentSessionId": "mer-1", "senderSessionId": "mer-1", "kind": "subagent", "prompt": "review it", "harness": "codex", "isolation": "worktree", "awaitResult": true}
 	if !reflect.DeepEqual(posted, want) {
 		t.Fatalf("posted %v, want %v", posted, want)
+	}
+}
+
+func TestSubagentStartFromAScriptNamesTheSession(t *testing.T) {
+	var posted map[string]any
+	subagentServer(t, map[string]string{"mer-2": `{"state":"done","result":"two bugs"}`, "mer-3": "{}"}, &posted)
+	t.Setenv("AO_SESSION_ID", "")
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	if _, _, err := executeCLI(t, deps, "subagent", "start", "review it"); ExitCode(err) != 2 {
+		t.Fatalf("with no session: %v, want a usage error", err)
+	}
+	out, _, err := executeCLI(t, deps, "subagent", "start", "review it", "--session", "mer-3")
+	if err != nil || out != "started subagent mer-2 (codex) for mer-3. Get its result with `ao subagent wait mer-2`.\n" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if want := map[string]any{"projectId": "mer", "parentSessionId": "mer-3", "kind": "subagent", "prompt": "review it"}; !reflect.DeepEqual(posted, want) {
+		t.Fatalf("posted %v, want %v: no session sent it", posted, want)
 	}
 }
 

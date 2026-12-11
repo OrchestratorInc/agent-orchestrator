@@ -227,7 +227,11 @@ func (w *Watcher) lookAtParent(rec domain.SessionRecord) {
 func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (time.Duration, error) {
 	switch {
 	case rec.ProvisionState == domain.SessionProvisionFailed:
-		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError, w.takeStopped(rec.ID))
+		asked, err := w.askedByParent(ctx, rec)
+		if err != nil {
+			return 0, err
+		}
+		return 0, w.file(ctx, rec, "start:"+string(rec.ID), domain.ReportStuck, "It could not start: "+rec.ProvisionError, w.takeStopped(rec.ID) || !asked)
 	case rec.ProvisionState.IsProvisioning():
 		return 0, nil
 	case rec.Activity.State == domain.ActivityActive:
@@ -280,9 +284,10 @@ func (w *Watcher) outcomes(ctx context.Context, rec domain.SessionRecord) ([]dom
 
 // report files a report of each turn that has none yet.
 func (w *Watcher) report(ctx context.Context, rec domain.SessionRecord, outcomes []domain.SubagentOutcome, silent bool) error {
-	answered := false
+	// Its parent wants only what its own agent asked for. Once that task is done,
+	// what a person asks it is between the two of them.
+	answered := outcomes[0].FromUser
 	for i, outcome := range outcomes {
-		// Once its task is done, what a person asks it is between the two of them.
 		aside := outcome.FromUser && answered
 		if !aside {
 			answered = outcome.State == domain.TurnStateCompleted
@@ -362,11 +367,20 @@ func (w *Watcher) Result(ctx context.Context, id, caller domain.SessionID) (Resu
 	return finished(state, text, newest.TurnID, func() error { return w.report(ctx, rec, outcomes, true) })
 }
 
+// askedByParent says whether its parent's agent started it, rather than a person or a script.
+func (w *Watcher) askedByParent(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	outcomes, err := w.store.SubagentOutcomes(ctx, rec.ID)
+	return len(outcomes) == 0 || !outcomes[0].FromUser, err
+}
+
 // fileQuestions tells the parent what a subagent asks. A chat already shows the
 // user an approval, so only a terminal hears of one.
 func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) error {
 	pending, err := w.store.PendingInteractions(ctx, rec.ID)
 	if err != nil {
+		return err
+	}
+	if asked, err := w.askedByParent(ctx, rec); err != nil || !asked {
 		return err
 	}
 	parent, _, err := w.store.GetSession(ctx, rec.ParentSessionID)

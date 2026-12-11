@@ -400,7 +400,7 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 }
 
 func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any, error) {
-	body := map[string]any{"parentSessionId": callerSession(), "kind": string(domain.KindSubagent)}
+	body := map[string]any{"parentSessionId": callerSession(), "senderSessionId": callerSession(), "kind": string(domain.KindSubagent)}
 	for name, field := range map[string]string{
 		"task": "prompt", "agent": "harness", "model": "model", "effort": "effort", "isolation": "isolation", "requestId": "clientRequestId",
 	} {

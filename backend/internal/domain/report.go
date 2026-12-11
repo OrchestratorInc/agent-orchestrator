@@ -157,7 +157,7 @@ type SubagentOutcome struct {
 	State        TurnState
 	ErrorMessage string
 	FinalMessage string
-	// FromUser is a turn a person asked for, or the task it was started with.
+	// FromUser is a turn that a person or a script asked for, not an agent.
 	FromUser bool
 }
 

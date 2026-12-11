@@ -57,7 +57,8 @@ type ChatLauncher interface {
 	// QueueChatPrompt records the opening prompt as a queued turn instead of
 	// sending it. An asynchronous spawn has no controller yet; DrainChatQueue
 	// delivers this turn, and anything the user typed after it, in order.
-	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error)
+	// sender is the session whose agent wrote it, or empty.
+	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error)
 	// DrainChatQueue dispatches what accumulated while the session had no
 	// controller.
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error

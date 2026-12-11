@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type liveSubagentStore struct {
@@ -40,5 +41,22 @@ func TestChatShowsItsSubagentsState(t *testing.T) {
 		if got := withSubagentActivity(rec, subagents).Activity.State; got != tc.want {
 			t.Errorf("%s (%s) = %s, want %s", tc.id, tc.own, got, tc.want)
 		}
+	}
+}
+
+// A token's grant is checked against the project it names, so the session it names must be in that one.
+func TestASubagentIsStartedOnlyInTheProjectItNames(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"], st.projects["web"] = domain.ProjectRecord{ID: "mer"}, domain.ProjectRecord{ID: "web"}
+	st.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: st}
+	start := ports.SpawnConfig{Kind: domain.KindSubagent, ParentSessionID: "web-1", ProjectID: "mer", Prompt: "review it"}
+	if _, _, _, err := svc.Spawn(context.Background(), start); spawnCode(err) != "SUBAGENT_PROJECT_MISMATCH" || fc.spawned {
+		t.Fatalf("err = %v, spawned = %v", err, fc.spawned)
+	}
+	start.ProjectID = "web"
+	if _, _, _, err := svc.Spawn(context.Background(), start); err != nil || !fc.spawned {
+		t.Fatalf("in its own project: %v", err)
 	}
 }

@@ -43,12 +43,21 @@ from standard input.
 | `--timeout duration` | With `--wait`, give up after this long | `10m` |
 | `--json` | Print `{sessionId, name, agent, state, result}` | Off |
 
-Without `--wait`, the result arrives in the session on its own: finish other
-work and end your turn instead of waiting. Use `--wait` in a script, or in a
-terminal session whose agent cannot be woken, which the command says.
+The result goes to whoever starts it:
+
+- An agent inside the session is woken with it: finish other work and end your
+  turn instead of waiting. Use `--wait` only in a terminal session whose agent
+  cannot be woken, which the command says.
+- A script, or any program outside the session, names the session with
+  `--session` and collects the result with `--wait` or `ao subagent wait <id>`.
+  The session's agent is not woken.
 
 ```bash
+# An agent, inside its session
 ao subagent start "Review the uncommitted changes in auth/ for security bugs. Reply with a list of findings." --agent codex
+
+# A script
+ao subagent start "Review the last commit for bugs" --agent codex --session my-app-1 --wait
 ```
 
 ## ao subagent wait
@@ -58,8 +67,8 @@ session whose result has not arrived yet, and prints their results. The result
 of a single named one prints as it is; others print under a heading each. It
 returns early when one waits for an answer.
 
-A result collected this way, or with `start --wait`, does not arrive in the
-session a second time.
+A result an agent collects this way, or with `start --wait`, does not wake it
+a second time.
 
 ## Exit codes
 
@@ -70,5 +79,5 @@ session a second time.
 | 0 | Done | Read the result on standard output |
 | 1 | One failed, was stopped, or could not start | Read the error |
 | 3 | One waits for an answer | Run the `ao session answer` command it prints, or ask the user |
-| 4 | Still working when `--timeout` ended | Its result still arrives in the session, or wait again |
+| 4 | Still working when `--timeout` ended | Wait again |
 | 5 | Your grant does not allow it | Tell the user; do not retry |

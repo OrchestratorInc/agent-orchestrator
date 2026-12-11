@@ -36648,6 +36648,8 @@ components:
           - artifact
           - onboarding
           type: string
+        senderSessionId:
+          type: string
         terminateOnPrMerge:
           type:
           - "null"
