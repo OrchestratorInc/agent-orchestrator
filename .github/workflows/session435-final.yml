@@ -1,0 +1,25 @@
+name: Session 435 final frontend suites
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/tab-throttle']
+    paths: ['.github/workflows/session435-final.yml']
+permissions:
+  contents: read
+jobs:
+  frontend-suites:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: |
+          git fetch --depth=1 origin be1ac90bb9f51760456e76f3fc92b430e8b5246c
+          git restore --source be1ac90bb9f51760456e76f3fc92b430e8b5246c -- frontend/src/renderer/hooks/{useConversation.ts,useConversation.local-tail.test.ts,mergeConversationPages.test.ts}
+          (cd packages/product-ui && npm ci)
+          (cd frontend && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci)
+      - name: Browser and conversation suites
+        working-directory: frontend
+        run: npx vitest run src/main/browser-view-host.test.ts src/renderer/hooks/useConversation src/renderer/hooks/mergeConversationPages.test.ts
