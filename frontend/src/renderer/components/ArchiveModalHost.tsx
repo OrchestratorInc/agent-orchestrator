@@ -40,7 +40,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	const local = useWorkspaceQuery({ enabled: open && !hostId, subscribed: open && !hostId });
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: open && Boolean(hostId), subscribed: open && Boolean(hostId) });
 	const workspaces = hostId ? remote.data : local.data;
-	const loadFailed = Boolean(hostId ? remote.error : local.error);
+	const loadFailed = Boolean(hostId ? remote.error : (local.error ?? local.cloudError));
 	const loading = (hostId ? remote : local).isPending;
 
 	const liveSessions = useMemo(() => {
