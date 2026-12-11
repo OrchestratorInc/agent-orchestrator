@@ -484,8 +484,16 @@ func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []
 }
 
 // prRemote names the remote whose URL is the PR's repository, preferring
-// origin when several are.
+// origin when several are. A remote with the PR's exact name wins over one
+// matched only through a recorded rename, which can be stale.
 func prRemote(remotes map[string]string, pr domain.PullRequest, renames map[string]string) string {
+	if name := prRemoteMatching(remotes, pr, nil); name != "" {
+		return name
+	}
+	return prRemoteMatching(remotes, pr, renames)
+}
+
+func prRemoteMatching(remotes map[string]string, pr domain.PullRequest, renames map[string]string) string {
 	if remoteURLMatchesPR(remotes[defaultBranchRemote], pr, renames) {
 		return defaultBranchRemote
 	}

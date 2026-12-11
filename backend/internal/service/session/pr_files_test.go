@@ -367,6 +367,11 @@ func TestPRFilesMatchARemoteThatUsesTheRepositorysOldName(t *testing.T) {
 	if err != nil || len(files.Files) != 1 || files.Files[0].Path != "README.md" {
 		t.Fatalf("files = %#v, err = %v; want README.md through the rename", files, err)
 	}
+	// A remote with the PR's exact name wins over the renamed origin.
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/new-owner/repo.git")
+	if _, remote, err := svc.prWorkspaceRoot(context.Background(), st.sessions["ao-1"], st.prs["ao-1"][0]); err != nil || remote != "upstream" {
+		t.Fatalf("prWorkspaceRoot remote = %q, err = %v; want upstream", remote, err)
+	}
 }
 
 func TestPRFilesFetchBothRevisionsFromMatchingBaseRemote(t *testing.T) {

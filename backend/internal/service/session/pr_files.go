@@ -367,6 +367,10 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 	if len(rows) == 0 {
 		rows = []domain.SessionWorktreeRecord{{WorktreePath: rec.Metadata.WorkspacePath}}
 	}
+	// A remote with the PR's exact name wins over one matched only through a
+	// recorded rename, which can be stale once another repository reuses the
+	// old name.
+	renamedRoot, renamedRemote := "", ""
 	for _, row := range rows {
 		if strings.TrimSpace(row.WorktreePath) == "" {
 			continue
@@ -380,10 +384,16 @@ func (s *Service) prWorkspaceRoot(ctx context.Context, rec domain.SessionRecord,
 			if urlErr != nil {
 				continue
 			}
-			if remoteURLMatchesPR(rawURL, pr, renames) {
+			if remoteURLMatchesPR(rawURL, pr, nil) {
 				return row.WorktreePath, remote, nil
 			}
+			if renamedRoot == "" && remoteURLMatchesPR(rawURL, pr, renames) {
+				renamedRoot, renamedRemote = row.WorktreePath, remote
+			}
 		}
+	}
+	if renamedRoot != "" {
+		return renamedRoot, renamedRemote, nil
 	}
 	return "", "", apierr.NotFound("PR_SOURCE_REPOSITORY_NOT_FOUND", "No registered workspace repository matches the selected pull request")
 }
