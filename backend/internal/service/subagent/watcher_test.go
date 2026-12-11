@@ -169,7 +169,11 @@ func TestWatcherWaitsUntilNothingRunsUnderASubagent(t *testing.T) {
 func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	f := newFake()
 	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
-	f.pending = []domain.PendingInteraction{{ID: "q1", Kind: domain.ActivityKindUserInput, Summary: "Which API?"}}
+	f.pending = []domain.PendingInteraction{
+		{ID: "q1", Kind: domain.ActivityKindUserInput, Summary: "Which API?"},
+		{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run rm"},
+	}
+	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Mode: domain.SessionModeChat}
 	f.add("dead", "parent", domain.KindSubagent, domain.ActivityIdle)
 	dead := f.sessions["dead"]
 	dead.ProvisionState, dead.ProvisionError = domain.SessionProvisionFailed, "not signed in"
@@ -180,6 +184,15 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	f.pass(w, time.Second)
 	if got := f.filed["subagent:ask:q1"]; got.State != domain.ReportNeedsInput || !strings.Contains(got.Note, "Which API?") {
 		t.Fatalf("filed = %+v", f.filed)
+	}
+	if _, ok := f.filed["subagent:ask:a1"]; ok {
+		t.Fatal("woke a chat for an approval only its user can give")
+	}
+	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Mode: domain.SessionModeTUI}
+	f.event(w, "sub")
+	f.pass(w, time.Second)
+	if got := f.filed["subagent:ask:a1"]; !strings.Contains(got.Note, "switch this session to Chat") {
+		t.Fatalf("filed = %+v, want a terminal told about the approval", f.filed)
 	}
 	if got := f.filed["subagent:start:dead"]; got.State != domain.ReportStuck || !strings.Contains(got.Note, "not signed in") {
 		t.Fatalf("filed = %+v", f.filed)

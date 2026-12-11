@@ -260,16 +260,26 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 	return 0, w.file(ctx, rec, outcome.TurnID, state, note)
 }
 
+// fileQuestions tells the parent what a subagent asks. A chat already shows the
+// user an approval, so only a terminal hears of one.
 func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) error {
 	pending, err := w.store.PendingInteractions(ctx, rec.ID)
 	if err != nil {
 		return err
 	}
+	parent, _, err := w.store.GetSession(ctx, rec.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	chat := domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeChat
 	for _, item := range pending {
+		if chat && item.Kind == domain.ActivityKindApproval {
+			continue
+		}
 		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
 			". Answer it with pending_respond when the answer follows from the task or from what the user said; otherwise ask the user."
-		if item.Kind == domain.ActivityKindApproval {
-			note = "It waits for approval: " + item.Summary + "\nThe user sees the request in this chat's Subagents tab."
+		if !chat {
+			note = "It waits for an answer: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
 		}
 		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note); err != nil {
 			return err
