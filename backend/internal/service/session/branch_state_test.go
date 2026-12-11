@@ -515,6 +515,14 @@ func TestPRRemotePrefersOriginAndMatchesTheRepository(t *testing.T) {
 	if got := prRemote(renamed, pr, map[string]string{"github.com/old-owner/app": "acme/app"}); got != "origin" {
 		t.Fatalf("prRemote through a recorded rename = %q, want origin", got)
 	}
+	// Renamed twice: each rename is recorded from its own old name.
+	if got := prRemote(renamed, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "acme/app"}); got != "origin" {
+		t.Fatalf("prRemote through two recorded renames = %q, want origin", got)
+	}
+	// Names that loop stop instead of spinning.
+	if got := prRemote(renamed, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "old-owner/app"}); got != "" {
+		t.Fatalf("prRemote through looping renames = %q, want no match", got)
+	}
 }
 
 // Matching a PR to its remote must not cost an idle pass any git process

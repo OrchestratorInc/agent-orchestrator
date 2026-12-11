@@ -416,7 +416,16 @@ func remoteURLMatchesPR(rawURL string, pr domain.PullRequest, renames map[string
 		return false
 	}
 	got := strings.ToLower(identity.Namespace + "/" + identity.Name)
-	if current, ok := renames[strings.ToLower(identity.Host)+"/"+got]; ok {
+	// A repository renamed twice can be recorded as A→B and B→C, so follow
+	// the names to the last one, stopping if they loop.
+	host := strings.ToLower(identity.Host)
+	seen := map[string]bool{got: true}
+	for {
+		current, ok := renames[host+"/"+got]
+		if !ok || seen[current] {
+			break
+		}
+		seen[current] = true
 		got = current
 	}
 	return strings.EqualFold(identity.Provider, pr.Provider) && strings.EqualFold(identity.Host, pr.Host) && got == want
