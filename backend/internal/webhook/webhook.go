@@ -425,7 +425,7 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	if ip := ap.Addr().Unmap(); !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip) {
-		return fmt.Errorf("bot webhook address %s is not public", ip)
+		return errors.Errorf("bot webhook address %s is not public", ip)
 	}
 	return nil
 }

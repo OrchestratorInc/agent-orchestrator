@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: () => undefined, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, refreshLocalConversationTail } from "./useConversation";
+import { conversationQueryKey, fetchActivityOutput, refreshLocalConversationTail } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"]): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` }) as ConversationTurn;
@@ -44,18 +44,37 @@ describe("refreshLocalConversationTail", () => {
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [live, older], pageParams: [undefined, 1] });
 	});
 
-	it("reads only the rows above the floor, with whole outputs, and merges them into the live page", async () => {
+	it("reads only the rows above the floor, with cut outputs, and merges them into the live page", async () => {
 		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial and more")] }));
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(getMock).toHaveBeenCalledOnce();
-		// A local tail keeps whole outputs and asks for at most a live page.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
+		// A local tail cuts each output to its head and tail and asks for at most a live page.
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const data = cached()!;
 		expect(data.pages).toHaveLength(2);
 		expect(data.pages[1]).toBe(older);
 		expect(data.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);
 		expect(data.pages[0].items.find((item) => item.id === "r2")).toMatchObject({ text: "partial and more" });
 		expect(data.pages[0]).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
+	});
+
+	it("merges a cut output, keeps the row on an unchanged reread, and reads the whole output without outputLimit", async () => {
+		const cut = { command: "make test", output: "head\n…\ntail", outputBytes: 1_048_576 };
+		const done = { kind: "activity", id: "a2", turnId: "t2", sequence: 5, revision: 2, activityKind: "command", status: "completed", summary: "a2", createdAt: "", detail: cut };
+		const tail = () => wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)], activities: [done] });
+		getMock.mockResolvedValueOnce(tail());
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		const merged = cached()!.pages[0].items.find((item) => item.id === "a2");
+		expect(merged).toMatchObject({ status: "completed", revision: 2, detail: cut });
+
+		// The same cut row read again is the same row, so the timeline does not re-render it.
+		getMock.mockResolvedValueOnce(tail());
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		expect(cached()!.pages[0].items.find((item) => item.id === "a2")).toBe(merged);
+
+		getMock.mockResolvedValueOnce(wire({ activities: [{ ...done, detail: { command: "make test", output: "the whole output" } }] }));
+		await expect(fetchActivityOutput("s1", undefined, 5, "a2")).resolves.toBe("the whole output");
+		expect(getMock.mock.lastCall![1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1 });
 	});
 
 	it("merges a settled turn above the floor without falling back to a full page", async () => {

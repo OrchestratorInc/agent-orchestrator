@@ -405,9 +405,9 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
 	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
-	// The artifact route only supports GET; media elements stream their own body.
-	const response = cloud ? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" }) : await fetch(contentUrl);
-	if (media && !cloud) void response.body?.cancel();
+	const response = cloud
+		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
+		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
@@ -438,6 +438,15 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		status: "unmodified",
 		workspaceVersion: "",
 	};
+}
+
+/** Older daemons only allow GET here; its body is dropped, as media elements stream their own. */
+async function probeLocalMedia(url: string): Promise<Response> {
+	const head = await fetch(url, { method: "HEAD" });
+	if (head.status !== 405) return head;
+	const response = await fetch(url);
+	void response.body?.cancel();
+	return response;
 }
 
 /**

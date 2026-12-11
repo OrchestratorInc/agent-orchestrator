@@ -179,7 +179,7 @@ export function SessionPreviewCardAdapter({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	session: WorkspaceSession;
 }) {
-	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
+	return <DesktopSessionCard interactive={false} live={false} onOpenPR={onOpenPR} session={session} still />;
 }
 
 

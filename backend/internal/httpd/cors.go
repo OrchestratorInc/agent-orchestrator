@@ -49,7 +49,7 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-				h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+				h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS")
 				if reqHeaders := r.Header.Get("Access-Control-Request-Headers"); reqHeaders != "" {
 					h.Set("Access-Control-Allow-Headers", reqHeaders)
 				}

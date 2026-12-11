@@ -252,9 +252,11 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/preview/server", c.previewServerStatus)
 	r.Post("/sessions/{sessionId}/preview/server", c.startPreviewServer)
 	r.Delete("/sessions/{sessionId}/preview/server", c.stopPreviewServer)
-	r.Get("/sessions/{sessionId}/preview/files/*", c.previewFile)
-	r.Get("/sessions/{sessionId}/preview/artifacts/*", c.previewArtifactFile)
-	r.Get("/sessions/{sessionId}/artifact-files/*", c.artifactFile)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		r.Method(method, "/sessions/{sessionId}/preview/files/*", http.HandlerFunc(c.previewFile))
+		r.Method(method, "/sessions/{sessionId}/preview/artifacts/*", http.HandlerFunc(c.previewArtifactFile))
+		r.Method(method, "/sessions/{sessionId}/artifact-files/*", http.HandlerFunc(c.artifactFile))
+	}
 	r.Get("/kept-artifacts", c.listKeptArtifacts)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
@@ -677,10 +679,10 @@ func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
 // scripts, and images cannot fall back to same-named workspace files.
 func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/artifacts/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/artifacts/*")
 		return
 	}
-	sess, _, err := c.artifactSession(r.Context(), sessionID(r))
+	rec, _, err := c.artifactRecord(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -692,12 +694,12 @@ func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 }
 
 func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/files/*")
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/preview/files/*")
 		return
 	}
 	// Only artifact files outlive their session; workspace previews need it.
@@ -725,12 +727,20 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if fromArtifacts {
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), sessionID(r))
-	} else {
-		sess, err = c.Svc.Get(r.Context(), sessionID(r))
+	case fromArtifacts:
+		rec, _, err = c.artifactRecord(r.Context(), sessionID(r))
+	default:
+		rec, err = c.previewRecord(r.Context(), sessionID(r))
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -741,16 +751,16 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return
 	}
+	if version != "" {
+		c.serveArtifactVersionFile(w, r, sess, assetPath, version)
+		return
+	}
 	if fromArtifacts {
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
-			c.serveArtifactVersionFile(w, r, sess, assetPath, version)
-			return
-		}
-		serveArtifactPreviewFile(w, r, sess.Metadata.ArtifactDir, assetPath)
+		serveArtifactPreviewFile(w, r, rec.Metadata.ArtifactDir, assetPath)
 		return
 	}
 	if name, ok := attachmentstore.NameFromWorkspacePath(assetPath); ok && c.Attachments != nil {
-		file, info, openErr := c.Attachments.Open(r.Context(), sess.ID, name)
+		file, info, openErr := c.Attachments.Open(r.Context(), rec.ID, name)
 		if openErr == nil {
 			defer func() { _ = file.Close() }()
 			serveOpenedPreviewFile(w, r, file, info, assetPath)
@@ -763,12 +773,12 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	// workspace file at that exact path must keep winning, so only route to
 	// the artifact directory when no such workspace file actually exists.
 	if rel, ok := previewutil.ArtifactEntryRelative(assetPath); ok {
-		if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
-			c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, rel)
+		if _, existsInWorkspace := previewutil.EntryAtPath(rec.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
+			c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, rel)
 			return
 		}
 	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, assetPath)
+	c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, assetPath)
 }
 
 // previewGzipWriters reuses compressors: each holds about 800 KB of state, and
@@ -983,7 +993,7 @@ func previewServedContentType(h http.Header, name string, content io.ReadSeeker)
 		}
 		return values[0], nil
 	}
-	if contentType := mime.TypeByExtension(filepath.Ext(name)); contentType != "" {
+	if contentType := fileContentType(filepath.Ext(name)); contentType != "" {
 		return contentType, nil
 	}
 	var head [512]byte
@@ -1032,15 +1042,13 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	// The session read fills in the default artifact directory for a row
-	// stored without one.
-	sess, _, err := c.artifactSession(r.Context(), id)
+	rec, _, err := c.artifactRecord(r.Context(), id)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, sess.Metadata.ArtifactDir, asset)
+	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, rec.Metadata.ArtifactDir, asset)
 }
 
 func isPreviewLoopback(host string) bool {
@@ -1082,13 +1090,21 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return true
 	}
-	var sess domain.Session
-	var err error
+	version := ""
 	if artifactOrigin {
-		// A deleted session's kept artifacts are still served here.
+		version = r.URL.Query().Get(artifactVersionQuery)
+	}
+	var sess domain.Session
+	var rec domain.SessionRecord
+	var err error
+	switch {
+	case version != "":
 		sess, _, err = c.artifactSession(r.Context(), id)
-	} else {
-		sess, err = c.Svc.Get(r.Context(), id)
+	case artifactOrigin:
+		// A deleted session's kept artifacts are still served here.
+		rec, _, err = c.artifactRecord(r.Context(), id)
+	default:
+		rec, err = c.previewRecord(r.Context(), id)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -1099,14 +1115,14 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		// is served verbatim from ArtifactDir: there is no marker to strip
 		// and nothing a real workspace path could collide with.
 		asset := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if version := r.URL.Query().Get(artifactVersionQuery); version != "" {
+		if version != "" {
 			c.serveArtifactVersionFile(w, r, sess, asset, version)
 			return true
 		}
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 		return true
 	}
-	entry, ok := previewOriginEntry(sess, r.URL.Path)
+	entry, ok := previewOriginEntry(rec, r.URL.Path)
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
 		return true
@@ -1114,15 +1130,15 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 	switch entry.Scope {
 	case previewutil.StoredEntryScopeArtifact:
 		asset := previewOriginArtifactAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.ArtifactDir, asset)
 	default:
 		asset := previewOriginAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, asset)
+		c.serveRootedPreviewFile(w, r, rec.Metadata.WorkspacePath, asset)
 	}
 	return true
 }
 
-func previewOriginEntry(sess domain.Session, requestPath string) (previewutil.StoredEntry, bool) {
+func previewOriginEntry(sess domain.SessionRecord, requestPath string) (previewutil.StoredEntry, bool) {
 	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
 	if rel, ok := previewutil.ArtifactEntryRelative(requested); ok {
 		// __ao_artifacts__/ is a reserved marker AO itself prepends when it
@@ -1228,7 +1244,7 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 	if !previewutil.IsMarkdownPath(clean) || previewRawRequested(r) {
 		// Last-Modified alone cannot distinguish replacements within one second.
 		w.Header().Set("ETag", fmt.Sprintf(`"%d-%d"`, info.Size(), info.ModTime().UnixNano()))
-		w.Header().Set("Access-Control-Expose-Headers", "ETag")
+		w.Header().Set("Access-Control-Expose-Headers", fileExposedHeaders)
 		// Decide on the type ServeContent sends, sniffed HTML included, and hand
 		// it that type so the policy and the response cannot disagree.
 		contentType, err := previewServedContentType(w.Header(), info.Name(), file)
@@ -3824,6 +3840,14 @@ type artifactSessionService interface {
 	ArtifactSession(ctx context.Context, id domain.SessionID) (domain.Session, bool, error)
 }
 
+// artifactRecordService is artifactSessionService for a request that only
+// reads a file, without the session's read model.
+type artifactRecordService interface {
+	ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+var _ artifactRecordService = (*sessionsvc.Service)(nil)
+
 type attachmentSessionService interface {
 	GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
 }
@@ -3843,6 +3867,24 @@ func (c *SessionsController) artifactSession(ctx context.Context, id domain.Sess
 	}
 	sess, err := c.Svc.Get(ctx, id)
 	return sess, false, err
+}
+
+// artifactRecord is artifactSession for a request that only reads a file.
+func (c *SessionsController) artifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if svc, ok := c.Svc.(artifactRecordService); ok {
+		return svc.ArtifactRecord(ctx, id)
+	}
+	sess, kept, err := c.artifactSession(ctx, id)
+	return sess.SessionRecord, kept, err
+}
+
+// previewRecord is the record of a session that still has a workspace to preview.
+func (c *SessionsController) previewRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, kept, err := c.artifactRecord(ctx, id)
+	if err == nil && kept {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return rec, err
 }
 
 // listKeptArtifacts lists the artifacts no session or project lists: those of

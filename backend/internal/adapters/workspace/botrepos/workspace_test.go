@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -961,4 +963,10 @@ func TestObjectiveFileIsOrchestratorsOnlyWhereItWroteIt(t *testing.T) {
 	if got, err := os.ReadFile(mine); err != nil || string(got) != "my notes\n" {
 		t.Fatalf("worker's OBJECTIVE.md = %q, %v; want it kept", got, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(t.TempDir()).BotDir("../escape")
+	errorstest.RequireStackless(t, ErrDirty)
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/botrepos")
 }

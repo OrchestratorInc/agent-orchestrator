@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // fakeOrigin fakes a clone of origin whose remote HEAD is main. cached is
@@ -214,4 +216,12 @@ func TestBackgroundLookupFetchesARenamedDefaultWithAnOldRef(t *testing.T) {
 	if lsRemote, fetches := origin.counts(); lsRemote != 1 || fetches != 1 {
 		t.Fatalf("lookup ran ls-remote %d and fetch %d times, want the renamed default fetched before it is cached", lsRemote, fetches)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{})
+	for _, sentinel := range []error{ErrUnsafePath, ErrPreservedConflict, ErrBranchCheckedOutElsewhere, ErrBranchNotFetched, ErrBranchInvalid, ErrDefaultBranchUnresolved, ErrWorktreeLocked, ErrPathOccupied} {
+		errorstest.RequireStackless(t, sentinel)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/gitworktree")
 }

@@ -3,11 +3,11 @@ package modelcatalog
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -49,7 +49,7 @@ func discoverCodexEndpointCatalog(ctx context.Context, request ports.AgentModelD
 		return base, errors.New("codex endpoint model discovery: the endpoint rejected the saved key")
 	}
 	if err != nil {
-		return base, fmt.Errorf("codex endpoint model discovery: %w", err)
+		return base, errors.Errorf("codex endpoint model discovery: %w", err)
 	}
 	models := make([]ports.AgentModelInfo, 0, len(ids))
 	for _, id := range ids {
