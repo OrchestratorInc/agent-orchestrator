@@ -339,9 +339,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			// A send let go in the background passes on what was typed while it started.
+			// Nobody is watching a background start, so its follow-up waits unsent in the session's box.
 			if (live?.detached) {
-				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), live.followUp);
+				if (sessionChat && live.followUp) handOffComposerDraft(sessionUiKey(sessionId, target.hostId), { ...live.followUp, send: false });
 				return;
 			}
 			if (!mounted.current) return;
@@ -393,9 +393,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		const released = new Promise<void>((resolve) => { release = resolve; });
 		const live: LiveSend = {
 			id: clientMessageId,
-			name: briefName(text) || t("tray.untitledSession"),
+			name: briefName(text) || t("newTask.untitledBrief"),
 			projectId: targetRef.current.projectId,
-			files: Boolean(attachments?.length),
+			report: Boolean(report),
+			hadFiles: Boolean(attachments?.length),
 			inFlight: false,
 			resetRequested: false,
 			detached: false,
@@ -409,7 +410,6 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const detach = (live: LiveSend) => {
 		if (live.detached) return;
 		live.detached = true;
-		// Taken before the release, so a follow-up held for this send is not sent from here.
 		live.followUp = composerRef.current?.takeDraft();
 		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
 		live.release();
@@ -545,6 +545,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		if (live.inFlight) detach(live);
 	}, [resetNonce]);
 	const backgroundStart = useUiStore((state) => state.newChatBackgroundStarts.findLast((start) => start.hostKey === hostKey));
+	const errorToastShown = useUiStore((state) => state.globalToasts.some((toast) => toast.tone === "error"));
 	const backgroundStartCount = useUiStore((state) => state.newChatBackgroundStarts.filter((start) => start.hostKey === hostKey).length);
 	const frozen = pending || Boolean(pendingLaunch);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
@@ -605,7 +606,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			) : null}
 		</div>
 	) : task.modelWarning || (backgroundStart ? (
-		// Out of the flow, so the centred composer stays put as starts come and go.
+		// -mt-2 cancels the column gap: out of the flow, the centred composer stays put.
 		<div className="relative -mt-2 h-0">
 			<p role="status" className="absolute inset-x-0 top-2 truncate px-1 text-xs text-muted-foreground">
 				{backgroundStartCount > 1 ? t("newTask.startingManyInBackground", { count: backgroundStartCount }) : t("newTask.startingInBackground", { name: backgroundStart.name })}
@@ -709,7 +710,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}
 			<div className="pointer-events-none absolute inset-x-0 bottom-8">
-				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report) || Boolean(backgroundStart)} />
+				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report) || Boolean(backgroundStart) || errorToastShown} />
 			</div>
 		</div>
 	);
@@ -792,7 +793,8 @@ type LiveSend = {
 	id: string;
 	name: string;
 	projectId: string;
-	files: boolean;
+	report: boolean;
+	hadFiles: boolean;
 	inFlight: boolean;
 	resetRequested: boolean;
 	detached: boolean;
@@ -805,24 +807,23 @@ function briefName(text: string): string {
 	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
 }
 
-function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown): void {
+function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
 	const scope = newChatDraftScope(hostId);
 	const uncertain = sendIsUncertain(error);
 	const reason = uncertain ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart"));
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
-		const typed = composer.text.trim();
-		// Pressing the action closes the toast, so a restore that cannot write yet shows it again.
-		if (composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, typed ? `${text}\n\n${typed}` : text).ok) {
-			reportBackgroundStartFailure(t, live, hostId, text, error);
+		// The action closes its toast, so a box that is not free yet brings it back with the reason.
+		if (composer.text.trim() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
+			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}
 		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		useUiStore.getState().requestNewTask(live.projectId, hostId);
+		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
 	};
 	useUiStore.getState().showGlobalToast(
 		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
-		live.files ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
+		blocked ? t("newTask.restoreNeedsEmptyBox") : live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
 		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
 	);
 }

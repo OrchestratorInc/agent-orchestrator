@@ -677,8 +677,8 @@ describe("NewChatPage", () => {
 		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
 			"sess-1": [expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build", opening: true })],
 		});
-		// The follow-up typed while it started waits in the new session's composer.
-		expect(takeComposerHandoff("sess-1")).toEqual({ text: "Also add tests", send: true });
+		// Nobody watches a background start, so the follow-up waits unsent in its session's box.
+		expect(takeComposerHandoff("sess-1")).toEqual({ text: "Also add tests", send: false });
 		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
 	});
 
@@ -718,19 +718,23 @@ describe("NewChatPage", () => {
 		expect(toast).toMatchObject({ title: "“Fix the build” didn't start", body: "Agent is not installed", tone: "error", durationMs: 0, action: { label: "Restore message" } });
 		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
 
+		// A box holding another message, or a send from the fresh page, keeps the brief in its toast.
 		writeChatComposerText(draftScope, "Something new");
-		// A send from the fresh page holds the box: the toast comes back instead of losing the brief.
-		const token = beginChatComposerMutation(draftScope)!;
 		act(() => toast?.action?.run());
-		const again = useUiStore.getState().globalToast;
-		expect(again).toMatchObject({ title: "“Fix the build” didn't start", action: { label: "Restore message" } });
+		let again = useUiStore.getState().globalToast;
+		expect(again).toMatchObject({ title: "“Fix the build” didn't start", body: "Send or clear the message box, then restore this one.", action: { label: "Restore message" } });
 		expect(again?.nonce).not.toBe(toast?.nonce);
 		expect(readChatSessionDraft(draftScope).composer.text).toBe("Something new");
+		writeChatComposerText(draftScope, "");
+		const token = beginChatComposerMutation(draftScope)!;
+		act(() => again?.action?.run());
+		again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
 		cancelChatComposerMutation(draftScope, token);
 
 		const nonce = useUiStore.getState().newTaskRequest?.nonce;
 		act(() => again?.action?.run());
-		expect(readChatSessionDraft(draftScope).composer.text).toBe("Fix the build\n\nSomething new");
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("Fix the build");
 		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
 		expect(useUiStore.getState().newTaskRequest?.nonce).not.toBe(nonce);
 	});
@@ -751,8 +755,8 @@ describe("NewChatPage", () => {
 			await new Promise((done) => setTimeout(done, 0));
 		});
 		expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "“Fix the build” may not have started",
-			body: "Orchestrator couldn't confirm it, so it may be running anyway. Check the sidebar before you send it again.",
+			title: "Couldn't confirm “Fix the build” started",
+			body: "Check the sidebar before you send it again.",
 			action: { label: "Restore message" },
 		});
 		// Nothing goes back on its own: it may already be running.
