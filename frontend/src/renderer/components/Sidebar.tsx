@@ -4667,7 +4667,7 @@ function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSumma
 	const kit = useMenuKit();
 	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
 	const live = workspace.sessions.filter(sessionIsActive);
-	if (live.length === 0 || targets.length === 0) return null;
+	if ((!live.length && !workspace.intakeMovePending) || targets.length === 0) return null;
 	const orchestrator = live.some(isOrchestratorSession);
 	return (
 		<kit.Sub>

@@ -102,6 +102,9 @@ type ListFilter struct {
 // cannot accidentally drain an entire issue backlog.
 type TrackerIntakeConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	// A project move saves the destination when it pauses intake so a retry can finish the handoff.
+	MoveHostID    string    `json:"moveHostId,omitempty"`
+	MoveProjectID ProjectID `json:"moveProjectId,omitempty"`
 	// Provider defaults to github when Enabled is true. Supported values:
 	// "github" and "gitlab".
 	Provider TrackerProvider `json:"provider,omitempty" enum:"github,gitlab"`

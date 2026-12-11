@@ -683,6 +683,7 @@ export type WorkspaceSummary = {
 	path: string;
 	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
 	repoKey?: string;
+	intakeMovePending?: boolean;
 	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
 	repo?: string;
 	folderMissing?: boolean;

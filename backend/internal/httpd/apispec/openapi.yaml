@@ -33303,6 +33303,8 @@ components:
           type: boolean
         id:
           type: string
+        intakeMovePending:
+          type: boolean
         kind:
           enum:
           - single_repo
@@ -37672,6 +37674,10 @@ components:
         enabled:
           type: boolean
         label:
+          type: string
+        moveHostId:
+          type: string
+        moveProjectId:
           type: string
         provider:
           enum:
