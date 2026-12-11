@@ -52,13 +52,12 @@ export function ProjectBoardEmpty({ actions, offer, illustration = true }: { act
 		<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="project-board-empty" data-telemetry-zone="board.empty">
 			<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 				<EmptyState
+					actions={actions}
 					className="w-full max-w-preview-content"
 					description={t("board.empty.body")}
 					scene={illustration ? "board" : undefined}
 					title={t("board.empty.title")}
-				>
-					{actions}
-				</EmptyState>
+				/>
 				{offer}
 			</div>
 		</div>

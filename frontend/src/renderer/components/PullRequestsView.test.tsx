@@ -69,7 +69,7 @@ describe("PullRequestsList", () => {
 		render(<PullRequestsList />);
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("tab", { name: /Draft/ }));
-		expect(screen.getByText("No draft pull requests.")).toBeInTheDocument();
+		expect(screen.getByText("No draft pull requests")).toBeInTheDocument();
 	});
 
 	it("shows a failed Cloud org lookup and shared-workspace failure while signed in, and retries both", async () => {
@@ -115,7 +115,7 @@ describe("PullRequestsList", () => {
 		render(<PullRequestsList />);
 		await userEvent.click(screen.getByRole("tab", { name: /Draft/ }));
 		expect(screen.getByRole("alert")).toBeInTheDocument();
-		expect(screen.queryByText("No draft pull requests.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No draft pull requests")).not.toBeInTheDocument();
 	});
 
 	it("keeps loading while signed-in Cloud lists load, instead of an empty tab", () => {

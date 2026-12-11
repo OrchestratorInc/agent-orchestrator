@@ -841,6 +841,8 @@ export function WorkspaceReviewPane({
 	const emptyMessage = changes.kind === "uncommitted" || changes.kind === "staged" || changes.kind === "unstaged"
 		? t(`files.changes.empty.${changes.kind}`)
 		: changes.kind === "combined" ? t("files.noneChanged") : t("files.noneInSource");
+	const emptyLine = changes.kind === "staged" ? t("files.empty.staged") : changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined" ? t("files.empty.description") : undefined;
+	const settledEmpty = allFiles.length === 0 && filesKnown && target.state === "ready" && !loading && !firstError && !groupError && emptyLine !== undefined;
 	const conflict = target.conflict;
 
 	// A moved tip or base fails the read it fenced; the views' new tips key new reads.
@@ -965,9 +967,9 @@ export function WorkspaceReviewPane({
 			{files.length === 0 ? (
 				<EmptyMessage
 					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
-					description={allFiles.length === 0 && (changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined") ? t("files.empty.description") : undefined}
+					description={settledEmpty ? emptyLine : undefined}
 					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
-					scene={allFiles.length === 0 ? "files" : undefined}
+					scene={settledEmpty ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>
 			) : null}

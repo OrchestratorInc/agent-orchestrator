@@ -97,6 +97,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 			loadFailed={loadFailed}
 			loading={loading}
 			onCloseAutoFocus={onCloseAutoFocus}
+			onRetry={() => void (hostId ? remote : local).refetch()}
 			onOpenChange={onOpenChange}
 			onOpenSession={openSession}
 			open={open}

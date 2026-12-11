@@ -35,6 +35,7 @@ import { cn } from "../lib/utils";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { EmptyState } from "./EmptyState";
+import { Button } from "./ui/button";
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { CloseButton } from "./ui/close-button";
 import { ArchivedSessionCardAdapter, DeleteArchivedSessionDialog } from "./SessionsBoardAdapters";
@@ -96,6 +97,7 @@ export function SessionArchiveModal({
 	loadFailed = false,
 	loading = false,
 	onCloseAutoFocus,
+	onRetry,
 	onOpenChange,
 	onOpenSession,
 	open,
@@ -112,6 +114,7 @@ export function SessionArchiveModal({
 	/** The first load is still running: an empty list is not an empty archive yet. */
 	loading?: boolean;
 	onCloseAutoFocus?: (event: Event) => void;
+	onRetry?: () => void;
 	onOpenChange: (open: boolean) => void;
 	onOpenSession: (session: WorkspaceSession) => void;
 	open: boolean;
@@ -507,8 +510,9 @@ export function SessionArchiveModal({
 						ref={scrollerRef}
 					>
 						{sessions.length === 0 && loadFailed ? (
-							<div className="flex flex-1 items-center justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y text-center text-control text-muted-foreground" role="alert">
-								{t("archiveModal.loadFailed")}
+							<div className="flex flex-1 flex-col items-center justify-center gap-3 px-[var(--size-command-pad-x)] pb-empty-offset-y text-center">
+								<p className="text-control text-muted-foreground" role="alert">{t("archiveModal.loadFailed")}</p>
+								{onRetry ? <Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("archiveModal.retry")}</Button> : null}
 							</div>
 						) : sessions.length === 0 && loading ? null : sessions.length === 0 ? (
 							<EmptyState
