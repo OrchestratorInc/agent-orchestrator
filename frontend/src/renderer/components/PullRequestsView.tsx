@@ -1,17 +1,12 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitPullRequest, Loader2 } from "@/components/app-icons";
-import { useCloudOrg } from "../hooks/useCloudOrg";
+import { Loader2 } from "@/components/app-icons";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { useCloudProjectsQuery, useCloudSessionsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
-import { LOCAL_HOST } from "../lib/hosts";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
-import { useNavigateToSession } from "../lib/navigate-to-session";
-import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
+import { countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
 import { cn } from "../lib/utils";
 import type { PRState, WorkspaceSession } from "../types/workspace";
-import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
@@ -19,40 +14,6 @@ import { Pressable } from "./ui/pressable";
 type PullRequestFilter = PRState | "all";
 
 const PULL_REQUEST_FILTERS: readonly PullRequestFilter[] = ["all", ...PULL_REQUEST_STATES];
-
-export function PullRequestsView() {
-	const { t } = useTranslation();
-	return (
-		<div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="pull-requests-view">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<GitPullRequest className="size-icon-sm" aria-hidden="true" />}>{t("pullRequests.title")}</PageTopbarTitle>} />
-			<PullRequestsList />
-		</div>
-	);
-}
-
-export function PullRequestsList() {
-	const workspaceQuery = useWorkspaceQuery();
-	const cloudProjects = useCloudProjectsQuery();
-	const cloudSessions = useCloudSessionsQuery();
-	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
-	const cloudOrg = useCloudOrg();
-	const orgQuery = { isError: cloudOrg.org === undefined && Boolean(cloudOrg.error), isLoading: cloudOrg.org === undefined && cloudOrg.isLoading, refetch: cloudOrg.refetch };
-	const cloudQueries = cloudOrg.ready ? (cloudOrg.org !== undefined ? [cloudProjects, cloudSessions, sharedWorkspaces] : [orgQuery, sharedWorkspaces]) : [];
-	const failed = [workspaceQuery, ...cloudQueries].filter((query) => query.isError);
-	const loading = workspaceQuery.isLoading || cloudQueries.some((query) => query.isLoading);
-	const rows = useMemo(() => collectPullRequests(workspaceQuery.data), [workspaceQuery.data]);
-	const openSession = useNavigateToSession();
-	return (
-		<PullRequestsTabs
-			loading={loading}
-			onOpen={(row) => openSession(row.projectId, row.sessionId, row.hostId ?? LOCAL_HOST)}
-			onRetry={failed.length > 0 ? () => {
-				for (const query of failed) void query.refetch();
-			} : undefined}
-			rows={rows}
-		/>
-	);
-}
 
 export function SessionPullRequestsList({ session, prs, onOpen }: { session: WorkspaceSession; prs: readonly SessionPRSummary[]; onOpen: (url: string) => void }) {
 	const rows = useMemo(() => sessionPullRequestRows(session, prs), [prs, session]);
