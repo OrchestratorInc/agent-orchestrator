@@ -701,7 +701,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "沙盒已停止响应",
 	"cloud.startupError.providerUnavailableTitle": "沙盒提供商没有响应",
 	"board.empty.body": "你启动的任务会显示在这里。",
-	"board.empty.title": "还没有 worker 会话",
+	"board.empty.title": "还没有任务",
 	"board.search": "搜索看板",
 	"board.searchClear": "清除搜索",
 	"board.searchNoMatches": "没有与“{{query}}”匹配的会话",

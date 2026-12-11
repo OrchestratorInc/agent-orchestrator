@@ -12,7 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
+import { Check, LoaderCircle, Plus, Send as SendIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
 	type WorkspaceCompareMode,
@@ -966,18 +966,10 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  * way out, a little above the middle of the space it fills (where the eye
  * lands), so it reads as a state of the pane rather than a stray line at its top.
  */
-export function EmptyMessage({ icon: Icon, title, action, scene, description }: { icon: AppIcon; title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
+export function EmptyMessage({ title, action, scene, description }: { title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
-		<div className={cn("flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 text-center", scene ? "pb-empty-offset-y" : "pb-[15vh]")} data-testid="empty-message">
-			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
-				<>
-					<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">
-						<Icon className="size-5" />
-					</span>
-					<p className="max-w-xs text-heading-sm font-medium text-foreground">{title}</p>
-					{action ?? null}
-				</>
-			)}
+		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center p-6 pb-empty-offset-y text-center" data-testid="empty-message">
+			<EmptyState actions={action} description={description} scene={scene} size="panel" title={title} />
 		</div>
 	);
 }

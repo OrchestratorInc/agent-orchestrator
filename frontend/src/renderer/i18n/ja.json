@@ -701,7 +701,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "サンドボックスが応答しなくなりました",
 	"cloud.startupError.providerUnavailableTitle": "サンドボックスプロバイダーが応答しませんでした",
 	"board.empty.body": "開始したタスクがここに表示されます。",
-	"board.empty.title": "ワーカーセッションはまだありません",
+	"board.empty.title": "タスクはまだありません",
 	"board.search": "ボードを検索",
 	"board.searchClear": "検索をクリア",
 	"board.searchNoMatches": "「{{query}}」に一致するセッションはありません",

@@ -8,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, GitCompareArrows, MessageSquarePlus, MoreVertical, Pencil, SearchX } from "@/components/app-icons";
+import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -968,7 +968,6 @@ export function WorkspaceReviewPane({
 				<EmptyMessage
 					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
 					description={settledEmpty ? emptyLine : undefined}
-					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
 					scene={settledEmpty ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
 				/>

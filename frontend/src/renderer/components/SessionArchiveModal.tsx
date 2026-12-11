@@ -510,11 +510,15 @@ export function SessionArchiveModal({
 						ref={scrollerRef}
 					>
 						{sessions.length === 0 && loadFailed ? (
-							<div className="flex flex-1 flex-col items-center justify-center gap-3 px-[var(--size-command-pad-x)] pb-empty-offset-y text-center">
-								<p className="text-control text-muted-foreground" role="alert">{t("archiveModal.loadFailed")}</p>
-								{onRetry ? <Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("archiveModal.retry")}</Button> : null}
-							</div>
-						) : sessions.length === 0 && loading ? null : sessions.length === 0 ? (
+							<EmptyState
+								actions={onRetry ? <Button onClick={onRetry} size="sm" type="button" variant="secondary">{t("archiveModal.retry")}</Button> : undefined}
+								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
+								role="alert"
+								title={t("archiveModal.loadFailed")}
+							/>
+						) : sessions.length === 0 && loading ? (
+							<p className="flex flex-1 items-center justify-center pb-empty-offset-y text-control text-muted-foreground" role="status">{t("common.loading")}</p>
+						) : sessions.length === 0 ? (
 							<EmptyState
 								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
 								description={t("archiveModal.emptyDescription")}

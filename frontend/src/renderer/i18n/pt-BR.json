@@ -714,7 +714,7 @@
 	"cloud.startupError.sandboxUnresponsiveTitle": "O sandbox parou de responder",
 	"cloud.startupError.providerUnavailableTitle": "O provedor do sandbox não respondeu",
 	"board.empty.body": "As tarefas que você iniciar aparecem aqui.",
-	"board.empty.title": "Nenhuma sessão de worker ainda",
+	"board.empty.title": "Nenhuma tarefa ainda",
 	"board.search": "Pesquisar no quadro",
 	"board.searchClear": "Limpar pesquisa",
 	"board.searchNoMatches": "Nenhuma sessão corresponde a “{{query}}”",
