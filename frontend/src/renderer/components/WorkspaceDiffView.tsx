@@ -818,15 +818,16 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (Boolean(next.trim()) !== Boolean(text.trim())) annotation.setDraft(target, next);
 					}}
 					onKeyDown={(event) => {
+						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
-						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey) {
 							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
 							event.preventDefault();
 							if (event.metaKey || event.ctrlKey) submit();
 							else addComment();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 							event.preventDefault();
 							submitAll();
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
