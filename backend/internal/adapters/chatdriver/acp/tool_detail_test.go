@@ -372,3 +372,47 @@ func TestACPToolDetailCapsPatchWithLongPath(t *testing.T) {
 		}
 	}
 }
+
+func TestACPToolDetailExtractsWebSearchActionQueryAndURLs(t *testing.T) {
+	tool := &toolState{
+		id: "ws-1", kind: acpsdk.ToolKindFetch, status: acpsdk.ToolCallStatusCompleted,
+		title:    "Web search:",
+		rawInput: map[string]any{"backend": true, "variant": "WebSearch"},
+		rawOutput: map[string]any{
+			"action": map[string]any{
+				"type":  "search",
+				"query": "Go slices",
+				"sources": []any{
+					map[string]any{"url": "https://go.dev/blog/slices-intro"},
+					map[string]any{"url": "https://go.dev/blog/slices-intro"},
+					map[string]any{"url": "https://pkg.go.dev/slices"},
+					map[string]any{"url": "javascript:alert(1)"},
+				},
+			},
+		},
+	}
+	var detail struct {
+		Query   string                   `json:"query"`
+		Content []acpsdk.ToolCallContent `json:"content"`
+	}
+	if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Query != "Go slices" {
+		t.Fatalf("query = %q, want %q", detail.Query, "Go slices")
+	}
+	wantText := "https://go.dev/blog/slices-intro\nhttps://pkg.go.dev/slices"
+	if len(detail.Content) != 1 || detail.Content[0].Content == nil || detail.Content[0].Content.Content.Text == nil ||
+		detail.Content[0].Content.Content.Text.Text != wantText {
+		t.Fatalf("content = %#v, want %q", detail.Content, wantText)
+	}
+
+	// Provider-supplied content is preserved when already present.
+	tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("provider summary"))}
+	if err := json.Unmarshal((&conversation{}).toolEvent("turn-1", tool, true).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || detail.Content[0].Content.Content.Text.Text != "provider summary" {
+		t.Fatalf("provider content was overwritten: %#v", detail.Content)
+	}
+}

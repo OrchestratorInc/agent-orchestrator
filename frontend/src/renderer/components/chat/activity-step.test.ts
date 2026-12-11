@@ -606,6 +606,19 @@ describe("activityToolStep", () => {
 			extraCount: 3,
 			icon: "search",
 		});
+
+		// Grok ACP WebSearch without input.query reads query from detail.query or rawOutput.action.
+		const grokOutput = JSON.stringify({ action: { type: "search", query: "Go slices", sources: [{ url: "https://go.dev/blog/slices-intro" }] } });
+		const grokStep = activityToolStep(commandActivity({
+			summary: "Web search:",
+			detail: { protocol: "acp", providerToolName: "WebSearch", toolKind: "fetch", input: { backend: true, variant: "WebSearch" }, output: grokOutput },
+		}))!;
+		expect(text(grokStep, "done")).toBe("Searched the web for Go slices");
+		expect(text(grokStep, "live")).toBe("Searching the web for Go slices");
+		expect(grokStep.icon).toBe("web");
+
+		// File search remains unaffected.
+		expect(text(activityToolStep(toolActivity("Grep", "search", { pattern: "Go slices" }))!, "done")).toBe("Searched for Go slices");
 	});
 
 	it("names reads, searches and fetches like the commands that do the same", () => {
