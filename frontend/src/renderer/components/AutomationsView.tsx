@@ -452,7 +452,7 @@ export function AutomationsView() {
 					runNowPending={runNow.isPending} onRunNow={() => void runAutomationNow(selected.local!)} />
 			) : null}
 			</main>
-			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
+			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudAccountId={cloud.accountId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
 				if (input.runsOn === "cloud") {
 					// A cloud run is unattended: trusted mode, the default time limit.
 					const { runsOn: _runsOn, projectId, displayName, prompt, harness, timezone, deleteSessionOnComplete, ...rest } = input;
@@ -1066,7 +1066,6 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 }
 
 type WorkspaceOption = { id: string; name: string; kind?: string; standaloneAgent?: boolean; cloudOrgId?: string; shared?: unknown };
-type RunsOn = "local" | "cloud";
 /** A cloud automation's create, or only the fields an edit changed. */
 type CloudAutomationFormSubmit = {
 	runsOn: "cloud";
@@ -1125,6 +1124,7 @@ type AutomationFormDialogProps = {
 	/** The organization whose cloud projects may run automations; unset when AO Cloud automations are not offered. */
 	cloudOrgId?: string;
 	cloudCalls?: boolean;
+	cloudAccountId?: string;
 	/** The signed-in Cloud user; editing an automation that runs as someone else makes it run as them. */
 	cloudUserId?: string;
 	/** Harnesses AO Cloud runs in Chat (`/me` chatHarnesses). */
@@ -1160,6 +1160,7 @@ function AutomationFormDialog({
 	cloudProjectName,
 	cloudOrgId,
 	cloudCalls = false,
+	cloudAccountId,
 	cloudUserId,
 	cloudHarnesses,
 	connectedCloudHarnesses,
@@ -1176,8 +1177,8 @@ function AutomationFormDialog({
 	const timezone = edited?.timezone || localTimezone();
 	// Runs on: this computer's daemon, or AO Cloud (with a Cloud project; the
 	// Scratchpad is this computer's, so it is a local choice only).
-	const [runsOn, setRunsOn] = useState<RunsOn>("local");
-	const isCloud = runsOn === "cloud";
+	const [cloudDraft, setCloudDraft] = useState<{ accountId?: string; orgId?: string } | null>(null);
+	const isCloud = Boolean(cloudAutomation || cloudDraft);
 	const [projectId, setProjectId] = useState("");
 	const projectDefaults = useProjectWorkerDefaults(open && !isCloud ? daemonProjectId(automation?.projectId || projectId) : "");
 	const projectDefaultWorker = projectDefaults.harness;
@@ -1216,6 +1217,14 @@ function AutomationFormDialog({
 	const [hookDedupeKey, setHookDedupeKey] = useState("");
 	const [validationErrors, setValidationErrors] = useState<AutomationValidationErrors>({});
 
+	useLayoutEffect(() => {
+		if (!cloudDraft || (cloudDraft.accountId === cloudAccountId && cloudDraft.orgId === cloudOrgId)) return;
+		setCloudDraft(null);
+		setHookSecret("");
+		setProjectId("");
+		if (open) onOpenChange(false);
+	}, [cloudDraft, cloudAccountId, cloudOrgId, open, onOpenChange]);
+
 	function patchSchedule(patch: Partial<ScheduleFields>) {
 		setSchedule((current) => {
 			const clearsLegacy = Object.keys(patch).some((key) => key !== "legacyRaw");
@@ -1240,7 +1249,7 @@ function AutomationFormDialog({
 	useEffect(() => {
 		if (!open) return;
 		if (!edited) void captureRendererEvent("ao.automations.create_opened");
-		setRunsOn(cloudAutomation ? "cloud" : "local");
+		setCloudDraft(null);
 		setProjectId(edited?.projectId ?? "");
 		setName(edited?.displayName ?? "");
 		setPrompt(edited?.prompt ?? "");
@@ -1547,8 +1556,8 @@ function AutomationFormDialog({
 								<AutomationSelect
 									icon={isCloud ? Cloud : Laptop}
 									label={t("automations.field.runsOn")}
-									value={runsOn}
-									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
+									value={isCloud ? "cloud" : "local"}
+									onValueChange={(value) => { setCloudDraft(value === "cloud" ? { accountId: cloudAccountId, orgId: cloudOrgId } : null); setHookSecret(""); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
 									options={[
 										{ value: "local", label: t("automations.runsOn.local") },
 										{ value: "cloud", label: t("automations.runsOn.cloud") },

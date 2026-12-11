@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
 	cloudAutomations: [] as Array<Record<string, unknown>>,
 	cloudRuns: [] as Array<Record<string, unknown>>,
 	cloudAccountId: "account-1",
+	cloudOrgId: "org-1",
 	cloudUserId: "u1",
 	createCloud: vi.fn(),
 	createCloudError: null as Error | null,
@@ -123,7 +124,7 @@ vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: mocks.cloudChatHarnesses }) }));
 vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudAutomations")>(),
-	useCloudAutomations: () => ({ data: mocks.cloudAvailable ? mocks.cloudAutomations : undefined, available: mocks.cloudAvailable, calls: mocks.cloudCalls, orgId: "org-1", userId: mocks.cloudUserId, accountId: mocks.cloudAccountId, isLoading: false, error: null }),
+	useCloudAutomations: () => ({ data: mocks.cloudAvailable ? mocks.cloudAutomations : undefined, available: mocks.cloudAvailable, calls: mocks.cloudCalls, orgId: mocks.cloudOrgId, userId: mocks.cloudUserId, accountId: mocks.cloudAccountId, isLoading: false, error: null }),
 	useCreateCloudAutomation: () => ({ mutateAsync: mocks.createCloud, reset: vi.fn(), isPending: false, error: mocks.createCloudError, variables: mocks.createCloudVariables }),
 	useUpdateCloudAutomation: () => ({ mutateAsync: mocks.updateCloud, reset: vi.fn(), isPending: false, error: mocks.updateCloudError }),
 	useDeleteCloudAutomation: () => ({ mutate: mocks.removeCloud, reset: vi.fn(), isPending: false, error: null }),
@@ -135,7 +136,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 // Every test starts with AO Cloud automations off, as on a desktop signed out of AO Cloud.
 beforeEach(() => {
 	mocks.cloudChatHarnesses = ["claude-code", "codex", "cursor"];
-	mocks.cloudAvailable = false; mocks.cloudCalls = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.cloudAccountId = "account-1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
+	mocks.cloudAvailable = false; mocks.cloudCalls = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.cloudAccountId = "account-1"; mocks.cloudOrgId = "org-1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocal, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
@@ -1459,6 +1460,42 @@ describe("AO Cloud automations", () => {
 		await runOnCloud(user, screen.getByRole("dialog", { name: "New automation" }));
 		await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: "Schedule" }));
 		expect(screen.getByRole("option", { name: "When called" })).toBeInTheDocument();
+	});
+
+	it.each(["account", "organization"])("discards a signed Cloud creation draft on %s change", async (change) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCalls = true;
+		const view = renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog");
+		await runOnCloud(user, dialog);
+		await chooseProject(user, dialog, "Cloud app");
+		await user.click(within(dialog).getByRole("combobox", { name: "Schedule" }));
+		await user.click(screen.getByRole("option", { name: "When called" }));
+		await user.type(within(dialog).getByLabelText("Secret"), "draft-value");
+		if (change === "account") mocks.cloudAccountId = "account-2";
+		else mocks.cloudOrgId = "org-2";
+		view.rerender(<AutomationsView />);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await openBlankCreate(user);
+		const fresh = screen.getByRole("dialog");
+		await runOnCloud(user, fresh);
+		expect(within(fresh).getByRole("button", { name: /^Project:/ })).toHaveTextContent("Select a project");
+		await user.click(within(fresh).getByRole("combobox", { name: "Schedule" }));
+		await user.click(screen.getByRole("option", { name: "When called" }));
+		expect(within(fresh).getByLabelText("Secret")).toHaveValue("");
+	});
+
+	it("preserves a local draft when the Cloud account changes", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		const view = renderView();
+		await openBlankCreate(user);
+		await user.type(screen.getByRole("textbox", { name: "Name" }), "Local");
+		mocks.cloudAccountId = "account-2";
+		view.rerender(<AutomationsView />);
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Local");
 	});
 
 	it("creates a called Cloud automation with hook fields and no schedule", async () => {
