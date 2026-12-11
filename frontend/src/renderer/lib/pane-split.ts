@@ -112,13 +112,23 @@ export function reconcileGroups(
 ): TabGroup[] {
 	let changed = false;
 	const next: TabGroup[] = [];
+	let sessionFree = available.has(SESSION_TAB_KEY) && !groups.some((group) => leafKeys(group.root).includes(SESSION_TAB_KEY));
 	for (const original of groups) {
 		const renamed = renameLeaf(original.root, rename);
 		const focus = original.focus ? (rename(original.focus) ?? original.focus) : undefined;
 		const group = renamed === original.root && focus === original.focus ? original : { ...original, root: renamed, focus };
 		if (group !== original) changed = true;
 		let root: SplitNode | null = group.root;
-		for (const key of leafKeys(group.root)) {
+		// Other sessions' panes left without this session's tabs keep their
+		// place beside its chat, which stands in for the first closed tab.
+		const keys = leafKeys(group.root);
+		const kept = keys.filter((key) => available.has(key));
+		const standIn = keys.find((key) => !available.has(key) && !sessionPaneId(key));
+		if (sessionFree && standIn && kept.length > 0 && kept.every((key) => sessionPaneId(key))) {
+			root = renameLeaf(root, (key) => (key === standIn ? SESSION_TAB_KEY : undefined));
+			sessionFree = false;
+		}
+		for (const key of leafKeys(root)) {
 			if (!available.has(key) && root) root = removeLeaf(root, key);
 		}
 		// Other sessions' panes only stand beside this session's own tabs; a

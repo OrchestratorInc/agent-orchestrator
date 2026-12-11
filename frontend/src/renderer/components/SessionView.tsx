@@ -9,7 +9,7 @@ import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
-import { useBlocker } from "@tanstack/react-router";
+import { useBlocker, useRouterState } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import {
 	Activity,
@@ -40,6 +40,7 @@ import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-vis
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
 import { SessionPane } from "./SessionPane";
 import { registerSessionPaneTarget } from "../lib/session-pane-target";
+import { isArchivedSession } from "../lib/standalone-archive";
 import { PANE_HEADER_PX, SplitDivider, SplitGroupTab, SplitJunction, SplitPaneHeader, SplitPaneTerminal, findJunctions, type SplitGroupMember } from "./SplitView";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { registerPaneDropTarget, type PaneDropResolution } from "../lib/pane-drag";
@@ -726,6 +727,13 @@ type PendingFileClose =
 	| { kind: "close"; sessionId: string; path: string }
 	| { kind: "leave" | "quit"; sessionId: string; paths: readonly string[]; resolve: (proceed: boolean) => void };
 
+/** A session pane joins a split and the row (or column) it joins is evened out. */
+function splitSessionPaneBeside(groups: TabGroup[], anchor: string, key: string, side: SplitSide): TabGroup[] {
+	return splitBeside(groups, anchor, key, side).map((group) =>
+		leafKeys(group.root).includes(key) ? { ...group, root: evenOutAround(group.root, key) } : group,
+	);
+}
+
 export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -1387,7 +1395,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const canShowSessionPane = useCallback(
 		(id: string) => {
 			const candidate = localSessionsById.get(id);
-			return Boolean(sessionPanesAllowed && candidate && candidate.id !== sessionId && !candidate.cloud && !candidate.hostId);
+			// An archived or ended session leaves the split, as it leaves the sidebar.
+			return Boolean(sessionPanesAllowed && candidate && candidate.id !== sessionId && !candidate.cloud && !candidate.hostId && !isArchivedSession(candidate));
 		},
 		[localSessionsById, sessionId, sessionPanesAllowed],
 	);
@@ -2503,7 +2512,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!group) return;
 		const members = leafKeys(group.root);
 		const index = members.indexOf(key);
-		const sibling = selectedTabKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
+		// Closing the pane in use hands it to a neighbour, a session pane included.
+		const sibling = selectedTabKey === key || focusedPaneKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
 			// An edited Cloud file asks first, whichever control closed it. Cloud
@@ -2686,38 +2696,51 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setTerminalTarget({ generation: shell.createdAt, kind: "shell", handleId: key, sessionId, title: shell.title });
 		return key;
 	};
-	// Another session opens beside the pane in focus, from its menu elsewhere
-	// (its sidebar row) or an agent's `ao pane split session:<id>`. One already
-	// in a split of this session is brought on screen there instead.
+	// Another session opens beside the pane in focus, from its menu or a
+	// ⌘-click on its sidebar row. One already in a split of this session is
+	// brought on screen there instead.
 	const openSessionPaneRef = useRef<(id: string, side: SplitSide) => void>(() => undefined);
 	openSessionPaneRef.current = (id, side) => {
 		if (!canShowSessionPane(id)) return;
 		const key = sessionPaneKey(id);
 		if (groupContaining(groups, key)) {
 			selectTab(key);
+			focusSessionPaneComposer(key);
 			return;
 		}
 		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
 		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
 		const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 		if (under !== selectedTabKey) selectTab(under);
-		updateGroups((current) =>
-			splitBeside(current, anchor, key, side).map((group) =>
-				leafKeys(group.root).includes(key) ? { ...group, root: evenOutAround(group.root, key) } : group,
-			),
-		);
+		updateGroups((current) => splitSessionPaneBeside(current, anchor, key, side));
 		setSessionPaneFocus({ key, under });
+		focusSessionPaneComposer(key);
+	};
+	// Someone opened the pane to talk to it, so the caret moves into its
+	// composer once it mounts; an agent's `ao pane split` leaves the caret alone.
+	const focusSessionPaneComposer = (key: string) => {
+		let frames = 0;
+		const attempt = () => {
+			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
+			const editor = pane?.querySelector<HTMLElement>("[contenteditable='true']");
+			if (editor) editor.focus();
+			else if (++frames < 60) requestAnimationFrame(attempt);
+		};
+		requestAnimationFrame(attempt);
 	};
 	const canShowSessionPaneRef = useRef(canShowSessionPane);
 	canShowSessionPaneRef.current = canShowSessionPane;
+	// Only the routed session's view takes panes. While another session or a
+	// new chat loads, this view is held on screen but is no longer the one in use.
+	const routed = useRouterState({ select: (state) => (state.matches.at(-1)?.params as { sessionId?: string } | undefined)?.sessionId === sessionId });
 	useEffect(() => {
-		if (!sessionPanesAllowed) return undefined;
+		if (!sessionPanesAllowed || !routed) return undefined;
 		return registerSessionPaneTarget({
 			sessionId,
 			canOpen: (id) => canShowSessionPaneRef.current(id),
 			open: (id, side) => openSessionPaneRef.current(id, side),
 		});
-	}, [sessionId, sessionPanesAllowed]);
+	}, [routed, sessionId, sessionPanesAllowed]);
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
@@ -2834,7 +2857,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 				if (under !== selectedTabKey) selectTab(under);
-				updateGroups((current) => splitBeside(current, anchor, tab, side));
+				updateGroups((current) => splitSessionPaneBeside(current, anchor, tab, side));
 				setSessionPaneFocus({ key: tab, under });
 			} else {
 				requireTab(tab);
