@@ -903,6 +903,19 @@ describe("queued messages", () => {
 		expect(isAbortError(failure)).toBe(true);
 	});
 
+	it("gives up on a delete at its deadline even while a read hangs", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		(client.listChatEvents as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}));
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000); });
+		await act(async () => { await deleting; });
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
 	it("deletes a queued message", async () => {
 		const { client, log } = queuedCloud(() => []);
 		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
