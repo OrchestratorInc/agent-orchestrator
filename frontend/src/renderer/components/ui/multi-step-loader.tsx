@@ -33,7 +33,7 @@ export function MultiStepLoader({
 					<li aria-current={index === activeIndex ? "step" : undefined} className="flex min-h-7 items-center gap-3 text-sm leading-5" key={step}>
 						<span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">
 							{index < activeIndex || (index === activeIndex && complete) ? (
-								<Check className="size-4 text-[#60a5fa]" data-testid="multi-step-loader-check" strokeWidth={2} />
+								<Check className="size-icon-md text-[#60a5fa]" data-testid="multi-step-loader-check" strokeWidth={2} />
 							) : (
 								<span className={cn("size-2 rounded-full", index === activeIndex ? "multi-step-loader__dot bg-[#60a5fa]" : "bg-muted-foreground/40")} data-testid={index === activeIndex ? "multi-step-loader-active-dot" : undefined} />
 							)}
@@ -48,7 +48,7 @@ export function MultiStepLoader({
 									{step}
 								</span>
 							</span>
-						) : <span className={index < activeIndex ? "text-foreground/80" : "text-muted-foreground/55"}>{step}</span>}
+						) : <span className={index < activeIndex ? "text-foreground" : "text-passive"}>{step}</span>}
 						{stepAccessories?.[index] ? <span className="-ml-2 flex">{stepAccessories[index]}</span> : null}
 					</li>
 				))}

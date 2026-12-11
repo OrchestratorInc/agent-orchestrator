@@ -44,6 +44,12 @@ export type SessionInterfaceTransition = {
 	/** Set when the transition moves the session to another subscription account. */
 	sourceAccountId?: string;
 	targetAccountId?: string;
+	/** Set (by Cloud) when the transition switches the session's agent; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	phase:
 		| "requested"
 		| "preflighting"
@@ -185,8 +191,12 @@ export async function sendConversationMessage(
 	return (await res.json()) as SendMessageResult;
 }
 
-/** Which agent the next message switches to, and on which model. */
-export type ProviderSwitchInput = { targetHarness: string; model?: string };
+/**
+ * Which agent the next message switches to, and on which model. `resumeTurnId`
+ * names the usage-limited turn a Resume hands over: the daemon puts that request
+ * in the switch's handoff note, which leaves a failed turn out otherwise.
+ */
+export type ProviderSwitchInput = { targetHarness: string; model?: string; resumeTurnId?: string };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request
@@ -206,6 +216,7 @@ export async function switchProviderAndSend(
 		body: JSON.stringify({
 			targetHarness: providerSwitch.targetHarness,
 			...(providerSwitch.model ? { model: providerSwitch.model } : {}),
+			...(providerSwitch.resumeTurnId ? { resumeTurnId: providerSwitch.resumeTurnId } : {}),
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),

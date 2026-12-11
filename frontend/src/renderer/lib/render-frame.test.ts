@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	clampRenderHeight,
 	measuredRenderHeight,
+	mediaFileName,
 	readArtifactRef,
+	readMediaRef,
+	readRenderClipboardWriteRequest,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -28,6 +31,36 @@ describe("render-frame helpers", () => {
 		expect(readRenderRef({ event: "render" as const, render: { ...ok.render, path: "https://evil.example/x" } })).toBeUndefined();
 		expect(readRenderRef({ event: "steer" as const })).toBeUndefined();
 		expect(clampRenderHeight(3)).toBe(80);
+	});
+
+	it("accepts only a well-formed media reference with a media route path", () => {
+		const ok = {
+			event: "media" as const,
+			media: {
+				id: "m1.mp4",
+				kind: "video" as const,
+				mimeType: "video/mp4",
+				title: "Login demo",
+				caption: "After fix",
+				filename: "demo.mp4",
+				bytes: 4096,
+				path: "/api/v1/sessions/p-1/media/m1.mp4",
+			},
+		};
+		expect(readMediaRef(ok)).toEqual(ok.media);
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, path: "https://evil.example/x.mp4" } })).toBeUndefined();
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, kind: "audio" as never } })).toBeUndefined();
+		expect(readMediaRef({ event: "render" as const })).toBeUndefined();
+		// A photo's pixel size is kept only as a pair of positive whole numbers.
+		expect(readMediaRef({ event: "media" as const, media: { ...ok.media, width: 600, height: 640 } })).toMatchObject({ width: 600, height: 640 });
+		for (const size of [{ width: 600 }, { width: 0, height: 640 }, { width: 600, height: -1 }, { width: 1.5, height: 2 }, { width: "600", height: 640 }]) {
+			const ref = readMediaRef({ event: "media" as const, media: { ...ok.media, ...size } as never });
+			expect(ref).toBeDefined();
+			expect(ref).not.toHaveProperty("width");
+			expect(ref).not.toHaveProperty("height");
+		}
+		expect(mediaFileName({ id: "m1.mp4", title: "Login demo.mp4", filename: "demo.mp4" })).toBe("Login demo.mp4");
+		expect(mediaFileName({ id: "m2.png", title: "Before / After", filename: "shot.png" })).toBe("Before After.png");
 	});
 
 	it("accepts only a relative artifact path and a name, and keeps only those", () => {
@@ -190,9 +223,10 @@ describe("render-frame helpers", () => {
 	});
 });
 
-const bootstrapSource = readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8");
+// The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
+const bootstrapSource = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
-function bootPage(fragment = "") {
+function bootPage(fragment = "", globals: object = {}) {
 	const location = new URL(`https://reports.example/review.html?view=chart${fragment}`);
 	const frame = document.createElement("iframe");
 	document.body.append(frame);
@@ -222,6 +256,7 @@ function bootPage(fragment = "") {
 			constructor(callback: () => void) { onResize = callback; }
 			observe(element: Element) { observed.push(element); }
 		},
+		...globals,
 	};
 	const history = { state: { retained: true }, replaceState: vi.fn() };
 	runInNewContext(bootstrapSource, { window: view, document: page, location, history, URL, URLSearchParams });
@@ -523,5 +558,192 @@ describe("render page bootstrap", () => {
 		page.resize();
 		for (const frame of page.frames.splice(0)) frame();
 		expect(page.view.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it("validates ao/clipboard-write requests", () => {
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "hello" } })).toEqual({ id: "ao-copy-1", text: "hello" });
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", method: "ao/clipboard-write", params: { text: "no id" } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: 42 } })).toBeUndefined();
+		expect(readRenderClipboardWriteRequest({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "x".repeat(1_048_577) } })).toBeUndefined();
+	});
+
+	it("falls back to host clipboard RPC when native navigator.clipboard.writeText rejects", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const postMessage = vi.fn();
+		const host = { postMessage };
+		const nativeWriteText = vi.fn().mockRejectedValue(new Error("Permissions policy blocked"));
+		const view = {
+			parent: host,
+			navigator: { clipboard: { writeText: nativeWriteText } },
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const copyPromise = view.navigator.clipboard.writeText("settings=ok");
+		await vi.waitFor(() => {
+			expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ method: "ao/clipboard-write" }), "*");
+		});
+		const call = postMessage.mock.calls.find(([message]) => (message as { method?: string }).method === "ao/clipboard-write");
+		const request = call![0] as { id: string; params: { text: string } };
+		expect(request.params.text).toBe("settings=ok");
+
+		// Echoed request (carries method, no result) must not resolve the copy promise.
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, method: "ao/clipboard-write", params: { text: "settings=ok" } } });
+		let settled = false;
+		void copyPromise.then(() => { settled = true; });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(settled).toBe(false);
+
+		windowEvents.get("message")?.({ source: host, data: { jsonrpc: "2.0", id: request.id, result: {} } });
+		await expect(copyPromise).resolves.toBeUndefined();
+		frame.remove();
+	});
+
+	it("pauses playing and late-starting media elements while the frame is parked", () => {
+		const page = bootPage();
+		const audio = page.page.createElement("audio");
+		Object.defineProperty(audio, "paused", { configurable: true, value: false });
+		const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
+		page.page.body.append(audio);
+
+		page.context({ parked: true });
+		expect(pause).toHaveBeenCalledTimes(1);
+
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+
+		page.context({ parked: false });
+		audio.dispatchEvent(new Event("play"));
+		expect(pause).toHaveBeenCalledTimes(2);
+	});
+
+	it("pauses and holds media that never joins the document while the frame is parked", async () => {
+		// Stands in for `new Audio(src)`: play()/pause() fire their events on the element only.
+		class FakeMedia extends EventTarget {
+			paused = true;
+			play() {
+				this.paused = false;
+				this.dispatchEvent(new Event("play"));
+				return Promise.resolve();
+			}
+			pause() {
+				if (this.paused) return;
+				this.paused = true;
+				this.dispatchEvent(new Event("pause"));
+			}
+		}
+		const nativePlay = vi.spyOn(FakeMedia.prototype, "play");
+		const page = bootPage("", { HTMLMediaElement: FakeMedia });
+
+		const music = new FakeMedia();
+		await music.play();
+		expect(music.paused).toBe(false);
+
+		page.context({ parked: true });
+		expect(music.paused).toBe(true);
+
+		// A sound started while parked is held, not played.
+		const effect = new FakeMedia();
+		await expect(effect.play()).resolves.toBeUndefined();
+		expect(effect.paused).toBe(true);
+		expect(nativePlay).toHaveBeenCalledTimes(1);
+
+		// A watched element that restarts without play() (controls, autoplay) is paused again.
+		music.paused = false;
+		music.dispatchEvent(new Event("play"));
+		expect(music.paused).toBe(true);
+
+		page.context({ parked: false });
+		await effect.play();
+		expect(effect.paused).toBe(false);
+		expect(nativePlay).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps AudioContext suspended across a quick unpark-park race without touching page-suspended contexts", async () => {
+		const location = new URL("https://reports.example/studio.html");
+		const frame = document.createElement("iframe");
+		document.body.append(frame);
+		const page = frame.contentDocument!;
+		page.head.innerHTML = `<style id="ao-theme">:root{}</style>`;
+		const windowEvents = new Map<string, (event: unknown) => void>();
+		const host = { postMessage: vi.fn() };
+		let resolveResume: (() => void) | undefined;
+		class FakeAudioContext {
+			state: "running" | "suspended";
+			suspendCalls = 0;
+			resumeCalls = 0;
+			constructor(initial: "running" | "suspended" = "running") {
+				this.state = initial;
+			}
+			suspend() {
+				this.suspendCalls += 1;
+				this.state = "suspended";
+				return Promise.resolve();
+			}
+			resume() {
+				this.resumeCalls += 1;
+				return new Promise<void>((resolve) => {
+					resolveResume = () => {
+						this.state = "running";
+						resolve();
+					};
+				});
+			}
+		}
+		const view: Record<string, unknown> = {
+			parent: host,
+			WeakRef,
+			AudioContext: FakeAudioContext,
+			innerWidth: 720,
+			innerHeight: 480,
+			scrollX: 0,
+			scrollY: 0,
+			scrollTo: vi.fn(),
+			addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+			requestAnimationFrame: vi.fn(),
+			setTimeout: vi.fn(() => 1),
+			clearTimeout: vi.fn(),
+		};
+		runInNewContext(bootstrapSource, { window: view, document: page, location, history: { state: null, replaceState: vi.fn() }, URL, URLSearchParams });
+
+		const WrappedAudioContext = view.AudioContext as typeof FakeAudioContext;
+		const running = new WrappedAudioContext("running");
+		const pageSuspended = new WrappedAudioContext("suspended");
+		const sendParked = (parked: boolean) => {
+			windowEvents.get("message")?.({
+				source: host,
+				data: { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { parked } },
+			});
+		};
+
+		sendParked(true);
+		expect(running.suspendCalls).toBe(1);
+		expect(pageSuspended.suspendCalls).toBe(0);
+
+		sendParked(false);
+		expect(running.resumeCalls).toBe(1);
+		expect(pageSuspended.resumeCalls).toBe(0);
+
+		// Park arrives before resume() settles.
+		sendParked(true);
+		expect(running.suspendCalls).toBe(2);
+		resolveResume?.();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(running.state).toBe("suspended");
+		expect(pageSuspended.resumeCalls).toBe(0);
+		frame.remove();
 	});
 });

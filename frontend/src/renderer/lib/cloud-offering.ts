@@ -37,6 +37,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
 export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
+/** Offering feature of a control plane where members make API keys (/orgs/{orgId}/service-keys). */
+export const SERVICE_KEYS_FEATURE = "service-keys";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a
@@ -240,7 +242,9 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-const cloudBillingQueryPrefix = ["cloud-billing"] as const;
+/** The billing summary's query key prefix; the org id follows it. */
+export const cloudBillingQueryKey = ["cloud-billing"] as const;
+const cloudBillingQueryPrefix = cloudBillingQueryKey;
 
 /**
  * The billing mode from the query cache, for code outside React (the plan

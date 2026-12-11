@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -175,6 +175,27 @@ describe("render activity", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(frame().tagName).toBe("IFRAME");
+		expect(frame().getAttribute("allow")).toBe("clipboard-write *");
+	});
+
+	it("handles guarded ao/clipboard-write requests from a framed render", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		try {
+			render(<ActivityRow activity={renderActivity()} />);
+			const inline = frame();
+			const reply = vi.spyOn(inline.contentWindow!, "postMessage");
+
+			post({ jsonrpc: "2.0", id: "ao-copy-1", method: "ao/clipboard-write", params: { text: "blocked" } }, inline.contentWindow);
+			expect(writeText).not.toHaveBeenCalled();
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-1", error: { code: -32000, message: "Clipboard write denied" } }, "*");
+
+			act(() => inline.focus());
+			post({ jsonrpc: "2.0", id: "ao-copy-2", method: "ao/clipboard-write", params: { text: "copied" } }, inline.contentWindow);
+			await waitFor(() => expect(writeText).toHaveBeenCalledWith("copied"));
+			expect(reply).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: "ao-copy-2", result: {} }, "*");
+		} finally {
+			writeText.mockRestore();
+		}
 	});
 
 	it("fits the page's reported height, clamped, and ignores other windows", () => {
@@ -278,7 +299,7 @@ describe("render activity", () => {
 		}
 	});
 
-	it("expands the page into a borderless dialog sized to it, in fullscreen display mode", async () => {
+	it("expands the page into a dialog sized to it, in fullscreen display mode", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={renderActivity()} />);
 		const inline = frame();
@@ -286,13 +307,13 @@ describe("render activity", () => {
 		const frames = await screen.findAllByTitle("Turns by day");
 		expect(frames).toHaveLength(2);
 		const expanded = frames.find((f) => f !== inline) as HTMLIFrameElement;
-		// The dialog is a reading column wide, with no border and no fixed height;
-		// the frame fits the page, up to the window, and the page centers itself.
+		// The dialog is a reading column wide in the shared dialog frame, with no
+		// fixed height; the frame fits the page, up to the window, and the page centers itself.
 		const dialog = expanded.parentElement!;
 		expect(dialog.getAttribute("role")).toBe("dialog");
+		expect(dialog).toHaveAttribute("data-dialog-surface", "frame");
 		expect(dialog.className).toContain("w-[min(64rem,calc(100vw-4rem))]");
-		expect(dialog.className).toContain("border-0");
-		expect(dialog.className).not.toMatch(/(^|\s)(border|h-\S+)(\s|$)/);
+		expect(dialog.className).not.toMatch(/(^|\s)h-\S+(\s|$)/);
 		expect(expanded.className).toContain("w-full");
 		expect(expanded.className).toContain("max-h-[calc(100svh-8rem)]");
 		expect(expanded.style.width).toBe("");
@@ -733,5 +754,130 @@ describe("artifact activity", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+});
+
+describe("InlineMedia", () => {
+	function mediaActivity(overrides: Partial<NonNullable<NonNullable<ConversationActivity["detail"]>["media"]>> = {}): ConversationActivity {
+		const media = {
+			id: "m1.png",
+			kind: "image" as const,
+			mimeType: "image/png",
+			title: "Sidebar fix",
+			caption: "Aligned icon spacing",
+			filename: "shot.png",
+			bytes: 2048,
+			path: "/api/v1/sessions/proj-1/media/m1.png",
+			...overrides,
+		};
+		return {
+			kind: "activity",
+			id: "act-media-1",
+			sequence: 8,
+			revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: media.title,
+			createdAt: "2026-10-06T10:00:00Z",
+			detail: { event: "media", media },
+		};
+	}
+
+	beforeEach(() => {
+		setApiBaseUrl("http://127.0.0.1:3001");
+	});
+
+	it("renders an inline photo with its caption and opens full size on click", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img).toHaveAttribute("src", "http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m1.png");
+		expect(screen.getByText("Aligned icon spacing")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /Sidebar fix/i }));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("requests the photo at once and holds a visible placeholder until it loads", () => {
+		const { container } = render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// Lazy loading left an unsized photo unrequested inside its clipped frame.
+		expect(img).not.toHaveAttribute("loading");
+		const figure = container.querySelector("figure[data-inline-media='image']");
+		expect(figure).toHaveAttribute("aria-busy", "true");
+		expect(container.querySelector("[data-media-loading]")).toBeInTheDocument();
+		// With no recorded size the photo still takes a fixed box, never a 0x0 dot.
+		expect(img).toHaveClass("aspect-video", "w-80");
+
+		fireEvent.load(img);
+		expect(container.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+		expect(figure).not.toHaveAttribute("aria-busy");
+		expect(img).toHaveClass("h-auto", "max-h-96");
+		expect(img).not.toHaveClass("aspect-video");
+	});
+
+	it("reserves a photo's own box from its recorded pixel size before it loads", () => {
+		render(<ActivityRow activity={mediaActivity({ width: 600, height: 640 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		// 600x640 narrowed to the 384px height cap: 600 * 384 / 640 = 360.
+		expect(img.style.width).toBe("360px");
+		expect(img.style.aspectRatio).toBe("600 / 640");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m3.png", path: "/api/v1/sessions/proj-1/media/m3.png", title: "Wide", width: 600, height: 180 })} />);
+		const wide = screen.getByRole("img", { name: "Wide" });
+		expect(wide.style.width).toBe("600px");
+		expect(wide.style.aspectRatio).toBe("600 / 180");
+
+		// A very tall, thin photo keeps a fractional width rather than rounding to none.
+		render(<ActivityRow activity={mediaActivity({ id: "m4.png", path: "/api/v1/sessions/proj-1/media/m4.png", title: "Thin", width: 1, height: 1000 })} />);
+		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
+	});
+
+	it("replaces a photo that fails to load with an error and a retry", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		fireEvent.error(screen.getByRole("img", { name: "Sidebar fix" }));
+		expect(screen.getByText(/Could not load the media/i)).toBeInTheDocument();
+		expect(screen.queryByRole("img", { name: "Sidebar fix" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Retry" }));
+		expect(screen.getByRole("img", { name: "Sidebar fix" })).toBeInTheDocument();
+		expect(screen.queryByText(/Could not load the media/i)).not.toBeInTheDocument();
+	});
+
+	it("renders an inline video without autoplay and supports saving as artifact", async () => {
+		const user = userEvent.setup();
+		const requests: Array<{ url: string; method: string; body: string }> = [];
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			requests.push({ url: req.url, method: req.method, body: await req.clone().text() });
+			return new Response(JSON.stringify({ path: "Demo.mp4", name: "Demo.mp4" }), {
+				status: 201,
+				headers: { "Content-Type": "application/json" },
+			});
+		}));
+		try {
+			render(<ActivityRow activity={mediaActivity({ id: "m2.mp4", kind: "video", mimeType: "video/mp4", title: "Demo", caption: "Flow walkthrough", path: "/api/v1/sessions/proj-1/media/m2.mp4" })} />);
+			const video = screen.getByLabelText("Demo") as HTMLVideoElement;
+			expect(video.tagName).toBe("VIDEO");
+			expect(video.getAttribute("src")).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4");
+			expect(video.autoplay).toBe(false);
+			expect(screen.getByText("Flow walkthrough")).toBeInTheDocument();
+
+			await user.click(screen.getByRole("button", { name: "Save as artifact" }));
+			await waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4/artifact");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("shows a fallback message when a remote host is disconnected", () => {
+		render(
+			<ChatImageSourceProvider sessionId="proj-1" remoteHost hostId="h_box">
+				<ActivityRow activity={mediaActivity()} />
+			</ChatImageSourceProvider>,
+		);
+		expect(screen.getByText(/Open this session on its host to see the media/i)).toBeInTheDocument();
 	});
 });

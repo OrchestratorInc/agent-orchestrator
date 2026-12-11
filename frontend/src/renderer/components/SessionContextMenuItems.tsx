@@ -4,9 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
-import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
+import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
 import { useCloudGate } from "../hooks/useCloudGate";
-import { useCloudOffering } from "../hooks/useCloudOffering";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
@@ -14,7 +13,6 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { isBotSession } from "../lib/bots";
 import { useLeaveShareSupported } from "../lib/leave-share";
-import { CLOUD_BRANCH_FEATURE } from "../lib/move-session";
 import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
@@ -45,6 +43,8 @@ export type SessionMenuOptions = {
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
+	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
+	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -53,7 +53,7 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -72,13 +72,11 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = Boolean(session && !session.cloud);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and AO Cloud, so only they read this daemon's settings.
+	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudOffering = useCloudOffering(Boolean(cloudOrgId), cloudOrgId);
-	const cloudCreator = useIsCloudSessionCreator(session?.cloud ? session : undefined);
+	const canMoveHere = useCanMoveSessionHere(session);
 	const leaveSupported = useLeaveShareSupported();
 	if (!session) return [];
 
@@ -89,17 +87,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// plane for a Cloud session. A session shared from another organization is
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
-	// A live worker on this computer can move to AO Cloud when Cloud is on.
-	// A bot's sessions run in the bot's folders on this computer and cannot move to AO Cloud.
+	// A live worker on this computer can move to Orchestrator Cloud when Cloud is on.
+	// A bot's sessions run in the bot's folders on this computer and cannot move to Orchestrator Cloud.
 	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
-	// A live worker this person started in AO Cloud can move to this computer.
-	const canMoveHere =
-		cloudEnabled &&
-		Boolean(session.cloud && !session.cloud.shared) &&
-		cloudCreator &&
-		cloudOffering.features.includes(CLOUD_BRANCH_FEATURE) &&
-		!isOrchestratorSession(session) &&
-		sessionIsActive(session);
 	const resume = () => {
 		void resumeAgentOnOpen(session.id)
 			.catch((error: unknown) => {
@@ -192,6 +182,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (session && hasLocalWorkspace) {
 		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(sessionLink(session.workspaceId, session.id)) });
 	}
+	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },

@@ -348,6 +348,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent}/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the tool servers an agent configures for itself */
+        get: operations["listAgentMCPServers"];
+        put?: never;
+        /** Declare a tool server for an agent: a URL or the command that starts it */
+        post: operations["addAgentMCPServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn an agent's tool server on or off for every session */
+        post: operations["setAgentMCPServerEnabled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a tool server the user declared for an agent */
+        post: operations["removeAgentMCPServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start the agent's own sign-in to a tool server as the default account */
+        post: operations["startAgentMCPSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report whether an open tool server sign-in still waits for the browser */
+        get: operations["getAgentMCPSignIn"];
+        put?: never;
+        post?: never;
+        /** Stop an open tool server sign-in */
+        delete: operations["cancelAgentMCPSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give an open sign-in the page the browser opened after approval */
+        post: operations["finishAgentMCPSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent}/mcp-servers/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forget the default account's sign-in to an agent's tool server */
+        post: operations["signOutAgentMCPServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent}/models": {
         parameters: {
             query?: never;
@@ -1168,6 +1289,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attention/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report whether the person is using this desktop app, holding back phone pushes while they are */
+        put: operations["reportAttention"];
+        post?: never;
+        /** End this desktop app's attention lease, as when it quits */
+        delete: operations["forgetAttention"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automations": {
         parameters: {
             query?: never;
@@ -1203,6 +1342,23 @@ export interface paths {
         head?: never;
         /** Update a recurring automation */
         patch: operations["updateAutomation"];
+        trace?: never;
+    };
+    "/api/v1/automations/{automationId}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue one manual run of an automation now */
+        post: operations["runAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/automations/{automationId}/runs": {
@@ -1495,6 +1651,23 @@ export interface paths {
         head?: never;
         /** Change a bot's name, color or settings */
         patch: operations["updateBot"];
+        trace?: never;
+    };
+    "/api/v1/bots/{botId}/objective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace a bot's objective. Rewrites the home session's OBJECTIVE.md. An agent may call it only when the user lets the bot change its objective */
+        put: operations["setBotObjective"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/bots/{botId}/repos": {
@@ -2143,6 +2316,91 @@ export interface paths {
         /** Search visible chat messages across conversations */
         get: operations["searchConversations"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the cloud suggestion requests waiting for the desktop app */
+        get: operations["listCloudSuggestionRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record what became of a cloud suggestion request */
+        post: operations["resolveCloudSuggestionRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether moving this session's work to Orchestrator Cloud would help, from the desktop app's latest view of this computer */
+        get: operations["getCloudSuggestionAdvice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the desktop app to suggest Orchestrator Cloud; it still applies every gate and cap */
+        post: operations["requestCloudSuggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/desktop/cloud-suggestions/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Report the desktop app's view of this computer and its suggestion verdicts */
+        put: operations["reportCloudSuggestionState"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2957,6 +3215,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Atomically update a project's standing worker and/or orchestrator instructions */
+        patch: operations["setProjectInstructions"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/permissions": {
         parameters: {
             query?: never;
@@ -3173,6 +3448,23 @@ export interface paths {
         put?: never;
         /** Merge a pull request (squash, merge commit, or rebase) */
         post: operations["mergePR"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prs/{id}/merge-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the signed-in account may merge a pull request past its branch's rules */
+        get: operations["getPRMergeAccess"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3780,7 +4072,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a session artifact file */
+        head: operations["headSessionArtifactFile"];
         patch?: never;
         trace?: never;
     };
@@ -3795,6 +4088,75 @@ export interface paths {
         put?: never;
         /** Register files in the session's artifact directory as its deliverables */
         post: operations["registerSessionArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy and hash one artifact file, and the files an HTML page uses, for a client publishing it as a share link */
+        post: operations["prepareArtifactSnapshot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a prepared artifact snapshot and its upload progress */
+        get: operations["getArtifactSnapshot"];
+        put?: never;
+        post?: never;
+        /** Discard a prepared artifact snapshot and stop its uploads */
+        delete: operations["discardArtifactSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hash one file of a snapshot in parts of the size its upload was started with */
+        post: operations["artifactSnapshotPartHashes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send parts of one file of a snapshot to presigned https storage URLs; carries no credential */
+        post: operations["uploadArtifactSnapshot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4379,6 +4741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/conversation/mcp/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn one of the agent's own tool servers on or off for this session's project */
+        post: operations["setSessionConversationMcpServerEnabled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation/mcp/reload": {
         parameters: {
             query?: never;
@@ -4951,7 +5330,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the device a session holds */
+        /** Get the devices a session holds (one per platform at most) */
         get: operations["getSessionDevice"];
         put?: never;
         post?: never;
@@ -5218,6 +5597,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post an agent's photo or video inline in its chat thread */
+        post: operations["publishSessionMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/media/{mediaId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Serve a posted photo or video with HTTP Range support */
+        get: operations["getSessionMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/media/{mediaId}/artifact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a posted photo or video as a session artifact */
+        post: operations["saveSessionMediaArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/memory/file": {
         parameters: {
             query?: never;
@@ -5333,6 +5763,24 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the outside bot that owns a session; events of the session also go to its webhook */
+        put: operations["putSessionOwner"];
+        post?: never;
+        /** Clear the outside bot that owns a session */
+        delete: operations["deleteSessionOwner"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5547,7 +5995,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a selected static browser preview file from the session artifact directory */
+        head: operations["headSessionPreviewArtifact"];
         patch?: never;
         trace?: never;
     };
@@ -5564,7 +6013,8 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** Read the headers of a static browser preview file from a session workspace or artifact directory */
+        head: operations["headSessionPreviewFile"];
         patch?: never;
         trace?: never;
     };
@@ -6779,6 +7229,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/report/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Price and bucket Cloud usage read from the control plane like local usage, for the usage page */
+        post: operations["getUsageCloudReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/usage/sessions": {
         parameters: {
             query?: never;
@@ -6807,6 +7274,42 @@ export interface paths {
         get: operations["listSessionMemory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show whether a notification webhook is set, and its host */
+        get: operations["getWebhook"];
+        /** Save the webhook that receives one POST per new notification */
+        put: operations["putWebhook"];
+        post?: never;
+        /** Remove the notification webhook */
+        delete: operations["deleteWebhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhook/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one test event to the webhook and report its answer */
+        post: operations["testWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6932,6 +7435,10 @@ export interface components {
         ActivateConversationBranchResponse: {
             activeBranchId: string;
         };
+        AddAgentMCPServerRequest: {
+            name: string;
+            target: string;
+        };
         AddCanvasCommentRequest: {
             element?: components["schemas"]["CanvasElementRef"];
             frameId: string;
@@ -7009,6 +7516,7 @@ export interface components {
             default: boolean;
             device: boolean;
             email?: string;
+            harness?: string;
             id: string;
             keyHint?: string;
             /** @enum {string} */
@@ -7123,6 +7631,7 @@ export interface components {
             error?: string;
             hasApiKey: boolean;
             model?: string;
+            models?: string[];
             supportsModel: boolean;
         };
         AgentInfo: {
@@ -7213,6 +7722,33 @@ export interface components {
             /** @enum {string} */
             status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
             withdrawFailed?: boolean;
+        };
+        AgentMCPServer: {
+            canRemove: boolean;
+            canSignIn: boolean;
+            canSignOut: boolean;
+            canToggle: boolean;
+            detail?: string;
+            enabled?: null | boolean;
+            name: string;
+            plugin?: string;
+            source: string;
+            status: string;
+            target: string;
+            transport: string;
+        };
+        AgentMCPServerRequest: {
+            name: string;
+        };
+        AgentMCPServersResponse: {
+            servers: components["schemas"]["AgentMCPServer"][];
+        };
+        AgentMCPSignIn: {
+            authorizationUrl: string;
+            error?: string;
+            id: string;
+            needsAddress: boolean;
+            output?: string;
         };
         AgentModelInfo: {
             /** Format: int64 */
@@ -7419,6 +7955,91 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        ArtifactSnapshot: {
+            /** @description For an HTML page, the files it uses that go beside it. */
+            files: components["schemas"]["ArtifactSnapshotFile"][];
+            /** @description The file's size and modification time when it was copied, as the desktop's share flow names a version. */
+            fingerprint: string;
+            id: string;
+            name: string;
+            /** @description The file's path in the session's artifact directory once its symlinks are followed. */
+            path: string;
+            /** Format: int64 */
+            sentBytes: number;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            /** @description For an HTML page, the files it uses that were left out. */
+            skipped: components["schemas"]["ArtifactSnapshotSkip"][];
+            /** Format: int64 */
+            totalBytes: number;
+            uploads: components["schemas"]["ArtifactSnapshotUpload"][];
+        };
+        ArtifactSnapshotFile: {
+            /** @description Its path in the session's artifact directory. */
+            artifactPath: string;
+            /** @description Where the page's link serves it, relative to its root. */
+            path: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
+        ArtifactSnapshotPart: {
+            /** @description Why the part failed. */
+            error?: string;
+            /** @description The ETag storage returned, once done. */
+            etag?: string;
+            partNumber: number;
+            /** @enum {string} */
+            state: "pending" | "sending" | "done" | "failed";
+        };
+        ArtifactSnapshotPartHash: {
+            partNumber: number;
+            sha256: string;
+        };
+        ArtifactSnapshotPartHashesRequest: {
+            /** @description Empty for the published file, else a page file's path. */
+            file?: string;
+            /**
+             * Format: int64
+             * @description The part size the upload was started with.
+             */
+            partSize: number;
+        };
+        ArtifactSnapshotPartHashesResponse: {
+            parts: components["schemas"]["ArtifactSnapshotPartHash"][];
+        };
+        ArtifactSnapshotPresignedPart: {
+            headers: {
+                [key: string]: string;
+            } | null;
+            /** @description PUT. */
+            method: string;
+            partNumber: number;
+            /** Format: int64 */
+            size: number;
+            /** @description An https storage URL that signs this part's length and SHA-256. */
+            url: string;
+        };
+        ArtifactSnapshotResponse: {
+            snapshot: components["schemas"]["ArtifactSnapshot"];
+        };
+        ArtifactSnapshotSkip: {
+            /**
+             * @description Why it was left out.
+             * @enum {string}
+             */
+            reason: "outside" | "unservable" | "missing" | "limit" | "svg_use" | "video";
+            /** @description The reference as the page writes it. */
+            reference: string;
+        };
+        ArtifactSnapshotUpload: {
+            /** @description Empty for the published file, else a page file's path. */
+            file: string;
+            /** Format: int64 */
+            partSize: number;
+            parts: components["schemas"]["ArtifactSnapshotPart"][];
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -7478,6 +8099,12 @@ export interface components {
             bytes: number;
             uploadId: string;
         };
+        AttentionNotifications: {
+            /** @description False when the desktop shows none of this daemon's notifications: its notifications are off, or this machine is muted there. */
+            enabled: boolean;
+            /** @description Notification kinds the desktop does not show, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters. */
+            mutedKinds?: string[];
+        };
         AttributionConfig: {
             disableCommitTrailer?: boolean;
             disablePRFooter?: boolean;
@@ -7534,6 +8161,9 @@ export interface components {
             /** @enum {string} */
             useCase: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
         };
+        AutomationRunEnvelope: {
+            run: components["schemas"]["AutomationRunResponse"];
+        };
         AutomationRunResponse: {
             /** Format: int64 */
             attemptCount: number;
@@ -7548,6 +8178,7 @@ export interface components {
             id: string;
             /** Format: date-time */
             leaseExpiresAt?: null | string;
+            manual?: boolean;
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
@@ -7563,6 +8194,7 @@ export interface components {
             /** Format: date-time */
             finishedAt?: null | string;
             id: string;
+            manual?: boolean;
             /** Format: date-time */
             scheduledFor: string;
             sessionId?: string;
@@ -7872,6 +8504,8 @@ export interface components {
             homeSessionId?: string;
             id: string;
             name: string;
+            /** @description The objective the bot works toward: settings.objective, or the default objective when that is empty. */
+            objective: string;
             repos: components["schemas"]["BotRepoResponse"][];
             runtime: string;
             settings: components["schemas"]["BotSettings"];
@@ -7883,6 +8517,9 @@ export interface components {
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
+            /** @description What the bot works toward, at most 8000 bytes of UTF-8 (not characters). Empty means the default objective. */
+            objective?: string;
+            objectiveEditable?: boolean;
             orchestrator?: components["schemas"]["RoleOverride"];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             /** @enum {string} */
@@ -7991,7 +8628,7 @@ export interface components {
             title?: null | string;
             /** @description Width in CSS pixels, 32-4096. */
             width?: null | number;
-            /** @description Left edge on the board. A new frame without x and y goes to the right of the others. */
+            /** @description Left edge on the board. A new frame without x and y fills a gap or grows the board into a compact grid. */
             x?: null | number;
             y?: null | number;
         };
@@ -8157,8 +8794,139 @@ export interface components {
             remoteUrl: string;
         };
         CloseSessionDeviceRequest: {
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description Also power the simulator or emulator off. */
             shutdown?: boolean;
+        };
+        CloudAdviceResponse: {
+            /** @description The desktop app reported this computer's state recently. */
+            available: boolean;
+            /** @description Why a suggestion would not show: app_not_running, unknown_session, or a gate. */
+            blockedBy?: string;
+            config?: components["schemas"]["CloudSuggestionConfig"];
+            /** @description This session's latest request and what the user did with it. */
+            lastRequest?: components["schemas"]["CloudSuggestionRequestView"];
+            /** @description Why it would help: memory_high, on_battery, many_sessions, battery_low. */
+            reasons: string[];
+            /** @description Moving this work to Orchestrator Cloud would help and a suggestion would show: run ao cloud suggest. */
+            recommend: boolean;
+            /** Format: date-time */
+            reportedAt?: string;
+            sessionId: string;
+            /** @description Rule of a suggestion about this session on screen now. */
+            showing?: string;
+            signals?: components["schemas"]["CloudSuggestionSignals"];
+            /** @description A suggestion would show if asked now. */
+            wouldShow: boolean;
+        };
+        CloudSuggestionConfig: {
+            batteryLowPct: number;
+            /** @description Cloud suggestions are on for the organization. */
+            enabled: boolean;
+            longSessionMinutes: number;
+            maxPerSession: number;
+            memoryUsedPct: number;
+            onBattery: boolean;
+            parallelSessionsMin: number;
+            requireGithubRemote: boolean;
+            snoozeDays: number;
+            /** @description The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
+            userEnabled: boolean;
+            workersMin: number;
+        };
+        CloudSuggestionOutcomeRequest: {
+            /** @description The gate that refused it, for blocked. */
+            blockedBy?: string;
+            /** @enum {string} */
+            outcome: "shown" | "accepted" | "dismissed" | "snoozed" | "blocked" | "expired";
+        };
+        CloudSuggestionRequest: {
+            /** @description Why cloud would help, in a short sentence. Shown to the user after it is cut to 140 characters and stripped of links and markup. */
+            reason: string;
+            /** @description Workers the plan starts; 0 or absent for one long task. */
+            workers?: null | number;
+        };
+        CloudSuggestionRequestView: {
+            /** @description The gate that refused it, when blocked. */
+            blockedBy?: string;
+            id: string;
+            /**
+             * @description Empty while the app has not answered.
+             * @enum {string}
+             */
+            outcome?: "shown" | "accepted" | "dismissed" | "snoozed" | "blocked" | "expired";
+            /** @description The sanitised reason. */
+            reason: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            sessionId: string;
+            workers: number;
+        };
+        CloudSuggestionRequestsResponse: {
+            requests: components["schemas"]["CloudSuggestionRequestView"][];
+        };
+        CloudSuggestionSessionState: {
+            /** @description The gate that refuses it: user_switch_off, cloud_unavailable, snoozed, session_cap, remote_host, in_cloud, no_github_remote, no_sessions. */
+            blockedBy?: string;
+            sessionId: string;
+            /** @description Rule of a suggestion about this session on screen now. */
+            showing?: string;
+            /** @description A suggestion about this session would show if an agent asked now. */
+            wouldShow: boolean;
+        };
+        CloudSuggestionSignals: {
+            /** @description Battery level, 0 to 100. */
+            batteryPct?: null | number;
+            /** @description The battery is charging. */
+            charging?: null | boolean;
+            /** @description The Cloud organization has a plan that runs cloud sessions. */
+            entitled?: null | boolean;
+            /** @description Free Orchestrator Cloud minutes left, when the organization has a free allowance. */
+            freeCloudMinutesLeft?: null | number;
+            /** @description The user keeps this Mac awake with the lid closed. */
+            lidClosedKeepAwake?: null | boolean;
+            /**
+             * @description macOS memory pressure level, when reported.
+             * @enum {string}
+             */
+            memoryPressure?: "normal" | "warn" | "critical";
+            /** @description Memory used, in percent, counted like Activity Monitor on macOS. */
+            memoryUsedPct?: null | number;
+            /** @description Running on battery power. */
+            onBattery?: null | boolean;
+            /** @description Local sessions running now. */
+            runningLocalSessions: number;
+            /** @description Signed in to Orchestrator Cloud. */
+            signedIn: boolean;
+            /** @description On battery, and running on battery counts as strain. */
+            strainBattery: boolean;
+            /** @description Memory is at or over the threshold. */
+            strainMemory: boolean;
+            /** @description This computer counts as strained: memory at or over the threshold, or on battery when that counts. */
+            strained: boolean;
+            /**
+             * @description macOS thermal state.
+             * @enum {string}
+             */
+            thermal?: "nominal" | "fair" | "serious" | "critical";
+        };
+        CloudSuggestionStateRequest: {
+            config: components["schemas"]["CloudSuggestionConfig"];
+            sessions: components["schemas"]["CloudSuggestionSessionState"][];
+            signals: components["schemas"]["CloudSuggestionSignals"];
+        };
+        CloudSuggestionSubmitResponse: {
+            /** @description Why it would not show, when it would not. */
+            blockedBy?: string;
+            request: components["schemas"]["CloudSuggestionRequestView"];
+            /** @description The app's last verdict for this session. It checks every gate again when it picks the request up. */
+            wouldShow: boolean;
         };
         CodewhaleLifecycleEvent: {
             /** Format: date-time */
@@ -8697,6 +9465,8 @@ export interface components {
         ControllersForkSessionResponse: {
             displayName: string;
             sessionId: string;
+            /** @description Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
         };
         ControllersInterruptConversationRequest: {
             turnId?: string;
@@ -8909,6 +9679,16 @@ export interface components {
             /** @description The tab's label. */
             title: string;
         };
+        ControllersPutSessionOwnerRequest: {
+            /** @description Stable id of the bot that owns the session, such as an Orchestrator Cloud API key id. */
+            id: string;
+            /** @description Name shown for the bot; cut to 60 characters. */
+            name: string;
+            /** @description Sent as a Bearer token with each event. Never returned. */
+            webhookKey?: string;
+            /** @description Where events of the sessions this bot owns are also sent. https over remote access or with a token. */
+            webhookUrl?: string;
+        };
         ControllersRemoteHostAccountTokenResponse: {
             hostId: string;
             hostKey: string;
@@ -8993,6 +9773,11 @@ export interface components {
             sessionId: string;
             title: string;
         };
+        ControllersSessionOwnerResponse: {
+            ok: boolean;
+            ownerName?: string;
+            sessionId: string;
+        };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
             artifactFiles?: components["schemas"]["SessionArtifact"][];
@@ -9037,6 +9822,7 @@ export interface components {
             needsResume: boolean;
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
+            ownerName?: string;
             parentSessionId?: string;
             /** Format: date-time */
             pinnedAt?: null | string;
@@ -9050,7 +9836,7 @@ export interface components {
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
             /** @enum {string} */
-            requestedOutput?: "artifact";
+            requestedOutput?: "artifact" | "onboarding";
             reviewerConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
@@ -9068,6 +9854,8 @@ export interface components {
             terminateOnPrMerge: boolean;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -9091,6 +9879,40 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersUsageCloudHour: {
+            /** Format: int64 */
+            cacheCreationInputTokens: number;
+            /** Format: int64 */
+            cacheReadInputTokens: number;
+            harness?: string;
+            /** Format: date-time */
+            hour: string;
+            /**
+             * Format: int64
+             * @description Uncached input.
+             */
+            inputTokens: number;
+            model: string;
+            /** Format: int64 */
+            outputTokens: number;
+            projectId?: string;
+            /** Format: int64 */
+            requests: number;
+            sessionId: string;
+            sessionTitle?: string;
+            /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+        };
+        ControllersUsageCloudReportRequest: {
+            /** @description Days to read, today included. 1 reads the last 24 hours by hour. Defaults to 7. */
+            days: number;
+            /** @description The control plane's hourly rows (GET /me/token-usage/hours). Rows outside the window are left out. */
+            hours: components["schemas"]["ControllersUsageCloudHour"][];
+            /** @description Whole windows to step back. Defaults to 0. */
+            offset?: number;
+            /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
+            timeZone?: string;
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -9396,6 +10218,8 @@ export interface components {
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
+            /** Format: int64 */
+            settledThrough?: number;
             supportsExcerpts?: boolean;
             supportsFileReferences?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
@@ -9434,6 +10258,7 @@ export interface components {
             startedAt?: null | string;
             /** @enum {string} */
             state: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
+            switchTo?: string;
             usageLimit?: components["schemas"]["ConversationUsageLimitResponse"];
         };
         ConversationTurnSettingsPayload: {
@@ -9781,6 +10606,9 @@ export interface components {
             /** @description Absolute path of the directory on the daemon host. */
             path: string;
         };
+        FinishAgentMCPSignInRequest: {
+            address: string;
+        };
         FinishConnectorSignInRequest: {
             /** @description Address the user's browser opened after approval, pasted as it is. */
             callbackUrl: string;
@@ -9978,6 +10806,11 @@ export interface components {
         InstallSessionDeviceRequest: {
             /** @description Absolute path to a .app bundle (iOS) or .apk (Android). */
             path: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         KillReviewResponse: {
             reviewerHandleId: string;
@@ -9995,6 +10828,11 @@ export interface components {
         LaunchSessionDeviceRequest: {
             /** @description Bundle identifier (iOS) or package name (Android). */
             appId: string;
+            /**
+             * @description Which of the session's devices; required when it holds one of each.
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         LinkPreviewResponse: {
             description?: string;
@@ -10191,6 +11029,7 @@ export interface components {
             pressureSource: "psi" | "available_pct" | "memorystatus";
         };
         MergePRRequest: {
+            admin?: boolean;
             allowNoChecks?: boolean;
             expectedHeadSha: string;
             /** @enum {string} */
@@ -10432,6 +11271,9 @@ export interface components {
             data: string;
             name: string;
         };
+        PRMergeAccessResponse: {
+            canMergeAsAdmin: boolean;
+        };
         PRPreviewResponse: {
             additions: number;
             author?: string;
@@ -10504,6 +11346,10 @@ export interface components {
             ok: boolean;
             url: string;
         };
+        PrepareArtifactSnapshotRequest: {
+            /** @description The file's path in the session's artifact directory, slash-separated. */
+            path: string;
+        };
         PrepareTaskResponse: {
             ok: boolean;
             taskPreparation?: string;
@@ -10511,6 +11357,11 @@ export interface components {
         PressSessionDeviceButtonRequest: {
             /** @description home, back or recents. */
             button: string;
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
         };
         PreviewServerStatusResponse: {
             configuration?: string;
@@ -10539,6 +11390,8 @@ export interface components {
             agent?: string;
             canonicalOwnerAvatarUrl?: string;
             canonicalRepo?: string;
+            /** Format: int64 */
+            canonicalRepoId?: number;
             config?: components["schemas"]["ProjectConfig"];
             defaultBranch: string;
             folderMissing: boolean;
@@ -10636,6 +11489,7 @@ export interface components {
             model?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            queueWhenBusy?: boolean;
             resumeTurnId?: string;
             targetHarness: string;
             ultracode?: boolean;
@@ -10648,6 +11502,7 @@ export interface components {
             state?: components["schemas"]["ProviderSwitchState"];
             status: string;
             stoppedTurn?: boolean;
+            switchPending?: boolean;
             warnings?: string[];
         };
         ProviderSwitchState: {
@@ -10656,6 +11511,34 @@ export interface components {
             harness: string;
             /** Format: int64 */
             latestSequence: number;
+        };
+        PublishMediaRequest: {
+            /** @description Also keep the photo or video as a session artifact. */
+            artifact?: boolean;
+            /** @description Optional caption displayed beneath the photo or video. */
+            caption?: string;
+            /** @description Base64-encoded photo or video bytes for small direct requests. Mutually exclusive with uploadId. */
+            data?: string;
+            /** @description Original file name, used as a default title and format hint. */
+            filename?: string;
+            /** @description Optional short title for the photo or video. */
+            title?: string;
+            /** @description Pending upload identifier from POST /api/v1/attachment-uploads. Preferred for streaming files of any size. */
+            uploadId?: string;
+        };
+        PublishMediaResponse: {
+            activityId: string;
+            /** @description With artifact: why the media file was not kept. The media is still posted. */
+            artifactError?: string;
+            /** @description With artifact: the absolute path of the kept media file. */
+            artifactPath?: string;
+            /** Format: int64 */
+            bytes: number;
+            /** @enum {string} */
+            kind: "image" | "video";
+            mediaId: string;
+            mimeType: string;
+            path: string;
         };
         PublishRenderRequest: {
             /** @description Also keep the page as a session artifact, a deliverable the user keeps. */
@@ -10690,6 +11573,8 @@ export interface components {
         };
         PutCanvasFramesRequest: {
             frames: components["schemas"]["CanvasFrameInput"][];
+            /** @description Ignore x and y on an entry that creates its frame, so the canvas places it. Each entry is checked against the frames present when it is applied: x and y move a frame that exists by then, including one an earlier entry of this change created. */
+            placeNew?: boolean;
         };
         PutCanvasFramesResponse: {
             canvas: components["schemas"]["CanvasResponse"];
@@ -10701,6 +11586,12 @@ export interface components {
             pat: string;
             refreshToken?: string;
             refreshTokenExpiresIn?: number;
+        };
+        PutWebhookRequest: {
+            /** @description Sent as Authorization: Bearer <key>. Never returned. */
+            key?: string;
+            /** @description https URL, or http to this computer, that receives one POST per new notification. */
+            url: string;
         };
         RecordAgentSignInResponse: {
             releasedKey?: string;
@@ -10850,6 +11741,14 @@ export interface components {
             needsGitInit: boolean;
             repoPath: string;
             requiredActions: string[];
+        };
+        ReportAttentionRequest: {
+            /** @description True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once. */
+            attended: boolean;
+            /** @description Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one. */
+            notifications?: components["schemas"]["AttentionNotifications"];
+            /** @description How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120. */
+            ttlSeconds?: number;
         };
         ReportOutputRequest: {
             /** @enum {string} */
@@ -11014,6 +11913,15 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        SaveMediaArtifactRequest: {
+            /** @description Name for the file. Characters a file system refuses are replaced. */
+            title: string;
+        };
+        SaveMediaArtifactResponse: {
+            name: string;
+            /** @description The file, relative to the session's artifact directory. */
+            path: string;
+        };
         SaveProviderKeyRequest: {
             device: boolean;
             secret?: string;
@@ -11054,6 +11962,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
         };
         SendSideQuestionRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
@@ -11127,7 +12037,10 @@ export interface components {
             transport?: "http" | "stdio";
         };
         SessionDeviceResponse: {
+            /** @description The lease asked for: of the platform named, the session's only one, or the most recently opened of two. */
             lease: null | components["schemas"]["DeviceLease"];
+            /** @description Every device the session holds (at most one per platform), oldest first. Set when reading the session's device. */
+            leases?: components["schemas"]["DeviceLease"][];
         };
         SessionHistoryResponse: {
             offset: number;
@@ -11532,6 +12445,8 @@ export interface components {
             conversationCheckpointOrigin?: "human" | "coordination";
             /** @description Opaque identity of an AO-authored semantic prompt accepted by the native agent. */
             coordinationId?: string;
+            /** @description Pull or merge request URLs the finished tool call opened (gh pr create, glab mr create). AO attaches each to the session in the background and never takes one from another active session. */
+            createdPRs?: string[];
             /** @description Provider process-kind marker (Claude's CLAUDE_CODE_ENTRYPOINT) of the process that fired the hook. */
             entrypoint?: string;
             /** @description AO hook sub-command that produced this state (e.g. post-tool-use). */
@@ -11596,11 +12511,21 @@ export interface components {
             baseUrl: string;
             /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
             model?: string;
+            /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it. */
+            models?: string[];
+        };
+        SetAgentMCPServerEnabledRequest: {
+            enabled: boolean;
+            name: string;
         };
         SetBotFolderRemoteRequest: {
             github?: components["schemas"]["BotFolderGitHubRemote"];
             path: string;
             url?: string;
+        };
+        SetBotObjectiveRequest: {
+            /** @description The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective. */
+            objective: string;
         };
         SetBrowserRemoteAccessRequest: {
             enabled: boolean;
@@ -11624,6 +12549,10 @@ export interface components {
             enabled?: null | boolean;
             value?: string;
         };
+        SetConversationMCPServerEnabledRequest: {
+            enabled: boolean;
+            server: string;
+        };
         SetConversationTitleRequest: {
             title: string;
         };
@@ -11632,6 +12561,10 @@ export interface components {
         };
         SetProjectConfigInput: {
             config: components["schemas"]["ProjectConfig"];
+        };
+        SetProjectInstructionsInput: {
+            agentRules?: null | string;
+            orchestratorRules?: null | string;
         };
         SetProjectPermissionsInput: {
             /** @enum {string} */
@@ -11674,6 +12607,11 @@ export interface components {
             sessionId: string;
         };
         SetSessionDeviceQualityRequest: {
+            /**
+             * @description Which of the session's devices (default: the only one, or the most recently opened).
+             * @enum {string}
+             */
+            platform?: "ios" | "android";
             /** @description high, balanced or low. */
             quality: string;
         };
@@ -11969,7 +12907,7 @@ export interface components {
             projectId?: string;
             prompt?: string;
             /** @enum {string} */
-            requestedOutput?: "artifact";
+            requestedOutput?: "artifact" | "onboarding";
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
@@ -12346,6 +13284,11 @@ export interface components {
             expectedFileFingerprint: string;
             path: string;
         };
+        UploadArtifactSnapshotRequest: {
+            /** @description Empty for the published file, else a page file's path. */
+            file?: string;
+            parts: components["schemas"]["ArtifactSnapshotPresignedPart"][];
+        };
         UsageHookMetadata: {
             /** @enum {string} */
             harness: "claude-code" | "codex";
@@ -12505,6 +13448,22 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
+        };
+        WebhookResponse: {
+            /** @description Whether a key is saved. */
+            hasKey: boolean;
+            /** @description The webhook URL's host. */
+            host?: string;
+            /** @description Whether a webhook is saved. */
+            set: boolean;
+        };
+        WebhookTestResponse: {
+            /** @description Why the request failed, without the URL. */
+            error?: string;
+            /** @description The receiver answered 2xx. */
+            ok: boolean;
+            /** @description The receiver's HTTP status, or 0 when it could not be reached. */
+            status: number;
         };
         WhoamiResponse: {
             grant?: components["schemas"]["AccessGrantResponse"];
@@ -14041,6 +15000,719 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAgentMCPServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMCPServersResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    addAgentMCPServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAgentMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setAgentMCPServerEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAgentMCPServerEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    removeAgentMCPServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    startAgentMCPSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMCPSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAgentMCPSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+                /** @description Open sign-in identifier. */
+                signInId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMCPSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelAgentMCPSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+                /** @description Open sign-in identifier. */
+                signInId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    finishAgentMCPSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+                /** @description Open sign-in identifier. */
+                signInId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishAgentMCPSignInRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMCPSignIn"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    signOutAgentMCPServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMCPServerRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16597,6 +18269,106 @@ export interface operations {
             };
         };
     };
+    reportAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Random id the desktop app picks per launch, 1 to 128 characters. */
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportAttentionRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    forgetAttention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Random id the desktop app picks per launch, 1 to 128 characters. */
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listAutomations: {
         parameters: {
             query?: {
@@ -16870,6 +18642,83 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    runAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Automation identifier. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRunEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17918,6 +19767,105 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setBotObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Bot identifier. */
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotObjectiveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotEnvelope"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20779,6 +22727,295 @@ export interface operations {
             };
         };
     };
+    listCloudSuggestionRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionRequestsResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveCloudSuggestionRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionRequestView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getCloudSuggestionAdvice: {
+        parameters: {
+            query?: {
+                /** @description Workers the agent is about to start; 0 or absent for one long task. */
+                workers?: null | number;
+            };
+            header?: {
+                /** @description Opaque browser capability injected into the owning AO worker. */
+                "X-AO-Browser-Capability"?: string;
+            };
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAdviceResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    requestCloudSuggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Opaque browser capability injected into the owning AO worker. */
+                "X-AO-Browser-Capability"?: string;
+            };
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSuggestionSubmitResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    reportCloudSuggestionState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudSuggestionStateRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getDesktopSessionArtifacts: {
         parameters: {
             query?: never;
@@ -20932,7 +23169,10 @@ export interface operations {
     };
     getDeviceStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on. */
+                summary?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -23217,6 +25457,60 @@ export interface operations {
             };
         };
     };
+    setProjectInstructions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectInstructionsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     forgetProjectPermissions: {
         parameters: {
             query?: never;
@@ -23978,6 +26272,50 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getPRMergeAccess: {
+        parameters: {
+            query: {
+                /** @description The pull request's URL. */
+                prUrl: string;
+            };
+            header?: never;
+            path: {
+                /** @description PR number. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRMergeAccessResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26495,6 +28833,51 @@ export interface operations {
             };
         };
     };
+    headSessionArtifactFile: {
+        parameters: {
+            query?: {
+                /** @description Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap. */
+                source?: "1" | null;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     registerSessionArtifacts: {
         parameters: {
             query?: never;
@@ -26549,6 +28932,310 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    prepareArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareArtifactSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    discardArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    artifactSnapshotPartHashes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactSnapshotPartHashesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotPartHashesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    uploadArtifactSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description The snapshot's ID, from prepareArtifactSnapshot. */
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadArtifactSnapshotRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSnapshotResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27995,6 +30682,10 @@ export interface operations {
                 afterSequence?: null | number;
                 /** @description Keep at most this many bytes of each command output: its head and tail. A cut output carries outputBytes, the full size. Omit for whole outputs. */
                 outputLimit?: null | number;
+                /** @description With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough. */
+                settledThrough?: null | number;
+                /** @description Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in sequence order. */
+                settledDigest?: null | string;
             };
             header?: never;
             path: {
@@ -28525,6 +31216,76 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setSessionConversationMcpServerEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetConversationMCPServerEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
             };
             /** @description Not Found */
             404: {
@@ -30634,7 +33395,10 @@ export interface operations {
     };
     getSessionDevice: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -30879,7 +33643,10 @@ export interface operations {
     };
     getSessionDeviceHub: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -31265,7 +34032,10 @@ export interface operations {
     };
     getSessionDeviceScreenshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which of the session's devices: ios or android. */
+                platform?: "ios" | "android";
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -31872,6 +34642,220 @@ export interface operations {
             };
         };
     };
+    publishSessionMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishMediaRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishMediaResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description Media identifier returned when the photo or video was posted. */
+                mediaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Partial Content */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Not Modified */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Requested Range Not Satisfiable */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    saveSessionMediaArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description Media identifier returned when the photo or video was posted. */
+                mediaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveMediaArtifactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveMediaArtifactResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionMemoryFile: {
         parameters: {
             query: {
@@ -32342,6 +35326,137 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putSessionOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersPutSessionOwnerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSessionOwnerResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteSessionOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersSessionOwnerResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -33579,6 +36694,48 @@ export interface operations {
             };
         };
     };
+    headSessionPreviewArtifact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getSessionPreviewFile: {
         parameters: {
             query?: {
@@ -33633,6 +36790,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+        };
+    };
+    headSessionPreviewFile: {
+        parameters: {
+            query?: {
+                /** @description File root to serve from. Defaults to the session workspace; artifact selects the session artifact directory. */
+                source?: "workspace" | "artifact";
+                /** @description When true, serve Markdown files as raw source instead of rendering them to HTML for Browser preview. */
+                raw?: boolean;
+                /** @description With source=artifact, serve this saved version of the file instead of its current content. */
+                artifactVersion?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -38031,6 +41237,57 @@ export interface operations {
             };
         };
     };
+    getUsageCloudReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUsageCloudReportRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReportResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listCompactSessionUsage: {
         parameters: {
             query?: {
@@ -38095,6 +41352,205 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    putWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    testWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTestResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

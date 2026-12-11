@@ -110,8 +110,7 @@ func ExitCode(err error) int {
 	if errors.As(err, &ee) {
 		return ee.code
 	}
-	var apiErr apiResponseError
-	if errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID") {
+	if refusedByGrant(err) {
 		return exitRefused
 	}
 	var te taskExitError
@@ -125,6 +124,11 @@ func ExitCode(err error) int {
 		return exitSchemaNewer
 	}
 	return 1
+}
+
+func refusedByGrant(err error) bool {
+	var apiErr apiResponseError
+	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN")
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these
@@ -151,6 +155,10 @@ type Deps struct {
 	// DoctorGitLabRESTBase lets tests point the doctor GitLab token probe at
 	// httptest without mutating package-global state.
 	DoctorGitLabRESTBase string
+	// DoctorGitLabHostRESTBase derives the GitLab API base for a self-managed
+	// host from AO_GITLAB_ALLOWED_HOSTS. Tests replace it to point per-host
+	// probes at httptest.
+	DoctorGitLabHostRESTBase func(host string) string
 	// OpenAIRESTBase lets tests point the Codex API key check at httptest.
 	OpenAIRESTBase string
 	Now            func() time.Time
@@ -167,25 +175,26 @@ type Deps struct {
 // DefaultDeps returns production dependencies.
 func DefaultDeps() Deps {
 	return Deps{
-		In:                    os.Stdin,
-		Out:                   os.Stdout,
-		Err:                   os.Stderr,
-		HTTPClient:            &http.Client{Timeout: 2 * time.Second},
-		Executable:            os.Executable,
-		StartProcess:          startProcess,
-		StartDetached:         startDetachedProcess,
-		ProcessAlive:          processalive.Alive,
-		PIDMayBeHidden:        pidMayBeHidden,
-		LookPath:              exec.LookPath,
-		CommandOutput:         commandOutput,
-		CommandOutputInDir:    commandOutputInDir,
-		RunInteractiveCommand: runInteractiveCommand,
-		ReadSecret:            readSecret,
-		DoctorGitHubRESTBase:  defaultDoctorGitHubRESTBase,
-		DoctorGitLabRESTBase:  defaultDoctorGitLabRESTBase,
-		OpenAIRESTBase:        defaultOpenAIRESTBase,
-		Now:                   time.Now,
-		Sleep:                 time.Sleep,
+		In:                       os.Stdin,
+		Out:                      os.Stdout,
+		Err:                      os.Stderr,
+		HTTPClient:               &http.Client{Timeout: 2 * time.Second},
+		Executable:               os.Executable,
+		StartProcess:             startProcess,
+		StartDetached:            startDetachedProcess,
+		ProcessAlive:             processalive.Alive,
+		PIDMayBeHidden:           pidMayBeHidden,
+		LookPath:                 exec.LookPath,
+		CommandOutput:            commandOutput,
+		CommandOutputInDir:       commandOutputInDir,
+		RunInteractiveCommand:    runInteractiveCommand,
+		ReadSecret:               readSecret,
+		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
+		DoctorGitLabRESTBase:     defaultDoctorGitLabRESTBase,
+		DoctorGitLabHostRESTBase: defaultDoctorGitLabHostRESTBase,
+		OpenAIRESTBase:           defaultOpenAIRESTBase,
+		Now:                      time.Now,
+		Sleep:                    time.Sleep,
 
 		ResolveAgentBinary: func(ctx context.Context, name string) (string, error) {
 			if name == "claude" {
@@ -264,6 +273,9 @@ func (d Deps) withDefaults() Deps {
 	if d.DoctorGitLabRESTBase == "" {
 		d.DoctorGitLabRESTBase = def.DoctorGitLabRESTBase
 	}
+	if d.DoctorGitLabHostRESTBase == nil {
+		d.DoctorGitLabHostRESTBase = def.DoctorGitLabHostRESTBase
+	}
 	if d.OpenAIRESTBase == "" {
 		d.OpenAIRESTBase = def.OpenAIRESTBase
 	}
@@ -278,7 +290,7 @@ func (d Deps) withDefaults() Deps {
 
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "search": true,
+	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -288,8 +300,8 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "ao",
-		Short: "Agent Orchestrator",
-		Long: "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
+		Short: "Orchestrator",
+		Long: "Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
 			"Start here:\n" +
 			"  ao setup --json                  Get this repository ready: daemon, agent, GitHub, project\n" +
 			"  ao task start \"<brief>\" --wait   Hand the project a task and confirm it started\n" +
@@ -303,7 +315,16 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			}
 			ctx.fromSession = callerSession()
 			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
-				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
+				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`, or cloud")}
+			}
+			if ctx.host != "" && os.Getenv(agentTokenEnv) != "" {
+				return exitError{code: exitRefused, err: errors.New("--host is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
+			}
+			if ctx.dryRun && ctx.onCloud() {
+				return usageError{errors.New("--dry-run is not available on Orchestrator Cloud")}
+			}
+			if cmd.Flags().Changed("org") && !ctx.onCloud() {
+				return usageError{errors.New("--org applies only with --host cloud")}
 			}
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
@@ -343,8 +364,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
+	root.AddCommand(newAppCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
+	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
+	root.AddCommand(newMediaCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
 	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
@@ -378,8 +402,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
-			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by `NAME` or ID from ao hosts, or on Orchestrator Cloud with cloud")
 			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
+			cmd.PersistentFlags().StringVar(&ctx.org, "org", "", "With --host cloud, the Orchestrator Cloud organization to use, by ID, slug or name (default: the desktop's active organization)")
 		}
 	}
 
@@ -394,6 +419,8 @@ type commandContext struct {
 	hostID      string
 	dryRun      bool
 	dry         *dryRunResult
+	cloud       *cloudAccount
+	org         string
 	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.

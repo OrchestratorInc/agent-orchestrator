@@ -39,8 +39,10 @@ export function endpointSaved(endpoint: AgentEndpointStatus | undefined): boolea
  * key is sent (Bearer or x-api-key) is not asked: the daemon tries each with
  * the endpoint on save and keeps the one it accepts. The model is not asked
  * either: the endpoint's models appear in the Models section, where one can be
- * made the default; until then the first model the endpoint lists is used. */
-export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged }: {
+ * made the default; until then the first model the endpoint lists is used.
+ * AO Cloud passes onSave and onRemove to keep the endpoint in the control
+ * plane instead of the daemon; the row is otherwise the same. */
+export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled, onToggle, onChanged, onSave, onRemove, storageNote, keyOptional = false }: {
 	agentId: string;
 	endpoint: AgentEndpointStatus;
 	hostId?: string;
@@ -48,6 +50,15 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	disabled?: boolean;
 	onToggle: () => void;
 	onChanged: () => void | Promise<void>;
+	/** Saves somewhere other than the daemon (AO Cloud). An omitted apiKey keeps the saved key. */
+	onSave?: (body: SetAgentEndpointRequest) => Promise<unknown>;
+	onRemove?: () => Promise<unknown>;
+	/** Where the key is kept, when not in the daemon's data folder. */
+	storageNote?: string;
+	/** The endpoint may run without a key (AO Cloud takes a keyless endpoint).
+	 * Only while none is saved: a saved key is kept, or entered again for a
+	 * new host, as without this. */
+	keyOptional?: boolean;
 }) {
 	const { t } = useTranslation();
 	const id = useId();
@@ -76,7 +87,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	// port needs the key entered again, so it is never sent anywhere else.
 	const newHost = Boolean(endpoint.baseUrl) && baseUrl.trim() !== "" && endpointOrigin(baseUrl) !== endpointOrigin(endpoint.baseUrl);
 	const keepsKey = endpoint.hasApiKey && !unusable && !newHost;
-	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "") && !locked;
+	const canSave = baseUrl.trim() !== "" && (keepsKey || apiKey.trim() !== "" || (keyOptional && !endpoint.hasApiKey)) && !locked;
 
 	const save = async () => {
 		if (!canSave) return;
@@ -85,7 +96,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 		if (apiKey.trim()) body.apiKey = apiKey.trim();
 		setPending("save");
 		try {
-			await setAgentEndpoint(agentId, body, hostId);
+			await (onSave ? onSave(body) : setAgentEndpoint(agentId, body, hostId));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : t("settings.harness.endpoint.saveFailed"));
 			setPending(null);
@@ -100,7 +111,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 		setError("");
 		setPending("remove");
 		try {
-			await clearAgentEndpoint(agentId, hostId);
+			await (onRemove ? onRemove() : clearAgentEndpoint(agentId, hostId));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : t("settings.harness.endpoint.removeFailed"));
 			setPending(null);
@@ -129,12 +140,12 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 
 	return <div data-custom-endpoint-method="">
-		<Pressable aria-label={label} aria-expanded={open} aria-describedby={id + "-status"} data-login-method="" disabled={locked} onClick={onToggle} className="group/method relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
-			<Globe className="size-3.5 shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
+		<Pressable aria-label={label} aria-expanded={open} aria-describedby={id + "-status"} data-login-method="" disabled={locked} onClick={onToggle} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
+			<Globe className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
 			<span className="min-w-0 flex-1 truncate text-control leading-5 text-settings-label">{label}</span>
 			<span id={id + "-status"} className={unusable ? "shrink-0 truncate text-xs leading-4 text-error" : "shrink-0 truncate text-xs leading-4 text-settings-muted"}>{trailing}</span>
-			{busy ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
-				: <ChevronDown className="size-3.5 shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
+			{busy ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+				: <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />}
 		</Pressable>
 		{open ? <div ref={rowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={onFieldKeyDown}>
 			{unusable ? <KeyWarning className="col-start-2">{t("settings.harness.endpoint.unusableSummary")}</KeyWarning> : null}
@@ -149,7 +160,7 @@ export function CustomEndpointMethod({ agentId, endpoint, hostId, open, disabled
 				</Button>
 			</div>
 			{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}
-			<p className="col-start-2 text-xs leading-4 text-settings-muted">{t("settings.harness.endpoint.storageNote")}</p>
+			<p className="col-start-2 text-xs leading-4 text-settings-muted">{storageNote ?? t("settings.harness.endpoint.storageNote")}</p>
 			{saved ? <div className="col-start-2 flex justify-end">
 				<Button type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void remove()}>
 					{pending === "remove" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}

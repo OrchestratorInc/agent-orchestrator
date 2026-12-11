@@ -13,6 +13,8 @@ import { cn } from "../../lib/utils";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { CloudSuggestionsSettingRow } from "../cloud-suggestions/CloudSuggestionsSettingRow";
+import { NudgeTipsSettingRow } from "../nudges/Nudges";
 
 /** A menu value naming one of the org's own compute connections (built-in providers are their own names). */
 const CONNECTION = "connection:";
@@ -35,11 +37,12 @@ export function DefaultCloudSandboxRow() {
 }
 
 /**
- * The row in its own Cloud section of General settings, for every signed-in
- * cloud user (not only Developer Mode), so admins can reach the choice. It
- * appears only when the org has a sandbox to choose: another provider, or one
- * of its own compute connections. An org on a single provider with none (a
- * Coder customer, say) sees no new section, heading included.
+ * The Cloud section of General settings, whenever Cloud is on: the switch for
+ * cloud suggestions, and for every signed-in cloud user (not only Developer
+ * Mode) the org's default sandbox, so admins can reach the choice. The
+ * sandbox row appears only when the org has a sandbox to choose: another
+ * provider, or one of its own compute connections. An org on a single
+ * provider with none (a Coder customer, say) sees the switch alone.
  */
 export function DefaultCloudSandboxSection() {
 	const { cloudEnabled } = useCloudGate();
@@ -65,10 +68,12 @@ function DefaultCloudSandboxSectionInner() {
 	const { t } = useTranslation();
 	const offering = useCloudOffering();
 	const { connections } = useDefaultConnections(offering);
-	if ((!offering.offersProviderChoice && connections.length === 0) || !offering.org?.id) return null;
+	const sandboxChoice = (offering.offersProviderChoice || connections.length > 0) && Boolean(offering.org?.id);
 	return (
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
-			<DefaultCloudSandboxRowInner />
+			{sandboxChoice ? <DefaultCloudSandboxRowInner /> : null}
+			<CloudSuggestionsSettingRow />
+			<NudgeTipsSettingRow />
 		</SettingsSection>
 	);
 }

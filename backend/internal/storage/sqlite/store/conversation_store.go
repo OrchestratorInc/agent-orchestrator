@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -103,22 +103,22 @@ func (s *Store) CreateReviewConversation(ctx context.Context, id, reviewID strin
 	if err := s.inTx(ctx, "insert reviewer conversation", func(q *gen.Queries) error {
 		review, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
-			return fmt.Errorf("select reviewer %s: %w", reviewID, err)
+			return errors.Errorf("select reviewer %s: %w", reviewID, err)
 		}
 		if review.SessionID != session || review.ProjectID != project {
-			return fmt.Errorf("reviewer %s is not the current chat owner", reviewID)
+			return errors.Errorf("reviewer %s is not the current chat owner", reviewID)
 		}
 		mode := string(domain.ReviewerInterfaceChat)
 		if n, err := q.SetReviewInterfaceMode(ctx, gen.SetReviewInterfaceModeParams{InterfaceMode: mode, Column2: mode, Column3: mode, Column4: mode, UpdatedAt: now, ID: reviewID}); err != nil {
 			return err
 		} else if n != 1 {
-			return fmt.Errorf("reviewer %s is not the current chat owner", reviewID)
+			return errors.Errorf("reviewer %s is not the current chat owner", reviewID)
 		}
 		if existing, err := q.SelectConversationByReview(ctx, nullableString(reviewID)); err == nil {
 			conversation = conversationToDomain(existing)
 			return nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("select conversation for review %s: %w", reviewID, err)
+			return errors.Errorf("select conversation for review %s: %w", reviewID, err)
 		}
 		if err := q.InsertReviewConversation(ctx, gen.InsertReviewConversationParams{
 			ID: id, ProjectID: optionalProjectID(project), ReviewID: nullableString(reviewID), CurrentReviewID: nullableString(reviewID),
@@ -135,7 +135,7 @@ func (s *Store) CreateReviewConversation(ctx context.Context, id, reviewID strin
 		conversation = domain.ConversationRecord{ID: id, Scope: domain.ConversationScopeReview, ProjectID: project, ReviewID: reviewID, SessionID: session, ActiveBranchID: rootBranchID, CreatedAt: now, UpdatedAt: now}
 		return nil
 	}); err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("insert reviewer conversation %s: %w", reviewID, err)
+		return domain.ConversationRecord{}, errors.Errorf("insert reviewer conversation %s: %w", reviewID, err)
 	}
 	return conversation, nil
 }
@@ -199,7 +199,7 @@ func (s *Store) createConversation(
 		if existing, err := s.qw.SelectProjectConversation(ctx, optionalProjectID(options.project)); err == nil {
 			if options.preserveOwner {
 				if existing.CurrentSessionID == nil || *existing.CurrentSessionID != options.session {
-					return domain.ConversationRecord{}, fmt.Errorf("project conversation %s is no longer owned by session %s", existing.ID, options.session)
+					return domain.ConversationRecord{}, errors.Errorf("project conversation %s is no longer owned by session %s", existing.ID, options.session)
 				}
 				return conversationToDomain(existing), nil
 			}
@@ -213,7 +213,7 @@ func (s *Store) createConversation(
 					UpdatedAt:        options.now,
 					ID:               existing.ID,
 				}); err != nil {
-					return fmt.Errorf("bind project conversation %s to %s: %w", existing.ID, options.session, err)
+					return errors.Errorf("bind project conversation %s to %s: %w", existing.ID, options.session, err)
 				}
 				if existing.CurrentSessionID == nil || *existing.CurrentSessionID != options.session {
 					// The previous owner's reserved provider id dies with that owner.
@@ -223,7 +223,7 @@ func (s *Store) createConversation(
 						SessionID:       &options.session,
 						ProviderScopeID: uuid.NewString(),
 					}); err != nil {
-						return fmt.Errorf("release untouched provider of project conversation %s: %w", existing.ID, err)
+						return errors.Errorf("release untouched provider of project conversation %s: %w", existing.ID, err)
 					}
 				}
 				if options.contextReset == nil ||
@@ -249,14 +249,14 @@ func (s *Store) createConversation(
 					})
 				}
 				if !errors.Is(lookupErr, sql.ErrNoRows) {
-					return fmt.Errorf("lookup reset boundary %s: %w", reset.ProviderItemID, lookupErr)
+					return errors.Errorf("lookup reset boundary %s: %w", reset.ProviderItemID, lookupErr)
 				}
 				sequence, seqErr := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 					UpdatedAt: options.now,
 					ID:        existing.ID,
 				})
 				if seqErr != nil {
-					return fmt.Errorf("allocate reset boundary sequence: %w", seqErr)
+					return errors.Errorf("allocate reset boundary sequence: %w", seqErr)
 				}
 				existing.LatestSequence = sequence
 				return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
@@ -295,14 +295,14 @@ func (s *Store) createConversation(
 			existing.UpdatedAt = options.now
 			return conversationToDomain(existing), nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return domain.ConversationRecord{}, fmt.Errorf("select project conversation for %s: %w", options.project, err)
+			return domain.ConversationRecord{}, errors.Errorf("select project conversation for %s: %w", options.project, err)
 		}
 	} else {
 		scope = domain.ConversationScopeSession
 		if existing, err := s.qw.SelectConversationBySession(ctx, &options.session); err == nil {
 			return conversationToDomain(existing), nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return domain.ConversationRecord{}, fmt.Errorf("select conversation for %s: %w", options.session, err)
+			return domain.ConversationRecord{}, errors.Errorf("select conversation for %s: %w", options.session, err)
 		}
 	}
 
@@ -315,7 +315,7 @@ func (s *Store) createConversation(
 	err := s.inTx(ctx, "insert conversation", func(q *gen.Queries) error {
 		owner, getErr := q.GetSession(ctx, options.session)
 		if getErr != nil {
-			return fmt.Errorf("select controller session %s: %w", options.session, getErr)
+			return errors.Errorf("select controller session %s: %w", options.session, getErr)
 		}
 		if insertErr := q.InsertConversation(ctx, gen.InsertConversationParams{
 			ID:               options.id,
@@ -354,7 +354,7 @@ func (s *Store) createConversation(
 		return adoptErr
 	})
 	if err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("insert conversation %s: %w", options.id, err)
+		return domain.ConversationRecord{}, errors.Errorf("insert conversation %s: %w", options.id, err)
 	}
 
 	return domain.ConversationRecord{
@@ -384,12 +384,12 @@ func adoptProvisioningQueue(
 ) (int64, error) {
 	target, err := q.SelectConversationByID(ctx, targetID)
 	if err != nil {
-		return 0, fmt.Errorf("select adopting conversation %s: %w", targetID, err)
+		return 0, errors.Errorf("select adopting conversation %s: %w", targetID, err)
 	}
 	sources, err := q.SelectProvisioningConversationsForSession(ctx,
 		gen.SelectProvisioningConversationsForSessionParams{CurrentSessionID: &session, ID: targetID})
 	if err != nil {
-		return 0, fmt.Errorf("select provisioning conversations for %s: %w", session, err)
+		return 0, errors.Errorf("select provisioning conversations for %s: %w", session, err)
 	}
 	latest := target.LatestSequence
 	for _, source := range sources {
@@ -399,27 +399,27 @@ func adoptProvisioningQueue(
 		if err := q.MoveConversationTurns(ctx, gen.MoveConversationTurnsParams{
 			TargetID: targetID, BranchID: target.ActiveBranchID, SourceID: source.ID,
 		}); err != nil {
-			return 0, fmt.Errorf("move turns from %s: %w", source.ID, err)
+			return 0, errors.Errorf("move turns from %s: %w", source.ID, err)
 		}
 		if err := q.MoveConversationMessages(ctx, gen.MoveConversationMessagesParams{
 			TargetID: targetID, BranchID: target.ActiveBranchID, SequenceOffset: latest, SourceID: source.ID,
 		}); err != nil {
-			return 0, fmt.Errorf("move messages from %s: %w", source.ID, err)
+			return 0, errors.Errorf("move messages from %s: %w", source.ID, err)
 		}
 		if err := q.MoveConversationActivities(ctx, gen.MoveConversationActivitiesParams{
 			TargetID: targetID, BranchID: target.ActiveBranchID, SequenceOffset: latest, SourceID: source.ID,
 		}); err != nil {
-			return 0, fmt.Errorf("move activities from %s: %w", source.ID, err)
+			return 0, errors.Errorf("move activities from %s: %w", source.ID, err)
 		}
 		if err := q.MoveConversationQueuedEditDeliveries(ctx, gen.MoveConversationQueuedEditDeliveriesParams{
 			TargetID: targetID, SourceID: source.ID,
 		}); err != nil {
-			return 0, fmt.Errorf("move queued edit receipts from %s: %w", source.ID, err)
+			return 0, errors.Errorf("move queued edit receipts from %s: %w", source.ID, err)
 		}
 		if err := q.AdvanceConversationSequence(ctx, gen.AdvanceConversationSequenceParams{
 			LatestSequence: source.LatestSequence, UpdatedAt: now, ID: targetID,
 		}); err != nil {
-			return 0, fmt.Errorf("advance sequence of %s: %w", targetID, err)
+			return 0, errors.Errorf("advance sequence of %s: %w", targetID, err)
 		}
 		latest += source.LatestSequence
 		// Only a turn whose prompt already reached the target stays behind. Settle
@@ -427,12 +427,12 @@ func adoptProvisioningQueue(
 		if _, err := q.CancelAllQueuedConversationTurns(ctx, gen.CancelAllQueuedConversationTurnsParams{
 			CompletedAt: timeToNullTime(now), ConversationID: source.ID,
 		}); err != nil {
-			return 0, fmt.Errorf("settle duplicate turns in %s: %w", source.ID, err)
+			return 0, errors.Errorf("settle duplicate turns in %s: %w", source.ID, err)
 		}
 		if err := q.DetachSessionConversation(ctx, gen.DetachSessionConversationParams{
 			UpdatedAt: now, ID: source.ID, CurrentSessionID: &session,
 		}); err != nil {
-			return 0, fmt.Errorf("detach provisioning conversation %s: %w", source.ID, err)
+			return 0, errors.Errorf("detach provisioning conversation %s: %w", source.ID, err)
 		}
 	}
 	return latest, nil
@@ -444,7 +444,7 @@ func adoptProvisioningQueue(
 func retargetExcerptReferences(ctx context.Context, q *gen.Queries, sourceID, targetID string) error {
 	rows, err := q.SelectConversationDeliveryContent(ctx, sourceID)
 	if err != nil {
-		return fmt.Errorf("select delivery content in %s: %w", sourceID, err)
+		return errors.Errorf("select delivery content in %s: %w", sourceID, err)
 	}
 	for _, row := range rows {
 		var content []ports.ChatContent
@@ -464,12 +464,12 @@ func retargetExcerptReferences(ctx context.Context, q *gen.Queries, sourceID, ta
 		}
 		encoded, err := json.Marshal(content)
 		if err != nil {
-			return fmt.Errorf("encode delivery content of %s: %w", row.ID, err)
+			return errors.Errorf("encode delivery content of %s: %w", row.ID, err)
 		}
 		if err := q.SetConversationMessageDeliveryContent(ctx, gen.SetConversationMessageDeliveryContentParams{
 			DeliveryContentJson: string(encoded), ID: row.ID,
 		}); err != nil {
-			return fmt.Errorf("retarget excerpts of %s: %w", row.ID, err)
+			return errors.Errorf("retarget excerpts of %s: %w", row.ID, err)
 		}
 	}
 	return nil
@@ -499,10 +499,10 @@ func insertConversationBranchTx(
 ) error {
 	conversation, err := q.SelectConversationByID(ctx, branch.ConversationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: conversation %s", domain.ErrNoConversationBranch, branch.ConversationID)
+		return errors.Errorf("%w: conversation %s", domain.ErrNoConversationBranch, branch.ConversationID)
 	}
 	if err != nil {
-		return fmt.Errorf("select conversation %s: %w", branch.ConversationID, err)
+		return errors.Errorf("select conversation %s: %w", branch.ConversationID, err)
 	}
 	if branch.SessionID == "" && conversation.CurrentSessionID != nil {
 		branch.SessionID = *conversation.CurrentSessionID
@@ -512,7 +512,7 @@ func insertConversationBranchTx(
 			ConversationID: branch.ConversationID,
 			BranchID:       branch.ParentBranchID,
 		}); err != nil {
-			return fmt.Errorf("parent branch %s is not in conversation %s: %w",
+			return errors.Errorf("parent branch %s is not in conversation %s: %w",
 				branch.ParentBranchID, branch.ConversationID, err)
 		}
 	}
@@ -529,7 +529,7 @@ func insertConversationBranchTx(
 			if turnErr == nil {
 				turnErr = ErrConversationTurnNotFound
 			}
-			return fmt.Errorf("%s turn %s is not in conversation %s: %w",
+			return errors.Errorf("%s turn %s is not in conversation %s: %w",
 				label, turnID, branch.ConversationID, turnErr)
 		}
 	}
@@ -554,7 +554,7 @@ func insertConversationBranchTx(
 		CreatedAt:              now,
 		HandoffNote:            branch.HandoffNote,
 	}); err != nil {
-		return fmt.Errorf("insert conversation branch %s: %w", branch.ID, err)
+		return errors.Errorf("insert conversation branch %s: %w", branch.ID, err)
 	}
 	return nil
 }
@@ -583,10 +583,10 @@ func (s *Store) CreateAndActivateConversationBranch(
 			ID:                     sessionID,
 		})
 		if err != nil {
-			return fmt.Errorf("move session controller: %w", err)
+			return errors.Errorf("move session controller: %w", err)
 		}
 		if sessionRows != 1 {
-			return fmt.Errorf("move session controller: live chat session %s not found", sessionID)
+			return errors.Errorf("move session controller: live chat session %s not found", sessionID)
 		}
 		return nil
 	})
@@ -606,37 +606,37 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 			ProviderConversationID: branch.ProviderConversationID, ControllerGeneration: generation, UpdatedAt: rec.UpdatedAt, ID: rec.ID,
 		})
 		if err != nil {
-			return fmt.Errorf("move session controller: %w", err)
+			return errors.Errorf("move session controller: %w", err)
 		} else if sessionRows != 1 {
-			return fmt.Errorf("move session controller: live chat session %s not found", rec.ID)
+			return errors.Errorf("move session controller: live chat session %s not found", rec.ID)
 		}
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
-			return fmt.Errorf("update switched session: %w", err)
+			return errors.Errorf("update switched session: %w", err)
 		}
 		if err := syncOrchestratorDefaults(ctx, q, rec.ID, settings.Model); err != nil {
-			return fmt.Errorf("save switched orchestrator defaults: %w", err)
+			return errors.Errorf("save switched orchestrator defaults: %w", err)
 		}
 		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
 			Model: nullableString(settings.Model), ReasoningEffort: nullableString(settings.ReasoningEffort),
 			ApprovalMode: nullableString(string(settings.ApprovalMode)), OpencodeMode: settings.OpenCodeMode,
 			AutoCompactWindow: settings.AutoCompactWindow, UpdatedAt: rec.UpdatedAt, ID: branch.ConversationID,
 		}); err != nil {
-			return fmt.Errorf("save switched conversation settings: %w", err)
+			return errors.Errorf("save switched conversation settings: %w", err)
 		}
 		if err := q.UpdateConversationModelReroute(ctx, gen.UpdateConversationModelRerouteParams{
 			ModelRerouteJson: sql.NullString{}, UpdatedAt: rec.UpdatedAt, ID: branch.ConversationID,
 		}); err != nil {
-			return fmt.Errorf("clear switched conversation model reroute: %w", err)
+			return errors.Errorf("clear switched conversation model reroute: %w", err)
 		}
 		// The old provider's view of its thread says nothing about the new one.
 		if err := q.UpdateConversationThreadState(ctx, gen.UpdateConversationThreadStateParams{
 			ThreadStateJson: sql.NullString{}, ID: branch.ConversationID,
 		}); err != nil {
-			return fmt.Errorf("clear switched conversation thread state: %w", err)
+			return errors.Errorf("clear switched conversation thread state: %w", err)
 		}
 		sequence, err := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{UpdatedAt: rec.UpdatedAt, ID: branch.ConversationID})
 		if err != nil {
-			return fmt.Errorf("allocate provider switch activity sequence: %w", err)
+			return errors.Errorf("allocate provider switch activity sequence: %w", err)
 		}
 		if err := q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
 			ID: activity.ID, ConversationID: branch.ConversationID, Sequence: sequence,
@@ -652,7 +652,7 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err := q.MarkQueuedTurnsReleasedAfter(ctx, gen.MarkQueuedTurnsReleasedAfterParams{
 			Sequence: sql.NullInt64{Int64: sequence, Valid: true}, ConversationID: branch.ConversationID,
 		}); err != nil {
-			return fmt.Errorf("mark queued turns released after provider switch: %w", err)
+			return errors.Errorf("mark queued turns released after provider switch: %w", err)
 		}
 		return nil
 	})
@@ -682,10 +682,10 @@ func (s *Store) CreateAndActivateReviewConversationBranch(
 			ID:                     reviewID,
 		})
 		if err != nil {
-			return fmt.Errorf("move reviewer controller: %w", err)
+			return errors.Errorf("move reviewer controller: %w", err)
 		}
 		if reviewRows != 1 {
-			return fmt.Errorf("move reviewer controller: chat review %s not found", reviewID)
+			return errors.Errorf("move reviewer controller: chat review %s not found", reviewID)
 		}
 		return nil
 	})
@@ -701,10 +701,10 @@ func insertAndActivateConversationBranchTx(ctx context.Context, q *gen.Queries, 
 		ID:             branch.ConversationID,
 	})
 	if err != nil {
-		return fmt.Errorf("move conversation head: %w", err)
+		return errors.Errorf("move conversation head: %w", err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("move conversation head: conversation %s not found", branch.ConversationID)
+		return errors.Errorf("move conversation head: conversation %s not found", branch.ConversationID)
 	}
 	// An edited branch's path drops the copies written after its fork.
 	return reconcileSpanningPlans(ctx, q, branch.ConversationID, now)
@@ -760,10 +760,10 @@ func (s *Store) commitChatSpawn(
 	return s.inTxDB(ctx, "commit Chat spawn", func(q *gen.Queries, db gen.DBTX) error {
 		owner, err := q.GetSession(ctx, rec.ID)
 		if err != nil {
-			return fmt.Errorf("select Chat session %s: %w", rec.ID, err)
+			return errors.Errorf("select Chat session %s: %w", rec.ID, err)
 		}
 		if domain.NormalizeSessionMode(owner.SessionMode) != domain.SessionModeChat {
-			return fmt.Errorf("session %s is not in Chat mode", rec.ID)
+			return errors.Errorf("session %s is not in Chat mode", rec.ID)
 		}
 		if handoff != nil && (handoff.BoundaryID != branch.ID || handoff.ConversationID != branch.ConversationID ||
 			handoff.PreviousBranchID != branch.ParentBranchID ||
@@ -772,7 +772,7 @@ func (s *Store) commitChatSpawn(
 		}
 		conversation, err := q.SelectConversationByID(ctx, branch.ConversationID)
 		if err != nil {
-			return fmt.Errorf("select conversation %s: %w", branch.ConversationID, err)
+			return errors.Errorf("select conversation %s: %w", branch.ConversationID, err)
 		}
 		expectedSession := rec.ID
 		if handoff != nil {
@@ -782,11 +782,11 @@ func (s *Store) commitChatSpawn(
 			}
 		}
 		if conversation.CurrentSessionID == nil || *conversation.CurrentSessionID != expectedSession {
-			return fmt.Errorf("conversation %s is no longer owned by session %s",
+			return errors.Errorf("conversation %s is no longer owned by session %s",
 				branch.ConversationID, rec.ID)
 		}
 		if conversation.ActiveBranchID != branch.ParentBranchID {
-			return fmt.Errorf("conversation %s active branch changed from %s to %s",
+			return errors.Errorf("conversation %s active branch changed from %s to %s",
 				branch.ConversationID, branch.ParentBranchID, conversation.ActiveBranchID)
 		}
 		if expectedSession != rec.ID {
@@ -822,10 +822,10 @@ func (s *Store) commitChatSpawn(
 			ID:             branch.ConversationID,
 		})
 		if err != nil {
-			return fmt.Errorf("move conversation head: %w", err)
+			return errors.Errorf("move conversation head: %w", err)
 		}
 		if rows != 1 {
-			return fmt.Errorf("move conversation head: conversation %s not found", branch.ConversationID)
+			return errors.Errorf("move conversation head: conversation %s not found", branch.ConversationID)
 		}
 		if err := moveUndispatchedIntakeTx(ctx, q, rec.ID, branch); err != nil {
 			return err
@@ -840,18 +840,18 @@ func (s *Store) commitChatSpawn(
 				ID:                   rec.ID,
 			})
 			if err != nil {
-				return fmt.Errorf("stage Chat controller generation: %w", err)
+				return errors.Errorf("stage Chat controller generation: %w", err)
 			}
 			if rows != 1 {
-				return fmt.Errorf("stage Chat controller generation: Chat session %s not found", rec.ID)
+				return errors.Errorf("stage Chat controller generation: Chat session %s not found", rec.ID)
 			}
 			txCtx := projectionContext(ctx, q, db)
 			if err := prepare(txCtx); err != nil {
-				return fmt.Errorf("project native provider history: %w", err)
+				return errors.Errorf("project native provider history: %w", err)
 			}
 		}
 		if err := updateSessionRow(ctx, q, rec); err != nil {
-			return fmt.Errorf("commit Chat session owner: %w", err)
+			return errors.Errorf("commit Chat session owner: %w", err)
 		}
 		return nil
 	})
@@ -865,17 +865,17 @@ func moveUndispatchedIntakeTx(ctx context.Context, q *gen.Queries, session domai
 	if err := q.MoveUndispatchedTurnMessagesToBranch(ctx, gen.MoveUndispatchedTurnMessagesToBranchParams{
 		BranchID: branch.ID, ConversationID: branch.ConversationID, ParentBranchID: branch.ParentBranchID, SessionID: session,
 	}); err != nil {
-		return fmt.Errorf("move undispatched intake messages: %w", err)
+		return errors.Errorf("move undispatched intake messages: %w", err)
 	}
 	if err := q.MoveUndispatchedTurnActivitiesToBranch(ctx, gen.MoveUndispatchedTurnActivitiesToBranchParams{
 		BranchID: branch.ID, ConversationID: branch.ConversationID, ParentBranchID: branch.ParentBranchID, SessionID: session,
 	}); err != nil {
-		return fmt.Errorf("move undispatched intake activities: %w", err)
+		return errors.Errorf("move undispatched intake activities: %w", err)
 	}
 	if err := q.MoveUndispatchedTurnsToBranch(ctx, gen.MoveUndispatchedTurnsToBranchParams{
 		BranchID: branch.ID, ConversationID: branch.ConversationID, ParentBranchID: branch.ParentBranchID, SessionID: session,
 	}); err != nil {
-		return fmt.Errorf("move undispatched intake turns: %w", err)
+		return errors.Errorf("move undispatched intake turns: %w", err)
 	}
 	return nil
 }
@@ -890,10 +890,10 @@ func (s *Store) ConversationBranch(
 		BranchID:       branchID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ConversationBranch{}, fmt.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
+		return domain.ConversationBranch{}, errors.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
 	}
 	if err != nil {
-		return domain.ConversationBranch{}, fmt.Errorf("select conversation branch %s: %w", branchID, err)
+		return domain.ConversationBranch{}, errors.Errorf("select conversation branch %s: %w", branchID, err)
 	}
 	return conversationBranchToDomain(row), nil
 }
@@ -906,7 +906,7 @@ func (s *Store) ConversationBranches(
 ) ([]domain.ConversationBranch, error) {
 	rows, err := s.qr.SelectConversationBranches(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("select conversation branches for %s: %w", conversationID, err)
+		return nil, errors.Errorf("select conversation branches for %s: %w", conversationID, err)
 	}
 	branches := make([]domain.ConversationBranch, 0, len(rows))
 	for _, row := range rows {
@@ -926,10 +926,10 @@ func (s *Store) ConversationEditAnchor(
 		ReplacedTurnID: nullableString(replacedTurnID),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ConversationEditAnchor{}, fmt.Errorf("%w: %s", ErrConversationTurnNotFound, replacedTurnID)
+		return domain.ConversationEditAnchor{}, errors.Errorf("%w: %s", ErrConversationTurnNotFound, replacedTurnID)
 	}
 	if err != nil {
-		return domain.ConversationEditAnchor{}, fmt.Errorf("select conversation edit anchor %s: %w", replacedTurnID, err)
+		return domain.ConversationEditAnchor{}, errors.Errorf("select conversation edit anchor %s: %w", replacedTurnID, err)
 	}
 	return domain.ConversationEditAnchor{
 		ConversationID:              row.ConversationID,
@@ -958,10 +958,10 @@ func (s *Store) UpdateConversationBranchReplacement(
 			BranchID:          branchID,
 		})
 	if err != nil {
-		return fmt.Errorf("update conversation branch %s replacement: %w", branchID, err)
+		return errors.Errorf("update conversation branch %s replacement: %w", branchID, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
+		return errors.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
 	}
 	return nil
 }
@@ -989,17 +989,17 @@ func (s *Store) RepairIncompleteConversationEdit(
 	err = s.inTx(ctx, "repair incomplete conversation edit", func(q *gen.Queries) error {
 		conversation, selectErr := q.SelectConversationByID(ctx, conversationID)
 		if selectErr != nil {
-			return fmt.Errorf("select conversation %s: %w", conversationID, selectErr)
+			return errors.Errorf("select conversation %s: %w", conversationID, selectErr)
 		}
 		if conversation.CurrentSessionID == nil || *conversation.CurrentSessionID != sessionID {
-			return fmt.Errorf("conversation %s is not controlled by session %s", conversationID, sessionID)
+			return errors.Errorf("conversation %s is not controlled by session %s", conversationID, sessionID)
 		}
 		activeRow, selectErr := q.SelectConversationBranch(ctx, gen.SelectConversationBranchParams{
 			ConversationID: conversationID,
 			BranchID:       conversation.ActiveBranchID,
 		})
 		if selectErr != nil {
-			return fmt.Errorf("select active conversation branch %s: %w",
+			return errors.Errorf("select active conversation branch %s: %w",
 				conversation.ActiveBranchID, selectErr)
 		}
 		active := conversationBranchToDomain(activeRow)
@@ -1019,17 +1019,17 @@ func (s *Store) RepairIncompleteConversationEdit(
 					BranchID:          active.ID,
 				})
 			if updateErr != nil {
-				return fmt.Errorf("link recovered edit branch %s: %w", active.ID, updateErr)
+				return errors.Errorf("link recovered edit branch %s: %w", active.ID, updateErr)
 			}
 			if rows != 1 {
-				return fmt.Errorf("link recovered edit branch %s: branch disappeared", active.ID)
+				return errors.Errorf("link recovered edit branch %s: branch disappeared", active.ID)
 			}
 			active.ReplacementTurnID = replacementTurnID
 			repaired = active
 			return nil
 		}
 		if !errors.Is(selectErr, sql.ErrNoRows) {
-			return fmt.Errorf("select first prompt on edit branch %s: %w", active.ID, selectErr)
+			return errors.Errorf("select first prompt on edit branch %s: %w", active.ID, selectErr)
 		}
 
 		parentRow, selectErr := q.SelectConversationBranch(ctx, gen.SelectConversationBranchParams{
@@ -1037,7 +1037,7 @@ func (s *Store) RepairIncompleteConversationEdit(
 			BranchID:       active.ParentBranchID,
 		})
 		if selectErr != nil {
-			return fmt.Errorf("select source conversation branch %s: %w",
+			return errors.Errorf("select source conversation branch %s: %w",
 				active.ParentBranchID, selectErr)
 		}
 		parent := conversationBranchToDomain(parentRow)
@@ -1048,10 +1048,10 @@ func (s *Store) RepairIncompleteConversationEdit(
 				ID:             conversationID,
 			})
 		if updateErr != nil {
-			return fmt.Errorf("restore source conversation head: %w", updateErr)
+			return errors.Errorf("restore source conversation head: %w", updateErr)
 		}
 		if conversationRows != 1 {
-			return fmt.Errorf("restore source conversation head: conversation %s not found", conversationID)
+			return errors.Errorf("restore source conversation head: conversation %s not found", conversationID)
 		}
 		// The source path holds the copies written after the abandoned fork again.
 		if reconcileErr := reconcileSpanningPlans(ctx, q, conversationID, now); reconcileErr != nil {
@@ -1073,10 +1073,10 @@ func (s *Store) RepairIncompleteConversationEdit(
 				ID:                     sessionID,
 			})
 		if updateErr != nil {
-			return fmt.Errorf("restore source session controller: %w", updateErr)
+			return errors.Errorf("restore source session controller: %w", updateErr)
 		}
 		if sessionRows != 1 {
-			return fmt.Errorf("restore source session controller: live chat session %s not found", sessionID)
+			return errors.Errorf("restore source session controller: live chat session %s not found", sessionID)
 		}
 		restoredProviderOwner = true
 		return nil
@@ -1102,26 +1102,26 @@ func (s *Store) ActivateConversationBranch(
 	return s.inTx(ctx, "activate conversation branch", func(q *gen.Queries) error {
 		conversation, err := q.SelectConversationByID(ctx, conversationID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: conversation %s", domain.ErrNoConversationBranch, conversationID)
+			return errors.Errorf("%w: conversation %s", domain.ErrNoConversationBranch, conversationID)
 		}
 		if err != nil {
-			return fmt.Errorf("select conversation %s: %w", conversationID, err)
+			return errors.Errorf("select conversation %s: %w", conversationID, err)
 		}
 		if conversation.CurrentSessionID == nil || *conversation.CurrentSessionID != sessionID {
-			return fmt.Errorf("conversation %s is not controlled by session %s", conversationID, sessionID)
+			return errors.Errorf("conversation %s is not controlled by session %s", conversationID, sessionID)
 		}
 		branch, err := q.SelectConversationBranch(ctx, gen.SelectConversationBranchParams{
 			ConversationID: conversationID,
 			BranchID:       branchID,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
+			return errors.Errorf("%w: %s", domain.ErrNoConversationBranch, branchID)
 		}
 		if err != nil {
-			return fmt.Errorf("select conversation branch %s: %w", branchID, err)
+			return errors.Errorf("select conversation branch %s: %w", branchID, err)
 		}
 		if branch.ProviderConversationID != providerConversationID {
-			return fmt.Errorf("activate conversation branch %s: provider conversation %q does not match stored %q",
+			return errors.Errorf("activate conversation branch %s: provider conversation %q does not match stored %q",
 				branchID, providerConversationID, branch.ProviderConversationID)
 		}
 		conversationRows, err := q.ActivateConversationBranch(ctx, gen.ActivateConversationBranchParams{
@@ -1130,10 +1130,10 @@ func (s *Store) ActivateConversationBranch(
 			ID:             conversationID,
 		})
 		if err != nil {
-			return fmt.Errorf("move conversation head: %w", err)
+			return errors.Errorf("move conversation head: %w", err)
 		}
 		if conversationRows != 1 {
-			return fmt.Errorf("move conversation head: conversation %s not found", conversationID)
+			return errors.Errorf("move conversation head: conversation %s not found", conversationID)
 		}
 		sessionRows, err := q.ActivateConversationBranchSession(ctx,
 			gen.ActivateConversationBranchSessionParams{
@@ -1143,10 +1143,10 @@ func (s *Store) ActivateConversationBranch(
 				ID:                     sessionID,
 			})
 		if err != nil {
-			return fmt.Errorf("move session controller: %w", err)
+			return errors.Errorf("move session controller: %w", err)
 		}
 		if sessionRows != 1 {
-			return fmt.Errorf("move session controller: live chat session %s not found", sessionID)
+			return errors.Errorf("move session controller: live chat session %s not found", sessionID)
 		}
 		// The new path holds its own copies of a list that spans turns.
 		return reconcileSpanningPlans(ctx, q, conversationID, now)
@@ -1161,7 +1161,7 @@ func (s *Store) ProjectConversation(ctx context.Context, project domain.ProjectI
 		return domain.ConversationRecord{}, ErrConversationNotFound
 	}
 	if err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("select project conversation: %w", err)
+		return domain.ConversationRecord{}, errors.Errorf("select project conversation: %w", err)
 	}
 	return conversationToDomain(row), nil
 }
@@ -1188,7 +1188,7 @@ func (s *Store) ConversationForSession(
 		return domain.ConversationRecord{}, ErrConversationNotFound
 	}
 	if err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("select conversation for %s: %w", session, err)
+		return domain.ConversationRecord{}, errors.Errorf("select conversation for %s: %w", session, err)
 	}
 	return conversationToDomain(row), nil
 }
@@ -1203,11 +1203,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListInterruptedSessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list interrupted sessions: %w", err)
+		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
 	for _, id := range rows {
 		out[domain.SessionID(id)] = true
@@ -1225,11 +1225,11 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListFailedLatestTurns(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list failed latest turns: %w", err)
+		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
 		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
@@ -1245,7 +1245,7 @@ func (s *Store) ConversationForReview(ctx context.Context, reviewID string) (dom
 		return domain.ConversationRecord{}, ErrConversationNotFound
 	}
 	if err != nil {
-		return domain.ConversationRecord{}, fmt.Errorf("select conversation for review %s: %w", reviewID, err)
+		return domain.ConversationRecord{}, errors.Errorf("select conversation for review %s: %w", reviewID, err)
 	}
 	return conversationToDomain(row), nil
 }
@@ -1255,7 +1255,7 @@ func (s *Store) ConversationForReview(ctx context.Context, reviewID string) (dom
 func (s *Store) HasConversationTurns(ctx context.Context, conversationID string) (bool, error) {
 	hasTurns, err := s.qr.HasConversationTurns(ctx, conversationID)
 	if err != nil {
-		return false, fmt.Errorf("check conversation turns %s: %w", conversationID, err)
+		return false, errors.Errorf("check conversation turns %s: %w", conversationID, err)
 	}
 	return hasTurns, nil
 }
@@ -1268,9 +1268,24 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 		return domain.ConversationTurn{}, domain.ErrNoConversationTurn
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("select latest conversation turn: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("select latest conversation turn: %w", err)
 	}
 	return turnToDomain(row), nil
+}
+
+// ConversationQueueHeldByFailedTurn reports whether the latest turn on the
+// active branch lineage that is not rolled back, queued or cancelled failed. A
+// failed turn holds the queue whoever authored its prompt: only a completed turn
+// releases queued work, so queued messages behind it are not work in flight.
+func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
+	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("select latest settled turn of %s: %w", conversationID, err)
+	}
+	return row.State == domain.TurnStateFailed, nil
 }
 
 // TurnByProviderID is the conversation's turn the provider knows as
@@ -1283,7 +1298,7 @@ func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTu
 		return domain.ConversationTurn{}, domain.ErrNoConversationTurn
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("select turn by provider id %s: %w", providerTurnID, err)
+		return domain.ConversationTurn{}, errors.Errorf("select turn by provider id %s: %w", providerTurnID, err)
 	}
 	return turnToDomain(row), nil
 }
@@ -1296,7 +1311,7 @@ func (s *Store) LatestVisibleUserTurnSettled(ctx context.Context, conversationID
 		SessionID:      sessionID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("check latest user turn for %s: %w", conversationID, err)
+		return false, errors.Errorf("check latest user turn for %s: %w", conversationID, err)
 	}
 	return settled, nil
 }
@@ -1370,7 +1385,7 @@ func (s *Store) appendUserMessage(
 		// Session writes share writeMu, so this check and the append are atomic.
 		record, readErr := s.qw.GetSession(ctx, session)
 		if readErr != nil {
-			return false, fmt.Errorf("check queued session %s: %w", session, readErr)
+			return false, errors.Errorf("check queued session %s: %w", session, readErr)
 		}
 		if record.IsTerminated {
 			return false, domain.ErrSessionNotProvisioning
@@ -1378,7 +1393,7 @@ func (s *Store) appendUserMessage(
 		if !record.ProvisionState.IsProvisioning() && !record.HibernatedAt.Valid {
 			move, moveErr := s.qw.GetActiveSessionInterfaceTransition(ctx, session)
 			if moveErr != nil && !errors.Is(moveErr, sql.ErrNoRows) {
-				return false, fmt.Errorf("check account move of %s: %w", session, moveErr)
+				return false, errors.Errorf("check account move of %s: %w", session, moveErr)
 			}
 			if moveErr != nil || !transitionRowToDomain(move).AccountMoveAwaitsTarget() {
 				return false, domain.ErrSessionNotProvisioning
@@ -1389,7 +1404,7 @@ func (s *Store) appendUserMessage(
 		// appended here would never drain or show.
 		conversation, readErr := s.qw.SelectConversationByID(ctx, conversationID)
 		if readErr != nil {
-			return false, fmt.Errorf("check queued conversation %s: %w", conversationID, readErr)
+			return false, errors.Errorf("check queued conversation %s: %w", conversationID, readErr)
 		}
 		if conversation.CurrentSessionID == nil || *conversation.CurrentSessionID != session {
 			return false, domain.ErrConversationRebound
@@ -1406,7 +1421,7 @@ func (s *Store) appendUserMessage(
 			return false, nil
 		}
 		if !errors.Is(lookupErr, sql.ErrNoRows) {
-			return false, fmt.Errorf("lookup retry of turn %s: %w", retryOfTurnID, lookupErr)
+			return false, errors.Errorf("lookup retry of turn %s: %w", retryOfTurnID, lookupErr)
 		}
 	} else if msg.ClientMessageID != "" {
 		existing, lookupErr := s.qr.SelectConversationMessageByClientID(ctx,
@@ -1428,7 +1443,7 @@ func (s *Store) appendUserMessage(
 			return false, nil
 		}
 		if !errors.Is(lookupErr, sql.ErrNoRows) {
-			return false, fmt.Errorf("lookup client message %s: %w", msg.ClientMessageID, lookupErr)
+			return false, errors.Errorf("lookup client message %s: %w", msg.ClientMessageID, lookupErr)
 		}
 	}
 
@@ -1439,11 +1454,11 @@ func (s *Store) appendUserMessage(
 		if autoResume {
 			source, err := q.SelectConversationTurnByID(ctx, retryOfTurnID)
 			if err != nil {
-				return fmt.Errorf("read auto-resume source: %w", err)
+				return errors.Errorf("read auto-resume source: %w", err)
 			}
 			changed, err := sessionAgentAccountChangedSince(ctx, q, source.HandledBySessionID, source.RequestedAt)
 			if err != nil {
-				return fmt.Errorf("read auto-resume account binding: %w", err)
+				return errors.Errorf("read auto-resume account binding: %w", err)
 			}
 			if changed {
 				return ports.ErrAgentAccountChanged
@@ -1452,7 +1467,7 @@ func (s *Store) appendUserMessage(
 				ID: retryOfTurnID, ConversationID: conversationID, SessionID: session, Now: timeToNullTime(now),
 			})
 			if err != nil {
-				return fmt.Errorf("consume due auto-resume consent: %w", err)
+				return errors.Errorf("consume due auto-resume consent: %w", err)
 			}
 			if consumed == 0 {
 				if source.UsageLimitAutoResume != 0 && source.UsageLimitResetsAt.Valid && source.UsageLimitResetsAt.Time.After(now) {
@@ -1466,21 +1481,28 @@ func (s *Store) appendUserMessage(
 			ID:        conversationID,
 		})
 		if err != nil {
-			return fmt.Errorf("allocate sequence: %w", err)
+			return errors.Errorf("allocate sequence: %w", err)
 		}
 
 		if reviewID == "" {
 			if err := q.InsertConversationTurn(ctx, gen.InsertConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {
-				return fmt.Errorf("insert turn: %w", err)
+				return errors.Errorf("insert turn: %w", err)
 			}
 		} else if err := q.InsertReviewConversationTurn(ctx, gen.InsertReviewConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, HandledByReviewID: nullableString(reviewID), ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {
-			return fmt.Errorf("insert reviewer turn: %w", err)
+			return errors.Errorf("insert reviewer turn: %w", err)
+		}
+		if msg.ProviderSwitchJSON != "" {
+			if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
+				ProviderSwitchJson: msg.ProviderSwitchJSON, ID: turnID, ConversationID: conversationID,
+			}); err != nil {
+				return errors.Errorf("record turn provider switch: %w", err)
+			}
 		}
 		if retryOfTurnID != "" && !autoResume {
 			if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 				ID: retryOfTurnID, ConversationID: conversationID,
 			}); err != nil {
-				return fmt.Errorf("consume source auto-resume: %w", err)
+				return errors.Errorf("consume source auto-resume: %w", err)
 			}
 		}
 
@@ -1508,13 +1530,13 @@ func (s *Store) appendUserMessage(
 		}
 		if retryOfTurnID == "" && domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
 			if err := q.ReleaseConversationQueue(ctx, conversationID); err != nil {
-				return fmt.Errorf("release held queue: %w", err)
+				return errors.Errorf("release held queue: %w", err)
 			}
 		}
 		if retryOfTurnID == "" && reviewID == "" && !msg.SpawnOpeningPrompt && msg.Origin == domain.MessageOriginHuman &&
 			msg.SenderSessionID == "" && s.usageAllowed() {
 			if err := q.IncrementUsageMessageSummary(ctx, usageMessageIncrement(ctx, session, usageMessageChat, now)); err != nil {
-				return fmt.Errorf("record usage message count: %w", err)
+				return errors.Errorf("record usage message count: %w", err)
 			}
 		}
 		interactionAt := msg.InteractionAt
@@ -1532,7 +1554,7 @@ func (s *Store) appendUserMessage(
 				LatestUserPrompt:   msg.Text,
 				LatestUserPromptAt: timeToNullTime(interactionAt),
 			}); err != nil {
-				return fmt.Errorf("record latest human message: %w", err)
+				return errors.Errorf("record latest human message: %w", err)
 			}
 		}
 		return nil
@@ -1600,7 +1622,7 @@ func (s *Store) AdoptProviderTurn(
 		RequestedAt:          now,
 		StartedAt:            sql.NullTime{Time: now, Valid: true},
 	}); err != nil {
-		return fmt.Errorf("adopt provider turn %s: %w", providerTurnID, err)
+		return errors.Errorf("adopt provider turn %s: %w", providerTurnID, err)
 	}
 	return nil
 }
@@ -1615,7 +1637,7 @@ func (s *Store) AdoptReviewProviderTurn(ctx context.Context, conversationID stri
 		ID: turnID, ConversationID: conversationID, HandledBySessionID: session, HandledByReviewID: nullableString(reviewID),
 		ProviderTurnID: providerTurnID, ControllerGeneration: generation, RequestedAt: now, StartedAt: sql.NullTime{Time: now, Valid: true},
 	}); err != nil {
-		return fmt.Errorf("adopt reviewer provider turn %s: %w", providerTurnID, err)
+		return errors.Errorf("adopt reviewer provider turn %s: %w", providerTurnID, err)
 	}
 	return nil
 }
@@ -1646,7 +1668,7 @@ func (s *Store) AppendImportedUserMessage(
 		return nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("lookup imported user message for turn %s: %w", providerTurnID, err)
+		return errors.Errorf("lookup imported user message for turn %s: %w", providerTurnID, err)
 	}
 
 	turn, err := q.SelectConversationTurnByProviderID(ctx,
@@ -1657,17 +1679,17 @@ func (s *Store) AppendImportedUserMessage(
 	if errors.Is(err, sql.ErrNoRows) {
 		// Nothing was written yet, so a caller may skip this message inside a
 		// shared projection transaction.
-		return fmt.Errorf("lookup imported provider turn %s: %w", providerTurnID, domain.ErrNoConversationTurn)
+		return errors.Errorf("lookup imported provider turn %s: %w", providerTurnID, domain.ErrNoConversationTurn)
 	}
 	if err != nil {
-		return fmt.Errorf("lookup imported provider turn %s: %w", providerTurnID, err)
+		return errors.Errorf("lookup imported provider turn %s: %w", providerTurnID, err)
 	}
 	sequence, err := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
 		UpdatedAt: now,
 		ID:        conversationID,
 	})
 	if err != nil {
-		return fmt.Errorf("allocate imported user message sequence: %w", err)
+		return errors.Errorf("allocate imported user message sequence: %w", err)
 	}
 	if err := q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
 		ID:                  msg.ID,
@@ -1683,7 +1705,7 @@ func (s *Store) AppendImportedUserMessage(
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}); err != nil {
-		return fmt.Errorf("insert imported user message for turn %s: %w", providerTurnID, err)
+		return errors.Errorf("insert imported user message for turn %s: %w", providerTurnID, err)
 	}
 	return nil
 }
@@ -1707,10 +1729,10 @@ func (s *Store) MarkTurnDispatching(ctx context.Context, turnID string) error {
 		ID: turnID,
 	})
 	if err != nil {
-		return fmt.Errorf("mark turn %s dispatching: %w", turnID, err)
+		return errors.Errorf("mark turn %s dispatching: %w", turnID, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("mark turn %s dispatching: %w", turnID, ErrTurnSettled)
+		return errors.Errorf("mark turn %s dispatching: %w", turnID, ErrTurnSettled)
 	}
 	return nil
 }
@@ -1728,10 +1750,10 @@ func (s *Store) RecordProviderInput(ctx context.Context, turnID, text string) er
 
 func expectBatchRow(action, id string, rows int64, err error) error {
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", action, id, err)
+		return errors.Errorf("%s %s: %w", action, id, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("%s %s: expected one row, got %d", action, id, rows)
+		return errors.Errorf("%s %s: expected one row, got %d", action, id, rows)
 	}
 	return nil
 }
@@ -1747,16 +1769,16 @@ func (s *Store) BindTurnToProvider(ctx context.Context, turnID, providerTurnID s
 		ID:             turnID,
 	})
 	if err != nil {
-		return fmt.Errorf("bind turn %s to provider turn %s: %w", turnID, providerTurnID, err)
+		return errors.Errorf("bind turn %s to provider turn %s: %w", turnID, providerTurnID, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("bind turn %s to provider turn %s: %w", turnID, providerTurnID, ErrTurnSettled)
+		return errors.Errorf("bind turn %s to provider turn %s: %w", turnID, providerTurnID, ErrTurnSettled)
 	}
 	if _, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{
 		StartedAt: sql.NullTime{Time: now, Valid: true},
 		ID:        turnID,
 	}); err != nil {
-		return fmt.Errorf("mark turn %s started: %w", turnID, err)
+		return errors.Errorf("mark turn %s started: %w", turnID, err)
 	}
 	return nil
 }
@@ -1801,7 +1823,7 @@ func (s *Store) SettleTurnWithFailureCode(
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("select turn %s: %w", providerTurnID, err)
+		return errors.Errorf("select turn %s: %w", providerTurnID, err)
 	}
 	// A history replay re-settles a turn without its error, which is not
 	// portable. Keep the live reason: a usage limit is classified from it.
@@ -1823,7 +1845,7 @@ func (s *Store) SettleTurnWithFailureCode(
 		UsageLimitResetsAt: timeToNullTime(usageLimitResetsAt),
 		ID:                 turn.ID,
 	}); err != nil {
-		return fmt.Errorf("settle turn %s: %w", turn.ID, err)
+		return errors.Errorf("settle turn %s: %w", turn.ID, err)
 	}
 	if err := holdQueueBehindUsageLimit(ctx, q, turn, nil, state, errMessage, now); err != nil {
 		return err
@@ -1834,7 +1856,7 @@ func (s *Store) SettleTurnWithFailureCode(
 			ConversationID: conversationID,
 			TurnID:         sql.NullString{String: turn.ID, Valid: true},
 		}); err != nil {
-		return fmt.Errorf("settle streaming messages for turn %s: %w", turn.ID, err)
+		return errors.Errorf("settle streaming messages for turn %s: %w", turn.ID, err)
 	}
 	if err := q.SettleRunningConversationActivitiesForTurn(ctx,
 		gen.SettleRunningConversationActivitiesForTurnParams{
@@ -1843,7 +1865,7 @@ func (s *Store) SettleTurnWithFailureCode(
 			ConversationID: conversationID,
 			TurnID:         sql.NullString{String: turn.ID, Valid: true},
 		}); err != nil {
-		return fmt.Errorf("settle running activities for turn %s: %w", turn.ID, err)
+		return errors.Errorf("settle running activities for turn %s: %w", turn.ID, err)
 	}
 	if turn.HandledByReviewID.Valid {
 		detail := domain.CapSingleLine(domain.SanitizeControlChars(errMessage), ReviewBodyDetailLimit)
@@ -1880,7 +1902,7 @@ func (s *Store) SettleTurnWithFailureCode(
 			EndedAt: sql.NullTime{Time: now, Valid: true},
 			TurnID:  turn.ID,
 		}); err != nil {
-			return fmt.Errorf("settle unsubmitted review batch for turn %s: %w", turn.ID, err)
+			return errors.Errorf("settle unsubmitted review batch for turn %s: %w", turn.ID, err)
 		}
 	}
 	if state == domain.TurnStateCompleted {
@@ -1903,7 +1925,7 @@ func moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.Conversat
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read armed event before %s: %w", turn.ID, err)
+		return errors.Errorf("read armed event before %s: %w", turn.ID, err)
 	}
 	newResetsAt := armed.UsageLimitResetsAt
 	if !resetsAt.IsZero() {
@@ -1914,12 +1936,12 @@ func moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.Conversat
 	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1,
 	}); err != nil {
-		return fmt.Errorf("arm newer event %s: %w", turn.ID, err)
+		return errors.Errorf("arm newer event %s: %w", turn.ID, err)
 	}
 	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 		ID: armed.ID, ConversationID: turn.ConversationID,
 	}); err != nil {
-		return fmt.Errorf("release superseded event %s: %w", armed.ID, err)
+		return errors.Errorf("release superseded event %s: %w", armed.ID, err)
 	}
 	return nil
 }
@@ -1938,7 +1960,7 @@ func finalizeCompletedTurnPlan(
 	}
 	var plan domain.ConversationPlan
 	if err := json.Unmarshal([]byte(turn.PlanJson), &plan); err != nil {
-		return fmt.Errorf("decode plan for completed turn %s: %w", turn.ID, err)
+		return errors.Errorf("decode plan for completed turn %s: %w", turn.ID, err)
 	}
 	if plan.SpansTurns {
 		// The agent keeps this list across turns, so its open steps are still open
@@ -1958,14 +1980,14 @@ func finalizeCompletedTurnPlan(
 
 	encodedPlan, err := json.Marshal(plan)
 	if err != nil {
-		return fmt.Errorf("encode finalized plan for turn %s: %w", turn.ID, err)
+		return errors.Errorf("encode finalized plan for turn %s: %w", turn.ID, err)
 	}
 	if _, err := q.UpdateConversationTurnPlan(ctx, gen.UpdateConversationTurnPlanParams{
 		PlanJson:       string(encodedPlan),
 		ConversationID: turn.ConversationID,
 		ProviderTurnID: turn.ProviderTurnID,
 	}); err != nil {
-		return fmt.Errorf("finalize turn plan %s: %w", turn.ID, err)
+		return errors.Errorf("finalize turn plan %s: %w", turn.ID, err)
 	}
 
 	detail := map[string]any{"event": "plan", "steps": plan.Steps}
@@ -1974,7 +1996,7 @@ func finalizeCompletedTurnPlan(
 	}
 	encodedDetail, err := json.Marshal(detail)
 	if err != nil {
-		return fmt.Errorf("encode finalized plan activity for turn %s: %w", turn.ID, err)
+		return errors.Errorf("encode finalized plan activity for turn %s: %w", turn.ID, err)
 	}
 	if err := q.FinalizeConversationPlanActivity(ctx, gen.FinalizeConversationPlanActivityParams{
 		Summary:        fmt.Sprintf("Plan %d/%d steps done", len(plan.Steps), len(plan.Steps)),
@@ -1983,7 +2005,7 @@ func finalizeCompletedTurnPlan(
 		ConversationID: turn.ConversationID,
 		TurnID:         sql.NullString{String: turn.ID, Valid: true},
 	}); err != nil {
-		return fmt.Errorf("finalize plan activity for turn %s: %w", turn.ID, err)
+		return errors.Errorf("finalize plan activity for turn %s: %w", turn.ID, err)
 	}
 	return nil
 }
@@ -2014,14 +2036,14 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 			UpdatedAt:          now,
 			HandledBySessionID: session,
 		}); err != nil {
-		return fmt.Errorf("settle orphaned activities for %s: %w", session, err)
+		return errors.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
 	if err := q.SettleOrphanedConversationTurns(ctx,
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
 		}); err != nil {
-		return fmt.Errorf("settle orphaned turns for %s: %w", session, err)
+		return errors.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
 	return nil
 }
@@ -2046,14 +2068,14 @@ func (s *Store) SettleStrandedActivities(ctx context.Context, conversationID str
 			UpdatedAt:      now,
 			ConversationID: conversationID,
 		}); err != nil {
-		return fmt.Errorf("settle stranded activities in %s: %w", conversationID, err)
+		return errors.Errorf("settle stranded activities in %s: %w", conversationID, err)
 	}
 	if err := q.FailDetachedSubagentActivities(ctx,
 		gen.FailDetachedSubagentActivitiesParams{
 			UpdatedAt:      now,
 			ConversationID: conversationID,
 		}); err != nil {
-		return fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
+		return errors.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2068,7 +2090,7 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("select unbound running turn %s: %w", turnID, err)
+		return errors.Errorf("select unbound running turn %s: %w", turnID, err)
 	}
 	if turn.ConversationID != conversationID || turn.HandledBySessionID != session || turn.State != domain.TurnStateRunning || turn.ProviderTurnID != "" || turn.RolledBackAt.Valid {
 		return nil
@@ -2077,7 +2099,7 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 		State: domain.TurnStateFailed, ErrorMessage: "provider delivery unconfirmed after reconnect",
 		CompletedAt: sql.NullTime{Time: now, Valid: true}, ID: turnID,
 	}); err != nil {
-		return fmt.Errorf("settle unbound running turn %s: %w", turnID, err)
+		return errors.Errorf("settle unbound running turn %s: %w", turnID, err)
 	}
 	return nil
 }
@@ -2147,7 +2169,7 @@ func cleanupOwnedControllerWork(
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
 	if err != nil {
-		return false, fmt.Errorf("read controller generation for %s: %w", session, err)
+		return false, errors.Errorf("read controller generation for %s: %w", session, err)
 	}
 	if owner.ControllerGeneration != generation {
 		return false, nil
@@ -2156,7 +2178,7 @@ func cleanupOwnedControllerWork(
 		gen.FailOrphanedConversationActivitiesParams{
 			UpdatedAt: now, HandledBySessionID: session,
 		}); err != nil {
-		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
+		return false, errors.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
 	// A background child's turn-less rows end only through this controller,
 	// and only while the conversation is still this session's. A rebound
@@ -2164,14 +2186,14 @@ func cleanupOwnedControllerWork(
 	// replacement's, whose children are still running.
 	conversation, err := q.SelectConversationByID(ctx, conversationID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("read conversation %s: %w", conversationID, err)
+		return false, errors.Errorf("read conversation %s: %w", conversationID, err)
 	}
 	if err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session {
 		if err := q.FailDetachedSubagentActivities(ctx,
 			gen.FailDetachedSubagentActivitiesParams{
 				UpdatedAt: now, ConversationID: conversationID,
 			}); err != nil {
-			return false, fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
+			return false, errors.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
 		}
 	}
 	if interruptOnQuit {
@@ -2180,7 +2202,7 @@ func cleanupOwnedControllerWork(
 				CompletedAt:        sql.NullTime{Time: now, Valid: true},
 				HandledBySessionID: session,
 			}); err != nil {
-			return false, fmt.Errorf("interrupt stopped turns for %s: %w", session, err)
+			return false, errors.Errorf("interrupt stopped turns for %s: %w", session, err)
 		}
 	} else {
 		if err := q.SettleStoppedControllerTurns(ctx,
@@ -2188,7 +2210,7 @@ func cleanupOwnedControllerWork(
 				CompletedAt:        sql.NullTime{Time: now, Valid: true},
 				HandledBySessionID: session,
 			}); err != nil {
-			return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
+			return false, errors.Errorf("settle orphaned turns for %s: %w", session, err)
 		}
 	}
 	if err := q.FailPendingConversationRequestsForSession(ctx,
@@ -2197,7 +2219,7 @@ func cleanupOwnedControllerWork(
 			TargetConversationID: conversationID,
 			HandledBySessionID:   session,
 		}); err != nil {
-		return false, fmt.Errorf("fail pending requests for %s on %s: %w", session, conversationID, err)
+		return false, errors.Errorf("fail pending requests for %s on %s: %w", session, conversationID, err)
 	}
 	return true, nil
 }
@@ -2232,7 +2254,7 @@ func cleanupOwnedReviewControllerWork(
 ) (bool, error) {
 	owner, err := q.GetReviewByID(ctx, reviewID)
 	if err != nil {
-		return false, fmt.Errorf("read reviewer controller generation for %s: %w", reviewID, err)
+		return false, errors.Errorf("read reviewer controller generation for %s: %w", reviewID, err)
 	}
 	// The generation is the ownership fence. A Chat controller may be stopped
 	// after the review row has already switched to Terminal, so checking the
@@ -2245,17 +2267,17 @@ func cleanupOwnedReviewControllerWork(
 	if err := q.FailOrphanedReviewActivities(ctx, gen.FailOrphanedReviewActivitiesParams{
 		UpdatedAt: now, ConversationID: conversationID, ReviewID: review,
 	}); err != nil {
-		return false, fmt.Errorf("settle reviewer activities for %s: %w", reviewID, err)
+		return false, errors.Errorf("settle reviewer activities for %s: %w", reviewID, err)
 	}
 	if err := q.SettleOrphanedReviewTurns(ctx, gen.SettleOrphanedReviewTurnsParams{
 		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review,
 	}); err != nil {
-		return false, fmt.Errorf("settle reviewer turns for %s: %w", reviewID, err)
+		return false, errors.Errorf("settle reviewer turns for %s: %w", reviewID, err)
 	}
 	if err := q.FailPendingReviewRequests(ctx, gen.FailPendingReviewRequestsParams{
 		UpdatedAt: now, ConversationID: conversationID, ReviewID: review,
 	}); err != nil {
-		return false, fmt.Errorf("settle reviewer requests for %s: %w", reviewID, err)
+		return false, errors.Errorf("settle reviewer requests for %s: %w", reviewID, err)
 	}
 	return true, nil
 }
@@ -2270,7 +2292,7 @@ func (s *Store) ListVisibleRunningTurnProviderIDs(
 ) ([]string, error) {
 	providerTurnIDs, err := s.qr.ListVisibleRunningTurnsForConversation(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("list visible running turns for %s: %w", conversationID, err)
+		return nil, errors.Errorf("list visible running turns for %s: %w", conversationID, err)
 	}
 	return providerTurnIDs, nil
 }
@@ -2299,7 +2321,7 @@ func (s *Store) SetConversationSettings(
 
 			AutoCompactWindow: settings.AutoCompactWindow,
 		}); err != nil {
-			return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+			return errors.Errorf("set conversation settings for %s: %w", conversationID, err)
 		}
 		conversation, err := q.SelectConversationByID(ctx, conversationID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -2331,7 +2353,7 @@ func (s *Store) MarkCompacted(ctx context.Context, conversationID string, at tim
 		UpdatedAt:   at,
 		ID:          conversationID,
 	}); err != nil {
-		return fmt.Errorf("mark conversation %s compacted: %w", conversationID, err)
+		return errors.Errorf("mark conversation %s compacted: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2367,7 +2389,7 @@ func (s *Store) RecordUsage(
 		UsageCurrency:     nullableString(usage.Currency),
 		ID:                conversationID,
 	}); err != nil {
-		return fmt.Errorf("record usage for %s: %w", conversationID, err)
+		return errors.Errorf("record usage for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2389,7 +2411,7 @@ func (s *Store) RecordRateLimits(
 		RateLimitPlan:              nullableString(limits.PlanLabel),
 		ID:                         conversationID,
 	}); err != nil {
-		return fmt.Errorf("record rate limits for %s: %w", conversationID, err)
+		return errors.Errorf("record rate limits for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2428,7 +2450,7 @@ func (s *Store) RecordModelReroute(
 ) error {
 	encoded, err := json.Marshal(reroute)
 	if err != nil {
-		return fmt.Errorf("encode model reroute for %s: %w", conversationID, err)
+		return errors.Errorf("encode model reroute for %s: %w", conversationID, err)
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -2438,7 +2460,7 @@ func (s *Store) RecordModelReroute(
 			UpdatedAt:        reroute.At,
 			ID:               conversationID,
 		}); err != nil {
-		return fmt.Errorf("record model reroute for %s: %w", conversationID, err)
+		return errors.Errorf("record model reroute for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2458,7 +2480,7 @@ func (s *Store) RecordAccount(
 ) error {
 	encoded, err := json.Marshal(account)
 	if err != nil {
-		return fmt.Errorf("encode account for %s: %w", conversationID, err)
+		return errors.Errorf("encode account for %s: %w", conversationID, err)
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -2467,7 +2489,7 @@ func (s *Store) RecordAccount(
 		UpdatedAt:   now,
 		ID:          conversationID,
 	}); err != nil {
-		return fmt.Errorf("record account for %s: %w", conversationID, err)
+		return errors.Errorf("record account for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2651,7 +2673,7 @@ func (s *Store) RecordThreadState(
 ) error {
 	encoded, err := json.Marshal(state)
 	if err != nil {
-		return fmt.Errorf("encode thread state for %s: %w", conversationID, err)
+		return errors.Errorf("encode thread state for %s: %w", conversationID, err)
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -2660,7 +2682,7 @@ func (s *Store) RecordThreadState(
 			ThreadStateJson: sql.NullString{String: string(encoded), Valid: true},
 			ID:              conversationID,
 		}); err != nil {
-		return fmt.Errorf("record thread state for %s: %w", conversationID, err)
+		return errors.Errorf("record thread state for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2682,7 +2704,7 @@ func (s *Store) RecordMCPServers(
 	}
 	encoded, err := json.Marshal(servers)
 	if err != nil {
-		return fmt.Errorf("encode mcp servers for %s: %w", conversationID, err)
+		return errors.Errorf("encode mcp servers for %s: %w", conversationID, err)
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -2691,7 +2713,7 @@ func (s *Store) RecordMCPServers(
 			McpServersJson: sql.NullString{String: string(encoded), Valid: true},
 			ID:             conversationID,
 		}); err != nil {
-		return fmt.Errorf("record mcp servers for %s: %w", conversationID, err)
+		return errors.Errorf("record mcp servers for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2713,7 +2735,7 @@ func (s *Store) SetTurnPlan(
 	}
 	encoded, err := json.Marshal(plan)
 	if err != nil {
-		return false, fmt.Errorf("encode plan for %s: %w", providerTurnID, err)
+		return false, errors.Errorf("encode plan for %s: %w", providerTurnID, err)
 	}
 
 	q, unlock := s.conversationWriter(ctx)
@@ -2724,7 +2746,7 @@ func (s *Store) SetTurnPlan(
 		ProviderTurnID: providerTurnID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set turn plan for %s: %w", providerTurnID, err)
+		return false, errors.Errorf("set turn plan for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
 }
@@ -2742,7 +2764,7 @@ func (s *Store) ReconcileSpanningPlans(ctx context.Context, conversationID strin
 func reconcileSpanningPlans(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) error {
 	copies, err := q.SelectSpanningPlanCopiesOnActivePath(ctx, conversationID)
 	if err != nil {
-		return fmt.Errorf("select spanning plan copies in %s: %w", conversationID, err)
+		return errors.Errorf("select spanning plan copies in %s: %w", conversationID, err)
 	}
 	current := -1
 	var currentAt time.Time
@@ -2760,7 +2782,7 @@ func reconcileSpanningPlans(ctx context.Context, q *gen.Queries, conversationID 
 			UpdatedAt:  now,
 			ID:         planCopy.ID,
 		}); err != nil {
-			return fmt.Errorf("mark plan row %s: %w", planCopy.ID, err)
+			return errors.Errorf("mark plan row %s: %w", planCopy.ID, err)
 		}
 		// A turn's plan and its plan row are one planCopy, written from one event.
 		if planCopy.TurnID.Valid {
@@ -2768,7 +2790,7 @@ func reconcileSpanningPlans(ctx context.Context, q *gen.Queries, conversationID 
 				Superseded: superseded,
 				ID:         planCopy.TurnID.String,
 			}); err != nil {
-				return fmt.Errorf("mark turn plan %s: %w", planCopy.TurnID.String, err)
+				return errors.Errorf("mark turn plan %s: %w", planCopy.TurnID.String, err)
 			}
 		}
 	}
@@ -2830,7 +2852,7 @@ func (s *Store) AppendActivityStreamedText(
 			ProviderItemID: providerItemID,
 		})
 	if err != nil {
-		return false, fmt.Errorf("append streamed text to %s: %w", providerItemID, err)
+		return false, errors.Errorf("append streamed text to %s: %w", providerItemID, err)
 	}
 	if rows > 0 {
 		return true, nil
@@ -2841,7 +2863,7 @@ func (s *Store) AppendActivityStreamedText(
 			ProviderItemID: providerItemID,
 		})
 	if err != nil {
-		return false, fmt.Errorf("find streamed text activity %s after no-op append: %w", providerItemID, err)
+		return false, errors.Errorf("find streamed text activity %s after no-op append: %w", providerItemID, err)
 	}
 	return found, nil
 }
@@ -2871,7 +2893,7 @@ func (s *Store) SettleActivityStreamedText(
 			ProviderItemID: providerItemID,
 		})
 	if err != nil {
-		return false, fmt.Errorf("settle streamed text on %s: %w", providerItemID, err)
+		return false, errors.Errorf("settle streamed text on %s: %w", providerItemID, err)
 	}
 	return rows > 0, nil
 }
@@ -2888,7 +2910,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		return domain.QueuedTurn{}, ErrNoQueuedTurn
 	}
 	if err != nil {
-		return domain.QueuedTurn{}, fmt.Errorf("select next queued turn for %s: %w", conversationID, err)
+		return domain.QueuedTurn{}, errors.Errorf("select next queued turn for %s: %w", conversationID, err)
 	}
 	return domain.QueuedTurn{
 		TurnID:              row.ID,
@@ -2899,7 +2921,20 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		ProviderSwitchJSON:  row.ProviderSwitchJson,
 	}, nil
+}
+
+// ClearQueuedTurnProviderSwitch drops the switch a queued message waited for, once it has run.
+func (s *Store) ClearQueuedTurnProviderSwitch(ctx context.Context, conversationID, turnID string) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.SetQueuedConversationTurnProviderSwitch(ctx, gen.SetQueuedConversationTurnProviderSwitchParams{
+		ID: turnID, ConversationID: conversationID,
+	}); err != nil {
+		return errors.Errorf("clear provider switch of queued turn %s: %w", turnID, err)
+	}
+	return nil
 }
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
@@ -2909,7 +2944,7 @@ func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read queue hold of %s: %w", conversationID, err)
+		return false, errors.Errorf("read queue hold of %s: %w", conversationID, err)
 	}
 	limit := turnToDomain(row).UsageLimit
 	reset := limit != nil && !limit.AutoResume && limit.ResetsAt != nil && !limit.ResetsAt.After(now)
@@ -2921,7 +2956,7 @@ func (s *Store) ReleaseConversationQueue(ctx context.Context, conversationID str
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
 	if err := q.ReleaseConversationQueue(ctx, conversationID); err != nil {
-		return fmt.Errorf("release queue of %s: %w", conversationID, err)
+		return errors.Errorf("release queue of %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2937,12 +2972,12 @@ func (s *Store) ReleaseConversationQueueAfterTurn(ctx context.Context, conversat
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("select turn %s: %w", providerTurnID, err)
+		return errors.Errorf("select turn %s: %w", providerTurnID, err)
 	}
 	if err := q.ReleaseConversationQueueAfterTurn(ctx, gen.ReleaseConversationQueueAfterTurnParams{
 		ConversationID: conversationID, TurnID: turn.ID,
 	}); err != nil {
-		return fmt.Errorf("release queue of %s after turn %s: %w", conversationID, turn.ID, err)
+		return errors.Errorf("release queue of %s after turn %s: %w", conversationID, turn.ID, err)
 	}
 	return nil
 }
@@ -2954,7 +2989,7 @@ func (s *Store) ReleaseConversationQueueHeldBy(ctx context.Context, conversation
 	if err := q.ReleaseConversationQueueHeldByTurn(ctx, gen.ReleaseConversationQueueHeldByTurnParams{
 		ConversationID: conversationID, TurnID: sql.NullString{String: turnID, Valid: true},
 	}); err != nil {
-		return fmt.Errorf("release queue of %s held by %s: %w", conversationID, turnID, err)
+		return errors.Errorf("release queue of %s held by %s: %w", conversationID, turnID, err)
 	}
 	return nil
 }
@@ -2963,7 +2998,7 @@ func (s *Store) ReleaseConversationQueueHeldBy(ctx context.Context, conversation
 func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error) {
 	rows, err := s.qr.SelectQueuedConversationBatch(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("list queued batch: %w", err)
+		return nil, errors.Errorf("list queued batch: %w", err)
 	}
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
@@ -2977,7 +3012,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
-			SenderDisplayName: row.SenderDisplayName,
+			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
 		})
 	}
 	return batch, nil
@@ -2999,6 +3034,10 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			rows = rows[:limit]
 		}
 		for _, row := range rows {
+			// A message sent to another agent, and those behind it, wait for that switch.
+			if row.ProviderSwitchJson != "" {
+				break
+			}
 			changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx, gen.ReserveQueuedConversationTurnForPromotionParams{
 				PromotionStartedAt: sql.NullTime{Time: now, Valid: true}, ID: row.ID, ConversationID: conversationID,
 			})
@@ -3021,7 +3060,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("claim queued batch: %w", err)
+		return nil, errors.Errorf("claim queued batch: %w", err)
 	}
 	if len(batch) == 0 {
 		return nil, domain.ErrNoQueuedTurn
@@ -3105,7 +3144,7 @@ func (s *Store) FailQueuedBatch(ctx context.Context, conversationID string, turn
 				StartedAt:   sql.NullTime{Time: now, Valid: accepted},
 				CompletedAt: sql.NullTime{Time: now, Valid: true}, ID: id,
 			}); err != nil {
-				return fmt.Errorf("fail queued batch turn %s: %w", id, err)
+				return errors.Errorf("fail queued batch turn %s: %w", id, err)
 			}
 		}
 		return nil
@@ -3136,10 +3175,10 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 			ID:                 turnID, ConversationID: conversationID,
 		})
 	if err != nil {
-		return domain.QueuedTurn{}, fmt.Errorf("reserve queued turn %s: %w", turnID, err)
+		return domain.QueuedTurn{}, errors.Errorf("reserve queued turn %s: %w", turnID, err)
 	}
 	if rows == 0 {
-		return domain.QueuedTurn{}, fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		return domain.QueuedTurn{}, errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 	}
 	row, err := s.qw.SelectReservedConversationTurnForPromotion(ctx,
 		gen.SelectReservedConversationTurnForPromotionParams{ID: turnID, ConversationID: conversationID})
@@ -3147,7 +3186,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 		// Do not strand a reservation when its message row is corrupt or absent.
 		_, _ = s.qw.ReleaseQueuedConversationTurnPromotion(ctx,
 			gen.ReleaseQueuedConversationTurnPromotionParams{ID: turnID, ConversationID: conversationID})
-		return domain.QueuedTurn{}, fmt.Errorf("load reserved queued turn %s: %w", turnID, err)
+		return domain.QueuedTurn{}, errors.Errorf("load reserved queued turn %s: %w", turnID, err)
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
@@ -3168,10 +3207,10 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	rows, err := s.qw.ReleaseQueuedConversationTurnPromotion(ctx,
 		gen.ReleaseQueuedConversationTurnPromotionParams{ID: turnID, ConversationID: conversationID})
 	if err != nil {
-		return fmt.Errorf("release queued turn promotion %s: %w", turnID, err)
+		return errors.Errorf("release queued turn promotion %s: %w", turnID, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 	}
 	return nil
 }
@@ -3192,7 +3231,7 @@ func (s *Store) CompleteQueuedTurnPromotion(
 				ConversationID: conversationID, ProviderTurnID: providerTurnID,
 			})
 		if err != nil {
-			return fmt.Errorf("select promotion target %s: %w", providerTurnID, err)
+			return errors.Errorf("select promotion target %s: %w", providerTurnID, err)
 		}
 		txCtx := projectionContext(ctx, q, db)
 		if err := s.UpsertActivity(txCtx, conversationID, providerTurnID, activity, now); err != nil {
@@ -3206,10 +3245,10 @@ func (s *Store) CompleteQueuedTurnPromotion(
 				ConversationID:   conversationID,
 			})
 		if err != nil {
-			return fmt.Errorf("complete source turn %s: %w", sourceTurnID, err)
+			return errors.Errorf("complete source turn %s: %w", sourceTurnID, err)
 		}
 		if rows == 0 {
-			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, sourceTurnID)
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, sourceTurnID)
 		}
 		return nil
 	})
@@ -3232,7 +3271,7 @@ func (s *Store) CancelQueuedTurns(
 		ConversationID: conversationID,
 		RequestedAt:    cutoff,
 	}); err != nil {
-		return fmt.Errorf("cancel queued turns for %s: %w", conversationID, err)
+		return errors.Errorf("cancel queued turns for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -3247,7 +3286,7 @@ func (s *Store) DropQueuedTurns(ctx context.Context, conversationID string, cuto
 		RequestedAt:    cutoff,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("drop queued turns for %s: %w", conversationID, err)
+		return 0, errors.Errorf("drop queued turns for %s: %w", conversationID, err)
 	}
 	return rows, nil
 }
@@ -3267,7 +3306,7 @@ func (s *Store) CancelAllQueuedTurns(
 		ConversationID: conversationID,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("cancel all queued turns for %s: %w", conversationID, err)
+		return 0, errors.Errorf("cancel all queued turns for %s: %w", conversationID, err)
 	}
 	return int(rows), nil
 }
@@ -3288,10 +3327,10 @@ func (s *Store) CancelQueuedTurnByID(
 			ConversationID: conversationID,
 		})
 	if err != nil {
-		return fmt.Errorf("cancel queued turn %s: %w", turnID, err)
+		return errors.Errorf("cancel queued turn %s: %w", turnID, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 	}
 	return nil
 }
@@ -3313,10 +3352,10 @@ func (s *Store) ReorderQueuedTurns(
 
 	current, err := s.qr.SelectQueuedConversationTurnOrder(ctx, conversationID)
 	if err != nil {
-		return fmt.Errorf("list queued turns for reorder: %w", err)
+		return errors.Errorf("list queued turns for reorder: %w", err)
 	}
 	if len(current) != len(turnIDs) {
-		return fmt.Errorf("%w: got %d ids for %d queued turns", ErrInvalidQueuedTurnOrder, len(turnIDs), len(current))
+		return errors.Errorf("%w: got %d ids for %d queued turns", ErrInvalidQueuedTurnOrder, len(turnIDs), len(current))
 	}
 	if len(current) == 0 {
 		return nil
@@ -3329,10 +3368,10 @@ func (s *Store) ReorderQueuedTurns(
 	seen := make(map[string]struct{}, len(turnIDs))
 	for _, turnID := range turnIDs {
 		if _, ok := currentByID[turnID]; !ok {
-			return fmt.Errorf("%w: unknown turn %s", ErrInvalidQueuedTurnOrder, turnID)
+			return errors.Errorf("%w: unknown turn %s", ErrInvalidQueuedTurnOrder, turnID)
 		}
 		if _, dup := seen[turnID]; dup {
-			return fmt.Errorf("%w: duplicate turn %s", ErrInvalidQueuedTurnOrder, turnID)
+			return errors.Errorf("%w: duplicate turn %s", ErrInvalidQueuedTurnOrder, turnID)
 		}
 		seen[turnID] = struct{}{}
 	}
@@ -3347,7 +3386,7 @@ func (s *Store) ReorderQueuedTurns(
 
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin queued turn reorder: %w", err)
+		return errors.Errorf("begin queued turn reorder: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
@@ -3359,19 +3398,19 @@ func (s *Store) ReorderQueuedTurns(
 				ConversationID: conversationID,
 			})
 		if err != nil {
-			return fmt.Errorf("reorder queued turn %s: %w", turnID, err)
+			return errors.Errorf("reorder queued turn %s: %w", turnID, err)
 		}
 		if rows == 0 {
-			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 		}
 	}
 	// Turns a provider switch released show in queue order after its "Switched" row,
 	// so their places follow the new order.
 	if err := q.RerankReleasedQueuedTurns(ctx, conversationID); err != nil {
-		return fmt.Errorf("rerank released queued turns: %w", err)
+		return errors.Errorf("rerank released queued turns: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit queued turn reorder: %w", err)
+		return errors.Errorf("commit queued turn reorder: %w", err)
 	}
 	return nil
 }
@@ -3423,10 +3462,10 @@ func (s *Store) UpdateQueuedTurnMessage(
 				TurnID: sql.NullString{String: turnID, Valid: true},
 			})
 		if err != nil {
-			return fmt.Errorf("update queued turn message %s: %w", turnID, err)
+			return errors.Errorf("update queued turn message %s: %w", turnID, err)
 		}
 		if rows == 0 {
-			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 		}
 		if delivery.ClientMessageID != "" {
 			return q.InsertConversationQueuedEditDelivery(ctx, gen.InsertConversationQueuedEditDeliveryParams{
@@ -3465,7 +3504,7 @@ func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []s
 	return s.inTx(ctx, "settle turn "+turnID, func(q *gen.Queries) error {
 		turn, err := q.SelectConversationTurnByID(ctx, turnID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("select turn %s: %w", turnID, err)
+			return errors.Errorf("select turn %s: %w", turnID, err)
 		}
 		if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
 			State:        state,
@@ -3474,7 +3513,7 @@ func (s *Store) settleTurnByID(ctx context.Context, turnID string, followers []s
 			CompletedAt:  sql.NullTime{Time: now, Valid: true},
 			ID:           turnID,
 		}); err != nil {
-			return fmt.Errorf("settle turn %s: %w", turnID, err)
+			return errors.Errorf("settle turn %s: %w", turnID, err)
 		}
 		if turn.ID == "" {
 			return nil
@@ -3493,7 +3532,7 @@ func holdQueueBehindUsageLimit(ctx context.Context, q *gen.Queries, turn gen.Con
 		TurnID:         sql.NullString{String: turn.ID, Valid: true},
 		FollowerIds:    followers,
 	}); err != nil {
-		return fmt.Errorf("hold queue behind turn %s: %w", turn.ID, err)
+		return errors.Errorf("hold queue behind turn %s: %w", turn.ID, err)
 	}
 	return nil
 }
@@ -3523,7 +3562,7 @@ func (s *Store) AppendAssistantDelta(
 				ConversationID: conversationID,
 				ProviderItemID: providerItemID,
 			}); appendErr != nil {
-			return fmt.Errorf("append delta to %s: %w", providerItemID, appendErr)
+			return errors.Errorf("append delta to %s: %w", providerItemID, appendErr)
 		}
 		return nil
 
@@ -3541,7 +3580,7 @@ func (s *Store) AppendAssistantDelta(
 					streaming = 0
 				}
 			} else if !errors.Is(turnErr, sql.ErrNoRows) {
-				return fmt.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
+				return errors.Errorf("lookup turn %s for assistant delta: %w", providerTurnID, turnErr)
 			}
 		}
 		return s.inTx(ctx, "insert assistant message", func(q *gen.Queries) error {
@@ -3550,7 +3589,7 @@ func (s *Store) AppendAssistantDelta(
 				ID:        conversationID,
 			})
 			if seqErr != nil {
-				return fmt.Errorf("allocate sequence: %w", seqErr)
+				return errors.Errorf("allocate sequence: %w", seqErr)
 			}
 			return q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
 				ID:             messageID,
@@ -3568,7 +3607,7 @@ func (s *Store) AppendAssistantDelta(
 		})
 
 	default:
-		return fmt.Errorf("lookup message %s: %w", providerItemID, err)
+		return errors.Errorf("lookup message %s: %w", providerItemID, err)
 	}
 }
 
@@ -3598,7 +3637,7 @@ func (s *Store) SettleAssistantMessage(
 				ID:        conversationID,
 			})
 			if seqErr != nil {
-				return fmt.Errorf("allocate sequence: %w", seqErr)
+				return errors.Errorf("allocate sequence: %w", seqErr)
 			}
 			return q.InsertConversationMessage(ctx, gen.InsertConversationMessageParams{
 				ID:             messageID,
@@ -3615,7 +3654,7 @@ func (s *Store) SettleAssistantMessage(
 		})
 	}
 	if err != nil {
-		return fmt.Errorf("lookup message %s: %w", providerItemID, err)
+		return errors.Errorf("lookup message %s: %w", providerItemID, err)
 	}
 	if text == "" {
 		text = existing.Text
@@ -3627,7 +3666,7 @@ func (s *Store) SettleAssistantMessage(
 		ConversationID: conversationID,
 		ProviderItemID: providerItemID,
 	}); err != nil {
-		return fmt.Errorf("settle message %s: %w", providerItemID, err)
+		return errors.Errorf("settle message %s: %w", providerItemID, err)
 	}
 	return nil
 }
@@ -3693,12 +3732,19 @@ func (s *Store) UpsertActivity(
 					ConversationID: conversationID,
 					ProviderItemID: activity.ProviderItemID,
 				}); settleErr != nil {
-				return fmt.Errorf("settle activity %s: %w", activity.ProviderItemID, settleErr)
+				return errors.Errorf("settle activity %s: %w", activity.ProviderItemID, settleErr)
 			}
-			return nil
+			// A provider can name the tool or command only in an update (an ACP
+			// tool call starts without its input), so count what this update
+			// newly shows.
+			db, ok := ctx.Value(conversationProjectionDBKey{}).(gen.DBTX)
+			if !ok {
+				db = s.writeDB
+			}
+			return s.recordUsageBrowserToolUpdate(ctx, db, conversationID, row.Kind, row.Summary, row.DetailJson, activity, now)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("lookup activity %s: %w", activity.ProviderItemID, err)
+			return errors.Errorf("lookup activity %s: %w", activity.ProviderItemID, err)
 		}
 	}
 
@@ -3728,11 +3774,11 @@ func (s *Store) UpsertActivity(
 					ConversationID: conversationID,
 					RequestID:      activity.RequestID,
 				}); settleErr != nil {
-				return fmt.Errorf("settle activity %s: %w", activity.RequestID, settleErr)
+				return errors.Errorf("settle activity %s: %w", activity.RequestID, settleErr)
 			}
 			return nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("lookup activity %s: %w", activity.RequestID, err)
+			return errors.Errorf("lookup activity %s: %w", activity.RequestID, err)
 		}
 	}
 
@@ -3743,9 +3789,12 @@ func (s *Store) UpsertActivity(
 			ID:        conversationID,
 		})
 		if seqErr != nil {
-			return fmt.Errorf("allocate sequence: %w", seqErr)
+			return errors.Errorf("allocate sequence: %w", seqErr)
 		}
 		if err := s.recordSteerInteraction(ctx, q, db, conversationID, activity, now); err != nil {
+			return err
+		}
+		if err := s.recordUsageBrowserTool(ctx, db, conversationID, activity, now); err != nil {
 			return err
 		}
 		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
@@ -3802,7 +3851,7 @@ func (s *Store) AppendCommandOutput(
 			ProviderItemID: providerItemID,
 		})
 	if err != nil {
-		return false, fmt.Errorf("append command output to %s: %w", providerItemID, err)
+		return false, errors.Errorf("append command output to %s: %w", providerItemID, err)
 	}
 	if rows > 0 {
 		return true, nil
@@ -3813,7 +3862,7 @@ func (s *Store) AppendCommandOutput(
 			ProviderItemID: providerItemID,
 		})
 	if err != nil {
-		return false, fmt.Errorf("find command output activity %s after no-op append: %w", providerItemID, err)
+		return false, errors.Errorf("find command output activity %s after no-op append: %w", providerItemID, err)
 	}
 	return found, nil
 }
@@ -3836,7 +3885,7 @@ func (s *Store) SetTurnDiff(
 	}
 	encoded, err := json.Marshal(diff)
 	if err != nil {
-		return false, fmt.Errorf("encode turn diff for %s: %w", providerTurnID, err)
+		return false, errors.Errorf("encode turn diff for %s: %w", providerTurnID, err)
 	}
 
 	q, unlock := s.conversationWriter(ctx)
@@ -3847,7 +3896,7 @@ func (s *Store) SetTurnDiff(
 		ProviderTurnID: providerTurnID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set turn diff for %s: %w", providerTurnID, err)
+		return false, errors.Errorf("set turn diff for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
 }
@@ -3866,7 +3915,7 @@ func (s *Store) SetTurnArtifacts(
 	if len(artifacts) > 0 {
 		raw, err := json.Marshal(domain.ConversationTurnArtifacts{Files: artifacts})
 		if err != nil {
-			return false, fmt.Errorf("encode turn artifacts for %s: %w", providerTurnID, err)
+			return false, errors.Errorf("encode turn artifacts for %s: %w", providerTurnID, err)
 		}
 		encoded = string(raw)
 	}
@@ -3878,7 +3927,7 @@ func (s *Store) SetTurnArtifacts(
 		ProviderTurnID: providerTurnID,
 	})
 	if err != nil {
-		return false, fmt.Errorf("set turn artifacts for %s: %w", providerTurnID, err)
+		return false, errors.Errorf("set turn artifacts for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
 }
@@ -3898,7 +3947,7 @@ func (s *Store) ResolveApproval(
 		ConversationID: conversationID,
 		RequestID:      requestID,
 	}); err != nil {
-		return fmt.Errorf("resolve approval %s: %w", requestID, err)
+		return errors.Errorf("resolve approval %s: %w", requestID, err)
 	}
 	return nil
 }
@@ -3908,7 +3957,7 @@ func (s *Store) ResolveApproval(
 func (s *Store) HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error) {
 	pending, err := s.qr.HasPendingConversationInteractions(ctx, conversationID)
 	if err != nil {
-		return false, fmt.Errorf("check pending interactions for %s: %w", conversationID, err)
+		return false, errors.Errorf("check pending interactions for %s: %w", conversationID, err)
 	}
 	return pending, nil
 }
@@ -3923,7 +3972,7 @@ func (s *Store) FailPendingApprovals(ctx context.Context, conversationID string,
 			UpdatedAt:      now,
 			ConversationID: conversationID,
 		}); err != nil {
-		return fmt.Errorf("fail pending approvals for %s: %w", conversationID, err)
+		return errors.Errorf("fail pending approvals for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -3940,7 +3989,7 @@ func (s *Store) FailPendingInputs(ctx context.Context, conversationID string, no
 			UpdatedAt:      now,
 			ConversationID: conversationID,
 		}); err != nil {
-		return fmt.Errorf("fail pending inputs for %s: %w", conversationID, err)
+		return errors.Errorf("fail pending inputs for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -3995,7 +4044,7 @@ func (s *Store) projectProviderEvent(
 
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin provider event projection: %w", err)
+		return false, errors.Errorf("begin provider event projection: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
@@ -4007,7 +4056,7 @@ func (s *Store) projectProviderEvent(
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit provider event %s: %w", method, err)
+		return false, errors.Errorf("commit provider event %s: %w", method, err)
 	}
 	return projected, nil
 }
@@ -4025,7 +4074,7 @@ func projectProviderEventTx(
 	if reviewID != "" {
 		owner, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
-			return false, fmt.Errorf("read reviewer controller generation for %s: %w", reviewID, err)
+			return false, errors.Errorf("read reviewer controller generation for %s: %w", reviewID, err)
 		}
 		if owner.ControllerGeneration != generation || owner.InterfaceMode != "chat" || owner.SessionID != session {
 			return false, nil
@@ -4033,7 +4082,7 @@ func projectProviderEventTx(
 	} else {
 		owner, err := q.GetSession(ctx, session)
 		if err != nil {
-			return false, fmt.Errorf("read controller generation for %s: %w", session, err)
+			return false, errors.Errorf("read controller generation for %s: %w", session, err)
 		}
 		if owner.ControllerGeneration != generation {
 			return false, nil
@@ -4048,14 +4097,14 @@ func projectProviderEventTx(
 		ReceivedAt:      now,
 	})
 	if err != nil {
-		return false, fmt.Errorf("archive provider event %s: %w", method, err)
+		return false, errors.Errorf("archive provider event %s: %w", method, err)
 	}
 	if inserted == 0 {
 		return false, nil
 	}
 	txCtx := projectionContext(ctx, q, db)
 	if err := project(txCtx); err != nil {
-		return false, fmt.Errorf("project provider event %s: %w", method, err)
+		return false, errors.Errorf("project provider event %s: %w", method, err)
 	}
 	return true, nil
 }
@@ -4072,10 +4121,10 @@ var ErrConversationTurnNotFound = domain.ErrNoConversationTurn
 func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
 	row, err := s.qr.SelectConversationTurnByID(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ConversationTurn{}, fmt.Errorf("%w: %s", ErrConversationTurnNotFound, turnID)
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrConversationTurnNotFound, turnID)
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("select turn %s: %w", turnID, err)
+		return domain.ConversationTurn{}, errors.Errorf("select turn %s: %w", turnID, err)
 	}
 	return turnToDomain(row), nil
 }
@@ -4091,7 +4140,7 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 			return domain.ErrNoConversationTurn
 		}
 		if err != nil {
-			return fmt.Errorf("read turn auto-resume consent: %w", err)
+			return errors.Errorf("read turn auto-resume consent: %w", err)
 		}
 		if turn.ConversationID != conversationID {
 			return domain.ErrNoConversationTurn
@@ -4108,11 +4157,11 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 				return domain.ErrNoConversationTurn
 			}
 			if !errors.Is(retryErr, sql.ErrNoRows) {
-				return fmt.Errorf("read turn retry receipt: %w", retryErr)
+				return errors.Errorf("read turn retry receipt: %w", retryErr)
 			}
 			changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
 			if err != nil {
-				return fmt.Errorf("read turn account binding: %w", err)
+				return errors.Errorf("read turn account binding: %w", err)
 			}
 			if changed {
 				return ports.ErrAgentAccountChanged
@@ -4131,7 +4180,7 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 		ID: turnID, ConversationID: conversationID, ResetsAt: reset, Enabled: armed, ResumeError: resumeError,
 	})
 	if err != nil {
-		return fmt.Errorf("set turn auto-resume: %w", err)
+		return errors.Errorf("set turn auto-resume: %w", err)
 	}
 	if n == 0 {
 		return domain.ErrNoConversationTurn
@@ -4147,7 +4196,7 @@ func (s *Store) PostponeTurnAutoResume(ctx context.Context, conversationID, turn
 		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetAt),
 	})
 	if err != nil {
-		return false, fmt.Errorf("postpone turn auto-resume: %w", err)
+		return false, errors.Errorf("postpone turn auto-resume: %w", err)
 	}
 	return n > 0, nil
 }
@@ -4157,7 +4206,7 @@ func (s *Store) PostponeTurnAutoResume(ctx context.Context, conversationID, turn
 func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn, error) {
 	rows, err := s.qr.SelectAutoResumeConversationTurns(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read auto-resume turns: %w", err)
+		return nil, errors.Errorf("read auto-resume turns: %w", err)
 	}
 	turns := make([]domain.ConversationTurn, 0, len(rows))
 	for _, row := range rows {
@@ -4173,7 +4222,7 @@ func (s *Store) LatestAutoResumeTurn(ctx context.Context, conversationID string)
 		return domain.ConversationTurn{}, domain.ErrNoConversationTurn
 	}
 	if err != nil {
-		return domain.ConversationTurn{}, fmt.Errorf("read latest auto-resume source: %w", err)
+		return domain.ConversationTurn{}, errors.Errorf("read latest auto-resume source: %w", err)
 	}
 	return turnToDomain(row), nil
 }
@@ -4199,15 +4248,15 @@ func (s *Store) RollbackTurns(
 
 	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("%w: %s", ErrConversationTurnNotFound, turnID)
+		return 0, errors.Errorf("%w: %s", ErrConversationTurnNotFound, turnID)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("select turn %s: %w", turnID, err)
+		return 0, errors.Errorf("select turn %s: %w", turnID, err)
 	}
 	if turn.ConversationID != conversationID {
 		// A turn from another conversation would otherwise anchor a rollback by
 		// rowid alone and discard an arbitrary range of this one.
-		return 0, fmt.Errorf("%w: %s is not in conversation %s",
+		return 0, errors.Errorf("%w: %s is not in conversation %s",
 			ErrConversationTurnNotFound, turnID, conversationID)
 	}
 
@@ -4220,7 +4269,7 @@ func (s *Store) RollbackTurns(
 				AnchorTurnID:   turnID,
 			})
 		if markErr != nil {
-			return fmt.Errorf("mark turns rolled back: %w", markErr)
+			return errors.Errorf("mark turns rolled back: %w", markErr)
 		}
 		discarded = rows
 
@@ -4229,7 +4278,7 @@ func (s *Store) RollbackTurns(
 				CompletedAt:    sql.NullTime{Time: now, Valid: true},
 				ConversationID: conversationID,
 			}); err != nil {
-			return fmt.Errorf("interrupt rolled back queued turns: %w", err)
+			return errors.Errorf("interrupt rolled back queued turns: %w", err)
 		}
 
 		if err := q.AttachLegacyCompactionsToRollbackAnchor(ctx,
@@ -4238,7 +4287,7 @@ func (s *Store) RollbackTurns(
 				UpdatedAt:            now,
 				TargetConversationID: conversationID,
 			}); err != nil {
-			return fmt.Errorf("correlate legacy compactions with rollback: %w", err)
+			return errors.Errorf("correlate legacy compactions with rollback: %w", err)
 		}
 
 		if err := q.RecomputeConversationCompactedAt(ctx,
@@ -4246,7 +4295,7 @@ func (s *Store) RollbackTurns(
 				UpdatedAt:            now,
 				TargetConversationID: conversationID,
 			}); err != nil {
-			return fmt.Errorf("recompute compacted conversation state: %w", err)
+			return errors.Errorf("recompute compacted conversation state: %w", err)
 		}
 
 		if err := q.FailRolledBackConversationApprovals(ctx,
@@ -4255,7 +4304,7 @@ func (s *Store) RollbackTurns(
 				ConversationID:   conversationID,
 				ConversationID_2: conversationID,
 			}); err != nil {
-			return fmt.Errorf("fail rolled back approvals: %w", err)
+			return errors.Errorf("fail rolled back approvals: %w", err)
 		}
 		// A rolled-back turn's copy of a list that spans turns is no longer current.
 		return reconcileSpanningPlans(ctx, q, conversationID, now)
@@ -4280,7 +4329,7 @@ func (s *Store) SetProviderTitle(
 			UpdatedAt:     now,
 			ID:            conversationID,
 		}); err != nil {
-		return fmt.Errorf("set provider title for %s: %w", conversationID, err)
+		return errors.Errorf("set provider title for %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -4312,11 +4361,19 @@ func (s *Store) ApplyProviderTitle(
 		return false, ErrConversationNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("select conversation %s: %w", conversationID, err)
+		return false, errors.Errorf("select conversation %s: %w", conversationID, err)
 	}
 
 	var applied bool
 	err = s.inTx(ctx, "apply provider title", func(q *gen.Queries) error {
+		if conversation.AppliedTitle == title {
+			if row, getErr := q.GetSession(ctx, session); getErr == nil && row.DisplayName == title {
+				// Re-announcing the unchanged title (for example on provider resume)
+				// must not bump sessions.updated_at and mark a read chat unread.
+				applied = true
+				return nil
+			}
+		}
 		rows, updateErr := q.ApplyConversationTitleToSession(ctx,
 			gen.ApplyConversationTitleToSessionParams{
 				DisplayName: title,
@@ -4326,7 +4383,7 @@ func (s *Store) ApplyProviderTitle(
 				DisplayName_2: conversation.AppliedTitle,
 			})
 		if updateErr != nil {
-			return fmt.Errorf("apply title to session %s: %w", session, updateErr)
+			return errors.Errorf("apply title to session %s: %w", session, updateErr)
 		}
 		if rows == 0 {
 			return nil
@@ -4515,7 +4572,7 @@ func (s *Store) conversationPage(
 					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("select message page: %w", err)
+					return nil, errors.Errorf("select message page: %w", err)
 				}
 				return rows, nil
 			},
@@ -4528,7 +4585,7 @@ func (s *Store) conversationPage(
 					ConversationID: conversationID, BeforeSequence: before, PageLimit: n, PageBytes: conversationPageMaxBytes,
 				})
 				if err != nil {
-					return nil, fmt.Errorf("select activity page: %w", err)
+					return nil, errors.Errorf("select activity page: %w", err)
 				}
 				return rows, nil
 			},
@@ -4600,7 +4657,7 @@ func (s *Store) extendPageToTurnPrompts(ctx context.Context, conversationID stri
 			ConversationID: conversationID, TurnIds: turns,
 		})
 		if err != nil {
-			return fmt.Errorf("select earliest turn prompt: %w", err)
+			return errors.Errorf("select earliest turn prompt: %w", err)
 		}
 		if target <= walk.visibleAfter || target >= walk.oldest() {
 			return nil
@@ -4665,7 +4722,7 @@ func (s *Store) loadConversationSnapshotRange(
 		return ConversationSnapshot{}, ErrConversationNotFound
 	}
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
+		return ConversationSnapshot{}, errors.Errorf("select conversation %s: %w", conversationID, err)
 	}
 
 	// Targeted lazy reconciliation of legacy demands, using durable provider
@@ -4729,7 +4786,7 @@ func (s *Store) loadConversationSnapshotRange(
 		BeforeSequence: beforeSequence,
 	})
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select turn page: %w", err)
+		return ConversationSnapshot{}, errors.Errorf("select turn page: %w", err)
 	}
 	retriedSources, err := s.conversationRetriedSources(ctx, conversationID)
 	if err != nil {
@@ -4796,7 +4853,7 @@ func (s *Store) conversationVisibleAfterSequence(
 			return 0, nil
 		}
 		if err != nil {
-			return 0, fmt.Errorf("select session %s import source: %w", *conv.SessionID, err)
+			return 0, errors.Errorf("select session %s import source: %w", *conv.SessionID, err)
 		}
 		if source := unmarshalImportSource(raw); source != nil {
 			return source.HistoryThrough, nil
@@ -4811,7 +4868,7 @@ func (s *Store) conversationVisibleAfterSequence(
 		ProviderItemID: domain.ConversationContextResetProviderItemID(*conv.CurrentSessionID),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("select context reset boundary for conversation %s: %w", conv.ID, err)
+		return 0, errors.Errorf("select context reset boundary for conversation %s: %w", conv.ID, err)
 	}
 	if sequence == 0 {
 		pending, pendingErr := s.projectConversationResetPending(ctx, conv)
@@ -4837,7 +4894,7 @@ func (s *Store) projectConversationResetPending(ctx context.Context, conv gen.Co
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("select current session %s: %w", *conv.CurrentSessionID, err)
+		return false, errors.Errorf("select current session %s: %w", *conv.CurrentSessionID, err)
 	}
 	if current.ProviderConversationID != "" {
 		return false, nil
@@ -4850,7 +4907,7 @@ func (s *Store) projectConversationResetPending(ctx context.Context, conv gen.Co
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("select active branch %s: %w", conv.ActiveBranchID, err)
+		return false, errors.Errorf("select active branch %s: %w", conv.ActiveBranchID, err)
 	}
 	return active.SessionID.Valid && active.SessionID.String != string(*conv.CurrentSessionID), nil
 }
@@ -4873,7 +4930,7 @@ func (s *Store) LoadConversationSnapshot(
 		return ConversationSnapshot{}, ErrConversationNotFound
 	}
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
+		return ConversationSnapshot{}, errors.Errorf("select conversation %s: %w", conversationID, err)
 	}
 
 	// Targeted lazy reconciliation of legacy demands, using durable provider
@@ -4893,7 +4950,7 @@ func (s *Store) LoadConversationSnapshot(
 
 	turnRows, err := s.qr.SelectConversationTurns(ctx, conversationID)
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select turns: %w", err)
+		return ConversationSnapshot{}, errors.Errorf("select turns: %w", err)
 	}
 	retriedSources, err := s.conversationRetriedSources(ctx, conversationID)
 	if err != nil {
@@ -4908,11 +4965,11 @@ func (s *Store) LoadConversationSnapshot(
 	// describing a conversation the agent is not in.
 	messageRows, err := s.qr.SelectConversationMessages(ctx, conversationID)
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select messages: %w", err)
+		return ConversationSnapshot{}, errors.Errorf("select messages: %w", err)
 	}
 	activityRows, err := s.qr.SelectConversationActivities(ctx, conversationID)
 	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select activities: %w", err)
+		return ConversationSnapshot{}, errors.Errorf("select activities: %w", err)
 	}
 
 	batchedDeliveries := s.conversationBatchedDeliveries(ctx, conversationID)
@@ -4955,7 +5012,7 @@ func (s *Store) dropMovedAccountResets(ctx context.Context, turns []domain.Conve
 		}
 		changed, err := sessionAgentAccountChangedSince(ctx, s.qr, turns[i].HandledBySessionID, turns[i].RequestedAt)
 		if err != nil {
-			return fmt.Errorf("read turn account binding: %w", err)
+			return errors.Errorf("read turn account binding: %w", err)
 		}
 		if changed {
 			limit.ResetsAt = nil
@@ -4967,7 +5024,7 @@ func (s *Store) dropMovedAccountResets(ctx context.Context, turns []domain.Conve
 func (s *Store) conversationRetriedSources(ctx context.Context, conversationID string) (map[string]bool, error) {
 	rows, err := s.qr.SelectConversationRetriedSourceTurnIDs(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("select retried conversation sources: %w", err)
+		return nil, errors.Errorf("select retried conversation sources: %w", err)
 	}
 	sources := make(map[string]bool, len(rows))
 	for _, sourceTurnID := range rows {
@@ -4979,7 +5036,7 @@ func (s *Store) conversationRetriedSources(ctx context.Context, conversationID s
 func (s *Store) conversationPromptOrigins(ctx context.Context, conversationID string) (map[string]map[domain.MessageOrigin]bool, error) {
 	rows, err := s.qr.SelectConversationPromptOrigins(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("select conversation prompt origins: %w", err)
+		return nil, errors.Errorf("select conversation prompt origins: %w", err)
 	}
 	turns := make(map[string]map[domain.MessageOrigin]bool, len(rows))
 	for _, row := range rows {
@@ -5296,6 +5353,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		ErrorMessage:       row.ErrorMessage,
 		FailureCode:        domain.ConversationFailureCode(row.FailureCode),
 		RequestedAt:        row.RequestedAt,
+		ProviderSwitchJSON: row.ProviderSwitchJson,
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String
@@ -5428,7 +5486,7 @@ func (s *Store) ProviderEventsSince(
 			PageLimit:      limit,
 		})
 	if err != nil {
-		return nil, fmt.Errorf("select provider events for %s: %w", conversationID, err)
+		return nil, errors.Errorf("select provider events for %s: %w", conversationID, err)
 	}
 	return rows, nil
 }
@@ -5457,10 +5515,10 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		ID: turnID, ConversationID: conversationID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.RetryPrompt{}, fmt.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
+		return domain.RetryPrompt{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
 	}
 	if err != nil {
-		return domain.RetryPrompt{}, fmt.Errorf("read retry prompt %s: %w", turnID, err)
+		return domain.RetryPrompt{}, errors.Errorf("read retry prompt %s: %w", turnID, err)
 	}
 	prompt := domain.RetryPrompt{
 		Continuation:        row.Continuation != 0,
@@ -5475,7 +5533,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		ConversationID: conversationID, TurnID: sql.NullString{String: turnID, Valid: true},
 	})
 	if err != nil {
-		return domain.RetryPrompt{}, fmt.Errorf("read steer inputs %s: %w", turnID, err)
+		return domain.RetryPrompt{}, errors.Errorf("read steer inputs %s: %w", turnID, err)
 	}
 	if prompt.ProviderInputText == "" && len(activityDetails) == 0 {
 		return prompt, nil
@@ -5490,7 +5548,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 	for _, detail := range activityDetails {
 		var steer steerRetryInput
 		if err := json.Unmarshal([]byte(detail), &steer); err != nil {
-			return domain.RetryPrompt{}, fmt.Errorf("decode steer input %s: %w", turnID, err)
+			return domain.RetryPrompt{}, errors.Errorf("decode steer input %s: %w", turnID, err)
 		}
 		if steer.ProviderInputStoredOnTurn && steer.ProviderInputText == prompt.ProviderInputText {
 			// Older turns could save the first batch steer in this field instead of
@@ -5509,7 +5567,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		ConversationID: conversationID, TurnID: turnID,
 	})
 	if err != nil {
-		return domain.RetryPrompt{}, fmt.Errorf("read provider input content %s: %w", turnID, err)
+		return domain.RetryPrompt{}, errors.Errorf("read provider input content %s: %w", turnID, err)
 	}
 	var content []ports.ChatContent
 	for _, block := range blocks {
@@ -5518,7 +5576,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		}
 		var items []ports.ChatContent
 		if err := json.Unmarshal([]byte(block.DeliveryContentJson), &items); err != nil {
-			return domain.RetryPrompt{}, fmt.Errorf("decode provider input content %s: %w", turnID, err)
+			return domain.RetryPrompt{}, errors.Errorf("decode provider input content %s: %w", turnID, err)
 		}
 		for _, item := range items {
 			if initialWasRendered && ((item.Type == "excerpt" && item.Excerpt != nil) || (item.Type == "text" && item.Internal)) {
@@ -5545,7 +5603,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 		}
 		encoded, err := json.Marshal(inputs)
 		if err != nil {
-			return domain.RetryPrompt{}, fmt.Errorf("encode provider inputs %s: %w", turnID, err)
+			return domain.RetryPrompt{}, errors.Errorf("encode provider inputs %s: %w", turnID, err)
 		}
 		prompt.ProviderInputText = "Orchestrator prior provider inputs in order. Each JSON item is one complete input; content blocks follow contentStart and contentCount indices.\n" + string(encoded)
 	}
@@ -5553,7 +5611,7 @@ func (s *Store) RetryPrompt(ctx context.Context, conversationID, turnID string) 
 	if len(content) > 0 {
 		encoded, err := json.Marshal(content)
 		if err != nil {
-			return domain.RetryPrompt{}, fmt.Errorf("encode provider input content %s: %w", turnID, err)
+			return domain.RetryPrompt{}, errors.Errorf("encode provider input content %s: %w", turnID, err)
 		}
 		prompt.DeliveryContentJSON = string(encoded)
 	}
@@ -5600,11 +5658,11 @@ func reserveConversationDelivery[Row, Delivery any](
 	defer s.writeMu.Unlock()
 	rows, err := insert(ctx)
 	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", insertError, err)
+		return delivery, false, errors.Errorf("%s: %w", insertError, err)
 	}
 	row, err := load(ctx)
 	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", loadError, err)
+		return delivery, false, errors.Errorf("%s: %w", loadError, err)
 	}
 	return toDomain(row), rows == 1, nil
 }
@@ -5623,7 +5681,7 @@ func (s *Store) EditDelivery(
 	}
 	if err != nil {
 		return domain.ConversationEditDelivery{}, false,
-			fmt.Errorf("select edit delivery %s: %w", clientMessageID, err)
+			errors.Errorf("select edit delivery %s: %w", clientMessageID, err)
 	}
 	return editDeliveryToDomain(row), true, nil
 }
@@ -5667,7 +5725,7 @@ func (s *Store) RecoverCompletedEditDelivery(ctx context.Context, conversationID
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("load completed edit replacement: %w", err)
+		return errors.Errorf("load completed edit replacement: %w", err)
 	}
 	turn := turnToDomain(row.ConversationTurn)
 	return s.CompleteEditDelivery(ctx, conversationID, clientMessageID, row.ParentBranchID.String, turn.BranchID, turn, now)
@@ -5681,7 +5739,7 @@ func (s *Store) BeginEditProviderWork(ctx context.Context, conversationID, clien
 		ConversationID: conversationID, ClientMessageID: clientMessageID, Generation: generation,
 	})
 	if err != nil {
-		return fmt.Errorf("begin edit provider work: %w", err)
+		return errors.Errorf("begin edit provider work: %w", err)
 	}
 	if rows != 1 {
 		return errors.New("edit provider work already started or controller replaced")
@@ -5706,10 +5764,10 @@ func (s *Store) CompleteEditDelivery(
 				ReplacementTurnID: nullableString(turn.ID), BranchID: activeBranchID,
 			})
 		if err != nil {
-			return fmt.Errorf("update conversation branch %s replacement: %w", activeBranchID, err)
+			return errors.Errorf("update conversation branch %s replacement: %w", activeBranchID, err)
 		}
 		if rows != 1 {
-			return fmt.Errorf("%w: %s", domain.ErrNoConversationBranch, activeBranchID)
+			return errors.Errorf("%w: %s", domain.ErrNoConversationBranch, activeBranchID)
 		}
 		rows, err = q.AcceptConversationEditDelivery(ctx,
 			gen.AcceptConversationEditDeliveryParams{
@@ -5721,10 +5779,10 @@ func (s *Store) CompleteEditDelivery(
 				ConversationID:  conversationID, ClientMessageID: clientMessageID,
 			})
 		if err != nil {
-			return fmt.Errorf("accept edit delivery %s: %w", clientMessageID, err)
+			return errors.Errorf("accept edit delivery %s: %w", clientMessageID, err)
 		}
 		if rows != 1 {
-			return fmt.Errorf("accept edit delivery %s: reservation is not active", clientMessageID)
+			return errors.Errorf("accept edit delivery %s: reservation is not active", clientMessageID)
 		}
 		return nil
 	})
@@ -5748,10 +5806,10 @@ func (s *Store) RejectEditDelivery(
 			ConversationID: conversationID, ClientMessageID: clientMessageID,
 		})
 	if err != nil {
-		return fmt.Errorf("reject edit delivery %s: %w", clientMessageID, err)
+		return errors.Errorf("reject edit delivery %s: %w", clientMessageID, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("reject edit delivery %s: reservation is not active", clientMessageID)
+		return errors.Errorf("reject edit delivery %s: reservation is not active", clientMessageID)
 	}
 	return nil
 }
@@ -5794,7 +5852,7 @@ func (s *Store) SteerDelivery(
 	}
 	if err != nil {
 		return domain.ConversationSteerDelivery{}, false,
-			fmt.Errorf("select steer delivery %s: %w", clientMessageID, err)
+			errors.Errorf("select steer delivery %s: %w", clientMessageID, err)
 	}
 	return steerDeliveryToDomain(row), true, nil
 }
@@ -5883,10 +5941,10 @@ func (s *Store) CompleteSteerBatchDelivery(
 				ConversationID: conversationID, ClientMessageID: clientMessageID,
 			})
 		if err != nil {
-			return fmt.Errorf("accept steer delivery %s: %w", clientMessageID, err)
+			return errors.Errorf("accept steer delivery %s: %w", clientMessageID, err)
 		}
 		if rows != 1 {
-			return fmt.Errorf("accept steer delivery %s: reservation is not active", clientMessageID)
+			return errors.Errorf("accept steer delivery %s: reservation is not active", clientMessageID)
 		}
 		return nil
 	})
@@ -5910,10 +5968,10 @@ func (s *Store) RejectSteerDelivery(
 			ConversationID: conversationID, ClientMessageID: clientMessageID,
 		})
 	if err != nil {
-		return fmt.Errorf("reject steer delivery %s: %w", clientMessageID, err)
+		return errors.Errorf("reject steer delivery %s: %w", clientMessageID, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("reject steer delivery %s: reservation is not active", clientMessageID)
+		return errors.Errorf("reject steer delivery %s: reservation is not active", clientMessageID)
 	}
 	return nil
 }
@@ -5968,14 +6026,14 @@ WHERE id = ? AND conversation_id = ? AND provider_conversation_id = ?
   AND NOT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ? AND branch_id = ?)`,
 		provider, branchID, conversationID, previous, conversationID, branchID)
 	if err != nil {
-		return fmt.Errorf("rebind branch %s provider: %w", branchID, err)
+		return errors.Errorf("rebind branch %s provider: %w", branchID, err)
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("rebind branch %s provider: %w", branchID, err)
+		return errors.Errorf("rebind branch %s provider: %w", branchID, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("rebind branch %s provider: %d rows", branchID, rows)
+		return errors.Errorf("rebind branch %s provider: %d rows", branchID, rows)
 	}
 	return nil
 }

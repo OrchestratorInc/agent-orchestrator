@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TraySessionEntry } from "../shared/tray";
 
@@ -41,10 +42,33 @@ const { FakeTray, trayInstances } = vi.hoisted(() => {
 });
 
 const setTemplateImage = vi.hoisted(() => vi.fn());
+const accessibility = vi.hoisted(() => ({ enabled: false, listeners: new Map<string, () => void>() }));
 
 vi.mock("electron", () => ({
-	app: { isPackaged: false, getVersion: () => "0.0.0-test" },
-	nativeImage: { createFromPath: (path: string) => ({ path, isEmpty: () => false, setTemplateImage }) },
+	app: {
+		isPackaged: false,
+		getVersion: () => "0.0.0-test",
+		isAccessibilitySupportEnabled: () => accessibility.enabled,
+		on: (event: string, listener: () => void) => accessibility.listeners.set(event, listener),
+		removeListener: (event: string) => accessibility.listeners.delete(event),
+	},
+	nativeImage: {
+		createFromPath: (path: string) => ({
+			path,
+			isEmpty: () => false,
+			setTemplateImage,
+			getSize: () => ({ width: 20, height: 20 }),
+			toBitmap: ({ scaleFactor }: { scaleFactor: number }) => Buffer.alloc(20 * scaleFactor * 20 * scaleFactor * 4),
+		}),
+		createEmpty: () => {
+			const reps: unknown[] = [];
+			return {
+				reps,
+				addRepresentation: (rep: unknown) => reps.push(rep),
+				setTemplateImage: vi.fn(),
+			};
+		},
+	},
 	Tray: FakeTray,
 	Menu: { buildFromTemplate: (template: MenuItem[]) => ({ template }) },
 }));
@@ -80,6 +104,8 @@ const sessionItems = (tray: { template: MenuItem[] }) =>
 
 afterEach(() => {
 	trayInstances.length = 0;
+	accessibility.enabled = false;
+	accessibility.listeners.clear();
 	vi.clearAllMocks();
 });
 
@@ -92,14 +118,14 @@ describe("createTrayController", () => {
 		expect(tray.tooltip).toContain("keeping this Mac awake");
 		expect(tray.template.some((i) => i.label === "Stay Awake: keeping this Mac awake" && i.enabled === false)).toBe(true);
 		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
-		expect(tray.title).toBe("1");
-		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
+		expect(tray.title).toBe("");
+		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
 		controller.clear();
 		expect(tray.title).toBe("");
 		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
 		controller.setAwakeState(null);
-		expect(tray.title).toBe("?");
-		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
+		expect(tray.title).toBe("");
+		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
 		expect(tray.tooltip).toContain("status unavailable");
 		controller.setAwakeState(false);
 		expect(tray.title).toBe("");
@@ -142,13 +168,19 @@ describe("createTrayController", () => {
 				entry({ sessionId: "ready", title: "ready", zone: "merge" }),
 			],
 		});
-		expect(tray.title).toBe("2");
+		expect(tray.title).toBe("");
 		expect(tray.tooltip).toBe("2 sessions need attention");
 		const labels = tray.template.map((i) => i.label);
 		expect(labels).toContain("Ready to merge");
 		expect(labels).toContain("Needs you");
 		expect(labels.indexOf("Ready to merge")).toBeLessThan(labels.indexOf("Needs you"));
 		expect(sessionItems(tray).map((i) => i.label)).toEqual(["ready  ·  note-tauri", "needs you  ·  note-tauri"]);
+	});
+
+	it("keeps a literal ampersand in session titles and project names", () => {
+		const { controller, tray } = setup();
+		controller.setState({ sessions: [entry({ sessionId: "s1", title: "Fix R&D export", projectName: "Q&A" })] });
+		expect(sessionItems(tray).map((i) => i.label)).toEqual(["Fix R&&D export  ·  Q&&A"]);
 	});
 
 	it("hands a session click to the openSession delegate", () => {
@@ -175,10 +207,32 @@ describe("createTrayController", () => {
 	it("clears back to the empty state", () => {
 		const { controller, tray } = setup();
 		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
-		expect(tray.title).toBe("1");
+		expect(tray.title).toBe("");
 		controller.clear();
 		expect(tray.title).toBe("");
 		expect(tray.template.some((i) => i.label === "No sessions need attention")).toBe(true);
+	});
+
+	it("keeps a readable text title for assistive tech instead of drawing the count", () => {
+		accessibility.enabled = true;
+		const { controller, tray } = setup();
+		controller.setAwakeState(true);
+		controller.setAwakeState(null);
+		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
+		expect(tray.title).toBe("? 1");
+		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
+
+		accessibility.enabled = false;
+		accessibility.listeners.get("accessibility-support-changed")?.();
+		expect(tray.title).toBe("");
+		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
+	});
+
+	it("stops listening for accessibility changes when disposed", () => {
+		const { controller } = setup();
+		expect(accessibility.listeners.has("accessibility-support-changed")).toBe(true);
+		controller.dispose();
+		expect(accessibility.listeners.has("accessibility-support-changed")).toBe(false);
 	});
 
 	it("destroys the tray on dispose", () => {
