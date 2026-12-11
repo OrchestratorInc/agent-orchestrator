@@ -18,6 +18,7 @@ import {
 	sessionPaneKey,
 	splitBeside,
 	ungroupById,
+	withoutTab,
 	trimStoredGroups,
 	setRatioAt,
 	type SplitNode,
@@ -239,5 +240,16 @@ describe("splitBeside", () => {
 		// The chat is already in another split: the panes go with the closed tab.
 		const taken: TabGroup[] = [...groups, { id: "h", root: { ...root, a: { type: "leaf", key: "session" }, b: { type: "leaf", key: "sh-2" } } }];
 		expect(reconcileGroups(taken, new Set(["session", "session:w1", "sh-2"])).map((candidate) => candidate.id)).toEqual(["h"]);
+	});
+
+	it("evens out the row a closed pane leaves", () => {
+		let root: SplitNode = { type: "leaf", key: "session" };
+		for (const key of ["session:a", "session:b", "session:c"]) root = evenOutAround(insertBeside(root, "session", key, "right"), key);
+		const [group] = withoutTab([{ id: "g", root }], "session:b", true);
+		const boxes = layoutBoxes(group!.root).leaves;
+		for (const key of ["session", "session:a", "session:c"]) expect(boxes.get(key)!.w).toBeCloseTo(1 / 3);
+		// Without `evenly` the neighbour takes the space, as before.
+		const [kept] = withoutTab([{ id: "g", root }], "session:b");
+		expect(layoutBoxes(kept!.root).leaves.get("session:a")!.w).not.toBeCloseTo(1 / 3);
 	});
 });
