@@ -965,7 +965,7 @@ export function WorkspaceReviewPane({
 			{files.length === 0 ? (
 				<EmptyMessage
 					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} size="sm" type="button" variant="primary">{t("files.browseAll")}</Button> : undefined}
-					description={allFiles.length === 0 ? t("files.empty.description") : undefined}
+					description={allFiles.length === 0 && (changes.kind === "uncommitted" || changes.kind === "unstaged" || changes.kind === "combined") ? t("files.empty.description") : undefined}
 					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
 					scene={allFiles.length === 0 ? "files" : undefined}
 					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}

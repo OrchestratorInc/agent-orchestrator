@@ -345,7 +345,7 @@ export function AutomationsView() {
 					) : null}
 					{!query.isLoading && !query.error && !hasAutomations ? (
 						<EmptyState
-							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}>{t("automations.new")}</Button>}
+							actions={<Button type="button" size="sm" variant="primary" onClick={() => openCreate()}><Plus aria-hidden="true" className="size-icon-sm" />{t("automations.new")}</Button>}
 							className="mt-6 border-t border-border pt-12 pb-8"
 							description={t("automations.empty.description")}
 							// A failed cloud list keeps its error above; no drawing in a failed state.

@@ -94,6 +94,7 @@ export function SessionArchiveModal({
 	hostId,
 	initialQuery,
 	loadFailed = false,
+	loading = false,
 	onCloseAutoFocus,
 	onOpenChange,
 	onOpenSession,
@@ -108,6 +109,8 @@ export function SessionArchiveModal({
 	initialQuery?: string;
 	/** The archive's sessions failed to load: an empty list is not an empty archive. */
 	loadFailed?: boolean;
+	/** The first load is still running: an empty list is not an empty archive yet. */
+	loading?: boolean;
 	onCloseAutoFocus?: (event: Event) => void;
 	onOpenChange: (open: boolean) => void;
 	onOpenSession: (session: WorkspaceSession) => void;
@@ -507,7 +510,7 @@ export function SessionArchiveModal({
 							<div className="flex flex-1 items-center justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y text-center text-control text-muted-foreground" role="alert">
 								{t("archiveModal.loadFailed")}
 							</div>
-						) : sessions.length === 0 ? (
+						) : sessions.length === 0 && loading ? null : sessions.length === 0 ? (
 							<EmptyState
 								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
 								description={t("archiveModal.emptyDescription")}
@@ -547,7 +550,7 @@ export function SessionArchiveModal({
 						</div>
 					</div>
 					<CommandFooter aria-hidden="true">
-						<FooterHint keys={["←↑↓→"]} label={t("command.navigate")} />
+						{sessions.length > 0 ? <FooterHint keys={["←↑↓→"]} label={t("command.navigate")} /> : null}
 						{activeSession ? <FooterHint keys={["Enter"]} label={t("command.open")} /> : null}
 						{activeSession && restoreAvailable ? (
 							<FooterHint keys={[MOD_KEY, "Enter"]} label={t("archiveModal.restore")} />

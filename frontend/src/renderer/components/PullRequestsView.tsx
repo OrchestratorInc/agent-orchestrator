@@ -75,8 +75,7 @@ function PullRequestsTabs({ rows, compact = false, loading = false, onRetry, onO
 		merged: t("pullRequests.tab.merged"),
 		closed: t("pullRequests.tab.closed"),
 	};
-	const empty: Record<PullRequestFilter, string> = {
-		all: t("pullRequests.empty.all"),
+	const empty: Partial<Record<PullRequestFilter, string>> = {
 		open: t("pullRequests.empty.open"),
 		draft: t("pullRequests.empty.draft"),
 		merged: t("pullRequests.empty.merged"),
