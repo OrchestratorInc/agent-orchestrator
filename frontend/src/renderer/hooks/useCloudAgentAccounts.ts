@@ -9,6 +9,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
@@ -126,7 +127,7 @@ export function useCloudAgentAccountActions() {
 			let readings: CloudCpAgentAccountLimits[] | null = null;
 			let failure: unknown = null;
 			const deadline = new AbortController();
-			const timer = setTimeout(() => deadline.abort(new Error(appI18n.t("settings.agentAccounts.problem.slow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
+			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.slow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
 			try {
 				readings = (await client.listAgentAccountLimits({ refresh: true }, { signal: deadline.signal })).agentAccountLimits;
 			} catch (error) {
