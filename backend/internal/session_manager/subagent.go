@@ -67,8 +67,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case m.isBotSession(parent):
 		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
-	case domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
-		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal; the user can switch the session to Chat", ErrSubagentInvalid))
+	case !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
+		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
 		return fail(err)

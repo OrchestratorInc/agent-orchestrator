@@ -124,6 +124,8 @@ type SpawnConfig struct {
 	// IsolateSubagent gives a subagent its own worktree instead of its
 	// parent's folder.
 	IsolateSubagent bool
+	// AwaitSubagent says the caller reads the subagent's result itself.
+	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
 	// Transfer, when set, continues a session moved from another machine

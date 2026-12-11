@@ -61,6 +61,7 @@ var catalog = []Action{
 	{ID: "session.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/sessions", Project: ProjectQuery, Key: "project"},
 	onSession("session.get", LevelRead, http.MethodGet, ""),
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
+	onSession("subagent.result", LevelRead, http.MethodGet, "/subagent-result"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
 	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
 	onSession("session.prs", LevelRead, http.MethodGet, "/pr"),

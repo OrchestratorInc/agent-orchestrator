@@ -41,7 +41,6 @@ type spawnOptions struct {
 	claimPR         string
 	noTakeover      bool
 	review          bool
-	isolation       string
 	skipAgentCheck  bool
 	json            bool
 	trackerProvider string
@@ -58,7 +57,6 @@ type spawnRequest struct {
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
 	TrackerProvider     string `json:"trackerProvider,omitempty"`
 	Kind                string `json:"kind,omitempty"`
-	Isolation           string `json:"isolation,omitempty"`
 	Mode                string `json:"mode,omitempty"`
 	Harness             string `json:"harness,omitempty"`
 	Branch              string `json:"branch,omitempty"`
@@ -104,12 +102,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			"fresh isolated workspace. Git projects use worktrees; standalone agents use an Orchestrator-managed plain directory.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if opts.kind == "subagent" {
-				return ctx.spawnSubagent(cmd, opts)
-			}
-			if opts.isolation != "" {
-				return usageError{fmt.Errorf("--isolation requires --kind subagent")}
-			}
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
 			}
@@ -133,7 +125,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return usageError{fmt.Errorf(`--mode must be "chat" or "tui"`)}
 			}
 			if opts.kind != "" && opts.kind != "worker" && opts.kind != "orchestrator" {
-				return usageError{fmt.Errorf(`--kind must be "worker", "orchestrator" or "subagent"`)}
+				return usageError{fmt.Errorf(`--kind must be "worker" or "orchestrator"`)}
 			}
 			if opts.output != "" && opts.output != "artifact" {
 				return usageError{fmt.Errorf(`--output must be "artifact"`)}
@@ -315,8 +307,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
 	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
-	f.StringVar(&opts.kind, "kind", "", "Session role: worker, orchestrator, or subagent: a helper that works in this session's folder and sends its result back here (default: worker)")
-	f.StringVar(&opts.isolation, "isolation", "", "With --kind subagent: shared (this session's folder, the default) or worktree (its own checkout at this session's commit)")
+	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
@@ -328,53 +319,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
 	f.StringVar(&opts.trackerProvider, "tracker-provider", "github", "Issue tracker provider: github or gitlab")
-	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (required except for a subagent, max 100 characters)")
+	f.StringVar(&opts.name, "name", "", "Display name shown in the sidebar (required, max 100 characters)")
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
-}
-
-func (c *commandContext) spawnSubagent(cmd *cobra.Command, opts spawnOptions) error {
-	parent := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-	if parent == "" {
-		return usageError{fmt.Errorf("--kind subagent runs inside an Orchestrator session (AO_SESSION_ID is not set)")}
-	}
-	if strings.TrimSpace(opts.prompt) == "" {
-		return usageError{fmt.Errorf("--prompt is required for a subagent")}
-	}
-	if utf8.RuneCountInString(strings.TrimSpace(opts.name)) > maxDisplayNameLen {
-		return usageError{fmt.Errorf("--name must be %d characters or fewer", maxDisplayNameLen)}
-	}
-	if opts.isolation != "" && opts.isolation != "shared" && opts.isolation != "worktree" {
-		return usageError{fmt.Errorf(`--isolation must be "shared" or "worktree"`)}
-	}
-	for _, flag := range []string{"project", "standalone", "branch", "base", "issue", "claim-pr", "mode", "output", "account"} {
-		if cmd.Flags().Changed(flag) {
-			return usageError{fmt.Errorf("--%s is not supported with --kind subagent", flag)}
-		}
-	}
-	var res spawnResult
-	if err := c.postSetupJSON(cmd.Context(), "sessions", spawnRequest{
-		ParentSessionID: parent, Kind: "subagent", Isolation: opts.isolation,
-		Harness: opts.harness, Prompt: opts.prompt,
-		Model: strings.TrimSpace(opts.model), Effort: strings.TrimSpace(opts.effort), ApprovalMode: strings.TrimSpace(opts.permission),
-		DisplayName: strings.TrimSpace(opts.name), DisplayNameExplicit: strings.TrimSpace(opts.name) != "",
-	}, &res); err != nil {
-		return err
-	}
-	started, err := c.awaitSpawnStart(cmd.Context(), res.Session)
-	if err != nil {
-		return err
-	}
-	res.Session = started
-	if opts.json {
-		return writeJSON(cmd.OutOrStdout(), res)
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "started subagent %s %q. Its result arrives in this session on its own: finish other work and end your turn, do not wait or poll.\n", started.ID, started.DisplayName)
-	return err
 }
 
 // spawnStartPollInterval paces the wait for a session started in the background.

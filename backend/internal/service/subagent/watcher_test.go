@@ -74,6 +74,15 @@ func (f *fake) AbandonReportsFrom(context.Context, domain.SessionID, domain.Repo
 	return nil
 }
 
+func (f *fake) GetReport(_ context.Context, id string) (domain.ReportRecord, bool, error) {
+	r, ok := f.filed[id]
+	state := domain.ReportPending
+	if r.Silent {
+		state = domain.ReportAbandoned
+	}
+	return domain.ReportRecord{DeliveryState: state}, ok, nil
+}
+
 func (f *fake) ChatSettled(_ context.Context, id domain.SessionID) (bool, error) {
 	return !f.unsettled[id], nil
 }
@@ -282,6 +291,37 @@ func TestStopTreeEndsAStartingSubagentAndNamesOneItCouldNotStop(t *testing.T) {
 	}
 	if !errors.Is(err, f.interruptErr) {
 		t.Fatalf("err = %v, want the failed stop", err)
+	}
+}
+
+func TestResultReadByTheParentIsNotDeliveredAgain(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityActive)
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityIdle)
+	f.outcomes["sub"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "two bugs"}}
+	w := f.watcher()
+	read := func(caller domain.SessionID, want Result) {
+		t.Helper()
+		if got, err := w.Result(context.Background(), "sub", caller); err != nil || got != want {
+			t.Fatalf("result = %+v, %v, want %+v", got, err, want)
+		}
+	}
+	f.unsettled["sub"] = true
+	read("parent", Result{State: "working"})
+	f.unsettled["sub"] = false
+	read("someone", Result{State: "done", Text: "two bugs"})
+	if len(f.filed) != 0 {
+		t.Fatalf("filed = %+v after someone else read it", f.filed)
+	}
+	read("parent", Result{State: "done", Text: "two bugs"})
+	f.event(w, "sub")
+	f.pass(w, 10*time.Second)
+	if got := f.filed["subagent:t1"]; !got.Silent {
+		t.Fatalf("filed = %+v, want it kept quiet", f.filed)
+	}
+	read("parent", Result{State: "done", Text: "two bugs", Delivered: true})
+	if _, err := w.Result(context.Background(), "parent", ""); !errors.Is(err, ErrNotSubagent) {
+		t.Fatalf("err = %v, want ErrNotSubagent", err)
 	}
 }
 

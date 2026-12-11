@@ -629,11 +629,11 @@ func projectValue(value string) string {
 }
 
 func subagentsPrompt(chat bool) string {
-	start := "`subagent_start` starts any installed agent or model (list them with `capabilities` and `agent_models`; if you cannot see these tools, search for them or run `ao spawn --kind subagent`)."
+	start := "`subagent_start` starts any installed agent or model (list them with `capabilities` and `agent_models`; if you cannot see these tools, search for them or run `ao subagent start`)."
 	isolate, session := "`isolation: \"worktree\"`", "`session_spawn`"
 	if !chat {
-		start = "`ao spawn --kind subagent --agent <agent> --prompt \"<brief>\"` starts any installed agent (list them with `ao agent ls`; add `--model` to choose a model)."
-		isolate, session = "`--isolation worktree`", "`ao spawn`"
+		start = "`ao subagent start \"<brief>\" --agent <agent>` starts any installed agent (list them with `ao agent ls`; add `--model` to choose a model)."
+		isolate, session = "`--worktree`", "`ao spawn`"
 	}
 	return "## Subagents\n\n" +
 		"Split off work that can run on its own: a review, a search, a second opinion, an independent part of the change.\n\n" +

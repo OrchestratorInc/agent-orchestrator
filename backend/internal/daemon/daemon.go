@@ -2055,6 +2055,17 @@ func (s sessionConversationService) withSubagents(ctx context.Context, id domain
 	return stopErr
 }
 
+func (s sessionConversationService) SubagentResult(ctx context.Context, id, reader domain.SessionID) (subagentsvc.Result, error) {
+	if s.subagents == nil {
+		return subagentsvc.Result{}, subagentsvc.ErrNotSubagent
+	}
+	result, err := s.subagents.Result(ctx, id, reader)
+	if errors.Is(err, subagentsvc.ErrNotSubagent) {
+		err = apierr.NotFound("SUBAGENT_NOT_FOUND", "there is no subagent with that session id")
+	}
+	return result, err
+}
+
 func (s sessionConversationService) StopTurn(ctx context.Context, id domain.SessionID) error {
 	err := s.Interrupt(ctx, id)
 	if errors.Is(err, chatsvc.ErrNotChatMode) {

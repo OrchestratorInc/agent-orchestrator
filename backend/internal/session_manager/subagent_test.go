@@ -222,6 +222,11 @@ func TestSubagentRefusedInPlanModeOrWithoutARunningParent(t *testing.T) {
 	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {
 		t.Fatalf("terminal that cannot be woken: err = %v", err)
 	}
+	awaited := subagentConfig(parent.ID)
+	awaited.AwaitSubagent = true
+	if _, _, _, err := m.Spawn(context.Background(), awaited); err != nil {
+		t.Fatalf("terminal that waits for the result itself: err = %v", err)
+	}
 	parent.IsTerminated = true
 	st.sessions[parent.ID] = parent
 	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {

@@ -19687,6 +19687,53 @@ paths:
       summary: Stop an active turn without ending the session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/subagent-result:
+    get:
+      operationId: getSubagentResult
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: The session reading it. When that is the one that started the
+          subagent, the result is not delivered to it again.
+        in: query
+        name: callerSessionId
+        schema:
+          description: The session reading it. When that is the one that started the
+            subagent, the result is not delivered to it again.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubagentResultResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a subagent's result
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -36501,6 +36548,8 @@ components:
           - 1m
           - "off"
           type: string
+        awaitResult:
+          type: boolean
         baseBranch:
           maxLength: 255
           type: string
@@ -36899,6 +36948,26 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    SubagentResultResponse:
+      properties:
+        delivered:
+          type: boolean
+        result:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - working
+          - needs_input
+          - done
+          - stopped
+          - failed
+          type: string
+      required:
+      - sessionId
+      - state
       type: object
     SubmitAgentUILoginCodeRequest:
       properties:

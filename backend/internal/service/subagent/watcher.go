@@ -34,6 +34,7 @@ type Store interface {
 	AwaitsSubagents(context.Context, domain.SessionID) (bool, error)
 	AbandonSubagentReports(context.Context, domain.SessionID) error
 	AbandonReportsFrom(context.Context, domain.SessionID, domain.ReportState) error
+	GetReport(context.Context, string) (domain.ReportRecord, bool, error)
 }
 
 // Chat reads and stops a subagent's turn.
@@ -237,27 +238,49 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 	if err := w.store.AbandonReportsFrom(ctx, rec.ID, domain.ReportNeedsInput); err != nil {
 		return 0, err
 	}
-	idle := w.now().Sub(rec.Activity.LastActivityAt)
-	if idle < settleDelay {
+	if idle := w.now().Sub(rec.Activity.LastActivityAt); idle < settleDelay {
 		return settleDelay - idle, nil
 	}
-	outcomes, err := w.store.SubagentOutcomes(ctx, rec.ID)
+	outcomes, settled, err := w.outcomes(ctx, rec)
 	if err != nil || len(outcomes) == 0 {
 		return 0, err
 	}
-	newest := outcomes[len(outcomes)-1]
-	if !newest.State.Terminal() {
+	if !settled {
 		return recheck, nil
 	}
-	if newest.State != domain.TurnStateInterrupted {
-		if waits, err := w.store.AwaitsSubagents(ctx, rec.ID); err != nil || waits {
-			return recheck, err
+	stopped := w.takeStopped(rec.ID)
+	if err := w.report(ctx, rec, outcomes, stopped); err != nil {
+		if stopped {
+			w.markStopped(rec.ID)
 		}
-		if settled, err := w.chat.ChatSettled(ctx, rec.ID); err != nil || (!settled && idle < backgroundWait) {
-			return recheck, err
-		}
+		return 0, err
 	}
-	stopped, answered := w.takeStopped(rec.ID), false
+	return 0, nil
+}
+
+// outcomes returns a subagent's turns, and whether it has finished with them.
+func (w *Watcher) outcomes(ctx context.Context, rec domain.SessionRecord) ([]domain.SubagentOutcome, bool, error) {
+	outcomes, err := w.store.SubagentOutcomes(ctx, rec.ID)
+	if err != nil || len(outcomes) == 0 {
+		return nil, false, err
+	}
+	newest := outcomes[len(outcomes)-1]
+	if !newest.State.Terminal() {
+		return outcomes, false, nil
+	}
+	if newest.State == domain.TurnStateInterrupted {
+		return outcomes, true, nil
+	}
+	if waits, err := w.store.AwaitsSubagents(ctx, rec.ID); err != nil || waits {
+		return outcomes, false, err
+	}
+	settled, err := w.chat.ChatSettled(ctx, rec.ID)
+	return outcomes, settled || w.now().Sub(rec.Activity.LastActivityAt) >= backgroundWait, err
+}
+
+// report files a report of each turn that has none yet.
+func (w *Watcher) report(ctx context.Context, rec domain.SessionRecord, outcomes []domain.SubagentOutcome, silent bool) error {
+	answered := false
 	for i, outcome := range outcomes {
 		// Once its task is done, what a person asks it is between the two of them.
 		aside := outcome.FromUser && answered
@@ -268,18 +291,75 @@ func (w *Watcher) checkSubagent(ctx context.Context, rec domain.SessionRecord) (
 		if newer > 0 && outcome.State != domain.TurnStateCompleted {
 			continue
 		}
-		state, note := result(rec.ID, outcome)
-		if !rec.BorrowsWorkspace() {
-			note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
-		}
-		if err := w.file(ctx, rec, outcome.TurnID, state, clip(note, rec.ID, newer), aside || stopped); err != nil {
-			if stopped {
-				w.markStopped(rec.ID)
-			}
-			return 0, err
+		state, note := result(rec, outcome)
+		if err := w.file(ctx, rec, outcome.TurnID, state, clip(note, rec.ID, newer), aside || silent); err != nil {
+			return err
 		}
 	}
-	return 0, nil
+	return nil
+}
+
+// Result is what a subagent has to show for its newest turn.
+type Result struct {
+	// State is working, needs_input, done, stopped or failed.
+	State string
+	// Text is its final message, why it failed, or what it asks.
+	Text string
+	// Delivered says the session that started it has the result already.
+	Delivered bool
+}
+
+// ErrNotSubagent reports a session that is not a subagent.
+var ErrNotSubagent = errors.New("not a subagent")
+
+// Result reads a subagent's result. Read by caller, the session that started
+// it, the result counts as delivered.
+func (w *Watcher) Result(ctx context.Context, id, caller domain.SessionID) (Result, error) {
+	rec, found, err := w.store.GetSession(ctx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	if !found || rec.Kind != domain.KindSubagent {
+		return Result{}, ErrNotSubagent
+	}
+	finished := func(state, text, reportID string, file func() error) (Result, error) {
+		filed, found, err := w.store.GetReport(ctx, "subagent:"+reportID)
+		if err == nil && caller != "" && caller == rec.ParentSessionID {
+			err = errors.Join(file(), w.store.AbandonReportsFrom(ctx, id, domain.ReportDone), w.store.AbandonReportsFrom(ctx, id, domain.ReportStuck))
+		}
+		return Result{State: state, Text: text, Delivered: found && filed.DeliveryState != domain.ReportPending}, err
+	}
+	switch {
+	case rec.ProvisionState == domain.SessionProvisionFailed:
+		text, start := "It could not start: "+rec.ProvisionError, "start:"+string(id)
+		return finished("failed", text, start, func() error { return w.file(ctx, rec, start, domain.ReportStuck, text, true) })
+	case rec.IsTerminated:
+	case rec.ProvisionState.IsProvisioning() || rec.Activity.State == domain.ActivityActive:
+		return Result{State: "working"}, nil
+	case rec.Activity.State.NeedsInput():
+		pending, err := w.store.PendingInteractions(ctx, id)
+		if err != nil || len(pending) == 0 {
+			return Result{State: "needs_input"}, err
+		}
+		return Result{State: "needs_input", Text: pending[0].Summary}, nil
+	}
+	outcomes, settled, err := w.outcomes(ctx, rec)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(outcomes) == 0 || !settled {
+		if rec.IsTerminated {
+			return Result{State: "stopped", Text: "It was ended before it finished."}, nil
+		}
+		return Result{State: "working"}, nil
+	}
+	newest := outcomes[len(outcomes)-1]
+	state := map[domain.TurnState]string{domain.TurnStateInterrupted: "stopped", domain.TurnStateFailed: "failed"}[newest.State]
+	if state == "" {
+		state = "done"
+	}
+	_, text := result(rec, newest)
+	return finished(state, text, newest.TurnID, func() error { return w.report(ctx, rec, outcomes, true) })
 }
 
 // fileQuestions tells the parent what a subagent asks. A chat already shows the
@@ -301,7 +381,11 @@ func (w *Watcher) fileQuestions(ctx context.Context, rec domain.SessionRecord) e
 		note := "It asks: " + item.Summary + "\nRead the question with pending_list and sessionId " + string(rec.ID) +
 			". Answer it with pending_respond when the answer follows from the task or from what the user said; otherwise ask the user."
 		if !chat {
-			note = "It waits for an answer: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
+			note = "It asks: " + item.Summary + "\nRead the question with `ao session answer " + string(rec.ID) +
+				"`. Answer it when the answer follows from the task or from what the user said; otherwise ask the user."
+			if item.Kind == domain.ActivityKindApproval {
+				note = "It waits for an approval: " + item.Summary + "\nTell the user to switch this session to Chat and answer it in the Subagents tab."
+			}
 		}
 		if err := w.file(ctx, rec, "ask:"+item.ID, domain.ReportNeedsInput, note, w.takeStopped(rec.ID)); err != nil {
 			return err
@@ -330,7 +414,15 @@ func (w *Watcher) takeStopped(id domain.SessionID) bool {
 	return stopped
 }
 
-func result(id domain.SessionID, outcome domain.SubagentOutcome) (domain.ReportState, string) {
+func result(rec domain.SessionRecord, outcome domain.SubagentOutcome) (domain.ReportState, string) {
+	state, note := outcomeNote(rec.ID, outcome)
+	if !rec.BorrowsWorkspace() {
+		note = "Worktree: `" + rec.Metadata.WorkspacePath + "`, started on branch `" + rec.Metadata.Branch + "`.\n\n" + note
+	}
+	return state, note
+}
+
+func outcomeNote(id domain.SessionID, outcome domain.SubagentOutcome) (domain.ReportState, string) {
 	switch outcome.State {
 	case domain.TurnStateInterrupted:
 		return domain.ReportStuck, "It was stopped before it finished."

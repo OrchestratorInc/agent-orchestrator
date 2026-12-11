@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// subagentServer answers for the subagents of mer-1, whose results are the JSON given for each.
+func subagentServer(t *testing.T, results map[string]string, posted *map[string]any) {
+	t.Helper()
+	t.Setenv("AO_SESSION_ID", "mer-1")
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session := func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","activity":{"state":"idle"}}`, id)
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions")
+		switch id, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/"); {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			body, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(body, posted)
+			_, _ = fmt.Fprintf(w, `{"session":%s}`, session("mer-2"))
+		case path == "" && r.URL.Query().Get("parentSessionId") == "mer-1":
+			var sessions []string
+			for _, id := range []string{"mer-2", "mer-3"} {
+				if results[id] != "" {
+					sessions = append(sessions, session(id))
+				}
+			}
+			_, _ = fmt.Fprintf(w, `{"sessions":[%s]}`, strings.Join(sessions, ","))
+		case rest == "subagent-result" && r.URL.Query().Get("callerSessionId") == "mer-1":
+			_, _ = io.WriteString(w, results[id])
+		case rest == "" && results[id] != "":
+			_, _ = fmt.Fprintf(w, `{"session":%s}`, session(id))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+}
+
+func TestSubagentWait(t *testing.T) {
+	done := `{"state":"done","result":"two bugs"}`
+	for _, tc := range []struct {
+		name    string
+		results map[string]string
+		args    []string
+		out     string
+		code    int
+	}{
+		{"a named one prints its result alone", map[string]string{"mer-2": done}, []string{"mer-2"}, "two bugs\n", 0},
+		{"without names it leaves out a result that had arrived", map[string]string{"mer-2": done, "mer-3": `{"state":"done","result":"old","delivered":true}`},
+			nil, "## mer-2 Review (codex): done\n\ntwo bugs\n\n", 0},
+		{"a named one prints although it had arrived", map[string]string{"mer-2": `{"state":"done","result":"old","delivered":true}`}, []string{"mer-2"}, "old\n", 0},
+		{"nothing to wait for", map[string]string{}, nil, "(no subagents working)\n", 0},
+		{"one that asks ends the wait", map[string]string{"mer-2": `{"state":"needs_input","result":"Which?"}`}, []string{"mer-2"}, "", 3},
+		{"one that failed", map[string]string{"mer-2": `{"state":"failed","result":"usage limit"}`}, []string{"mer-2"}, "", 1},
+		{"one that never finishes", map[string]string{"mer-2": `{"state":"working"}`}, []string{"mer-2", "--timeout", "200ms"}, "", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			subagentServer(t, tc.results, nil)
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"subagent", "wait"}, tc.args...)...)
+			if out != tc.out || ExitCode(err) != tc.code {
+				t.Fatalf("out = %q, exit = %d (%v), want %q, %d\n%s", out, ExitCode(err), err, tc.out, tc.code, errOut)
+			}
+		})
+	}
+}
+
+func TestSubagentStartWaitsForTheResult(t *testing.T) {
+	var posted map[string]any
+	subagentServer(t, map[string]string{"mer-2": `{"state":"done","result":"two bugs"}`}, &posted)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("review it\n")},
+		"subagent", "start", "-", "--agent", "codex", "--worktree", "--wait")
+	if err != nil || out != "two bugs\n" {
+		t.Fatalf("out = %q, err = %v, want only the result on standard output", out, err)
+	}
+	want := map[string]any{"parentSessionId": "mer-1", "kind": "subagent", "prompt": "review it", "harness": "codex", "isolation": "worktree", "awaitResult": true}
+	if !reflect.DeepEqual(posted, want) {
+		t.Fatalf("posted %v, want %v", posted, want)
+	}
+}
+
+func TestSessionAnswer(t *testing.T) {
+	const pending = `{"activities":[
+		{"activityKind":"user_input","status":"pending","requestId":"q","summary":"Order","detail":{"schema":{"properties":{
+			"question_0":{"type":"string","oneOf":[{"const":"s","title":"Small"},{"const":"l","title":"Large"}]},
+			"question_0_custom":{"type":"string"},
+			"question_1":{"type":"array","items":{"anyOf":[{"const":"Cheese"},{"const":"Corn"}]}}}}}},
+		{"activityKind":"approval","status":"pending","requestId":"a","summary":"rm","detail":{"decisions":[{"id":"allow","label":"Allow Once"}]}}]}`
+	for _, tc := range []struct {
+		name, session string
+		args          []string
+		path, body    string
+		code          int
+	}{
+		{"choices by title", "mer-1", []string{"small", "corn, cheese", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0":"s","question_1":["Corn","Cheese"]}}`, 0},
+		{"own words", "mer-1", []string{"Medium", "Corn", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0_custom":"Medium","question_1":["Corn"]}}`, 0},
+		{"no such choice", "mer-1", []string{"Small", "Olives", "--request", "q"}, "", "", 2},
+		{"too few answers", "mer-1", []string{"Small", "--request", "q"}, "", "", 2},
+		{"several wait", "mer-1", []string{"Small", "Corn"}, "", "", 2},
+		{"a person approves", "", []string{"allow once", "--request", "a"}, "approvals/a", `{"decisionId":"allow"}`, 0},
+		{"an agent does not", "mer-1", []string{"allow", "--request", "a"}, "", "", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", tc.session)
+			cfg := setConfigEnv(t)
+			var path, body string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, pending)
+					return
+				}
+				if suffix, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/mer-2/conversation/"); ok {
+					raw, _ := io.ReadAll(r.Body)
+					path, body = suffix, string(raw)
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer srv.Close()
+			writeRunFileFor(t, cfg, srv)
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "answer", "mer-2"}, tc.args...)...)
+			if strings.TrimSuffix(path, "/resolve") != tc.path || body != tc.body || ExitCode(err) != tc.code {
+				t.Fatalf("posted %s %s, exit %d (%v), want %s %s, %d", path, body, ExitCode(err), err, tc.path, tc.body, tc.code)
+			}
+		})
+	}
+}
