@@ -4149,14 +4149,13 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 }
 
 /* Narrow composers, like a chat in a split pane, keep one row of controls:
-   optional ones drop first, then labels fold to their icons. Each control
-   keeps its title and accessible name, and the menus still show the values. */
+   labels fold to their icons, and every control stays. Each keeps its title
+   and accessible name, and the menus still show the values. */
 .chat-composer-footer {
 	container: composer-footer / inline-size;
 }
 
 @container composer-footer (max-width: 400px) {
-	.chat-composer-footer [data-composer-optional],
 	.chat-composer-footer [data-composer-label] {
 		display: none;
 	}
