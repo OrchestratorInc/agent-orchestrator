@@ -1,4 +1,3 @@
-// Pandoc's `$…$` rule, as @pierre/words streams it, so a price like "$5 and $10" is never a formula.
 import { math } from "micromark-extension-llm-math";
 import type { Code, Construct, Extension, State, TokenizeContext, Tokenizer } from "micromark-util-types";
 
@@ -92,7 +91,7 @@ const tokenizeDollarText: Tokenizer = function (this: TokenizeContext, effects, 
 	};
 
 	const afterClose: State = (code) => {
-		if (isDigit(code)) return nok(code); // `$20 … $15`: this `$` starts a price.
+		if (isDigit(code)) return nok(code);
 		effects.exit("mathText");
 		return ok(code);
 	};
@@ -113,15 +112,14 @@ const dollarMathText: Construct = {
 
 export function dollarMath(): Extension {
 	const extension = math({ singleDollarTextMath: false });
-	const doubleDollar = extension.text![DOLLAR] as Construct;
 	// micromark tries every `$` construct where any one may start; the package asserts its own rule.
-	const guardedDoubleDollar: Construct = {
-		...doubleDollar,
+	const guarded = [extension.text?.[DOLLAR] ?? []].flat().map((construct): Construct => ({
+		...construct,
 		tokenize(effects, ok, nok) {
 			const after = this.previous === DOLLAR && this.events.at(-1)?.[1].type !== "characterEscape";
-			return after ? nok : doubleDollar.tokenize.call(this, effects, ok, nok);
+			return after ? nok : construct.tokenize.call(this, effects, ok, nok);
 		},
-	};
-	extension.text![DOLLAR] = [dollarMathText, guardedDoubleDollar];
+	}));
+	extension.text = { ...extension.text, [DOLLAR]: [dollarMathText, ...guarded] };
 	return extension;
 }

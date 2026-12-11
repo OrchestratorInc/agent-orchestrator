@@ -2259,7 +2259,7 @@
 	"projectClickNotice.previewBoard": "看板",
 	"projectClickNotice.previewOrchestrator": "编排器",
 	"settings.renderMath": "渲染数学公式",
-	"settings.renderMathHint": "在聊天和 Markdown 预览中将 $…$、$$…$$、\\(…\\) 和 \\[…\\] 显示为公式。",
+	"settings.renderMathHint": "在聊天和 Markdown 预览中将 $…$、$$…$$、\\(…\\) 和 \\[…\\] 显示为公式。像 $HOME/$USER 这样的 shell 文本中的 $ 可能会显示为公式。",
 	"settings.terminalCopyOnSelect": "选中即复制",
 	"settings.terminalClicks": "终端点击",
 	"settings.terminalClicks.app": "发送给应用",

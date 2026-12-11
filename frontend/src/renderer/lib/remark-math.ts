@@ -51,7 +51,6 @@ function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
 			edits.push({ start, end, text: `\`\`\`math\n${indent}${node.value.replaceAll("\n", `\n${indent}`)}${closed ? `\n${indent}\`\`\`` : ""}` });
 			return;
 		}
-		// Dollar formulas already read the same in Words: `$…$` follows its rule.
 		if (raw[0] !== "\\") return;
 		const closed = raw.endsWith(raw[1] === "(" ? "\\)" : "\\]");
 		const fence = raw[1] === "[" || /\d/.test(source[end] ?? "") ? "$$" : "$";

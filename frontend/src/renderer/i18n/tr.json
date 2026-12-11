@@ -2280,7 +2280,7 @@
 	"projectClickNotice.previewBoard": "Pano",
 	"projectClickNotice.previewOrchestrator": "Düzenleyici",
 	"settings.renderMath": "Matematik ifadelerini göster",
-	"settings.renderMathHint": "Sohbetlerde ve Markdown önizlemelerinde $…$, $$…$$, \\(…\\) ve \\[…\\] ifadelerini denklem olarak gösterir.",
+	"settings.renderMathHint": "Sohbetlerde ve Markdown önizlemelerinde $…$, $$…$$, \\(…\\) ve \\[…\\] ifadelerini denklem olarak gösterir. $HOME/$USER gibi kabuk metnindeki bir $ matematik ifadesi olarak görünebilir.",
 	"settings.terminalCopyOnSelect": "Seçimde kopyala",
 	"settings.terminalClicks": "Terminal tıklamaları",
 	"settings.terminalClicks.app": "Uygulamaya gönder",

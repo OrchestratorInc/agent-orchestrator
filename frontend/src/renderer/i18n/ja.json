@@ -2277,7 +2277,7 @@
 	"projectClickNotice.previewBoard": "ボード",
 	"projectClickNotice.previewOrchestrator": "オーケストレーター",
 	"settings.renderMath": "数式を表示",
-	"settings.renderMathHint": "チャットと Markdown プレビューで $…$、$$…$$、\\(…\\)、\\[…\\] を数式として表示します。",
+	"settings.renderMathHint": "チャットと Markdown プレビューで $…$、$$…$$、\\(…\\)、\\[…\\] を数式として表示します。$HOME/$USER のようなシェルのテキスト中の $ は数式として表示されることがあります。",
 	"settings.terminalCopyOnSelect": "選択時にコピー",
 	"settings.terminalClicks": "ターミナルのクリック",
 	"settings.terminalClicks.app": "アプリに送信",

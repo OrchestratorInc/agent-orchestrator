@@ -2277,7 +2277,7 @@
 	"projectClickNotice.previewBoard": "보드",
 	"projectClickNotice.previewOrchestrator": "오케스트레이터",
 	"settings.renderMath": "수식 표시",
-	"settings.renderMathHint": "채팅과 Markdown 미리보기에서 $…$, $$…$$, \\(…\\), \\[…\\]를 수식으로 표시합니다.",
+	"settings.renderMathHint": "채팅과 Markdown 미리보기에서 $…$, $$…$$, \\(…\\), \\[…\\]를 수식으로 표시합니다. $HOME/$USER 같은 셸 텍스트의 $는 수식으로 표시될 수 있습니다.",
 	"settings.terminalCopyOnSelect": "선택 시 복사",
 	"settings.terminalClicks": "터미널 클릭",
 	"settings.terminalClicks.app": "앱으로 보내기",
