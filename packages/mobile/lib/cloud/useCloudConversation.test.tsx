@@ -5,7 +5,8 @@ import type { ConversationSnapshot } from "../chat/types";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
-import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
+import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
+import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
@@ -810,6 +811,49 @@ describe("queued messages", () => {
 		let failure: unknown;
 		await act(async () => { await chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; }); });
 		expect((failure as Error).message).toMatch(/already taken this message as a steer/);
+	});
+
+	it("says a steer is unconfirmed, not back in the queue, when no answer comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await steering;
+		});
+		expect((failure as Error).message).toBe(STEER_UNCONFIRMED);
+	});
+
+	it("does not count a delete as done when no outcome comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await deleting;
+		});
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
+	it("ends a queued message's wait when the chat closes, as no failure, and reads no more", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		close();
+		await steering;
+		expect(isAbortError(failure)).toBe(true);
+		const reads = (client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length;
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect((client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
 	});
 
 	it("deletes a queued message", async () => {

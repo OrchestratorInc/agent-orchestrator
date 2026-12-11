@@ -11,7 +11,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
-import { ALREADY_DELIVERED, couldNotSteer, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal } from "./queuedMessages";
+import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -749,16 +749,37 @@ export function useCloudConversation(input: {
 		}
 	}, [client, loadEvents, orgId, sessionId, snapshot]);
 
+	// Ends a queued message's wait for its outcome when the chat closes or changes session.
+	const queuedWaits = useRef(new AbortController());
+	useEffect(() => {
+		const controller = new AbortController();
+		queuedWaits.current = controller;
+		return () => controller.abort();
+	}, [orgId, sessionId]);
+
+	/** Rejects with an AbortError once the chat closes: that is no failure to report. */
 	const awaitQueuedOutcome = useCallback(async <T,>(after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
+		const { signal } = queuedWaits.current;
+		const closed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
 		const deadline = Date.now() + QUEUED_STEER_STALE_MS;
 		while (Date.now() < deadline) {
+			if (signal.aborted) throw closed();
 			await loadEvents();
+			if (signal.aborted) throw closed();
 			for (const event of eventsRef.current) {
 				if (event.sequence <= after) continue;
 				const outcome = outcomeOf(event);
 				if (outcome !== undefined) return outcome;
 			}
-			await new Promise((resolve) => setTimeout(resolve, QUEUED_OUTCOME_POLL_MS));
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(done, QUEUED_OUTCOME_POLL_MS);
+				function done() {
+					clearTimeout(timer);
+					signal.removeEventListener("abort", done);
+					resolve();
+				}
+				signal.addEventListener("abort", done);
+			});
 		}
 		return undefined;
 	}, [loadEvents]);
@@ -773,7 +794,7 @@ export function useCloudConversation(input: {
 			throw queuedSteerRefusal(cause);
 		}
 		const outcome = await awaitQueuedOutcome(after, (event) => queuedSteerOutcome(event, turnId));
-		if (!outcome) throw new Error(couldNotSteer("The agent didn't answer in time"));
+		if (!outcome) throw new Error(STEER_UNCONFIRMED);
 		if (outcome.kind === "failed") throw new Error(outcome.message);
 	}, [awaitQueuedOutcome, client, orgId, sessionId]);
 
@@ -791,7 +812,9 @@ export function useCloudConversation(input: {
 			await loadEvents();
 			return;
 		}
-		if (await awaitQueuedOutcome(heldThrough, (event) => queuedDeleteOutcome(event, turnId)) === "delivered") throw new Error(ALREADY_DELIVERED);
+		const outcome = await awaitQueuedOutcome(heldThrough, (event) => queuedDeleteOutcome(event, turnId));
+		if (outcome === "delivered") throw new Error(ALREADY_DELIVERED);
+		if (!outcome) throw new Error(DELETE_UNCONFIRMED);
 	}, [awaitQueuedOutcome, client, loadEvents, orgId, sessionId]);
 
 	const decide = useCallback(async (requestId: string, decisionId: string) => {
