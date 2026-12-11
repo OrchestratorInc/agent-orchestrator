@@ -9,7 +9,7 @@ import { parseEnvLines } from "./ConnectorDialog";
 import { ConnectorsSection, connectorTarget, needsSignIn } from "./ConnectorsSection";
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: [{ id: "p1", name: "api" }, { id: "remote", name: "remote", hostId: "vm" }] }),
+	useWorkspaceQuery: () => ({ data: [{ id: "p1", name: "api" }, { id: "p2", name: "website" }, { id: "p3", name: "docs" }, { id: "remote", name: "remote", hostId: "vm" }] }),
 }));
 
 const stamp = new Date(0).toISOString();
@@ -130,6 +130,23 @@ describe("ConnectorsSection", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Start again" }));
 		expect(await screen.findByText("Approve the sign-in in your browser.")).toBeInTheDocument();
 		expect(post).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps each current project's selection when excluding future projects", async () => {
+		mockList([]);
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { connector: base } } as never);
+		renderSection();
+		fireEvent.click(await screen.findByRole("button", { name: "Add Linear" }));
+		const dialog = within(await screen.findByRole("dialog"));
+		expect(dialog.queryByRole("checkbox", { name: "remote" })).toBeNull();
+		fireEvent.click(dialog.getByRole("checkbox", { name: "website" }));
+		expect(dialog.getByText("All projects except website")).toBeInTheDocument();
+		fireEvent.click(dialog.getByRole("checkbox", { name: "Projects added later" }));
+		expect(dialog.getByText("Only api, docs")).toBeInTheDocument();
+		fireEvent.click(dialog.getByRole("button", { name: "Add connector" }));
+		await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/connectors", {
+			body: expect.objectContaining({ projectIds: ["p1", "p3"] }),
+		}));
 	});
 
 	it("adds a server from the catalog and starts its sign-in", async () => {

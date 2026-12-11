@@ -234,6 +234,36 @@ func launchGet(t *testing.T, url, token string) (int, string) {
 	return resp.StatusCode, string(raw)
 }
 
+func TestChangingConnectorScopeRestrictsExistingSessions(t *testing.T) {
+	svc, _ := newProxiedService(t)
+	ctx := t.Context()
+	in := Input{Name: "docs", Transport: TransportStdio, Command: "docs", ExcludedProjectIDs: []string{"website"}}
+	if _, err := svc.Create(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	servers := func(project string) int {
+		return len(svc.ForSession(ctx, SessionInput{SessionID: "test-" + project, ProjectID: project}))
+	}
+	if servers("website") != 0 || servers("future") != 1 {
+		t.Fatal("exclusions should apply to existing and future projects")
+	}
+	session := svc.ForSession(ctx, SessionInput{SessionID: "live", ProjectID: "api"})[0]
+	in.ExcludedProjectIDs = nil
+	in.ProjectIDs = []string{"website", "docs"}
+	if _, err := svc.Update(ctx, "docs", in); err != nil {
+		t.Fatal(err)
+	}
+	if servers("website") != 1 || servers("docs") != 1 || servers("future") != 0 {
+		t.Fatal("only selected projects should get the connector")
+	}
+	for _, project := range []string{"api", AnyProject} {
+		svc.SetSessionLookup(func(context.Context, string) (string, bool) { return project, true })
+		if status, _ := launchGet(t, session.URL, session.Headers["Authorization"]); status != http.StatusForbidden {
+			t.Fatalf("removed project with lookup %q got %d", project, status)
+		}
+	}
+}
+
 func TestOnlyTheSessionGetsTheCommandAndValuesOfACommandConnector(t *testing.T) {
 	svc, daemon := newProxiedService(t)
 	ctx := context.Background()
