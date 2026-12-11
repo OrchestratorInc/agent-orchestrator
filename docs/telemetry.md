@@ -722,7 +722,7 @@ notification (local machine notifications only).
 
 | Property | Values |
 | --- | --- |
-| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested` |
 | `channel` | `in_app`, `desktop_os`, `mobile_push` |
 | `notification_id_hash` | Hex SHA-256 of the notification ID |
 | `held_out` | True when a holdout withheld the OS notification or push |

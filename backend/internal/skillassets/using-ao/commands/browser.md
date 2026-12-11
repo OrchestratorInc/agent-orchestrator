@@ -20,7 +20,7 @@ read [preview.md](preview.md) and follow its static-file/project-runtime
 decision.
 
 Use `ao browser batch` as your default way to drive the browser. Every separate
-`ao browser` call costs a full turn (and can incur an approval check), and turns
+`ao browser` call costs a full turn, and turns
 — not the browser — are what make browser tasks slow. Always pair an action with
 its follow-up `snapshot --interactive --delta` in the same batch (on a remote
 host where `AO_AGENT_BROWSER_URL` is set, `act` and `snapshot --delta` are not
@@ -95,10 +95,6 @@ or a file path replaces stdin. At most 50 steps.
   (printed once, at the end). The summary line comes last, and the exit status
   is non-zero when a step failed. A batch run with no `--steps`, file, or piped
   input refuses to wait on a terminal.
-- A step that pays, sends, posts, or deletes waits for the user's approval,
-  one step at a time, and a batch can hold several such steps. While a step
-  waits, the "still waiting" hint prints on stderr straight away. If your tool
-  call has a time limit, keep gated steps in a batch of their own.
 - Text typed into the page (`fill` and `type` values, every `--value`, and on a
   remote host `keyboard type`, `keyboard inserttext`, `find ... fill|type`, and
   `set credentials`) is
@@ -393,11 +389,7 @@ Output only ever shows `••••`. `press` is refused while focus is in a fi
 password or code field (`BROWSER_SECRET_FIELD_LOCKED`); click elsewhere or submit.
 While a page holds a filled password, selectors or raw refs that test a `value`
 (for example `input[value^="a"]`) are refused; use snapshot refs. Filled passwords and codes are also masked in
-later `snapshot`, `get value`, console and network output. The first fill of each
-saved login on a site waits for the user to approve it in Orchestrator's
-approval prompt; if they
-decline or do not answer, the command fails, so ask them in chat instead of
-retrying. Saved credentials work
+later `snapshot`, `get value`, console and network output. Saved credentials work
 in the Browser panel only, not in Chrome mode yet.
 
 ## Chrome mode: the user's own Chrome

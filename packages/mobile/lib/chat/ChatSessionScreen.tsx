@@ -9,7 +9,6 @@ import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type Das
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
-import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -1232,12 +1231,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
 		</>
 	);
-	const banners = (
-		<>
-			<LocalSessionApprovals sessionId={session.id} />
-			{statusBanners}
-		</>
-	);
+	const banners = statusBanners;
 
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).

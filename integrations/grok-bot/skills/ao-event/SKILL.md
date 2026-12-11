@@ -14,14 +14,13 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 1. **Skip repeats.** A retry reuses the same `id`. If `/workspace/ao-bot/events-seen` has the `id`, stop and send nothing. Add the `id` there only at the end, after the event was handled. If a step fails, leave it out, so Orchestrator's retry of the same event runs again.
 2. **Find the host.** `ao hosts` lists each machine's ID: the one equal to `hostId` is the host. Name the session `<host>/<sessionId>`.
 3. **Handle it** by `type`, below.
-4. **Mark it read** after you handled one of these types (you showed it to the user or answered it): `needs_input`, `browser_approval`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`. Run `ao call notification.mark-read --host '<host>' --input '{"id":"<id>","status":"read"}'`. `NOTIFICATION_NOT_FOUND` means it is read already. Any other error: add `<host> <id>` to `/workspace/ao-bot/mark-read-pending` and still count the event as handled. Each run first retries the lines in that file and removes the ones that succeed or say `NOTIFICATION_NOT_FOUND`. Never mark `agent_finished`, `agent_failed`, `agent_stopped` or `test`: they have no stored row.
+4. **Mark it read** after you handled one of these types (you showed it to the user or answered it): `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`. Run `ao call notification.mark-read --host '<host>' --input '{"id":"<id>","status":"read"}'`. `NOTIFICATION_NOT_FOUND` means it is read already. Any other error: add `<host> <id>` to `/workspace/ao-bot/mark-read-pending` and still count the event as handled. Each run first retries the lines in that file and removes the ones that succeed or say `NOTIFICATION_NOT_FOUND`. Never mark `agent_finished`, `agent_failed`, `agent_stopped` or `test`: they have no stored row.
 
 ## Types
 | `type` | Do |
 |---|---|
 | `test` | Reply "Orchestrator events reach this chat from <host>." |
 | `needs_input` | "A question or approval" |
-| `browser_approval` | Tell the user the session wants to use the browser, and that they answer it in Orchestrator |
 | `ready_to_merge` | One line with the PR link. Offer ao-proof, then the merge (ao-actions "Merge", needs the user's yes) |
 | `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` | One line each with the PR link |
 | `agent_finished` | Only when memory says the user is watching that whole session (ao-watch): read its last reply (`ao session history <sessionId> --host <host> --json --limit 1`) and relay it. A question at its end: handle it as "A question or approval". Otherwise send nothing: this fires at the end of every turn of every session, and the reply to one message the user waits for comes from that message's routine (ao-orchestrator "The reply"), which matches its ref |
