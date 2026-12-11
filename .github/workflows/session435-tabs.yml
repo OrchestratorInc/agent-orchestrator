@@ -1,0 +1,89 @@
+name: Session 435 Electron tab workload
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/tab-throttle']
+    paths: ['.github/workflows/session435-tabs.yml']
+permissions:
+  contents: read
+jobs:
+  tabs:
+    runs-on: macos-15
+    timeout-minutes: 14
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned Electron and prepare loopback fixture
+        run: |
+          uname -m
+          git fetch --depth=1 origin e1acd73f272f3b325ad8ea44f0c66c7c41dfc232 41c820b0668eb9acb72c2822e6a1dbb652bc50fb
+          npm ci --no-audit --no-fund
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("src/main/browser-action-postconditions.integration.ts")
+          code=p.read_text().replace('await testCancelledTrustedClick();','')
+          code=code.replace('agentBrowserRuntime: runtime,','agentBrowserRuntime: undefined,')
+          code=code.replace('const server = createServer((request, response) => {','''const server = createServer((request, response) => {
+              if (request.url?.startsWith("/busy")) {
+                response.writeHead(200, {"content-type":"text/html"});
+                response.end('<!doctype html><title>timer</title><script>window.ticks=0;setInterval(()=>{const end=performance.now()+1;while(performance.now()<end){};window.ticks++},50)</script>');
+                return;
+              }''')
+          a=code.index('// Exercise Chromium',code.index('const host = createBrowserViewHost'))
+          b=code.index('} finally {\n\t\tnativeHost?.destroyAll()',a)
+          code=code[:a]+'''const event={sender:shellWebContents};
+              const target = fixtureURL.replace("/fixture","/busy");
+
+              const {viewId}=await ipcHandlers.get("browser:ensure")!(event,"integration-session",false);
+              const wait=(ms:number)=>new Promise(done=>setTimeout(done,ms));
+              const views=[];
+              const tabIds=[];
+              for(let j=0;j<6;j++){
+                const url=target+"?i="+j;
+                const state=await ipcHandlers.get("browser:openTab")!(event,{viewId,url});
+                forceInitialPresentation=false;
+                ipcEvents.get("browser:setBounds")!(event,{viewId,revision:j+1,rect:{x:0,y:0,width:800,height:600},visible:true});
+                const contents=activeWebContents();
+                for(let i=0;i<100 && (contents.getURL()!==url || contents.isLoading());i++)await wait(50);
+                assert.equal(contents.getURL(),url);
+                assert.equal(await contents.executeJavaScript("typeof window.ticks"),"number");
+                views.push({webContents:contents});
+                tabIds.push(state.activeTabId);
+              }
+              assert.equal(new Set(tabIds).size,6);
+              const selected=Number(process.env.PICK);
+              await ipcHandlers.get("browser:selectTab")!(event,{viewId,tabId:tabIds[selected]});
+              await wait(2500);
+              const ids=[...new Set(views.map(v=>v.webContents.getOSProcessId()))];
+              const {execFileSync}=await import("node:child_process");
+              const cpu=()=>execFileSync("/bin/ps",["-p",ids.join(","),"-o","time="],{encoding:"utf8"}).trim().split(/\\s+/).reduce((sum,t)=>sum+t.split(":").reduce((a,n)=>60*a+Number(n),0),0);
+              const read=async()=>Promise.all(views.map(v=>v.webContents.executeJavaScript("window.ticks")));
+              const start=await read();
+              const c0=cpu();
+              const t0=performance.now();
+              await wait(4000);
+              const c1=cpu();
+              const t1=performance.now();
+              const ends=await read();
+              const counts=ends.map((end,j)=>end-start[j]);
+              assert.ok(counts.every(Number.isFinite));
+              process.stdout.write("HILL_ELECTRON "+JSON.stringify({side:process.env.SIDE,version:process.versions.electron,selected,counts,cpuMs:Math.round(1000*(c1-c0)),timeMs:Math.round(t1-t0),processes:ids.length})+"\\n");
+            '''+code[b:]
+          p.write_text(code)
+          PY
+      - name: Compare timer counts and tab renderer CPU seconds across seven pairs
+        run: |
+          export PICK=0
+          for pair in "base candidate" "candidate base" "base candidate" "candidate base" "base candidate" "candidate base" "base candidate"; do
+            for side in $pair; do
+              ref=e1acd73f272f3b325ad8ea44f0c66c7c41dfc232
+              if [ "$side" = base ]; then ref=41c820b0668eb9acb72c2822e6a1dbb652bc50fb; fi
+              git restore --source "$ref" -- src/main/browser-view-host.ts
+              SIDE="$side" npm run test:browser-postcondition-integration
+            done
+            PICK=$(((PICK + 1) % 6))
+          done
