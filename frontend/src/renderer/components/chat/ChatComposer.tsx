@@ -2017,6 +2017,8 @@ export const ChatComposer = memo(function ChatComposer({
 			const next = current ? `${current}\n\n${handoff.text}` : handoff.text;
 			textRef.current = next;
 			editor.current?.setText(next, "end");
+			hasTextRef.current = next.trim().length > 0;
+			setHasText(hasTextRef.current);
 			persistComposerText(next);
 		});
 	}, [draftScope, draftSessionId, handoffSessionId, persistComposerText]);
