@@ -126,7 +126,7 @@ export type AgentCommandContext = {
     session: BrowserSessionEntry,
     entry: BrowserEntry,
   ) => Promise<void>;
-  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent") => AgentBrowserTargetProvider;
+  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent", nativeSignal?: AbortSignal) => AgentBrowserTargetProvider;
   devtoolsAction: (
     session: BrowserSessionEntry,
     operation: BrowserDevToolsInput["operation"],
@@ -335,7 +335,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               sessionId,
               nativeAction,
               nativeArgs,
-              agentBrowserTargets(session, nativeAction === "tab-new" ? "agent" : undefined),
+              agentBrowserTargets(session, nativeAction === "tab-new" ? "agent" : undefined, nativeSignal),
               nativeSignal,
             );
           } catch (error) {

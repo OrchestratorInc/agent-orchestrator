@@ -1581,9 +1581,10 @@ export function createBrowserViewHost(
     // `browser_run` only: wait for the page to arrive, not to fully load.
     runSignal?: AbortSignal,
     background = false,
+    nativeSignal?: AbortSignal,
   ): Promise<BrowserEntry> => {
     assertTabsNotReplacing(session);
-    throwIfAborted(runSignal);
+    throwIfAborted(runSignal ?? nativeSignal);
     return withBrowserOperation(session, async () => {
       let normalizedURL: string | undefined;
       if (url) {
@@ -1607,18 +1608,47 @@ export function createBrowserViewHost(
         updateAgentBrowserActivityTab(session, entry.tabId);
       }
       registerBrowserSignalWatcher(session);
-      const closed = background ? new AbortController() : undefined;
+      const closed = forAgent ? new AbortController() : undefined;
+      const lifetime = runSignal ?? nativeSignal;
+      const openingSignal = closed && lifetime
+        ? AbortSignal.any([lifetime, closed.signal])
+        : closed?.signal ?? lifetime;
+      let initializing = forAgent;
       const children = new Set<BrowserEntry>();
       if (closed) {
-        pendingPopups.set(entry, children);
+        if (background) pendingPopups.set(entry, children);
         opening.set(entry, closed);
-        runSignal = runSignal ? AbortSignal.any([runSignal, closed.signal]) : closed.signal;
+        if (runSignal) runSignal = openingSignal;
       }
       try {
-        await abortableBrowserResult(entry.ready, runSignal);
-        throwIfAborted(runSignal);
+        await abortableBrowserResult(entry.ready, openingSignal);
+        throwIfAborted(openingSignal);
         if (session.tabs.get(entry.tabId) !== entry)
           throw browserError("TAB_NOT_FOUND", "Tab closed during initialization");
+        // Register only on the new agent-owned blank document. Legacy engines
+        // have no early guard. A failed opt-in must never fall through to loadURL.
+        const manager = forAgent ? options.agentBrowserRuntime?.getFrameManager?.() : undefined;
+        if (manager?.registerPressGuard) {
+          const contents = entry.view.webContents;
+          const debug = contents.debugger;
+          const checkBlank = () => {
+            throwIfAborted(openingSignal);
+            if (session.tabs.get(entry.tabId) !== entry || !entry.openedByAgent ||
+                entry.view.webContents !== contents || contents.isDestroyed?.() ||
+                contents.debugger !== debug || !isBlankBrowserEntry(entry) || entry.pendingNavigation)
+              throw browserError("BROWSER_TARGET_MISMATCH", "New tab changed during press guard registration");
+          };
+          checkBlank();
+          entry.debuggerClaimed = true;
+          if (!debug.isAttached()) debug.attach("1.3");
+          const identifier = await abortableBrowserResult(
+            manager.registerPressGuard(debug, openingSignal), openingSignal,
+          );
+          checkBlank();
+          if (!identifier?.trim() || !debug.isAttached())
+            throw browserError("BROWSER_COMMAND_FAILED", "New tab press guard was not confirmed");
+        }
+        initializing = false;
         reconcileTabZoom(session, entry);
         if (normalizedURL) {
           const navigation = navigateEntry(entry, normalizedURL);
@@ -1671,7 +1701,7 @@ export function createBrowserViewHost(
         throwIfAborted(runSignal);
         return entry;
       } catch (error) {
-        if (runSignal && session.agentTargetTabId === entry.tabId) {
+        if ((runSignal || forAgent) && session.agentTargetTabId === entry.tabId) {
           session.agentTargetTabId = agentTabBefore;
           updateAgentBrowserActivityTab(session, agentTabBefore);
         }
@@ -1679,8 +1709,10 @@ export function createBrowserViewHost(
           if (session.tabs.get(popup.tabId) === popup && session.activeTabId !== popup.tabId)
             closeTab(session, popup.tabId);
         }
-        if (runSignal && (background || !runSignal.aborted) &&
-          session.tabs.get(entry.tabId) === entry && session.activeTabId !== entry.tabId)
+        if (session.tabs.get(entry.tabId) === entry && session.activeTabId !== entry.tabId &&
+            (initializing
+              ? entry.openedByAgent && !entry.pendingNavigation && isBlankBrowserEntry(entry)
+              : runSignal && (background || !runSignal.aborted)))
           closeTab(session, entry.tabId);
         throw error;
       } finally {
@@ -2345,6 +2377,7 @@ export function createBrowserViewHost(
   function agentBrowserTargets(
     session: BrowserSessionEntry,
     creation?: "agent" | "background",
+    nativeSignal?: AbortSignal,
   ): AgentBrowserTargetProvider {
     const target = (entry: BrowserEntry): AgentBrowserTarget => {
       const wc = entry.view.webContents;
@@ -2430,6 +2463,7 @@ export function createBrowserViewHost(
           forAgent,
           runSignal,
           creation === "background",
+          nativeSignal,
         );
         return target(entry);
       },

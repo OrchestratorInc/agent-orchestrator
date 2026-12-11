@@ -69,6 +69,7 @@ export type BrowserAutomationScreenshotResult = {
 };
 
 export interface BrowserAutomationRuntime {
+	getFrameManager?(): PanelFrameManager;
 	prepare(): Promise<void>;
 	runAction(
 		sessionId: string,
@@ -100,6 +101,7 @@ export type AnnotatePngFn = (
 
 /** The slice of the engine's frame manager the host reads. */
 export interface PanelFrameManager {
+	registerPressGuard?(debuggerSession: AgentBrowserDebugger, signal?: AbortSignal): Promise<string>;
 	getPendingDialog(targetId: string): { type: string; message: string } | undefined;
 }
 

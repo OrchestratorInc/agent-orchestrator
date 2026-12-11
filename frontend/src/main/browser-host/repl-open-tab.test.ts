@@ -6,9 +6,9 @@ type Provider = import("./engine-contract").AgentBrowserTargetProvider;
 // Stands in for the optional engine: a run calls `script` with the host's
 // target provider. Both module names resolve to one stub file without the engine.
 const engine = vi.hoisted(() => {
-	const state = { prompt: undefined as import("./engine-contract").BrowserReplSessionOptions["approvalPrompt"], events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
+	const state = { register: vi.fn(async (_debug: unknown, _signal?: AbortSignal) => "guard-id"), prompt: undefined as import("./engine-contract").BrowserReplSessionOptions["approvalPrompt"], events: [] as unknown[][], script: async (_provider: Provider): Promise<unknown> => undefined };
 	class PanelBrowserRuntime {
-		getFrameManager = () => ({ getPendingDialog: () => undefined });
+		getFrameManager = () => ({ registerPressGuard: state.register, getPendingDialog: () => undefined });
 		getActiveTargetId = () => undefined;
 		setActiveTargetId = () => undefined;
 		reconcileTargets = () => undefined;
@@ -111,6 +111,7 @@ describe("browser_run openTab", () => {
 	// The agent's earlier tab is t2, behind the person's blank t1; a test opens t3.
 	beforeEach(async () => {
 		vi.useFakeTimers();
+		engine.state.register.mockReset();
 		engine.state.events.length = 0;
 		test = setup();
 		const { opened } = await test.open(FAST);
@@ -120,6 +121,66 @@ describe("browser_run openTab", () => {
 		expect(opened.value).toMatchObject({ url: FAST });
 	});
 	afterEach(() => void vi.useRealTimers());
+
+	it("requires a separate guard acknowledgement per tab before either first URL", async () => {
+		let first!: FakeContents;
+		let second!: FakeContents;
+		const confirm: ((id: string) => void)[] = [];
+		engine.state.register.mockClear().mockImplementation(() => new Promise(resolve => confirm.push(resolve)));
+		engine.state.script = async provider => {
+			const a = provider.createBackgroundTarget!(SLOW);
+			first = test.last();
+			const b = provider.createBackgroundTarget!(FAST);
+			second = test.last();
+			await Promise.all([a, b]);
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "parallel" }));
+		await tick();
+		expect(engine.state.register.mock.calls.map(call => call[0])).toEqual([first.debugger, second.debugger]);
+		expect([first.loading, second.loading]).toEqual([false, false]);
+		confirm[1]!("second");
+		await tick();
+		expect([first.loading, second.loading]).toEqual([false, true]);
+		second.commit(FAST);
+		confirm[0]!("first");
+		await tick();
+		expect(first.loading).toBe(true);
+		first.commit(SLOW);
+		await tick();
+		expect(run.value).toBeDefined();
+	});
+
+	it.each(["cancel", "close", "missing", "reject"])("never starts navigation on guard %s", async how => {
+		let finish!: (id: string) => void;
+		let fail!: (error: Error) => void;
+		const cancel = new AbortController();
+		engine.state.register.mockImplementationOnce(() => new Promise((resolve, reject) => {
+			finish = resolve;
+			fail = reject;
+		}));
+		let opening: ReturnType<typeof track> = {};
+		engine.state.script = async provider => {
+			const pending = provider.createBackgroundTarget!(SLOW, cancel.signal);
+			opening = track(pending);
+			await pending.catch(noop);
+		};
+		const run = track(test.host.execute("sess-1", "run", { code: "guard" }));
+		await tick();
+		const page = test.last();
+		if (how === "close") page.emit("destroyed");
+		if (how === "cancel") cancel.abort();
+		if (how === "missing") finish("");
+		if (how === "reject") fail(Error("guard rejected"));
+		await tick();
+		expect(opening.error).toBeDefined();
+		expect(run.value).toBeDefined();
+		finish("late");
+		await tick();
+		expect(page.loading).toBe(false);
+		expect(await test.host.execute("sess-1", "tabs")).toMatchObject({
+			activeTabId: "t2", tabs: [{ id: "t1" }, { id: "t2" }],
+		});
+	});
 
 	it("paints only the parked target and cleans up after success or missing frames", async () => {
 		const selected = test.last();
@@ -324,12 +385,14 @@ describe("browser_run openTab", () => {
 
 	it.each(["the person's tab", "ao browser tab new"])("%s still waits for the full load", async (who) => {
 		const { viewId } = (await test.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		engine.state.register.mockClear();
 		const opened = track<unknown>(
 			who === "the person's tab" ? test.invoke("browser:openTab", { viewId, url: SLOW }) : test.host.execute("sess-1", "tab-new", { url: SLOW }),
 		);
 		await tick();
 		test.last().commit(SLOW);
 		await tick(20_000);
+		expect(engine.state.register).toHaveBeenCalledTimes(who === "the person's tab" ? 0 : 1);
 		expect(opened).toEqual({});
 		test.last().load.resolve();
 		await tick();
