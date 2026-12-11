@@ -191,7 +191,7 @@ export function ConnectorsMenuEntry({ connectors, onOpen }: { connectors: ChatCo
 			<Plug aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", connectors.attention && "text-warning")} />
 			<span className="shrink-0 text-foreground">{t("settings.connectors")}</span>
 			<span className="min-w-0 flex-1 truncate text-muted-foreground">
-				{connectors.attention ? <span className="text-warning">{connectors.attention} · </span> : null}
+				{connectors.attention ? <><span className="text-warning">{connectors.attention}</span>{" · "}</> : null}
 				{connectors.label}
 			</span>
 			<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />

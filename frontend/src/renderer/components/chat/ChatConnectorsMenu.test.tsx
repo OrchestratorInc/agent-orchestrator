@@ -71,6 +71,8 @@ async function openConnectors(user: ReturnType<typeof userEvent.setup>, count: s
 	await user.click(await connectorsRow(user, count));
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 const three = {
 	data: {
 		connectors: [
@@ -93,7 +95,6 @@ it("does not offer this computer's connector settings in a chat on another machi
 	await openConnectors(userEvent.setup(), "1 connector in this chat");
 	expect(await screen.findByText("Linear")).toBeInTheDocument();
 	expect(screen.queryByRole("menuitem", { name: "Manage connectors" })).not.toBeInTheDocument();
-	vi.restoreAllMocks();
 });
 
 describe("ChatConnectorsMenu", () => {
