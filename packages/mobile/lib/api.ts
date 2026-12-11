@@ -849,7 +849,6 @@ export type SessionDeviceLease = {
 		booted: boolean;
 		/** A real phone connected to the desktop, not a simulator or emulator: never started or shut down from AO. */
 		physical?: boolean;
-		/** Why a connected phone cannot be used right now. */
 		problem?: "unauthorized" | "offline" | "disconnected" | "no_permission";
 	};
 	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
@@ -898,7 +897,6 @@ export type DeviceStatus = {
 	enabled: boolean;
 	state: "off" | "installing" | "ready" | "error";
 	error?: string;
-	/** phones: adb without the emulator tools, so only connected phones open. */
 	platforms: { platform: "ios" | "android"; available: boolean; reason?: string; phones?: boolean }[];
 	devices: DeviceSummary[];
 	leases: { sessionId: string; device: { id: string } }[];

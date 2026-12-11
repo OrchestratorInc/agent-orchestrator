@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { canOpenDevices, clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem, phonesOnly } from "./deviceInput";
+import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -138,17 +138,6 @@ describe("missingPlatforms", () => {
 	it("is empty when both run, and names only the missing one otherwise", () => {
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: true }])).toBe("");
 		expect(missingPlatforms([{ platform: "ios", available: true }, { platform: "android", available: false }])).toBe("Android: Not available.");
-	});
-});
-
-
-describe("canOpenDevices", () => {
-	it("opens connected phones on a machine with adb but no emulator tools", () => {
-		const adbOnly = [{ platform: "ios" as const, available: false }, { platform: "android" as const, available: false, phones: true }];
-		expect(canOpenDevices(adbOnly)).toBe(true);
-		expect(phonesOnly(adbOnly)).toBe(true);
-		expect(canOpenDevices([{ available: false }, { available: false }])).toBe(false);
-		expect(phonesOnly([{ available: true }, { available: false, phones: true }])).toBe(false);
 	});
 });
 
