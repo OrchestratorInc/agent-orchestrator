@@ -49,6 +49,7 @@ import {
 	containsPoint,
 	edgeAt,
 	expandGroupTabOrder,
+	evenOutAround,
 	GROUP_KEY_PREFIX,
 	groupContaining,
 	groupTabKey,
@@ -2704,7 +2705,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
 		const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 		if (under !== selectedTabKey) selectTab(under);
-		updateGroups((current) => splitBeside(current, anchor, key, side));
+		updateGroups((current) =>
+			splitBeside(current, anchor, key, side).map((group) =>
+				leafKeys(group.root).includes(key) ? { ...group, root: evenOutAround(group.root, key) } : group,
+			),
+		);
 		setSessionPaneFocus({ key, under });
 	};
 	const canShowSessionPaneRef = useRef(canShowSessionPane);

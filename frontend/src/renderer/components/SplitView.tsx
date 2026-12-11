@@ -409,6 +409,8 @@ export function SplitPaneHeader({
 					<X aria-hidden="true" className="size-icon-sm" />
 				</Pressable>
 			) : null}
+			{/* The same underline as the strip's selected tab: typing goes to this pane. */}
+			{focused ? <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-foreground/80" /> : null}
 		</div>
 	);
 	return <TabContextMenu spec={menu}>{header}</TabContextMenu>;
