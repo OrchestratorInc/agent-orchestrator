@@ -25,6 +25,7 @@ type devicePlatformDTO struct {
 	Platform  string `json:"platform"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	Phones    bool   `json:"phones,omitempty"`
 }
 
 type deviceSummaryDTO struct {
@@ -350,7 +351,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, p := range s.Platforms {
 		line := "available"
-		if !p.Available {
+		switch {
+		case !p.Available && p.Phones:
+			line = "connected phones only (open one with --device <serial>): " + p.Reason
+		case !p.Available:
 			line = "unavailable: " + p.Reason
 		}
 		if _, err := fmt.Fprintf(w, "  %-8s %s\n", p.Platform, line); err != nil {

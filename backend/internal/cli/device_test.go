@@ -153,6 +153,21 @@ func TestDeviceStatus_ListsPlatformsAndLeases(t *testing.T) {
 	}
 }
 
+// adb without the emulator tools: status says phones still open, and how.
+func TestDeviceStatusSaysWhenOnlyPhonesCanBeUsed(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready",
+"platforms":[{"platform":"android","available":false,"reason":"Missing avdmanager.","phones":true}],"devices":[],"leases":[]}`)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "android  connected phones only (open one with --device <serial>): Missing avdmanager."; !strings.Contains(out, want) {
+		t.Fatalf("output missing %q:\n%s", want, out)
+	}
+}
+
 // A sleeping device reads as asleep, and a stopped emulator (listed by its AVD
 // name, leased under its old serial) still names its session.
 func TestDeviceStatus_ShowsSleepingAndStoppedLeasedDevices(t *testing.T) {

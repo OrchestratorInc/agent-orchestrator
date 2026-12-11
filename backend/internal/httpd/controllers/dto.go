@@ -5870,6 +5870,7 @@ type DevicePlatformStatus struct {
 	Platform  string `json:"platform" enum:"ios,android"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	Phones    bool   `json:"phones,omitempty" description:"Set when only connected phones can be used: adb is installed but the emulator tools are not."`
 }
 
 // DeviceSummary is one iOS Simulator, Android Emulator or connected phone.
@@ -5880,7 +5881,7 @@ type DeviceSummary struct {
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
 	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
-	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, or it is no longer connected."`
+	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected,no_permission" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule)."`
 }
 
 // DeviceAgentControl is the agent-device invocation pinned to a session's
