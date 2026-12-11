@@ -63,6 +63,7 @@ import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
+import { isAbortError } from "../request";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
@@ -1068,13 +1069,13 @@ function Composer({
 								setHiddenQueuedTurnIds((current) => new Set(current).add(entry.turnId));
 								void onPromoteQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => {
+									.catch((error: unknown) => {
 										setHiddenQueuedTurnIds((current) => {
 											const next = new Set(current);
 											next.delete(entry.turnId);
 											return next;
 										});
-										haptics.error();
+										if (!isAbortError(error)) haptics.error();
 									})
 									.finally(() => setPromotingQueuedTurnId(undefined));
 							}}
@@ -1092,7 +1093,7 @@ function Composer({
 								setCancellingQueuedTurnId(entry.turnId);
 								void onCancelQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => haptics.error())
+									.catch((error: unknown) => { if (!isAbortError(error)) haptics.error(); })
 									.finally(() => setCancellingQueuedTurnId(undefined));
 							}}
 							style={({ pressed }) => [styles.queueDelete, pressed && iconFeedback.pressed]}

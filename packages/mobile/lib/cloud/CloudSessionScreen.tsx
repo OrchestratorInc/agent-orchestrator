@@ -89,6 +89,7 @@ import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
+import { isAbortError } from "../request";
 
 /** A Terminal UI session shows its agent's terminal or its conversation; the sandbox shell is its own page. */
 type SessionView = "chat" | "agent";
@@ -478,7 +479,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			await steerQueued(turnId, leaseGrant(leaseRef.current));
 			leaseRef.current.sent();
 		} catch (error) {
-			Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't steer the message", cloudErrorMessage(error));
 			throw error;
 		}
 	}, [steerQueued]);
@@ -486,7 +488,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		try {
 			await deleteQueued(turnId);
 		} catch (error) {
-			Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
+			// A wait the chat's closing ended is no failure.
+			if (!isAbortError(error)) Alert.alert("Couldn't delete the message", cloudErrorMessage(error));
 			throw error;
 		}
 	}, [deleteQueued]);

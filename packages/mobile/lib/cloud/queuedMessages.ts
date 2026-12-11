@@ -67,6 +67,10 @@ export function couldNotSteer(reason?: string): string {
 
 export const ALREADY_DELIVERED = "The agent had already taken this message as a steer, so it was delivered.";
 
+/** No answer came in time, so where the message went is unknown. */
+export const STEER_UNCONFIRMED = "The agent didn't confirm the steer in time. Check the chat to see whether it took the message.";
+export const DELETE_UNCONFIRMED = "The delete wasn't confirmed in time. Check the queue to see whether the message is still there.";
+
 export function queuedSteerRefusal(error: unknown): Error {
 	if (!(error instanceof CloudError) || error.status === 0) return error instanceof Error ? error : new Error(couldNotSteer());
 	switch (error.code) {
