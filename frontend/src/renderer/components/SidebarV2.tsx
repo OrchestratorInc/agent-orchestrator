@@ -2822,12 +2822,13 @@ function OrchestratorsSection({
 	return (
 		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
 			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{/* New project leads; projects without a listed orchestrator follow. */}
+				{/* New project leads; projects without a listed orchestrator follow.
+				    Its + is the onboarding highlight's add-project target. */}
 				<DropdownMenu>
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
+								<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} data-ao-target="add-project" size="none" type="button" variant="quiet">
 									<Plus aria-hidden="true" />
 								</Button>
 							</DropdownMenuTrigger>
