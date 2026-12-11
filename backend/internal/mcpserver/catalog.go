@@ -31,7 +31,7 @@ type catalogTool struct {
 	// alwaysLoad keeps Claude Code from hiding the tool until the agent searches for it.
 	alwaysLoad       bool
 	session, noToken bool
-	// ownSubagent lets the tool act on a subagent this session started, whatever its permission mode.
+	// ownSubagent lets the tool act on a subagent this session started, in any permission mode but plan.
 	ownSubagent   func(args map[string]any) bool
 	gate          func(*server, context.Context) error
 	props         map[string]any
@@ -153,7 +153,11 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		if t.gate != nil {
 			gate = t.gate
 		}
-		if err := gate(s, ctx); err != nil && !s.actsOnOwnSubagent(ctx, t, args) {
+		err := gate(s, ctx)
+		if err != nil && s.actsOnOwnSubagent(ctx, t, args) {
+			err = s.requireSpawn(ctx)
+		}
+		if err != nil {
 			return mcpToolError(err)
 		}
 	}

@@ -368,6 +368,7 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 		{"start a session", auto, "session_spawn", map[string]any{"prompt": "fix it", "projectId": "proj"}, "POST /api/v1/sessions"},
 		{"start a session while planning", plan, "session_spawn", map[string]any{"prompt": "fix it", "projectId": "proj"}, ""},
 		{"message its subagent", auto, "session_send", map[string]any{"sessionId": "ao-9", "message": "also check x"}, "POST /api/v1/sessions/ao-9/send"},
+		{"message its subagent while planning", plan, "session_send", map[string]any{"sessionId": "ao-9", "message": "also check x"}, ""},
 		{"stop its subagent", auto, "session_interrupt", map[string]any{"sessionId": "ao-9"}, "POST /api/v1/sessions/ao-9/stop-turn"},
 		{"message another's subagent", auto, "session_send", map[string]any{"sessionId": "ao-8", "message": "x"}, ""},
 		{"message a worker it started", auto, "session_send", map[string]any{"sessionId": "ao-7", "message": "x"}, ""},

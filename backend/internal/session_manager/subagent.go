@@ -312,7 +312,11 @@ func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord
 		rec = parent
 	}
 	ws := workspaceInfo(rec)
-	if missing, err := workspacePathMissing(ws.Path); ws.Path == "" || err != nil || missing {
+	missing, err := workspacePathMissing(ws.Path)
+	if err != nil {
+		return ports.WorkspaceInfo{}, errors.Errorf("read the folder of session %s: %w", rec.ID, err)
+	}
+	if ws.Path == "" || missing {
 		return ports.WorkspaceInfo{}, errors.Errorf("%w: session %s has no folder to work in", ErrSubagentInvalid, rec.ID)
 	}
 	return ws, nil
