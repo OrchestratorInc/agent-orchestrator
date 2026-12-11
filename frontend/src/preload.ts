@@ -722,6 +722,7 @@ const api = {
 		takeResourceSummary: () => ipcRenderer.invoke("telemetry:takeResourceSummary") as Promise<ResourceSummary | null>,
 		launchSteps: () => ipcRenderer.invoke("telemetry:launchSteps") as Promise<LaunchSteps | null>,
 		claimFirstOpen: () => ipcRenderer.invoke("telemetry:claimFirstOpen") as Promise<"claimed" | "ineligible" | "unknown">,
+		claimWebDownload: () => ipcRenderer.invoke("telemetry:claimWebDownload") as Promise<{ websiteDistinctId: string; minutesSinceDownload: number } | null>,
 		// A finished exit feedback event, posted by main so it survives the quit.
 		sendExitFeedbackEvent: (event: Record<string, unknown>) => ipcRenderer.send(EXIT_FEEDBACK_EVENT_CHANNEL, event),
 		getPolicy: async () => {

@@ -94,6 +94,8 @@ type pendingNudge struct {
 	// threadID is the review thread a review-comment nudge relays; it is
 	// re-checked against the provider right before sending.
 	threadID string
+	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
+	fb feedbackFacts
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -210,8 +212,17 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	ident := prIdentity(o)
 	var nudges []pendingNudge
 	var ciPolicyErr error
+	// The observation facts every SCM feedback nudge carries to its send.
+	var base feedbackFacts
+	if scm != nil {
+		base.observedAt, base.trigger = scm.ObservedAt, scm.Trigger
+	}
 
-	if !needsInput {
+	// The CI and review nudges are built even while the session needs input, so
+	// a held one can later report how long it waited; holdForInput below keeps
+	// them from being sent. While the session needs input a read failure is
+	// ignored, as it was when nothing was built.
+	buildErr := func() error {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
 		if err != nil {
 			return errors.Errorf("list persisted reviews for %s: %w", o.URL, err)
@@ -246,7 +257,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 					if o.URL != "" {
 						msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 					}
-					nudges = append(nudges, pendingNudge{key: "ci:" + o.URL, sig: ciFailureSignature(checks), msg: msg, maxAttempts: 0})
+					nudges = append(nudges, pendingNudge{key: "ci:" + o.URL, sig: ciFailureSignature(checks), msg: msg, maxAttempts: 0,
+						fb: base.with(deliverytelemetry.FeedbackCIFailed, latestCheckCompletion(checks))})
 				}
 			}
 		}
@@ -271,7 +283,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				}
 				// Per comment, like the review loop below: a shared key is a
 				// shared signature slot and a shared attempt budget.
-				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID})
+				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID,
+					fb: base.with(deliverytelemetry.FeedbackReviewComment, comment.CreatedAt)})
 			}
 		}
 
@@ -287,9 +300,19 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				if o.URL != "" && review.URL == "" {
 					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				}
-				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge})
+				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge,
+					fb: base.with(deliverytelemetry.FeedbackChangesRequested, review.SubmittedAt)})
 			}
 		}
+		return nil
+	}()
+	// Whether every nudge condition was read, kept before a needs-input session
+	// discards the policy error: an unread condition must not prune its hold.
+	builtAll := buildErr == nil && ciPolicyErr == nil
+	if needsInput {
+		ciPolicyErr = nil
+	} else if buildErr != nil {
+		return buildErr
 	}
 
 	// Only the merge-conflict nudge needs a store read (the parent-stack check).
@@ -332,8 +355,24 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			if o.URL != "" {
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true})
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true,
+				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}
+	}
+	// nudges now holds every condition this observation shows. A hold whose
+	// condition is gone ended its episode; a later one must start its own. A
+	// failed read leaves the set incomplete, so nothing is pruned then.
+	if builtAll && blockedCheckErr == nil {
+		// A conflict ends only when mergeability definitively clears it, not
+		// while GitHub is still computing it (UNKNOWN).
+		keep := ""
+		if !mergeabilityClearsConflict(o.Mergeability) {
+			keep = mergeConflictKey(o.URL)
+		}
+		m.fb.pruneHolds(o.URL, nudges, keep)
+	}
+	if needsInput {
+		nudges = m.holdForInput(ctx, o.URL, nudges, string(rec.Activity.State))
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
 	// not here, so an exited/restored session still drops its stale "conflicting"
@@ -345,7 +384,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return err
 	}
 	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent); err != nil {
+		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.fb); err != nil {
 			return err
 		}
 	}
@@ -746,11 +785,12 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 			logTail = o.CI.FailureLogTail
 		}
 		pr.Checks = append(pr.Checks, ports.PRCheckObservation{
-			Name:       ch.Name,
-			CommitHash: checkCommit,
-			Status:     status,
-			URL:        ch.URL,
-			LogTail:    logTail,
+			Name:        ch.Name,
+			CommitHash:  checkCommit,
+			Status:      status,
+			URL:         ch.URL,
+			LogTail:     logTail,
+			CompletedAt: ch.CompletedAt,
 		})
 	}
 	return pr
@@ -864,7 +904,7 @@ func (m *Manager) ApplyTrackerFacts(ctx context.Context, id domain.SessionID, o 
 			// the PR-row signature load/persist is skipped, so the dedup
 			// survives only for the lifetime of this Manager. Cross-restart
 			// persistence ships with #35.
-			_, err := m.sendOnce(ctx, id, "", "tracker-bot:"+o.Issue.URL, strings.Join(ids, ","), msg, 0, false)
+			_, err := m.sendOnce(ctx, id, "", "tracker-bot:"+o.Issue.URL, strings.Join(ids, ","), msg, 0, false, feedbackFacts{})
 			return err
 		}
 	}
@@ -1152,7 +1192,7 @@ const (
 	sendOnceSuppressed
 )
 
-func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool) (sendOnceOutcome, error) {
+func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, fb feedbackFacts) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
 	}
@@ -1170,12 +1210,21 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 			// A Chat relay queues a turn rather than pasting into a pane, and
 			// it settles a queued attempt before deciding to send. The key
 			// lock held above serializes that span; mu guards only the maps.
-			return m.sendChatReviewFeedback(ctx, chat, id, prURL, key, sig, msg, maxAttempts)
+			return m.sendChatReviewFeedback(ctx, chat, rec, prURL, key, sig, msg, maxAttempts, fb)
 		}
 	}
 	if !due {
 		return sendOnceAccounted, nil
 	}
+	// SCM feedback carries a client message id, so a Chat session can report
+	// when its agent picked the message up; a terminal session sends it as a
+	// plain message.
+	var clientID string
+	if fb.kind != "" {
+		clientID = scmFeedbackClientID()
+		ctx = ports.WithClientMessageID(ctx, clientID)
+	}
+	feedbackRec, reportFeedback := m.feedbackSession(ctx, id, clientID, fb)
 	// The guard re-reads the session immediately before pasting: the caller's
 	// NeedsInput() entry check ran before this function's dedup/persist I/O, so
 	// a permission hook could have stored blocked (or the session could have
@@ -1198,6 +1247,9 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		}
 	}
 	outcome, err := nudge(ctx, id, msg)
+	if outcome != sessionguard.Sent {
+		m.feedbackNotSent(key, sig, clientID, outcome, fb)
+	}
 	if err != nil {
 		if outcome != sessionguard.Sent {
 			return sendOnceSuppressed, err
@@ -1206,6 +1258,9 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	}
 	if outcome != sessionguard.Sent {
 		return sendOnceSuppressed, nil
+	}
+	if reportFeedback {
+		m.feedbackDelivered(ctx, feedbackRec, key, sig, fb)
 	}
 	// Order: Send → in-memory mutation → durable persist. Sending first means a
 	// transient persist failure does NOT swallow a real send (the agent saw the

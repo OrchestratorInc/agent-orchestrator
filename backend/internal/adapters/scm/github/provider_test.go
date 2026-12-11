@@ -1338,8 +1338,8 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 		"commits": map[string]any{"nodes": []any{
 			map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
 				"contexts": map[string]any{"nodes": []any{
-					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy"},
-					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions"},
+					map[string]any{"__typename": "StatusContext", "context": "legacy", "state": "FAILURE", "targetUrl": "https://ci/legacy", "createdAt": "2026-12-10T08:00:00Z"},
+					map[string]any{"__typename": "CheckRun", "name": "actions", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci/actions", "completedAt": "2026-12-10T08:05:00Z"},
 				}},
 			}}},
 		}},
@@ -1353,6 +1353,12 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 	}
 	if checks[1].Name != "actions" || checks[1].Status != string(domain.PRCheckPassed) || checks[1].Conclusion != "success" {
 		t.Fatalf("CheckRun not normalized from conclusion: %+v", checks[1])
+	}
+	if got := checks[0].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:00:00Z" {
+		t.Fatalf("StatusContext CompletedAt = %s, want its createdAt", got)
+	}
+	if got := checks[1].CompletedAt.UTC().Format(time.RFC3339); got != "2026-12-10T08:05:00Z" {
+		t.Fatalf("CheckRun CompletedAt = %s, want its completedAt", got)
 	}
 }
 

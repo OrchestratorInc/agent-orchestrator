@@ -196,6 +196,9 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// Telemetry receives aggregated poll and provider request durations and
+	// rate-limit cooldowns. Nil reports nothing.
+	Telemetry ports.EventSink
 }
 
 // BranchStateReconciler reads every live session's branch facts from git.
@@ -310,6 +313,10 @@ type Observer struct {
 	trigger chan struct{}
 	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
+	// telemetry receives the aggregated poll stats and rate-limit events (see
+	// telemetry.go). Nil reports nothing.
+	telemetry ports.EventSink
+	stats     scmStats
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -327,6 +334,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		Cache:                    newCache(cfg.CacheMax),
 		rateLimitUntil:           map[string]time.Time{},
 		branchStates:             cfg.BranchStates,
+		telemetry:                cfg.Telemetry,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -660,7 +668,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, activeRefs)
-		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, err)
+		o.logProviderRequest("refresh_session_pull_requests", repoNames(activeRefs), started, batchFetchError(err, batch))
 		if err != nil {
 			if cooldown, rl := rateLimitCooldown(now, err); rl {
 				for _, ref := range activeRefs {
@@ -698,6 +706,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 			}
 			obs := batch[i]
 			obs.ObservedAt = now
+			obs.Trigger = ports.SCMTriggerSessionRefresh
 			if !obs.PR.Merged && !obs.PR.Closed {
 				o.enrichFailureLogs(ctx, &obs, subj.known)
 			}
@@ -971,6 +980,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	defer func() {
 		completedAt := time.Now()
 		duration := completedAt.Sub(pollStarted)
+		o.recordPoll(pollStarted, completedAt)
 		attrs := []any{
 			"stage", "poll",
 			"started_at", pollStarted.UTC(),
@@ -1080,7 +1090,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, err)
+		o.logProviderRequest("fetch_pull_requests", repoNames(active), started, batchFetchError(err, batch))
 		if err != nil {
 			// If the failure is a rate-limit error, apply a per-provider
 			// cooldown so subsequent polls back off instead of hammering
@@ -1157,6 +1167,14 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 
 	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
+		switch _, reconciled := reconciledObs[key]; {
+		case reconciled:
+			obs.Trigger = ports.SCMTriggerTerminalReconcile
+		case forcedFor(forced, subj.known):
+			obs.Trigger = ports.SCMTriggerForcedReview
+		default:
+			obs.Trigger = ports.SCMTriggerTick
+		}
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
 			reviewFetched:               reviewMode != ports.ReviewWritePreserve,
@@ -1642,6 +1660,7 @@ func trackedPRsForSession(sess domain.SessionRecord, prs []domain.PullRequest) [
 func (o *Observer) logProviderRequest(stage, repository string, startedAt time.Time, err error) {
 	completedAt := time.Now()
 	duration := completedAt.Sub(startedAt)
+	o.recordProviderRequest(stage, duration, err != nil && !errors.Is(err, context.Canceled))
 	attrs := []any{
 		"stage", stage,
 		"repository", repository,
@@ -2248,7 +2267,7 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		}
 		started := time.Now()
 		batch, err := o.provider.FetchPullRequests(ctx, active)
-		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, err)
+		o.logProviderRequest("reconcile_terminal_pull_requests", repoNames(active), started, batchFetchError(err, batch))
 		if err != nil {
 			if cooldown, ok := rateLimitCooldown(now, err); ok {
 				for _, ref := range active {
@@ -3118,8 +3137,12 @@ func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d tim
 		o.rateLimitUntil = map[string]time.Time{}
 	}
 	until := now.Add(d)
-	if existing, ok := o.rateLimitUntil[providerKey]; ok && existing.After(until) {
+	existing, ok := o.rateLimitUntil[providerKey]
+	if ok && existing.After(until) {
 		return
 	}
 	o.rateLimitUntil[providerKey] = until
+	if !ok || !existing.After(now) {
+		o.reportRateLimited(providerKey, d)
+	}
 }
