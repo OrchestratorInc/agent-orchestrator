@@ -125,13 +125,12 @@ describe("chat composer pill", () => {
 	// send. The one that stays is the outcome.
 	it("fires one haptic per send, when it lands", () => {
 		expect(composer).toContain('onPress={() => void submit("send")}');
-		expect(composer).toContain('onPress={() => void submit("steer")}');
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*void submit/);
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*set(Promoting|Cancelling)QueuedTurnId/);
 	});
 
 	it("gives every small control in and around the pill a full touch target", () => {
-		for (const rule of ["removeQuote", "queueSteer", "queueDelete", "steerAction", "roundTarget"]) {
+		for (const rule of ["removeQuote", "queueSteer", "queueDelete", "roundTarget"]) {
 			expect(styleRule(rule), rule).toContain("width: touchTarget, height: touchTarget");
 		}
 		expect(composer).toContain("hitSlop={{ top: CHIP_SLOP, bottom: CHIP_SLOP }}");
@@ -249,10 +248,9 @@ describe("composer chips", () => {
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});
 
-	// Steering stays reachable from the open card. While a turn runs the field's
-	// placeholder says a message waits for it; the controls row repeats nothing.
-	it("keeps the steer action in the card, with no delivery note beside it", () => {
-		expect(composer).toContain('accessibilityLabel="Steer this turn now"');
+	it("steers from a queued message only, with no steer button or delivery note in the card", () => {
+		expect(composer).not.toContain('accessibilityLabel="Steer this turn now"');
+		expect(composer).not.toContain('onPress={() => void submit("steer")}');
 		expect(composer).not.toContain("Sent after this");
 		expect(composer).not.toContain("deliveryNote");
 	});

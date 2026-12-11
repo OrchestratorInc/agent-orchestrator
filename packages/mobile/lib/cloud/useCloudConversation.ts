@@ -11,6 +11,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
+import { ALREADY_DELIVERED, couldNotSteer, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -20,6 +21,7 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 // stream is down or still opening (a carrier proxy can cut or hold one), and
 // every ten seconds while it is up.
 const EVENT_POLL_MS = 1_000;
+const QUEUED_OUTCOME_POLL_MS = 750;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
 /** While its agent is on its way, the row is read this often, as the desktop's startup screen does. */
@@ -208,6 +210,10 @@ export type CloudConversation = {
 	/** Adds the text to the running turn; with no turn running it is sent as a message. */
 	steer(text: string, options?: CloudSendOptions): Promise<void>;
 	stop(): Promise<void>;
+	/** Steers a queued message into the running turn; settles once the agent takes it, and throws why it didn't. */
+	promoteQueuedTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
+	/** Takes a queued message back before the agent starts on it. */
+	cancelQueuedTurn(turnId: string): Promise<void>;
 	decide(requestId: string, decisionId: string): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
 	refresh(): Promise<void>;
@@ -734,6 +740,51 @@ export function useCloudConversation(input: {
 		}
 	}, [client, loadEvents, orgId, sessionId, snapshot]);
 
+	const awaitQueuedOutcome = useCallback(async <T,>(after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
+		const deadline = Date.now() + QUEUED_STEER_STALE_MS;
+		while (Date.now() < deadline) {
+			await loadEvents();
+			for (const event of eventsRef.current) {
+				if (event.sequence <= after) continue;
+				const outcome = outcomeOf(event);
+				if (outcome !== undefined) return outcome;
+			}
+			await new Promise((resolve) => setTimeout(resolve, QUEUED_OUTCOME_POLL_MS));
+		}
+		return undefined;
+	}, [loadEvents]);
+
+	const promoteQueuedTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
+		if (!orgId) return;
+		let after: number;
+		try {
+			const accepted = await client.steerQueuedMessage(orgId, sessionId, turnId, sendOptions.composerEpoch);
+			after = accepted.event?.sequence ?? eventsRef.current.at(-1)?.sequence ?? 0;
+		} catch (cause) {
+			throw queuedSteerRefusal(cause);
+		}
+		const outcome = await awaitQueuedOutcome(after, (event) => queuedSteerOutcome(event, turnId));
+		if (!outcome) throw new Error(couldNotSteer("The agent didn't answer in time"));
+		if (outcome.kind === "failed") throw new Error(outcome.message);
+	}, [awaitQueuedOutcome, client, orgId, sessionId]);
+
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		if (!orgId) return;
+		const heldThrough = eventsRef.current.at(-1)?.sequence ?? 0;
+		let pending = false;
+		try {
+			pending = (await client.deleteQueuedMessage(orgId, sessionId, turnId)).pending === true;
+		} catch (cause) {
+			const refusal = queuedDeleteRefusal(cause);
+			if (refusal) throw refusal;
+		}
+		if (!pending) {
+			await loadEvents();
+			return;
+		}
+		if (await awaitQueuedOutcome(heldThrough, (event) => queuedDeleteOutcome(event, turnId)) === "delivered") throw new Error(ALREADY_DELIVERED);
+	}, [awaitQueuedOutcome, client, loadEvents, orgId, sessionId]);
+
 	const decide = useCallback(async (requestId: string, decisionId: string) => {
 		if (!orgId) return;
 		await client.decideApproval(orgId, sessionId, requestId, decisionId);
@@ -822,6 +873,8 @@ export function useCloudConversation(input: {
 		send,
 		steer,
 		stop,
+		promoteQueuedTurn,
+		cancelQueuedTurn,
 		decide,
 		chooseSettings,
 		refresh,

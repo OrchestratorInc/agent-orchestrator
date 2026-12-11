@@ -43,12 +43,11 @@ describe("active turn controls", () => {
 		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${entry.message.text}`}');
 	});
 
-	// Orchestrator Cloud has no route to steer with or delete a queued turn: its
-	// queue showed both, and Steer hid a message that stayed queued.
 	it("offers a queued message's actions only where the host takes them", () => {
 		expect(composerSource).toContain("{canSteer && onPromoteQueuedTurn ? <Pressable");
 		expect(composerSource).toContain("{onCancelQueuedTurn ? <Pressable");
-		expect(cloudScreenSource).not.toMatch(/onPromoteQueuedTurn=|onCancelQueuedTurn=/);
+		expect(cloudScreenSource).toContain("onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}");
+		expect(cloudScreenSource).toContain("onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}");
 	});
 
 	it("keeps the queued row compact without a second labeled steer pill", () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
-import { groupConversationByTurn } from "../chat/timelineModel";
+import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
+import { queuedMessageActions } from "./queuedMessages";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -373,5 +374,49 @@ describe("prompt authors in a shared session", () => {
 		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
 		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
 		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+	});
+});
+
+describe("queued messages", () => {
+	const queued = () => {
+		sequence = 0;
+		return [
+			event("chat.user_message", { turnId: "run", text: "Long job" }),
+			event("chat.turn_started", { turnId: "run" }),
+			event("chat.user_message", { turnId: "later", text: "Use staging" }),
+		];
+	};
+	const steerRequest = { turnId: "run", queuedTurnId: "later", text: "Use staging" };
+
+	it("takes a message being steered out of the queue dock until the agent answers, and only so long", () => {
+		const base = queued();
+		const requested = event("chat.turn_steer_requested", steerRequest);
+		const asked = Date.parse(requested.createdAt);
+		const steering = cloudConversationSnapshot(session(), [...base, requested], { now: asked + 1_000 });
+		expect(steering.turns.find((turn) => turn.id === "later")).toMatchObject({ state: "queued", steering: true });
+		expect(queuedConversationMessages(steering)).toEqual([]);
+		expect(cloudConversationSnapshot(session(), [...base, requested], { now: asked + 90_000 }).turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
+		const failed = cloudConversationSnapshot(session(), [...base, requested, event("chat.turn_steer_failed", { ...steerRequest, error: "No" })], { now: asked + 1_000 });
+		expect(queuedConversationMessages(failed).map((entry) => entry.turnId)).toEqual(["later"]);
+	});
+
+	it("drops a message deleted or steered from the queue, keeping one stopped otherwise", () => {
+		for (const reason of ["deleted", "steered"]) {
+			const snapshot = cloudConversationSnapshot(session(), [...queued(), event("chat.turn_interrupted", { turnId: "later", reason })]);
+			expect(snapshot.turns.map((turn) => turn.id)).toEqual(["run"]);
+			expect(snapshot.items.some((item) => item.turnId === "later")).toBe(false);
+		}
+		const stopped = cloudConversationSnapshot(session(), [...queued(), event("chat.turn_interrupted", { turnId: "later" })]);
+		expect(stopped.turns.find((turn) => turn.id === "later")?.state).toBe("interrupted");
+	});
+
+	it("offers Steer and Delete where the session's organization lists them, to people who can write", () => {
+		const org = { id: "o", offering: { features: ["queued-steer", "queued-delete"] } } as Parameters<typeof queuedMessageActions>[0]["activeOrg"];
+		const input = { shared: false, orgId: "o", activeOrg: org, organizations: [], canWrite: true };
+		expect(queuedMessageActions(input)).toEqual({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toEqual({ steer: false, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toEqual({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
+		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
 	});
 });

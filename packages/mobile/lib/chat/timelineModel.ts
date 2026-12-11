@@ -59,6 +59,7 @@ function queuedTurnIds(snapshot: ConversationSnapshot, openingTurnId?: string): 
  */
 export function queuedConversationMessages(snapshot: ConversationSnapshot, openingTurnId?: string): QueuedConversationMessage[] {
 	const queued = queuedTurnIds(snapshot, openingTurnId);
+	for (const turn of snapshot.turns) if (turn.steering) queued.delete(turn.id);
 	return snapshot.items.flatMap((item) =>
 		item.kind === "message" &&
 		item.role === "user" &&
