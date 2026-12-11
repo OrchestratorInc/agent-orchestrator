@@ -1707,6 +1707,30 @@ export function HumanMessage({
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
+	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
+	const bubbleChat = useContext(BubbleReplies);
+	const messageActions = (
+		<>
+			<MessageTimestamp createdAt={message.createdAt} />
+			{onEdit && onEditStart && message.turnId ? (
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-sm"
+					onClick={onEditStart}
+					aria-label="Edit user message"
+				>
+					<Pencil aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+			<CopyButton
+				text={visibleMessageText}
+				label="Copy user message"
+				compact
+			/>
+		</>
+	);
+	const besideBubble = bubbleChat && showBubble && !aside && !message.fromAside;
 	// The editor's Cancel and Send take that same line, so starting an edit moves nothing.
 	const editActionRowClass = "mt-1 flex h-7 items-center gap-1";
 	return (
@@ -1794,6 +1818,12 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
+						<div className={besideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						{besideBubble ? (
+							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
+								{messageActions}
+							</div>
+						) : null}
 						<div
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
@@ -1811,31 +1841,18 @@ export function HumanMessage({
 								) : null}
 							</CollapsibleHumanBody>
 						</div>
+						</div>
 					) : null}
 				</>
 			)}
-			{editing ? null : (
+			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
-						<MessageTimestamp createdAt={message.createdAt} />
-						{onEdit && onEditStart && message.turnId ? (
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								onClick={onEditStart}
-								aria-label="Edit user message"
-							>
-								<Pencil aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						) : null}
-						<CopyButton
-							text={visibleMessageText}
-							label="Copy user message"
-							compact
-						/>
-					</div>
+					{besideBubble ? null : (
+						<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+							{messageActions}
+						</div>
+					)}
 					{branchPoint && onActivateBranch ? (
 						<ConversationBranchNavigator
 							point={branchPoint}
