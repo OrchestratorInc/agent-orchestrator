@@ -23,7 +23,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
@@ -1234,10 +1234,6 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	});
 }
 
-function selectConversationPages(data: InfiniteData<ConversationSnapshot>) {
-	return mergeConversationPages(data.pages);
-}
-
 export function useConversation(sessionId: string | undefined, hostId?: string): ConversationQueryResult {
 	const queryClient = useQueryClient();
 	const refreshError = useQuery({
@@ -1254,8 +1250,11 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	const query = useInfiniteQuery({
 		...conversationQueryOptions(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
-		select: selectConversationPages,
 	});
+	// The query already shares unchanged rows across updates. Flatten after
+	// that pass so the observer does not deep-compare all historical rows again.
+	const pages = query.data?.pages;
+	const snapshot = useMemo(() => pages && mergeConversationPages(pages), [pages]);
 	useEffect(() => {
 		if (!sessionId) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(sessionId, hostId));
@@ -1272,7 +1271,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 
 	// An older page that failed leaves the pages already loaded usable: the chat
 	// stays, and the button above its first turn asks for that page again.
-	if (query.error && (!query.data || (!hostId && !query.isFetchNextPageError))) {
+	if (query.error && (!snapshot || (!hostId && !query.isFetchNextPageError))) {
 		const code = apiErrorCode(query.error);
 		// The session is currently owned by Terminal UI (or its Chat controller is
 		// absent). A deliberate interface switch can change that later, but this
@@ -1296,7 +1295,7 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	}
 
 	return {
-		snapshot: query.data,
+		snapshot,
 		savedSnapshot: !hostId && query.isLoading && saved ? saved : undefined,
 		refreshError: hostId && (refreshError || query.error) ? "Could not load this remote conversation." : undefined,
 		isLoading: query.isLoading,
