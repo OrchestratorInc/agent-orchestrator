@@ -3,7 +3,8 @@
 Show or change how this session's tabs are split in the AO desktop window,
 and run commands in this session's terminal tabs where the user can watch.
 The window can show tabs side by side or stacked: your own chat or terminal,
-shell terminals, reviewers and open files. Use it only when the user asks for
+shell terminals, reviewers and open files, and beside them other sessions on
+this computer, each as a live pane the user can read and type into. Use it only when the user asks for
 a split ("open a terminal next to the chat", "put the test output below") or
 asks to run something where they can watch. Never open, move or close splits or
 terminals on your own initiative: the window is the user's, and they did not
@@ -29,6 +30,7 @@ ao pane send --no-enter <terminal-key> y   # type without Enter (prompt answers,
 ao pane interrupt <terminal-key>           # Ctrl-C
 ao pane close <terminal-key>               # close a terminal tab, running or exited
 ao pane split file:src/app.ts --beside session
+ao pane split session:<session-id>         # another session's live chat or terminal on the right
 ao pane split <tab-key> --beside <tab-key> --side left
 ao pane focus <tab-key>                    # bring a tab (and its split) on screen
 ao pane remove <tab-key>                   # take a tab out of its split
@@ -43,10 +45,30 @@ ao pane ungroup                            # turn the split on screen back into 
 - A shell terminal's handle id, for example `shellterm-…`.
 - `reviewer:<id>` and `reviewer-chat:<id>`: the reviewer.
 - `file:<path>`: an open file.
+- `session:<session-id>`: another session shown in a pane of a split.
 
-`split` also takes `terminal` (open a new shell terminal) and
+`split` also takes `terminal` (open a new shell terminal),
 `file:<path>` for a file that is not open yet, workspace-relative or absolute
-inside this session's workspace.
+inside this session's workspace, and `session:<session-id>` for another session.
+
+## Showing other sessions
+
+An orchestrator can lay its workers out beside its own chat when the user asks
+to watch them side by side ("show my workers", "put the three sessions next to
+each other"). Take the ids from `ao session ls`, then split each one in:
+
+```bash
+ao pane split session:<worker-1>                               # right of your chat
+ao pane split session:<worker-2> --beside session:<worker-1> --side bottom
+ao pane remove session:<worker-1>                              # take one out again
+```
+
+- Each pane is that session's live chat (or its agent's terminal): the user
+  reads it and types to it there. You still talk to workers with `ao send`.
+- Only sessions on this computer can be shown; Cloud and remote sessions, and
+  your own session, are refused.
+- A session pane lives only in a split. Removing it, or the split, closes it;
+  the session keeps running.
 
 ## Running commands in a terminal tab
 

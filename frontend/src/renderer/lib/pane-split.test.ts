@@ -13,6 +13,8 @@ import {
 	leafKeys,
 	reconcileGroups,
 	removeLeaf,
+	sessionPaneId,
+	sessionPaneKey,
 	splitBeside,
 	ungroupById,
 	trimStoredGroups,
@@ -78,6 +80,40 @@ describe("reconcileGroups", () => {
 
 	it("dissolves a group left with one tab", () => {
 		expect(reconcileGroups([{ id: "g", root: twoColumns }], new Set(["chat"]))).toEqual([]);
+	});
+
+	it("keeps other sessions' panes beside this session's own tab", () => {
+		const root: SplitNode = insertBeside(
+			{ type: "split", dir: "row", ratio: 0.5, a: leaf("session"), b: leaf(sessionPaneKey("ao-2")) },
+			sessionPaneKey("ao-2"),
+			sessionPaneKey("ao-3"),
+			"bottom",
+		);
+		const groups = [{ id: "g", root }];
+		expect(reconcileGroups(groups, new Set(["session", sessionPaneKey("ao-2"), sessionPaneKey("ao-3")]))).toBe(groups);
+	});
+
+	it("dissolves a group left with only other sessions' panes", () => {
+		const root: SplitNode = insertBeside(
+			{ type: "split", dir: "row", ratio: 0.5, a: leaf("shell"), b: leaf(sessionPaneKey("ao-2")) },
+			sessionPaneKey("ao-2"),
+			sessionPaneKey("ao-3"),
+			"bottom",
+		);
+		expect(reconcileGroups([{ id: "g", root }], new Set([sessionPaneKey("ao-2"), sessionPaneKey("ao-3")]))).toEqual([]);
+	});
+});
+
+describe("session pane keys", () => {
+	it("names another session and reads it back", () => {
+		expect(sessionPaneKey("ao-2")).toBe("session:ao-2");
+		expect(sessionPaneId("session:ao-2")).toBe("ao-2");
+	});
+
+	it("leaves this session's own tab and other tabs alone", () => {
+		expect(sessionPaneId("session")).toBeUndefined();
+		expect(sessionPaneId("session:")).toBeUndefined();
+		expect(sessionPaneId("file:session:ao-2")).toBeUndefined();
 	});
 });
 

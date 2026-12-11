@@ -1,0 +1,30 @@
+import type { SplitSide } from "./pane-split";
+
+/**
+ * The session view on screen, as a place other sessions can be opened beside
+ * (a split pane of their own). Menus outside that view, such as a session's row
+ * in the sidebar, ask it here, so they never need to know its layout.
+ */
+export type SessionPaneTarget = {
+	/** The session on screen, whose split takes the other session. */
+	sessionId: string;
+	/** Whether this session can be shown in a pane here. */
+	canOpen: (sessionId: string) => boolean;
+	/** Shows the session beside the pane in focus, or focuses it where it already is. */
+	open: (sessionId: string, side: SplitSide) => void;
+};
+
+let current: SessionPaneTarget | null = null;
+
+/** The view on screen registers while it takes sessions; returns the undo. */
+export function registerSessionPaneTarget(target: SessionPaneTarget): () => void {
+	current = target;
+	return () => {
+		if (current === target) current = null;
+	};
+}
+
+/** The target that can show `sessionId` in a pane right now, if any. */
+export function sessionPaneTargetFor(sessionId: string): SessionPaneTarget | null {
+	return current && current.sessionId !== sessionId && current.canOpen(sessionId) ? current : null;
+}

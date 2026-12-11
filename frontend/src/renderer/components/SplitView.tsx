@@ -12,7 +12,7 @@ import {
 	type RefObject,
 } from "react";
 import { agentLabel } from "@aoagents/product-ui";
-import { GripVertical, X } from "@/components/app-icons";
+import { ArrowUpRight, GripVertical, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { MIN_PANE_PX, ratioVar, type CssDivider } from "../lib/pane-split";
@@ -301,6 +301,8 @@ export type SplitGroupMember = {
 	onSelect: () => void;
 	/** Closes the member's pane (a member that cannot close leaves the group). */
 	onClose: () => void;
+	/** Another session's pane: opens that session on its own. */
+	onOpen?: () => void;
 	/** A shell whose running agent should show, as on its strip tab. */
 	agentHandleId?: string;
 	resumeHarness?: string;
@@ -378,6 +380,21 @@ export function SplitPaneHeader({
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
+			{member.onOpen ? (
+				<Pressable
+					aria-label={t("shell.openSession", { title: shown.label })}
+					className={cn(terminalTabActionClassName, "shrink-0")}
+					onClick={(event) => {
+						event.stopPropagation();
+						member.onOpen?.();
+					}}
+					onPointerDown={(event) => event.stopPropagation()}
+					title={t("shell.openSession", { title: shown.label })}
+					type="button"
+				>
+					<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+				</Pressable>
+			) : null}
 			{closable ? (
 				<Pressable
 					aria-label={t("splitPane.closePane", { name: shown.label })}
