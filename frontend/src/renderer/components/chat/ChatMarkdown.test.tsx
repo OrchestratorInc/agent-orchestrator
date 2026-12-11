@@ -35,7 +35,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -592,8 +592,6 @@ describe("ChatMarkdown", () => {
 	it.each([
 		"ao://sessions/project/session",
 		"[Open session](ao://sessions/project/session)",
-		"https://orchestrator.inc/open/session/project/session?host=h_1",
-		"[Open session](https://orchestrator.inc/open/session/project/session?host=cloud&org=org_1)",
 	])("renders and activates a canonical session link: %s", async (text) => {
 		const onSessionLinkOpen = vi.fn();
 		renderWithSessionLinkHandler(text, onSessionLinkOpen);
@@ -601,6 +599,19 @@ describe("ChatMarkdown", () => {
 		expect(link).toHaveAttribute("href", "ao://sessions/project/session");
 		await userEvent.setup().click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
+	});
+
+	it("opens a web link to a session this chat lists in the app and leaves another host's as a web link", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		const otherHost = "https://orchestrator.inc/open/session/project/session?host=h_2";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
+		const [own, other] = screen.getAllByRole("link");
+		expect(own).toHaveAttribute("href", "ao://sessions/project/session");
+		expect(other).toHaveAttribute("href", otherHost);
+		await userEvent.setup().click(own);
+		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
 	describe("a pull request link", () => {

@@ -61,10 +61,16 @@ export function cloudSessionWebLink(projectId: string, sessionId: string, orgId:
 	return `${WEB_SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}?${new URLSearchParams({ host: "cloud", org: orgId })}`;
 }
 
-export function webSessionAoLink(value: string): string | undefined {
-	if (!value.startsWith(WEB_SESSION_LINK_PREFIX)) return undefined;
-	const link = SESSION_LINK_PREFIX + value.slice(WEB_SESSION_LINK_PREFIX.length).split(/[?#]/)[0];
-	return isSessionLink(link) ? link : undefined;
+export function isWebSessionLink(value: string): boolean {
+	return value.startsWith(WEB_SESSION_LINK_PREFIX);
+}
+
+export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: string; sessions: Array<{ id: string; url?: string }> }>): string | undefined {
+	for (const workspace of workspaces) {
+		const session = workspace.sessions.find((entry) => entry.url === value);
+		if (session) return sessionLink(workspace.id, session.id);
+	}
+	return undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */

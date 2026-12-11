@@ -59,7 +59,7 @@ import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath, webSessionAoLink } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, isWebSessionLink, remarkSessionLinks, sessionArtifactPath, sessionLinkForWebLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -261,8 +261,6 @@ function chatUrlTransform(url: string, key: string): string | undefined {
 	// path resembles one (C:). Preserve only hrefs that look like local paths;
 	// the click still goes through the workspace-confined preview endpoint.
 	if (isAoLink(url)) return url;
-	const inApp = webSessionAoLink(url);
-	if (inApp) return inApp;
 	if (key === "href" && isPotentialWorkspaceFileLink(url)) return url;
 	return defaultUrlTransform(url);
 }
@@ -555,9 +553,15 @@ function MarkdownLink(props: MarkdownLinkProps) {
 	// artifact link keeps the file link it can open.
 	const safeOriginContent = useContext(SafeOriginContent);
 	const { openSession } = useContext(OpenChatLink);
+	if (href && !safeOriginContent && openSession && isWebSessionLink(href)) return <WebSessionLink {...props} href={href} />;
 	return href && !safeOriginContent && openSession && !isWebLink(href) && !isAoLink(href) && hasArtifactDirectorySegment(href)
 		? <ArtifactFileLink {...props} href={href} />
 		: <MarkdownLinkTarget {...props} />;
+}
+
+function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
+	const link = sessionLinkForWebLink(props.href, useChatLinkWorkspaces());
+	return <MarkdownLinkTarget {...props} href={link ?? props.href} />;
 }
 
 /**
