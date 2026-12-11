@@ -135,11 +135,13 @@ describe("patchClaudeBackgroundTasks", () => {
 		const handlers = new Map();
 		const connection = { onRequest(method, _parser, handler) { handlers.set(method, handler); return connection; } };
 		const session = {};
+		const notifications = [];
+		const client = { async extNotification(method, params) { notifications.push({ method, params }); } };
 		const dispatch = new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", `${readFileSync(path, "utf8")}\nreturn dispatch;`)(
-			connection, { sessions: { native: session } }, "goal", p => p,
+			connection, { client, sessions: { native: session } }, "goal", p => p,
 			{ invalidParams: () => new Error("invalid session"), methodNotFound: () => new Error("unavailable"), internalError: (data, message) => Object.assign(new Error(message), { code: -32603, data }) },
 		);
-		return { emit: message => dispatch(session, message), read: () => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native" } }), session, handlers };
+		return { emit: message => dispatch(session, message), read: (watch = false) => handlers.get("_ao/session/background_tasks")({ params: { sessionId: "native", watch } }), session, handlers, notifications };
 	}
 
 	it("reports an unacknowledged live stop and keeps retry available", async () => {
@@ -220,9 +222,22 @@ describe("patchClaudeBackgroundTasks", () => {
 		} finally { vi.useRealTimers(); }
 	});
 
+	it("notifies a watching client about membership and completion without sending task contents", () => {
+		const h = harness();
+		expect(h.read(true)).toEqual({ watching: true, ready: false });
+		const method = "_ao/session/background_tasks_changed";
+		h.emit({ subtype: "task_started", task_id: "foreground" });
+		expect(h.notifications).toEqual([]);
+		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "job", task_type: "local_bash" }] });
+		h.emit({ subtype: "task_updated", task_id: "job", patch: { status: "failed" } });
+		h.emit({ subtype: "task_notification", task_id: "job", status: "failed" });
+		expect(h.notifications).toEqual(Array(2).fill({ method, params: { sessionId: "native" } }));
+		expect(h.read().tasks).toMatchObject([{ id: "job", state: "failed" }]);
+	});
+
 	it("counts only the complete native background set, not foreground starts", () => {
 		const h = harness();
-		expect(h.read()).toEqual({ ready: false });
+		expect(h.read()).toEqual({ watching: false, ready: false });
 		h.emit({ subtype: "task_started", task_id: "foreground", task_type: "local_bash" });
 		h.emit({ subtype: "background_tasks_changed", tasks: [{ task_id: "server", task_type: "local_bash", description: "Dev server" }] });
 		expect(h.read().tasks).toMatchObject([{ id: "server", kind: "shell", description: "Dev server", state: "running" }]);
@@ -230,7 +245,7 @@ describe("patchClaudeBackgroundTasks", () => {
 		expect(h.read().tasks).toHaveLength(1);
 		// A missed completion bookend cannot wedge the count.
 		h.emit({ subtype: "background_tasks_changed", tasks: [] });
-		expect(h.read()).toEqual({ tasks: [] });
+		expect(h.read()).toEqual({ watching: false, tasks: [] });
 	});
 
 	it("keeps completion once, expires history, and rejects an older run", () => {

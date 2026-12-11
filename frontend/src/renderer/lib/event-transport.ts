@@ -76,6 +76,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let healthAttempt = 0;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
+			const pendingTaskSessions = new Set<string>();
 			const pendingReviewerConversations = new Set<string>();
 			const pendingReviewSessions = new Set<string>();
 			const pendingInterfaceTransitionSessions = new Set<string>();
@@ -372,7 +373,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (backgroundMembershipInvalidationPending) {
 						invalidate(backgroundTasksQueryRoot);
 						backgroundMembershipInvalidationPending = false;
+					} else {
+						for (const id of pendingTaskSessions) invalidate([...backgroundTasksQueryRoot, id]);
 					}
+					pendingTaskSessions.clear();
 					if (shellTerminalsInvalidationPending) {
 						invalidate(shellTerminalsQueryKey);
 						shellTerminalsInvalidationPending = false;
@@ -683,6 +687,15 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					for (const type of CDC_EVENT_TYPES) {
 						source.addEventListener(type, delivered);
 					}
+					source.addEventListener("background_tasks_changed", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						let id: unknown;
+						try { id = JSON.parse((event as MessageEvent).data); } catch { return; }
+						if (typeof id !== "string" || !id) return;
+						pendingTaskSessions.add(id);
+						scheduleFlush();
+					});
 					source.addEventListener("cursor", sawFrame);
 					source.addEventListener("heartbeat", () => {
 						if (source !== connectedSource) return;

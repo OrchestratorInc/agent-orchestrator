@@ -25097,6 +25097,8 @@ components:
           items:
             $ref: '#/components/schemas/BackgroundTaskResponse'
           type: array
+        watching:
+          type: boolean
       required:
       - sessionId
       - controllerGeneration

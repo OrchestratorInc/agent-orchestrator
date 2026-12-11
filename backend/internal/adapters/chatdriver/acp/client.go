@@ -691,6 +691,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case "_ao/session/background_tasks_changed":
+		err = c.handleBackgroundTasksChanged(params)
 	case claudeMCPServersMethod:
 		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:

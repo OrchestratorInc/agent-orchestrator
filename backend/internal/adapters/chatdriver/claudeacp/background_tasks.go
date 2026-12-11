@@ -14,24 +14,25 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnection, id acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnection, id acpsdk.SessionId) ([]ports.ChatBackgroundTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	raw, err := conn.CallExtension(ctx, "_ao/session/background_tasks", map[string]any{"sessionId": id})
+	raw, err := conn.CallExtension(ctx, "_ao/session/background_tasks", map[string]any{"sessionId": id, "watch": true})
 	if err != nil {
 		var rpcErr *acpsdk.RequestError
 		if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
 			// Adapters older than the ready field report "not ready" with this code.
 			if strings.Contains(rpcErr.Message, "Background task snapshot unavailable") {
-				return nil, ports.ErrBackgroundTasksPartial
+				return nil, false, ports.ErrBackgroundTasksPartial
 			}
-			return nil, ports.ErrBackgroundTasksUnsupported
+			return nil, false, ports.ErrBackgroundTasksUnsupported
 		}
-		return nil, err
+		return nil, false, err
 	}
 	var result struct {
-		Ready *bool `json:"ready"`
-		Tasks []struct {
+		Watching bool  `json:"watching"`
+		Ready    *bool `json:"ready"`
+		Tasks    []struct {
 			ID          string     `json:"id"`
 			RunID       string     `json:"runId"`
 			Kind        string     `json:"kind"`
@@ -44,19 +45,19 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 		} `json:"tasks"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if result.Ready != nil && !*result.Ready {
-		return nil, ports.ErrBackgroundTasksPartial
+		return nil, result.Watching, ports.ErrBackgroundTasksPartial
 	}
 	if result.Tasks == nil {
-		return nil, errors.Errorf("background task response is missing tasks")
+		return nil, false, errors.Errorf("background task response is missing tasks")
 	}
 	out := make([]ports.ChatBackgroundTask, 0, len(result.Tasks))
 	seen := make(map[string]bool, len(result.Tasks))
 	for _, task := range result.Tasks {
 		if task.ID == "" || seen[task.ID] {
-			return nil, errors.Errorf("background task response has missing or duplicate identity")
+			return nil, false, errors.Errorf("background task response has missing or duplicate identity")
 		}
 		seen[task.ID] = true
 		switch task.Kind {
@@ -67,7 +68,7 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 		switch task.State {
 		case "running", "completed", "failed", "stopped":
 		default:
-			return nil, errors.Errorf("background task response has invalid state %q", task.State)
+			return nil, false, errors.Errorf("background task response has invalid state %q", task.State)
 		}
 		description := domain.SanitizeTaskDescription(task.Description)
 		out = append(out, ports.ChatBackgroundTask{
@@ -78,7 +79,7 @@ func claudeBackgroundTasks(ctx context.Context, conn *acpsdk.ClientSideConnectio
 			Stoppable: task.Stoppable && task.State == "running",
 		})
 	}
-	return out, nil
+	return out, result.Watching, nil
 }
 
 // claudeStopBackgroundTask stops one live task through AO's runtime extension,

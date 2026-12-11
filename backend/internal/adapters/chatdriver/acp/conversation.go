@@ -322,6 +322,9 @@ type conversation struct {
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	nativeTasksUnsupported       atomic.Bool
+	backgroundWatching           atomic.Bool
+	awaitingNativeTasks          atomic.Bool
+	backgroundChanged            func()
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.

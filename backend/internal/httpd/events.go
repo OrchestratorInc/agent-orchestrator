@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -24,6 +25,8 @@ const (
 	eventAfterHeader  = "X-AO-Event-After"
 )
 
+type taskSubscription func() (<-chan domain.SessionID, func())
+
 type cdcSubscriber interface {
 	Subscribe(func(cdc.Event)) (unsubscribe func())
 }
@@ -31,8 +34,9 @@ type cdcSubscriber interface {
 // EventsController owns the client-facing CDC stream. Durable replay comes from
 // change_log through Source; Broadcaster remains a live-only pub/sub seam.
 type EventsController struct {
-	Source cdc.Source
-	Live   cdcSubscriber
+	Source      cdc.Source
+	Live        cdcSubscriber
+	TaskChanges taskSubscription
 }
 
 // Register mounts the CDC SSE stream route.
@@ -94,6 +98,12 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	defer unsubscribe()
+	var taskChanges <-chan domain.SessionID
+	if c.TaskChanges != nil {
+		var stop func()
+		taskChanges, stop = c.TaskChanges()
+		defer stop()
+	}
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -131,6 +141,15 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
+		case id := <-taskChanges:
+			data, err := json.Marshal(id)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: background_tasks_changed\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, "event: heartbeat\ndata: {}\n\n"); err != nil {
 				return

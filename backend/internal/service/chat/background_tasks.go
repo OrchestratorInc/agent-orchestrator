@@ -22,8 +22,39 @@ type BackgroundTaskSnapshot struct {
 	SessionID    domain.SessionID
 	Generation   string
 	Availability string
+	Watching     bool
 	ObservedAt   *time.Time
 	Tasks        []ports.ChatBackgroundTask
+}
+
+func (s *Service) SubscribeBackgroundTasks() (<-chan domain.SessionID, func()) {
+	changes := make(chan domain.SessionID, 64)
+	s.mu.Lock()
+	if s.taskSubscribers == nil {
+		s.taskSubscribers = make(map[chan domain.SessionID]struct{})
+	}
+	s.taskSubscribers[changes] = struct{}{}
+	s.mu.Unlock()
+	return changes, func() {
+		s.mu.Lock()
+		delete(s.taskSubscribers, changes)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) notifyBackgroundTasksChanged(c *Controller) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.controllers[c.sessionID] != c {
+		return
+	}
+	for changes := range s.taskSubscribers {
+		select {
+		case changes <- c.sessionID:
+		default:
+			// A slow client recovers on its next inventory read.
+		}
+	}
 }
 
 // BackgroundTasks never starts a controller or wakes a hibernated session.
@@ -58,12 +89,18 @@ func (s *Service) BackgroundTasks(ctx context.Context, id domain.SessionID) (Bac
 	var tasks []ports.ChatBackgroundTask
 	var sampledAt time.Time
 	var partial bool
+	watcher, _ := controller.conv.(ports.ChatBackgroundTaskWatcher)
 	for {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		controller.backgroundMu.Lock()
+		out.Watching = watcher != nil && watcher.WatchesBackgroundTasks()
 		cacheFor := time.Second
+		if out.Watching {
+			// A cached sample plus the client's 20 s recovery interval must fit within 30 s.
+			cacheFor = 8 * time.Second
+		}
 		if controller.backgroundErr != nil {
 			cacheFor = 5 * time.Second
 		}
@@ -179,11 +216,15 @@ func (s *Service) StopBackgroundTask(ctx context.Context, id domain.SessionID, t
 	}
 	// The next reading must ask the provider again, not reuse the sample
 	// taken before the stop.
-	controller.backgroundMu.Lock()
-	controller.backgroundVersion++
-	controller.backgroundSampledAt = time.Time{}
-	controller.backgroundMu.Unlock()
+	controller.invalidateBackgroundTasks()
 	return nil
+}
+
+func (c *Controller) invalidateBackgroundTasks() {
+	c.backgroundMu.Lock()
+	c.backgroundVersion++
+	c.backgroundSampledAt = time.Time{}
+	c.backgroundMu.Unlock()
 }
 
 // BackgroundTaskOutput reads one task's recent output. Like a reading, it

@@ -48,6 +48,11 @@ type ChatBackgroundTaskInspector interface {
 	BackgroundTasks(context.Context) ([]ChatBackgroundTask, error)
 }
 
+type ChatBackgroundTaskWatcher interface {
+	SetBackgroundTasksChanged(func())
+	WatchesBackgroundTasks() bool
+}
+
 // ChatBackgroundTaskStopper stops one provider-owned background task. It
 // returns ErrBackgroundTaskNotStoppable when the provider has no stop control.
 type ChatBackgroundTaskStopper interface {

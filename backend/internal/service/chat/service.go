@@ -142,6 +142,7 @@ type Service struct {
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
+	taskSubscribers  map[chan domain.SessionID]struct{}
 	ownerControllers map[domain.ConversationOwner]*Controller
 	startConfigs     map[domain.ConversationOwner]StartConfig
 	awakeInterrupted map[domain.ConversationOwner]domain.AwakeAgentTarget
@@ -1335,6 +1336,12 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
+		if watcher, ok := conv.(ports.ChatBackgroundTaskWatcher); ok {
+			watcher.SetBackgroundTasksChanged(func() {
+				controller.invalidateBackgroundTasks()
+				s.notifyBackgroundTasksChanged(controller)
+			})
+		}
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
