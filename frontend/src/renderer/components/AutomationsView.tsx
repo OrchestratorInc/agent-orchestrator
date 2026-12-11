@@ -231,15 +231,13 @@ export function AutomationsView() {
 	const createCloud = useCreateCloudAutomation();
 	const updateCloud = useUpdateCloudAutomation();
 	const removeCloud = useDeleteCloudAutomation();
-	const [createOpen, setCreateOpen] = useState(false);
-	const [starter, setStarter] = useState<AutomationTemplateID>("custom");
+	const [createDraft, setCreateDraft] = useState<{ template: AutomationTemplateID } | null>(null);
 	const [search, setSearch] = useState("");
 	const [status, setStatus] = useState<StatusFilter>("all");
 	const [projectId, setProjectId] = useState("");
 	const [sort, setSort] = useState<SortOrder>("nextRun");
 	function openCreate(template: AutomationTemplateID = "custom") {
-		setStarter(template);
-		setCreateOpen(true);
+		setCreateDraft({ template });
 	}
 	const [editTarget, setEditTarget] = useState<Automation | null>(null);
 	const [cloudEditTarget, setCloudEditTarget] = useState<CloudAutomation | null>(null);
@@ -452,7 +450,7 @@ export function AutomationsView() {
 					runNowPending={runNow.isPending} onRunNow={() => void runAutomationNow(selected.local!)} />
 			) : null}
 			</main>
-			<AutomationFormDialog initialTemplateId={starter} open={createOpen} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudAccountId={cloud.accountId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { setCreateOpen(open); if (!open) createCloud.reset(); }} onSubmit={async (input) => {
+			<AutomationFormDialog initialTemplateId={createDraft?.template} open={Boolean(createDraft)} workspaces={workspaces} harnesses={harnesses} cloudOrgId={cloud.available ? cloud.orgId : undefined} cloudCalls={cloud.calls} cloudAccountId={cloud.accountId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} busy={create.isPending || createCloud.isPending} error={create.error?.message ?? cloudAutomationErrorMessage(createCloud.error, t, { harness: createCloud.variables?.harness, saving: true })} onOpenChange={(open) => { if (!open) { setCreateDraft(null); createCloud.reset(); } }} onSubmit={async (input) => {
 				if (input.runsOn === "cloud") {
 					// A cloud run is unattended: trusted mode, the default time limit.
 					const { runsOn: _runsOn, projectId, displayName, prompt, harness, timezone, deleteSessionOnComplete, ...rest } = input;
@@ -461,7 +459,7 @@ export function AutomationsView() {
 					const { runsOn: _runsOn, ...body } = input;
 					await create.mutateAsync(body as CreateAutomationInput);
 				}
-				setCreateOpen(false);
+				setCreateDraft((current) => current === createDraft ? null : current);
 			}} />
 			<AutomationFormDialog open={Boolean(editTarget)} automation={editTarget ?? undefined} workspaces={workspaces} harnesses={harnesses} busy={update.isPending} error={update.error?.message ?? null} onOpenChange={(open) => { if (!open) setEditTarget(null); }} onSubmit={async (input) => { if (!editTarget || input.runsOn !== "local") return; const { runsOn: _runsOn, ...body } = input; await update.mutateAsync({ id: editTarget.id, body }); setEditTarget(null); }} />
 			<AutomationFormDialog open={Boolean(cloudEditTarget)} cloudAutomation={cloudEditTarget ?? undefined} cloudProjectName={cloudEditTarget ? projectName(cloudEditTarget.projectId) : undefined} cloudOrgId={cloud.orgId} cloudUserId={cloud.userId} cloudHarnesses={chatHarnesses} connectedCloudHarnesses={connectedCloudHarnesses} workspaces={workspaces} harnesses={harnesses} busy={updateCloud.isPending} error={cloudAutomationErrorMessage(updateCloud.error, t, { harness: updateCloud.variables?.body.harness ?? cloudEditTarget?.harness, saving: true })} onOpenChange={(open) => { if (!open) { setCloudEditTarget(null); updateCloud.reset(); } }} onSubmit={async (input) => {
@@ -895,11 +893,13 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 	const latestError = item.latestRun ? cloudRunErrorMessage(item.latestRun, t) : undefined;
 	const called = item.trigger === "call";
 	const activeRun = cloudAutomationActiveRun(item);
-	const history = runs.data;
-	const callStatus = called && history
-		? (["running", "starting", "pending"] as const).find((status) => history.some((run) => run.status === status))
-		: activeRun?.status;
-	const activeStatus = called ? callStatus : activeRun && "running";
+	const history = runs.data ?? [];
+	const calls = called && activeRun && !history.some((run) => run.id === activeRun.id)
+		? [activeRun, ...history]
+		: history;
+	const activeStatus = called
+		? (["running", "starting", "pending"] as const).find((status) => calls.some((run) => run.status === status))
+		: activeRun && "running";
 	async function act(action: () => Promise<unknown>) {
 		onError(null);
 		try { await action(); } catch (error) { onError(cloudAutomationErrorMessage(error, t, { harness: item.harness })); }

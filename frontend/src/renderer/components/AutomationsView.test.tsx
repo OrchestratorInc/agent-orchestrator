@@ -1487,6 +1487,27 @@ describe("AO Cloud automations", () => {
 		expect(within(fresh).getByLabelText("Secret")).toHaveValue("");
 	});
 
+	it("keeps a newer draft open when an earlier Cloud create finishes", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => { finish = resolve; });
+		mocks.createCloud.mockReturnValueOnce(pending);
+		const view = renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog");
+		await runOnCloud(user, dialog);
+		await fillCloudForm(user, dialog, "Cloud app", "First", "Check issues");
+		expect(mocks.createCloud).toHaveBeenCalledOnce();
+
+		mocks.cloudAccountId = "account-2";
+		view.rerender(<AutomationsView />);
+		await openBlankCreate(user);
+		await user.type(screen.getByRole("textbox", { name: "Name" }), "Second");
+		await act(async () => { finish(); await pending; });
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
+	});
+
 	it("preserves a local draft when the Cloud account changes", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
@@ -1579,6 +1600,20 @@ describe("AO Cloud automations", () => {
 		const details = await openCloudDetails(userEvent.setup(), "Nightly debt");
 		expect(within(details).getAllByText(label)).toHaveLength(2);
 		if (label === "Pending") expect(within(details).queryByText("Running")).not.toBeInTheDocument();
+	});
+
+	it("shows a new active call missing from cached history until history records its completion", async () => {
+		mocks.cloudAvailable = true;
+		const latestRun = { ...settled, id: "new", trigger: "call", status: "running" };
+		mocks.cloudRuns = [{ ...settled, trigger: "call" }];
+		mocks.cloudAutomations = [{ ...cloudAutomation, trigger: "call", rrule: "", nextRunAt: undefined, latestRun }];
+		const view = renderView();
+		const details = await openCloudDetails(userEvent.setup(), "Nightly debt");
+		expect(within(details).getByText("Running")).toBeInTheDocument();
+
+		mocks.cloudRuns = [{ ...latestRun, status: "completed" }, ...mocks.cloudRuns];
+		view.rerender(<AutomationsView />);
+		expect(within(details).queryByText("Running")).not.toBeInTheDocument();
 	});
 
 	it("edits a called Cloud automation's hook fields, sending only what changed", async () => {
