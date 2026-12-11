@@ -4546,8 +4546,6 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "新しい Orchestrator Cloud が必要です",
 	"artifacts.share.pageFiles.libraries_one": "{{hosts}} から {{count}} 個のファイルをリンクにコピーしました。",
 	"artifacts.share.pageFiles.libraries_other": "{{hosts}} から {{count}} 個のファイルをリンクにコピーしました。",
-	"artifacts.share.pageFiles.downloads_one": "ページがダウンロード用にリンクしている {{count}} 件のファイルは、クリックするとその名前で保存されます。",
-	"artifacts.share.pageFiles.downloads_other": "ページがダウンロード用にリンクしている {{count}} 件のファイルは、クリックするとその名前で保存されます。",
 	"artifacts.share.pageFiles.limitedVideos_one": "{{count}} 件の動画は一部のブラウザで再生できない HEVC または ProRes を使っています。どこでも再生できるよう H.264 の MP4 で書き出してください。",
 	"artifacts.share.pageFiles.limitedVideos_other": "{{count}} 件の動画は一部のブラウザで再生できない HEVC または ProRes を使っています。どこでも再生できるよう H.264 の MP4 で書き出してください。",
 	"artifacts.share.pageFiles.reason.library_host": "コピーできないサイト上にあります",

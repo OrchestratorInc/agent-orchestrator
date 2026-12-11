@@ -4546,8 +4546,6 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "Erfordert eine neuere Orchestrator Cloud",
 	"artifacts.share.pageFiles.libraries_one": "1 Datei von {{hosts}} in den Link kopiert.",
 	"artifacts.share.pageFiles.libraries_other": "{{count}} Dateien von {{hosts}} in den Link kopiert.",
-	"artifacts.share.pageFiles.downloads_one": "1 Datei, die die Seite zum Herunterladen verlinkt, wird beim Klicken unter ihrem Namen gespeichert.",
-	"artifacts.share.pageFiles.downloads_other": "{{count}} Dateien, die die Seite zum Herunterladen verlinkt, werden beim Klicken unter ihrem Namen gespeichert.",
 	"artifacts.share.pageFiles.limitedVideos_one": "1 Video nutzt HEVC oder ProRes, das manche Browser nicht abspielen. Exportiere es als H.264-MP4, damit es überall läuft.",
 	"artifacts.share.pageFiles.limitedVideos_other": "{{count}} Videos nutzen HEVC oder ProRes, das manche Browser nicht abspielen. Exportiere sie als H.264-MP4, damit sie überall laufen.",
 	"artifacts.share.pageFiles.reason.library_host": "Auf einer Website, die nicht kopiert werden kann",

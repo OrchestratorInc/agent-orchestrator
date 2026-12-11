@@ -4528,8 +4528,6 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "需要更新版本的 Orchestrator Cloud",
 	"artifacts.share.pageFiles.libraries_one": "已从 {{hosts}} 复制 {{count}} 个文件到链接中。",
 	"artifacts.share.pageFiles.libraries_other": "已从 {{hosts}} 复制 {{count}} 个文件到链接中。",
-	"artifacts.share.pageFiles.downloads_one": "页面提供下载的 {{count}} 个文件在点击时会以其名称保存。",
-	"artifacts.share.pageFiles.downloads_other": "页面提供下载的 {{count}} 个文件在点击时会以其名称保存。",
 	"artifacts.share.pageFiles.limitedVideos_one": "{{count}} 个视频使用了部分浏览器无法播放的 HEVC 或 ProRes。请导出为 H.264 MP4，以便在所有浏览器中播放。",
 	"artifacts.share.pageFiles.limitedVideos_other": "{{count}} 个视频使用了部分浏览器无法播放的 HEVC 或 ProRes。请导出为 H.264 MP4，以便在所有浏览器中播放。",
 	"artifacts.share.pageFiles.reason.library_host": "位于无法复制的网站上",

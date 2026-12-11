@@ -7580,8 +7580,6 @@ export interface components {
             pageFileBatches?: boolean;
             /** @description True when a page may include copies of the libraries it loads from a CDN, uploaded with sourceUrl and served under ~lib/<host>/. Absent or false, a file upload with sourceUrl is refused. */
             pageLibraries?: boolean;
-            /** @description True when a page's files may carry a downloadName, which the link serves them as an attachment by, and a page's sandbox (its CSP and the viewer's frame) allows downloads, so it can save files it builds. Absent or false, a downloadName is refused and a page starts no downloads. */
-            pageDownloads?: boolean;
         };
         ArtifactShareUploadInput: {
             /** @description The file name, without a directory. */
@@ -7672,8 +7670,6 @@ export interface components {
                 /** Format: int64 */
                 size: number;
                 sha256: string;
-                /** @description The name the page saves the file under, as ArtifactShareFileUploadInput.downloadName: a kept file takes this one, or none when it is absent. */
-                downloadName?: string;
             }[];
         };
         ArtifactShareKeptFiles: {
@@ -7711,8 +7707,6 @@ export interface components {
              * @description For a copy of a library the page loads from a CDN: the https URL it was downloaded from, on the host its path names, on the default port, without a user name, password or fragment. Taken only by a control plane that says pageLibraries.
              */
             sourceUrl?: string;
-            /** @description The name the page's <a download> saves the file under: one file name of at most 255 bytes, not "." or "..", without "/", "\" or control characters. The link serves a file with a name as an attachment by it (Content-Disposition: attachment, filename*), and one without inline. Taken only by a control plane that says pageDownloads; any other refuses it. */
-            downloadName?: string;
         };
         ArtifactShareFileUploaded: {
             /** @description Lists the file in finalizeArtifactShare; opaque. */
@@ -7787,8 +7781,6 @@ export interface components {
             artifactPath: string;
             /** @description The file's committed version as the page's sharer listed it, as SessionArtifact.sha256. Only that version is copied: one the session committed again since is left out and named in missing. */
             sha256: string;
-            /** @description The name the page saves the file under, as ArtifactShareFileUploadInput.downloadName. */
-            downloadName?: string;
         };
         /** @description A link someone else published and shared with the signed-in person, as their Artifacts list shows it. */
         SharedArtifact: {

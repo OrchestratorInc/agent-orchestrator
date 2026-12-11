@@ -26,11 +26,6 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * only right after the reader clicked in it. Someone else's page asks first,
  * naming the site; the link's owner's opens at once.
  *
- * Downloads: the frame allows them, so a link the page saves (<a download>,
- * which the file host serves as an attachment by its name) or a file the
- * page builds saves as the app's other downloads do, through the save dialog.
- * The file host's own sandbox decides whether the page may start any.
- *
  * A video plays in a video element, as on the link's web page: its file host
  * redirects to a signed URL on the video host, and a frame would load that as
  * a document, which a video stored without its type turns into a refused
@@ -176,7 +171,7 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 				onLoad={() => onShownRef.current?.()}
 				ref={setFrame}
 				referrerPolicy="no-referrer"
-				sandbox="allow-scripts allow-forms allow-downloads"
+				sandbox="allow-scripts allow-forms"
 				// A page's videos can go fullscreen, autoplay with sound and play
 				// picture in picture, which a frame on another origin can only when allowed.
 				allow="clipboard-write *; fullscreen; autoplay; picture-in-picture"

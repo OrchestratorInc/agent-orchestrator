@@ -62,23 +62,6 @@ export function LibraryPageFiles({ libraries }: { libraries: NonNullable<CloudSh
 }
 
 /**
- * The files a published page links to with <a download>, which its link
- * saves under their names when clicked: a sentence that says how many, which
- * opens to name each by its path in the session's artifacts.
- */
-export function DownloadPageFiles({ downloads }: { downloads: NonNullable<CloudSharePageFiles["downloads"]> }) {
-	const { t } = useTranslation();
-	return (
-		<PageFilesDisclosure
-			data={{ "data-share-download-files": "" }}
-			items={downloads.files.map((name) => ({ name }))}
-			more={downloads.count - downloads.files.length}
-			sentence={t("artifacts.share.pageFiles.downloads", { count: downloads.count })}
-		/>
-	);
-}
-
-/**
  * The videos a published page includes in a codec some browsers can't play
  * (HEVC or ProRes): a sentence that says how many and what to do, which
  * opens to name each by its path in the session's artifacts.
