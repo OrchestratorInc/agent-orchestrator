@@ -418,8 +418,11 @@ export function webSearchActionFromOutput(output: unknown): { query?: string; ur
 	const addUrl = (raw: unknown) => {
 		if (typeof raw !== "string" || urls.length >= MAX_WEB_SEARCH_URLS) return;
 		const url = raw.trim();
-		if (!/^https?:\/\//i.test(url) || seen.has(url)) return;
-		seen.add(url);
+		const scheme = /^(https?:\/\/)/i.exec(url)?.[1];
+		if (!scheme) return;
+		const dedupeKey = scheme.toLowerCase() + url.slice(scheme.length);
+		if (seen.has(dedupeKey)) return;
+		seen.add(dedupeKey);
 		urls.push(url);
 	};
 	for (const key of ["sources", "results", "urls"] as const) {
