@@ -44,7 +44,6 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	GitPullRequest,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -609,7 +608,6 @@ function useSelection() {
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
-	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goGoals = useCallback(() => void navigate({ to: "/goals" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
@@ -639,7 +637,6 @@ function useSelection() {
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
 		isThreads: pathname === "/threads",
-		isPullRequests: pathname === "/pull-requests",
 		isGoals: pathname === "/goals",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
@@ -651,7 +648,6 @@ function useSelection() {
 		goAutomations,
 		goArtifacts,
 		goThreads,
-		goPullRequests,
 		goGoals,
 		goUsage,
 		goStandaloneBoard,
@@ -662,7 +658,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goPullRequests, goGoals, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goGoals, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1419,15 +1415,6 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isPullRequests}
-							icon={<GitPullRequest aria-hidden="true" />}
-							label={t("pullRequests.title")}
-							onClick={selection.goPullRequests}
-							tooltip={t("pullRequests.title")}
-						/>
-					</SidebarMenuItem>
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}

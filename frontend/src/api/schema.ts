@@ -7805,6 +7805,7 @@ export interface components {
             error?: string;
             hasApiKey: boolean;
             model?: string;
+            models?: string[];
             supportsModel: boolean;
         };
         AgentInfo: {
@@ -9986,6 +9987,8 @@ export interface components {
             lastTurnError?: string;
             /** Format: date-time */
             lastUserMessageAt?: null | string;
+            /** @description One plain line of the session's newest transcript text: the agent's latest reply, or the latest prompt before a reply. */
+            latestMessage?: string;
             /** @enum {string} */
             mode: "chat" | "tui";
             model?: string;
@@ -12794,6 +12797,8 @@ export interface components {
             baseUrl: string;
             /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
             model?: string;
+            /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it. */
+            models?: string[];
         };
         SetAgentMCPServerEnabledRequest: {
             enabled: boolean;

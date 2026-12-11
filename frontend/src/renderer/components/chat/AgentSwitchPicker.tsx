@@ -52,7 +52,8 @@ import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { AccountChip, ProviderMarkWithAccount } from "../AccountBadge";
 import type { AccountColor } from "../../lib/account-identity";
-import { useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
+import { cloudCatalogAsAgentCatalog, useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
+import type { CloudModelCatalog } from "../../lib/cloud-model-catalog";
 
 export interface PendingAgentSwitch {
 	harness: string;
@@ -101,6 +102,11 @@ export interface AgentSwitchProps {
 	 * account (the ones its sessions run), not this computer's.
 	 */
 	cloudOrgId?: string;
+	/**
+	 * The agents a Cloud task runs on their own model endpoint, with the
+	 * endpoint's models, which take the place of Cloud's list for them.
+	 */
+	endpointCatalogs?: Readonly<Record<string, CloudModelCatalog>>;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
 	/** The permission modes the pending agent runs in, strictest first, once known. */
@@ -285,7 +291,8 @@ export function AgentModelPicker({
 	// Both resolve to the pickers' catalog shape (Cloud's through its select),
 	// which is all the queries below read.
 	const catalogOptions = (harness: string) =>
-		(cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
+		(endpointCatalogOptions(harness, agentSwitch.endpointCatalogs?.[harness]) ?? cloudCatalogOptions(harness) ??
+			agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
 	// The agents to offer before a session exists, in place of the chat switch targets.
 	const choices = agentSwitch.agents;
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;
@@ -1335,4 +1342,16 @@ function AutoCompactChoices({ kind = "window", value, disabled, unavailable, onC
 			</span>
 		</span>
 	);
+}
+
+/** An endpoint's models as the pickers' catalog query: already known, never fetched. */
+function endpointCatalogOptions(harness: string, catalog: CloudModelCatalog | undefined) {
+	if (!catalog) return undefined;
+	const agentCatalog = cloudCatalogAsAgentCatalog(harness, catalog);
+	return {
+		queryKey: ["cloud-endpoint-model-catalog", harness, ...catalog.models.map((model) => `${model.id}${model.default ? "*" : ""}`)],
+		queryFn: () => agentCatalog,
+		initialData: agentCatalog,
+		staleTime: Infinity,
+	} as unknown as ReturnType<typeof agentModelsQueryOptions>;
 }

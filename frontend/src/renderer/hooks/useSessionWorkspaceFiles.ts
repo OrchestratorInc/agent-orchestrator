@@ -1140,21 +1140,36 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 	// The Files tab count can be seeded from a files array alone. Prefetch only
 	// runs against a full workspace response.
 	if (!data.sections) return;
-	const target = defaultWorkspaceReviewTarget(data);
+	await prefetchReviewTargetDiffs(queryClient, { sessionId, hostId, target: defaultWorkspaceReviewTarget(data), cacheKey: sessionUiKey(sessionId, hostId) });
+}
+
+/**
+ * Reads a ready review target's first page the way the review pane will: its
+ * diff batches, then full contents for files whose patch ends on the last
+ * hunk. cacheKey names the target among a session's prefetches, so a repeat
+ * with every batch still cached sends nothing.
+ */
+export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cacheKey, hostId, ignoreWhitespace = false, sessionId, target }: {
+	cacheKey: string;
+	hostId?: string;
+	/** Must match the pane's: it is part of the diffs' query key. */
+	ignoreWhitespace?: boolean;
+	sessionId: string;
+	target: ReviewTarget;
+}) {
 	const files = (target.files ?? []).slice(0, WORKSPACE_REVIEW_PAGE_SIZE).filter((file) => !isDeferredReviewFile(file));
 	if (files.length === 0) return;
-	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${files.map((file) => file.path).join("\n")}`;
+	const token = `${target.workspaceVersion ?? ""}:${target.scope}:${target.selectionKey}:${ignoreWhitespace}:${files.map((file) => file.path).join("\n")}`;
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
 		const { parsePatchFiles } = await import("@pierre/diffs");
 		const batches: WorkspaceFileSummary[][] = [];
 		for (let index = 0; index < files.length; index += WORKSPACE_REVIEW_BATCH_SIZE) batches.push(files.slice(index, index + WORKSPACE_REVIEW_BATCH_SIZE));
-		const cacheKey = sessionUiKey(sessionId, hostId);
 		// An existing entry can be invalidated by a file edit without its summary
 		// version changing. Skip only if every batch is still present and fresh.
 		if (lastPrefetchedReview.get(cacheKey) === token && batches.every((batch) => {
-			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, false, target.workspaceVersion, target.selectionKey, hostId));
+			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
 		lastPrefetchedReview.set(cacheKey, token);
@@ -1173,6 +1188,7 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 					commitShas: target.commitShas,
 					view: target.view,
 					hostId,
+					ignoreWhitespace,
 				}),
 				// A prefetch never retries, as fetchQuery's own default.
 				retry: false,
@@ -1223,7 +1239,6 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 			});
 		}
 	} catch {
-		const cacheKey = sessionUiKey(sessionId, hostId);
 		if (lastPrefetchedReview.get(cacheKey) === token) lastPrefetchedReview.delete(cacheKey);
 	}
 }
