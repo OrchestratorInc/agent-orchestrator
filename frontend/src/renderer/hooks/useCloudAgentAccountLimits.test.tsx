@@ -68,11 +68,18 @@ describe("useCloudAgentAccountLimits", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = cloudAgentAccountLimitsQueryKey("https://cloud.test", "user");
 		client.setQueryData(key, [reading]);
+		const accountsKey = ["cloud-agent-accounts"];
+		const sessionKey = ["cloud-agent-accounts", "session", "s-1"];
+		client.setQueryData(accountsKey, { agentAccounts: [] });
+		client.setQueryData(sessionKey, null);
 		const invalidate = vi.spyOn(client, "invalidateQueries");
 		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
 		await expect(result.current.refreshLimits()).rejects.toThrow("broken");
 		expect(client.getQueryData(key)).toEqual([reading]);
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-agent-accounts"], exact: true });
+		// The accounts and each session's account reload; the limits reading is left as it is.
+		expect(client.getQueryState(accountsKey)?.isInvalidated).toBe(true);
+		expect(client.getQueryState(sessionKey)?.isInvalidated).toBe(true);
+		expect(client.getQueryState(key)?.isInvalidated).toBe(false);
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-provider-connections"] });
 	});
 
