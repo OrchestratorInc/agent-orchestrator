@@ -128,6 +128,7 @@ import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcu
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
+import { liftPullRequestRow } from "../lib/drag-references";
 import { sidebarDragKey } from "../lib/tab-dock";
 import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -1802,14 +1803,18 @@ function PRViewSummaryCard({
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
 			{/* The title opens the PR's tab, where its description already is. */}
 			{opensTab ? (
-				<InfoRowLabelButton
-					action={action}
-					icon={state.icon}
-					iconClassName={state.className}
-					label={titleLabel}
-					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
-					title={pr.title}
-				/>
+				// Dragged, the title carries the PR onto the tab strip (a tab) or a
+				// composer (a link chip); a press that stays put still opens it.
+				<div className="min-w-0" data-pane-drag-chip onPointerDown={(event) => liftPullRequestRow(event, pr.url)}>
+					<InfoRowLabelButton
+						action={action}
+						icon={state.icon}
+						iconClassName={state.className}
+						label={titleLabel}
+						onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
+						title={pr.title}
+					/>
+				</div>
 			) : (
 				<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
 			)}

@@ -38,7 +38,7 @@ export function composerDropTargetFor(node: EventTarget | null): ComposerDropTar
 	const visible: Array<{ target: ComposerDropTarget; element: HTMLElement }> = [];
 	for (const target of targets) {
 		const element = target.element();
-		if (element && isShown(element)) visible.push({ target, element });
+		if (element && isComposerShown(element)) visible.push({ target, element });
 	}
 	if (visible.length === 0) return undefined;
 	let ancestor: Node | null = node instanceof Node ? node : null;
@@ -53,7 +53,7 @@ export function composerDropTargetFor(node: EventTarget | null): ComposerDropTar
 
 // Hidden panes stay laid out (`invisible` plus `inert`), and a modal dialog
 // marks the app behind it aria-hidden, so layout alone does not mean shown.
-function isShown(element: HTMLElement): boolean {
+export function isComposerShown(element: HTMLElement): boolean {
 	return element.isConnected && element.getClientRects().length > 0 && !element.closest('[inert], [aria-hidden="true"]');
 }
 

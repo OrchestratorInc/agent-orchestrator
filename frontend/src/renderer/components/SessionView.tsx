@@ -128,8 +128,9 @@ import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } fr
 import { getSessionRowIndicator } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
-import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
-import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
+import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, openPRTab, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
+import { createDockDropTarget, dockInsertIndex, dockSlotRect, partTabs, readDockLayout, registerDockMover } from "../lib/tab-dock";
+import { isRowDrag } from "../lib/drag-references";
 import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
 import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
 import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
@@ -2501,6 +2502,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		requestAnimationFrame(attempt);
 	}, []);
 	const centerColumnRef = useRef<HTMLDivElement | null>(null);
+	// Another session dragged in from outside the split (its sidebar row), set
+	// further down beside Open to the side, which places it the same way.
+	const incomingSessionRef = useRef<SplitDropState["incomingSession"]>({ takes: () => false, place: () => undefined });
 	const splitDropStateRef = useRef<SplitDropState | null>(null);
 	splitDropStateRef.current = {
 		groups,
@@ -2508,6 +2512,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		selectedTabKey,
 		splittableKeys,
 		selectTab,
+		incomingSession: {
+			takes: (key) => incomingSessionRef.current.takes(key),
+			place: (anchor, key, side) => incomingSessionRef.current.place(anchor, key, side),
+		},
 		// A drop that would unmount a pane with an unsafe draft asks first.
 		updateGroups: changeLayout,
 		labels: { split: t("splitPane.dropSplit"), join: t("splitPane.dropJoin"), unsplit: t("splitPane.dropUnsplit") },
@@ -2519,7 +2527,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				// member of the group on screen can still move within or out of it.
 				canDrag: (key) => {
 					const state = splitDropStateRef.current;
-					if (!splitScreenRef.current || !state?.splittableKeys.has(key)) return false;
+					if (!splitScreenRef.current || !state) return false;
+					if (state.incomingSession.takes(key)) return true;
+					if (!state.splittableKeys.has(key)) return false;
 					return key !== state.selectedTabKey || Boolean(state.shownGroup);
 				},
 				resolve: (key, x, y) => {
@@ -2861,9 +2871,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setTerminalTarget({ generation: shell.createdAt, kind: "shell", handleId: key, sessionId, title: shell.title });
 		return key;
 	};
-	// Another session opens beside the pane in focus, from its menu or a
-	// ⌘-click on its sidebar row. One already in a split of this session is
-	// brought on screen there instead.
+	// Another session opens beside the pane in focus, from its menu. One
+	// already in a split of this session is brought on screen there instead.
 	const openSessionPaneRef = useRef<(id: string, side: SplitSide) => void>(() => undefined);
 	openSessionPaneRef.current = (id, side) => {
 		if (!canShowSessionPane(id)) return;
@@ -2874,6 +2883,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
+		placeSessionPane(id, anchor, side);
+	};
+	// Puts another session's pane on `side` of `anchor`, as its menu's Open to
+	// the side does beside the focused pane and a dropped sidebar row does
+	// beside the pane it lands on.
+	const placeSessionPane = (id: string, anchor: string, side: SplitSide) => {
+		const key = sessionPaneKey(id);
 		// With no room that way it stacks the other way. With none either, the
 		// view stays as it is and a toast offers to open the session on its own.
 		const fits = [side, side === "right" || side === "left" ? "bottom" : "right"].find((candidate) =>
@@ -2913,6 +2929,58 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// loads, nor one covered by a starting chat or Settings.
 	const routed = useRouterState({ select: (state) => (state.matches.at(-1)?.params as { sessionId?: string } | undefined)?.sessionId === sessionId });
 	const takesPanes = sessionPanesAllowed && routed && mainViewVisible;
+	// A row dragged in from outside the strips (a sidebar session's pull
+	// request) opens as a tab where it is dropped on this view's strip.
+	const stripOpenerRef = useRef<{ opens: (key: string) => boolean; open: (key: string, before: string | null) => void }>({
+		opens: () => false,
+		open: () => undefined,
+	});
+	stripOpenerRef.current = {
+		opens: (key) => Boolean(prTabUrl(key)),
+		open: (key, before) => {
+			const url = prTabUrl(key);
+			if (!url) return;
+			openPRTab(uiSessionId, url);
+			const order = mainAuxiliaryTabOrder.filter((candidate) => candidate !== key);
+			const at = before === null ? -1 : order.indexOf(before);
+			order.splice(at === -1 ? order.length : at, 0, key);
+			setMainAuxiliaryTabOrder(order);
+		},
+	};
+	useEffect(() => {
+		if (!routed || !mainViewVisible) return undefined;
+		return registerPaneDropTarget({
+			priority: 15,
+			canDrag: (key) => isRowDrag(key) && stripOpenerRef.current.opens(key),
+			resolve: (key, x, y) => {
+				const strip = readDockLayout(false).center.strip;
+				if (!strip) return null;
+				const { hit } = strip;
+				if (x < hit.left || x > hit.left + hit.width || y < hit.top - STRIP_DROP_SLOP_PX || y > hit.top + hit.height + STRIP_DROP_SLOP_PX) return null;
+				const index = dockInsertIndex(strip.tabs, x);
+				const before = strip.keys?.[index] ?? null;
+				const items = strip.items;
+				return {
+					rect: dockSlotRect(strip, index),
+					kind: "insert",
+					id: `strip-open:${index}`,
+					// A row is wider than a tab: the strip opens a tab's room, not the row's.
+					show: items ? (ghost) => partTabs(items, index, Math.min(ghost.width, STRIP_DROP_GAP_MAX_PX)) : undefined,
+					commit: () => stripOpenerRef.current.open(key, before),
+				};
+			},
+		});
+	}, [mainViewVisible, routed]);
+	incomingSessionRef.current = {
+		takes: (key) => {
+			const id = sessionPaneId(key);
+			return Boolean(id && takesPanes && !groupContaining(groups, key) && canShowSessionPane(id));
+		},
+		place: (anchor, key, side) => {
+			const id = sessionPaneId(key);
+			if (id) placeSessionPane(id, anchor, side);
+		},
+	};
 	useEffect(() => {
 		if (!takesPanes) return undefined;
 		return registerSessionPaneTarget({
@@ -4836,6 +4904,11 @@ type TabDockState = {
 	labels: { toSidebar: string; toCenter: string };
 };
 
+/** How far above or below the tab strip a dragged row still lands on it. */
+const STRIP_DROP_SLOP_PX = 8;
+/** The widest gap the strip opens for a row dragged onto it. */
+const STRIP_DROP_GAP_MAX_PX = 180;
+
 type SplitDropState = {
 	groups: TabGroup[];
 	shownGroup: TabGroup | undefined;
@@ -4843,6 +4916,14 @@ type SplitDropState = {
 	splittableKeys: ReadonlySet<string>;
 	selectTab: (key: string) => void;
 	updateGroups: (update: (current: TabGroup[]) => TabGroup[]) => void;
+	/**
+	 * Another session from outside this view's split (its sidebar row): whether
+	 * it can join, and placing it as a pane beside `anchor`.
+	 */
+	incomingSession: {
+		takes: (key: string) => boolean;
+		place: (anchor: string, key: string, side: SplitSide) => void;
+	};
 	/** What releasing says, named inside the drop preview. */
 	labels: { split: string; join: string; unsplit: string };
 };
@@ -4866,22 +4947,24 @@ function resolveSplitDrop(
 	// (as halfOf does) would drop them.
 	const bounds = screen.getBoundingClientRect();
 	const rect: ClientRect = { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
-	if (y < rect.top) return resolveStripDrop(state, column, rect, key, x, y);
+	const incoming = state.incomingSession.takes(key);
+	if (y < rect.top) return incoming ? null : resolveStripDrop(state, column, rect, key, x, y);
 	if (!containsPoint(rect, x, y)) return null;
+	const place = (anchor: string, edge: SplitSide) => () => {
+		if (incoming) {
+			state.incomingSession.place(anchor, key, edge);
+			return;
+		}
+		state.updateGroups((current) => splitBeside(current, anchor, key, edge));
+		state.selectTab(key);
+	};
 	const shown = state.shownGroup;
 	if (!shown) {
 		const target = state.selectedTabKey;
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return {
-			rect: halfOf(rect, edge),
-			label: state.labels.split,
-			commit: () => {
-				state.updateGroups((current) => splitBeside(current, target, key, edge));
-				state.selectTab(key);
-			},
-		};
+		return { rect: halfOf(rect, edge), label: state.labels.split, commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -4889,14 +4972,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return {
-			rect: halfOf(paneRect, edge),
-			label: state.labels.split,
-			commit: () => {
-				state.updateGroups((current) => splitBeside(current, paneKey, key, edge));
-				state.selectTab(key);
-			},
-		};
+		return { rect: halfOf(paneRect, edge), label: state.labels.split, commit: place(paneKey, edge) };
 	}
 	return null;
 }
