@@ -592,7 +592,7 @@ export function formatPlanName(plan: string | null | undefined): string | null {
 }
 
 function formatPercentage(value: number, locale?: string): string {
-	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value)}%`;
+	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(value))}%`;
 }
 
 function formatCompactNumber(value: number, locale: string): string {
@@ -625,7 +625,7 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 function LimitRow({ window, locale }: { window: AgentAccountLimitWindow; locale: string }) {
 	const { t } = useTranslation();
 	// The provider reports consumed capacity; the meter fills as usage grows.
-	const used = Math.max(0, Math.min(100, window.usedPercent));
+	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
 	const value = formatPercentage(used, locale);
 	const reset = formatResetTime(window.resetsAt, locale);
 	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";

@@ -6,7 +6,7 @@
 // says layout "workspace": its first member authorizes it, the rest are
 // config.repos. See lib/cloud-folder-upload.ts for the folder half.
 
-import * as Dialog from "@radix-ui/react-dialog";
+import { DialogDescription, DialogTitle } from "./ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Folder, FolderPlus, LoaderCircle, Plus, X, XCircle } from "@/components/app-icons";
 import { useRef, useState } from "react";
@@ -351,11 +351,11 @@ export function CloudWorkspaceCard({
 	const title = t("cloudWorkspace.title", { defaultValue: "Create cloud workspace" });
 	const showSetup = members.length > 0 && org !== undefined;
 	return (
-		<div className={onboardingPanelClass}>
+		<div className={onboardingPanelClass(dialog)}>
 			{dialog ? (
 				<>
-					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</Dialog.Description>
+					<DialogTitle className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</DialogTitle>
+					<DialogDescription className="sr-only">{t("cloudWorkspace.description", { defaultValue: "Several repositories and folders, side by side in one folder where the agent starts." })}</DialogDescription>
 				</>
 			) : (
 				<h2 className={onboardingPanelTitleClass}>{title}</h2>

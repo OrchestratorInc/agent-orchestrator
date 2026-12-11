@@ -2,6 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWindowZoomFactor } from "../hooks/useWindowZoomFactor";
 import { useAutoSpawnPauseNotice } from "../hooks/useAutoSpawnPauseNotice";
+import { evictArtifactFramesForCloud, evictArtifactFramesForHost, keepArtifactFrameHosts } from "../lib/artifact-frame-cache";
 import { AppBrowserLinkContext } from "../components/AppLink";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
@@ -86,7 +87,6 @@ import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
-import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { applyPointerCursor } from "../lib/pointer-cursor";
 import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
@@ -102,6 +102,7 @@ import {
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { LAST_PROJECT_KEY, lastProjectId } from "../lib/last-project";
 import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
@@ -159,19 +160,6 @@ function SessionView(props: ComponentProps<typeof LoadedSessionView>) {
 }
 function preloadSessionView(): void {
 	void loadSessionView().catch(() => undefined);
-}
-
-const LAST_PROJECT_KEY = "ao.newTask.lastProject";
-
-/** The last project the user was in, while it still exists. */
-function lastProjectId(workspaces: WorkspaceSummary[]): string | undefined {
-	let id: string | null = null;
-	try {
-		id = localStorage.getItem(LAST_PROJECT_KEY);
-	} catch {
-		return undefined;
-	}
-	return workspaces.some((workspace) => workspace.id === id && !isScratchpadWorkspace(workspace)) ? id ?? undefined : undefined;
 }
 
 export const Route = createFileRoute("/_shell")({
@@ -422,19 +410,25 @@ function ShellLayout() {
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
 	// while the router loads; useMatchRoute would on every location and status change.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const pointerCursor = useUiStore((state) => state.pointerCursor);
-	// Interface v2 reads the rendered matches, the ones the Outlet and useParams
-	// show, so the shell's frame changes in the same commit as the page inside it.
+	// Reads the rendered matches, the ones the Outlet and useParams show, so the shell's frame changes in the same commit as the page inside it.
 	// The resolved location lands a commit later, which painted a session's tabs
 	// for a frame in the bare, no-top-bar frame of the page it came from.
 	const routeKind = useRouterState({
 		select: (state) =>
-			shellRouteKind(newDesktopUi ? (state.matches.at(-1)?.pathname ?? state.location.pathname) : (state.resolvedLocation ?? state.location).pathname),
+			shellRouteKind(state.matches.at(-1)?.pathname ?? state.location.pathname),
 	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient, ready: cloudReady } = useCloudCp();
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
+	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
+	const prevCloudScopeKey = useRef(cloudScopeKey);
+	useEffect(() => {
+		if (prevCloudScopeKey.current === cloudScopeKey) return;
+		prevCloudScopeKey.current = cloudScopeKey;
+		evictArtifactFramesForCloud();
+		keepArtifactFrameHosts([]);
+	}, [cloudScopeKey]);
 	const { loading: cloudGateLoading } = useCloudGate();
 	// The shell is on screen (even if only its startup loader), so a pending
 	// macOS update restart is done. Waiting for the workspace to load let a slow
@@ -455,12 +449,16 @@ function ShellLayout() {
 		void syncRemoteCache(queryClient, remoteHostIds);
 		// Pins removed here for a host that is no longer saved have no row left to hide.
 		useRemoteUnpinStore.getState().keepHosts(remoteHostIds);
+		keepArtifactFrameHosts(remoteHostIds);
 	}, [queryClient, remoteHostIds, remoteHostsListed]);
 	// Pins removed here while a host was unreachable reach it once its list loads.
 	useEffect(() => watchRemoteUnpins(queryClient), [queryClient]);
 	const refusedRemoteHostKey = remoteHosts.filter((host) => host.failureReason === "unauthorized").map((host) => host.hostId).join("\0");
 	useEffect(() => {
-		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) void forgetRemoteHost(queryClient, hostId);
+		for (const hostId of refusedRemoteHostKey ? refusedRemoteHostKey.split("\0") : []) {
+			evictArtifactFramesForHost(hostId);
+			void forgetRemoteHost(queryClient, hostId);
+		}
 	}, [queryClient, refusedRemoteHostKey]);
 	const { data: remoteWorkspaces, failedHostIds: remoteFailedHostIds, loadedProjectHostIds: remoteLoadedProjectHostIds, loadedSessionHostIds: remoteLoadedSessionHostIds } = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
 	useAutoSpawnPauseNotice([...(workspaceQuery.data ?? EMPTY_PAUSE_PROJECTS), ...(remoteWorkspaces ?? EMPTY_PAUSE_PROJECTS)]);
@@ -1258,9 +1256,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
 		[openProjectSettings],
 	);
-	const retryRemoteHosts = useCallback(() => {
-		void retryRemoteHostsNow();
+	const retryRemoteHosts = useCallback(async () => {
 		void queryClient.invalidateQueries({ queryKey: ["remote-workspaces"] });
+		await retryRemoteHostsNow();
 	}, [queryClient, retryRemoteHostsNow]);
 	// Read the current visibility from the store inside the handler so toggling
 	// the sidebar never invalidates this callback or re-renders AppShell.
@@ -1422,14 +1420,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			cancelAnimationFrame(frame);
 			observer?.disconnect();
 		};
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
 	}, [windowTranslucent]);
-	useEffect(() => {
-		applyNewDesktopUi(newDesktopUi);
-	}, [newDesktopUi]);
 	useEffect(() => {
 		applyPointerCursor(pointerCursor);
 	}, [pointerCursor]);

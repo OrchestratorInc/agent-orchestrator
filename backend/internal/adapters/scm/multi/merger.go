@@ -1,8 +1,9 @@
 package multi
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -38,7 +39,7 @@ func (m *Merger) resolve(key string) (ports.SCMMerger, error) {
 	if p, ok := m.byName[key]; ok {
 		return p, nil
 	}
-	return nil, fmt.Errorf("scm multi merger: unknown provider %q", key)
+	return nil, errors.Errorf("scm multi merger: unknown provider %q", key)
 }
 
 // MergePullRequest delegates to the sub-provider matching request.PR.Repo.Provider.
