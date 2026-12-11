@@ -1467,6 +1467,8 @@
 	"device.phoneUnauthorized": "Permite la depuración USB en el teléfono",
 	"device.phoneOffline": "No responde. Desconéctalo y vuelve a conectarlo.",
 	"device.phoneDisconnected": "No conectado. Conéctalo para continuar.",
+	"device.phoneNoPermission": "Linux no puede abrirlo. Añade una regla udev y vuelve a conectarlo.",
+	"device.setupEmulators": "Configurar emuladores",
 	"inspector.computerUse": "Uso del ordenador",
 	"computerUse.runsOn": "Se ejecuta en",
 	"computerUse.runsOnAllChats": "Cambia dónde se ejecuta el uso del ordenador en todos los chats. Los chats en curso que empezaron en otro ordenador se rechazan hasta que también los muevas.",
