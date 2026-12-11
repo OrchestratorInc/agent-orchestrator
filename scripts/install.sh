@@ -150,7 +150,11 @@ exists() { # url [max_time]: a HEAD request, nothing downloaded
 		file://*)
 			case "$probe_rc" in
 				0) return 0 ;;
-				37) return 22 ;;
+				37)
+					file_path="${1#file://}"
+					[ -e "$file_path" ] || return 22
+					return "$probe_rc"
+					;;
 				*) return "$probe_rc" ;;
 			esac
 			;;
