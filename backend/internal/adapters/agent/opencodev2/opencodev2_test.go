@@ -30,6 +30,7 @@ func fakeBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	t.Setenv("AO_TEST_OPENCODE_SKIP_WELL_KNOWN_PATHS", "1")
 	return binary
 }
 

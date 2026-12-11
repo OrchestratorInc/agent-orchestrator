@@ -631,6 +631,14 @@ func ResolveOpenCodeBinary(ctx context.Context) (string, error) {
 	return candidates[0], nil
 }
 
+// testSkipWellKnownPathsEnv restricts BinaryCandidates to the managed copy and
+// PATH. In-repo fixtures put an opencode of a deliberately wrong major on PATH;
+// a developer machine's real install at a well-known location would otherwise be
+// selected instead, so the fixture never runs.
+const testSkipWellKnownPathsEnv = "AO_TEST_OPENCODE_SKIP_WELL_KNOWN_PATHS" //nolint:gosec // Environment variable name, not a credential.
+
+func skipWellKnownBinaryPaths() bool { return os.Getenv(testSkipWellKnownPathsEnv) != "" }
+
 // BinaryCandidates returns every distinct opencode executable in
 // resolution order: the LookPath winner, other PATH entries, then well-known
 // install locations. OpenCode 1 and 2 share an executable name, so a machine can
@@ -657,9 +665,12 @@ func BinaryCandidates(ctx context.Context) ([]string, error) {
 	}
 
 	// AO's managed copy, when there is one, is tried first.
-	for _, name := range []string{"opencode", "opencode-v2"} {
-		if managed, ok := binaryutil.ManagedBinary(name); ok {
-			add(managed)
+	skipWellKnown := skipWellKnownBinaryPaths()
+	if !skipWellKnown {
+		for _, name := range []string{"opencode", "opencode-v2"} {
+			if managed, ok := binaryutil.ManagedBinary(name); ok {
+				add(managed)
+			}
 		}
 	}
 	names := []string{"opencode"}
@@ -683,6 +694,10 @@ func BinaryCandidates(ctx context.Context) ([]string, error) {
 				break
 			}
 		}
+	}
+
+	if skipWellKnown {
+		return found, nil
 	}
 
 	var candidates []string
