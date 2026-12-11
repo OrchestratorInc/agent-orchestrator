@@ -196,3 +196,40 @@ func TestFileName(t *testing.T) {
 		}
 	}
 }
+
+// A page with dark text of its own and no background was written for a white
+// canvas; the theme's dark background would hide its text.
+func TestInjectKeepsAWhiteCanvasForAPageWrittenForOne(t *testing.T) {
+	for _, tc := range []struct {
+		name, page string
+		want       bool
+	}{
+		{"fixed text color, no background", `<style>body{font:16px system-ui;color:#1f2937}.meta{color:#6b7280}</style><p>x</p>`, true},
+		{"named text color", `<p style="color: navy">x</p>`, true},
+		{"background only on a part of the page", `<style>h1{color:#111}.card-body,.tag{background:#fee2e2}body .x{background:#fff}</style>`, true},
+		{"its own variable with a theme name", `<style>:root{--muted:#6b7280}p{color:var(--muted)}h1{color:#111}</style>`, true},
+		{"no colors at all", `<h1>Title</h1><p>x</p>`, false},
+		{"styled with the theme", `<style>h1{color:#79b0dc}p{color:var(--muted-foreground)}</style>`, false},
+		{"visualize tokens", `<style>h1{color:#79b0dc}p{color:var(--viz-muted)}</style>`, false},
+		{"color that fixes nothing", `<style>a{color:inherit}b{color:var(--mine)}i{border-color:#111;background-color:#eee}</style>`, false},
+		{"its own page background", `<style>body{background:#0b0b0b;color:#eee}</style>`, false},
+		{"background on html in a list", `<style>html, body{margin:0;background-color:#111}p{color:#eee}</style>`, false},
+		{"background on the body tag", `<body style="margin:0;background:#111"><p style="color:#eee">x</p>`, false},
+		{"utility class background", `<body class="min-h-screen bg-slate-950"><p style="color:#eee">x</p>`, false},
+		{"handles dark itself", `<style>p{color:#111}@media (prefers-color-scheme: dark){p{color:#eee}}</style>`, false},
+	} {
+		got := inject("<!doctype html>" + tc.page)
+		if has := strings.Contains(got, lightCanvasCSS); has != tc.want {
+			t.Errorf("%s: light canvas = %v, want %v", tc.name, has, tc.want)
+		}
+		// The page's own styles must still follow, so they win.
+		if !strings.HasSuffix(got, tc.page) {
+			t.Errorf("%s: page content changed", tc.name)
+		}
+	}
+	// The light canvas follows the theme and base rules it overrides.
+	got := inject(`<p style="color:#111">x</p>`)
+	if base, light := strings.Index(got, baseCSS), strings.Index(got, lightCanvasCSS); base < 0 || light < base {
+		t.Errorf("light canvas rule at %d, want after the base rule at %d", light, base)
+	}
+}

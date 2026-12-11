@@ -39,6 +39,59 @@ const baseCSS = `html{font:14px/1.5 var(--font-sans);color:var(--foreground);bac
 	// This rule follows #ao-theme, so each alias resolves to the live host theme.
 	`:root{--viz-series-1:var(--chart-1);--viz-series-2:var(--chart-2);--viz-series-3:var(--chart-3);--viz-series-4:var(--chart-4);--viz-series-5:var(--chart-5);--viz-series-6:var(--chart-6);--viz-text:var(--foreground);--viz-muted:var(--muted-foreground);--viz-bg:var(--background);--viz-panel:var(--card);--viz-border:var(--border);--viz-accent:var(--accent);--viz-accent-text:var(--accent-foreground);--viz-accent-bg:var(--muted);--viz-warning:var(--warning);--blue:var(--chart-1);--green:var(--success);--orange:var(--warning);--yellow:var(--chart-3);--purple:var(--chart-4);--red:var(--destructive)}`
 
+// A page written for a browser's white canvas keeps it (see wantsLightCanvas).
+// This rule follows #ao-theme and the base rule, so it wins over both in
+// either theme, and the page's own CSS still wins over it.
+const lightCanvasCSS = `:root{color-scheme:light}html{color:CanvasText;background:Canvas}`
+
+// themeVariables are the names a page styles against to follow the theme.
+var themeVariables = func() map[string]bool {
+	names := map[string]bool{}
+	for _, css := range []string{defaultThemeCSS, baseCSS} {
+		for _, match := range regexp.MustCompile(`(--[a-z0-9-]+):`).FindAllStringSubmatch(css, -1) {
+			names[match[1]] = true
+		}
+	}
+	return names
+}()
+
+var (
+	// A text color the page fixes: the value's first word is captured.
+	pageTextColor = regexp.MustCompile(`(?i)(?:^|[^-\w])color\s*:\s*(#|[a-z-]+)`)
+	// Values that fix no color of the page's own.
+	unfixedColors   = map[string]bool{"var": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true, "currentcolor": true, "transparent": true, "canvastext": true}
+	pageVariableUse = regexp.MustCompile(`(?i)var\(\s*(--[a-z0-9-]+)`)
+	// The page handles dark itself, or says which scheme it is drawn for.
+	pageColorScheme = regexp.MustCompile(`(?i)color-scheme|light-dark\(`)
+	// A background on the root or body itself (not on something inside it),
+	// from a rule, an attribute, or a utility class.
+	pageCanvas = regexp.MustCompile(`(?is)(?:(?:^|[\s,;}>])(?:html|body)|:root)\s*(?:,[^{}<>]*)?\{[^{}]*\bbackground(?:-color)?\s*:|<(?:html|body)\b[^>]*\b(?:bgcolor\s*=|style\s*=\s*["'][^"']*background|class\s*=\s*["'][^"']*\bbg-)`)
+)
+
+// wantsLightCanvas reports whether page was written for a browser's default
+// white canvas rather than for the theme: it fixes text colors of its own,
+// sets no page background, uses no theme variable, and does nothing about
+// dark mode. On the theme's dark background such a page's dark text cannot be
+// read. A page that sets no colors at all still follows the theme.
+func wantsLightCanvas(page string) bool {
+	if pageColorScheme.MatchString(page) || pageCanvas.MatchString(page) {
+		return false
+	}
+	for _, match := range pageVariableUse.FindAllStringSubmatch(page, -1) {
+		name := strings.ToLower(match[1])
+		// A name the page declares itself is its own variable, not the theme's.
+		if themeVariables[name] && !strings.Contains(page, name+":") {
+			return false
+		}
+	}
+	for _, match := range pageTextColor.FindAllStringSubmatch(page, -1) {
+		if !unfixedColors[strings.ToLower(match[1])] {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	// A BOM, whitespace, and comments may precede the doctype. Anything inserted
 	// before the doctype would drop the page into quirks mode.
@@ -71,7 +124,7 @@ func FileName(title string) string {
 // Version names the bootstrap this build injects. The render route puts it in
 // the ETag, so a page fetched before a daemon upgrade is not reused after it.
 var Version = func() string {
-	sum := sha256.Sum256([]byte(inject("")))
+	sum := sha256.Sum256([]byte(inject("") + lightCanvasCSS))
 	return hex.EncodeToString(sum[:])[:12]
 }()
 
@@ -116,7 +169,11 @@ func Document(stored []byte) []byte {
 func inject(page string) string {
 	var b strings.Builder
 	b.WriteString(themeStyleOpen + defaultThemeCSS + `</style>`)
-	b.WriteString(`<style>` + baseCSS + `</style>`)
+	b.WriteString(`<style>` + baseCSS)
+	if wantsLightCanvas(page) {
+		b.WriteString(lightCanvasCSS)
+	}
+	b.WriteString(`</style>`)
 	b.WriteString(`<script>` + bootstrapScript + `</script>`)
 	if !pageViewport.MatchString(page) {
 		b.WriteString(viewportMeta)
