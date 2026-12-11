@@ -5231,6 +5231,7 @@
 	"settings.agentAccounts.refresh": "Refresh limits",
 	"settings.agentAccounts.signedOut": "Signed out",
 	"settings.agentAccounts.problem.slow": "{{provider}} took too long to report its limits. Trying again shortly.",
+	"settings.agentAccounts.problem.refreshSlow": "{{provider}} took too long to report its limits. Try refreshing again.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} is limiting how often its limits can be checked. Trying again later.",
 	"settings.agentAccounts.problem.unavailable": "Couldn't check limits right now. Trying again shortly.",
 	"settings.agentAccounts.problem.cliMissing": "{{provider}} isn't installed, so its limits can't be checked.",
