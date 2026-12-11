@@ -459,6 +459,52 @@ describe("DevicePanel", () => {
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-late" } } }));
 	});
 
+	it("asks again to stop a pairing when the request does not get through", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
+		expect(deleteMock).toHaveBeenLastCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } });
+	});
+
+	it("says when it cannot check on a pairing, and carries on once it can", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const pairing = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		let reachable = true;
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") {
+				if (!reachable) throw new TypeError("Failed to fetch");
+				return { data: { pairing } };
+			}
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+
+		reachable = false;
+		expect(await within(dialog).findByText("Lost touch with the pairing (Failed to fetch). Still trying…", {}, { timeout: 3000 })).toBeInTheDocument();
+		reachable = true;
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…", {}, { timeout: 3000 })).toBeInTheDocument();
+	});
+
 	it("ends a pairing the daemon no longer has and offers a new code", async () => {
 		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
 		const first = { id: "p-1", qr: "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;", state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };

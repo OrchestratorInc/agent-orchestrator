@@ -14,6 +14,27 @@ type WirelessPairing = components["schemas"]["WirelessPairing"];
 /** The side of the pairing code, in CSS px. */
 const PAIR_QR_SIZE = 200;
 
+/** Tries to stop a pairing, then waits twice as long before each retry. */
+const STOP_ATTEMPTS = 3;
+const STOP_RETRY_MS = 500;
+
+/**
+ * Stops a pairing on the daemon. A request that fails to get through is tried
+ * again a few times: a pairing left running keeps the daemon waiting for a
+ * scan until its code expires. An answer, even an error (already gone), ends it.
+ */
+async function stopPairing(pairingId: string): Promise<void> {
+	for (let attempt = 0; attempt < STOP_ATTEMPTS; attempt++) {
+		if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, STOP_RETRY_MS * 2 ** (attempt - 1)));
+		try {
+			await apiClient.DELETE("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId } } });
+			return;
+		} catch {
+			// Not through: tried again.
+		}
+	}
+}
+
 /** A pairing still waiting on the phone: polled until it ends. */
 function underWay(pairing: WirelessPairing | undefined): boolean {
 	return pairing?.state === "waiting" || pairing?.state === "pairing" || pairing?.state === "connecting";
@@ -43,7 +64,7 @@ export function DevicePairDialog({ onClose }: { onClose: () => void }) {
 				if (cancelled) {
 					// Closed (or asked for a new code) before the daemon answered:
 					// stop the pairing it started for this request.
-					if (data) void apiClient.DELETE("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: data.pairing.id } } });
+					if (data) void stopPairing(data.pairing.id);
 					return;
 				}
 				if (error) throw apiErrorException(error);
@@ -64,7 +85,7 @@ export function DevicePairDialog({ onClose }: { onClose: () => void }) {
 	useEffect(
 		() => () => {
 			const id = live.current;
-			if (id) void apiClient.DELETE("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: id } } });
+			if (id) void stopPairing(id);
 		},
 		[],
 	);
@@ -97,22 +118,27 @@ export function DevicePairDialog({ onClose }: { onClose: () => void }) {
 		if (ended) live.current = undefined;
 	}, [ended]);
 
+	// A check on the pairing that failed: said until the next one gets through,
+	// while it is still under way (polling keeps going).
+	const checkError = progress.isError && underWay(pairing) ? progress.error.message : undefined;
 	const statusLine = startError
 		? startError
-		: !pairing
-			? t("device.pairStarting")
-			: pairing.state === "waiting"
-				? t("device.pairWaiting")
-				: pairing.state === "pairing"
-					? t("device.pairPairing")
-					: pairing.state === "connecting"
-						? t("device.pairConnecting")
-						: pairing.state === "connected"
-							? t("device.pairConnected", { name: pairing.device?.name ?? "" })
-							: pairing.state === "expired"
-								? t("device.pairExpired")
-								: (pairing.message ?? t("device.pairFailed"));
-	const failed = startError !== undefined || pairing?.state === "failed";
+		: checkError !== undefined
+			? t("device.pairCheckFailed", { reason: checkError })
+			: !pairing
+				? t("device.pairStarting")
+				: pairing.state === "waiting"
+					? t("device.pairWaiting")
+					: pairing.state === "pairing"
+						? t("device.pairPairing")
+						: pairing.state === "connecting"
+							? t("device.pairConnecting")
+							: pairing.state === "connected"
+								? t("device.pairConnected", { name: pairing.device?.name ?? "" })
+								: pairing.state === "expired"
+									? t("device.pairExpired")
+									: (pairing.message ?? t("device.pairFailed"));
+	const failed = startError !== undefined || checkError !== undefined || pairing?.state === "failed";
 
 	return (
 		<Dialog

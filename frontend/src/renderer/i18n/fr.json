@@ -1479,6 +1479,7 @@
 	"device.pairExpired": "Le code a expiré.",
 	"device.pairFailed": "L'association a échoué.",
 	"device.pairUnavailable": "Ce code n'est plus disponible.",
+	"device.pairCheckFailed": "Contact perdu avec l'appairage ({{reason}}). Nouvelle tentative…",
 	"device.pairNewCode": "Nouveau code",
 	"device.pairDone": "Terminé",
 	"inspector.computerUse": "Utilisation de l'ordinateur",

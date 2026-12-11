@@ -1448,6 +1448,7 @@
 	"device.pairExpired": "The code expired.",
 	"device.pairFailed": "Pairing failed.",
 	"device.pairUnavailable": "This code is no longer available.",
+	"device.pairCheckFailed": "Lost touch with the pairing ({{reason}}). Still trying…",
 	"device.pairNewCode": "New code",
 	"device.pairDone": "Done",
 	"inspector.computerUse": "Computer use",

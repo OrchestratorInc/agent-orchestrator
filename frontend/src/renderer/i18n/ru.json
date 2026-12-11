@@ -7311,6 +7311,7 @@
 	"device.pairExpired": "Срок действия кода истёк.",
 	"device.pairFailed": "Не удалось подключить.",
 	"device.pairUnavailable": "Этот код больше недоступен.",
+	"device.pairCheckFailed": "Связь с сопряжением потеряна ({{reason}}). Пробуем снова…",
 	"device.pairNewCode": "Новый код",
 	"device.pairDone": "Готово",
 	"automations.whenCalled": "При вызове",

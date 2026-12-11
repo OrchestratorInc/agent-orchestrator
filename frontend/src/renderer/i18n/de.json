@@ -1452,6 +1452,7 @@
 	"device.pairExpired": "Der Code ist abgelaufen.",
 	"device.pairFailed": "Koppeln fehlgeschlagen.",
 	"device.pairUnavailable": "Dieser Code ist nicht mehr verfügbar.",
+	"device.pairCheckFailed": "Verbindung zur Kopplung unterbrochen ({{reason}}). Neuer Versuch läuft…",
 	"device.pairNewCode": "Neuer Code",
 	"device.pairDone": "Fertig",
 	"inspector.computerUse": "Computersteuerung",

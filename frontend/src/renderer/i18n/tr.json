@@ -1448,6 +1448,7 @@
 	"device.pairExpired": "Kodun süresi doldu.",
 	"device.pairFailed": "Eşleme başarısız oldu.",
 	"device.pairUnavailable": "Bu kod artık kullanılamıyor.",
+	"device.pairCheckFailed": "Eşleştirmeyle bağlantı kesildi ({{reason}}). Yeniden deneniyor…",
 	"device.pairNewCode": "Yeni kod",
 	"device.pairDone": "Bitti",
 	"inspector.computerUse": "Bilgisayar kullanımı",

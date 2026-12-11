@@ -1479,6 +1479,7 @@
 	"device.pairExpired": "El código caducó.",
 	"device.pairFailed": "No se pudo vincular.",
 	"device.pairUnavailable": "Este código ya no está disponible.",
+	"device.pairCheckFailed": "Se perdió el contacto con el emparejamiento ({{reason}}). Seguimos intentándolo…",
 	"device.pairNewCode": "Nuevo código",
 	"device.pairDone": "Listo",
 	"inspector.computerUse": "Uso del ordenador",

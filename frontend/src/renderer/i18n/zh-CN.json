@@ -1452,6 +1452,7 @@
 	"device.pairExpired": "二维码已过期。",
 	"device.pairFailed": "配对失败。",
 	"device.pairUnavailable": "此代码已不可用。",
+	"device.pairCheckFailed": "与配对的连接中断（{{reason}}）。正在重试…",
 	"device.pairNewCode": "新二维码",
 	"device.pairDone": "完成",
 	"inspector.computerUse": "电脑操作",
