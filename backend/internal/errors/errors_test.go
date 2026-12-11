@@ -2,6 +2,7 @@ package errors
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"testing"
 
@@ -101,5 +102,21 @@ func TestWithStackKeepsTheErrorAndAddsWhereItWasReturned(t *testing.T) {
 	outer := fmt.Errorf("outer: %w", stacked)
 	if WithStack(outer) != outer { //nolint:errorlint // Verify the same error comes back.
 		t.Fatal("an error whose chain has a stack must come back unchanged")
+	}
+}
+
+type emptyStack struct{}
+
+func (emptyStack) Error() string         { return "sentinel" }
+func (emptyStack) StackTrace() []uintptr { return nil }
+
+func TestWithStackLooksPastAnEmptyStack(t *testing.T) {
+	stacked := New("deep")
+	joined := stderrors.Join(emptyStack{}, stacked)
+	if WithStack(joined) != joined { //nolint:errorlint // Verify the same error comes back.
+		t.Fatal("a stack later in the tree must keep the error unchanged")
+	}
+	if _, ok := WithStack(emptyStack{}).(*returnedError); !ok { //nolint:errorlint // Verify the outermost wrapper.
+		t.Fatal("a tree with only an empty stack must still be wrapped")
 	}
 }

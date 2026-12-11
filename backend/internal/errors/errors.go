@@ -64,6 +64,28 @@ func callerStack(skip int) ([]uintptr, bool) {
 	}
 }
 
+// hasStack reports whether any error in err's tree records a non-empty stack.
+// A stackless sentinel that implements StackTrace does not end the search.
+func hasStack(err error) bool {
+	if err == nil {
+		return false
+	}
+	if stacked, ok := err.(interface{ StackTrace() []uintptr }); ok && len(stacked.StackTrace()) > 0 {
+		return true
+	}
+	switch u := err.(type) { //nolint:errorlint // Walks the tree one node at a time.
+	case interface{ Unwrap() error }:
+		return hasStack(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if hasStack(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // returnedError marks where an error without a stack was returned. Unlike
 // stackError it unwraps to the error itself, so Is and As still match it.
 type returnedError struct {
@@ -83,8 +105,7 @@ func WithStack(err error) error {
 	if err == nil {
 		return nil
 	}
-	var stacked interface{ StackTrace() []uintptr }
-	if stderrors.As(err, &stacked) && len(stacked.StackTrace()) > 0 {
+	if hasStack(err) {
 		return err
 	}
 	pcs, ok := callerStack(3)
