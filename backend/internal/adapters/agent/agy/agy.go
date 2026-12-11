@@ -105,7 +105,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 // GetLaunchCommand builds the argv to start an interactive Agy session.
 // Shape:
 //
-//	agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode <mode> | --dangerously-skip-permissions] [--model <Model>] [--prompt-interactive <Prompt>]
+//	agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode accept-edits | --dangerously-skip-permissions] [--model <Model>] [--prompt-interactive <Prompt>]
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	binary, err := p.agyBinary(ctx)
 	if err != nil {
@@ -125,9 +125,8 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	switch ports.NormalizePermissionMode(cfg.Permissions) {
 	case ports.PermissionModeAcceptEdits:
 		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		// Agy's own --mode auto still asks before a command leaves its sandbox.
 		cmd = append(cmd, "--dangerously-skip-permissions")
 	default:
 		// default emits no approval flag and lets Agy use its own config.
@@ -143,7 +142,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Agy session:
-// `agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode <mode> | --dangerously-skip-permissions] [--model <Model>] --conversation <agentSessionId>`.
+// `agy --add-dir <WorkspacePath> [--add-dir <skill folder>] [--mode accept-edits | --dangerously-skip-permissions] [--model <Model>] --conversation <agentSessionId>`.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -199,9 +198,8 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	switch ports.NormalizePermissionMode(cfg.Permissions) {
 	case ports.PermissionModeAcceptEdits:
 		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		// Agy's own --mode auto still asks before a command leaves its sandbox.
 		cmd = append(cmd, "--dangerously-skip-permissions")
 	default:
 		// default emits no approval flag and lets Agy use its own config.

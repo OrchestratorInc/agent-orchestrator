@@ -34,7 +34,7 @@ func TestGetLaunchCommand(t *testing.T) {
 	}{
 		{name: "default", mode: ports.PermissionModeDefault},
 		{name: "accept-edits", mode: ports.PermissionModeAcceptEdits, flags: []string{"--mode", "accept-edits"}},
-		{name: "auto", mode: ports.PermissionModeAuto, flags: []string{"--mode", "auto"}},
+		{name: "auto", mode: ports.PermissionModeAuto, flags: []string{"--dangerously-skip-permissions"}},
 		{name: "bypass-permissions", mode: ports.PermissionModeBypassPermissions, flags: []string{"--dangerously-skip-permissions"}},
 		// NormalizePermissionMode collapses unknown and empty modes to default.
 		{name: "unknown", mode: ports.PermissionMode("bogus")},
@@ -141,7 +141,7 @@ func TestGetRestoreCommand(t *testing.T) {
 	}{
 		{name: "default", mode: ports.PermissionModeDefault},
 		{name: "accept-edits", mode: ports.PermissionModeAcceptEdits, flags: []string{"--mode", "accept-edits"}},
-		{name: "auto", mode: ports.PermissionModeAuto, flags: []string{"--mode", "auto"}},
+		{name: "auto", mode: ports.PermissionModeAuto, flags: []string{"--dangerously-skip-permissions"}},
 		{name: "bypass-permissions", mode: ports.PermissionModeBypassPermissions, flags: []string{"--dangerously-skip-permissions"}},
 		// NormalizePermissionMode collapses unknown and empty modes to default.
 		{name: "unknown", mode: ports.PermissionMode("bogus")},
