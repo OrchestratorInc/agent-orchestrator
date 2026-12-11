@@ -303,7 +303,7 @@ export type SplitGroupMember = {
 	onClose: () => void;
 	/** Another session's pane: opens that session on its own. */
 	onOpen?: () => void;
-	/** Another session's pane: its sidebar mark while working or flagged, shown beside its logo. */
+	/** Another session's pane: its sidebar mark while working or flagged, shown in place of its logo. */
 	status?: ReactNode;
 	/** A shell whose running agent should show, as on its strip tab. */
 	agentHandleId?: string;
@@ -383,18 +383,18 @@ export function SplitPaneHeader({
 				data-pane-drag-chip
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
-				{member.status}
+				{/* A working or flagged session's mark takes the logo's place, as on its sidebar row. */}
+				<span className="grid size-icon-md shrink-0 place-items-center">{member.status ?? shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
 			{/* Like a tab's close: shown on the focused pane, on hover otherwise. At
 			    rest they take no room, so an unfocused pane's title runs the full
-			    width; on hover they fade in over its end. */}
+			    width; on hover they show past its end, which the title clears. */}
 			{member.onOpen || closable ? <span
 				className={cn(
 					"flex shrink-0 items-center gap-1",
-					!focused && "absolute inset-y-0 right-0 bg-linear-to-l from-background from-75% to-transparent pr-2 pl-4",
+					!focused && "absolute inset-y-0 right-0 pr-2",
 					!focused && tabHoverRevealClassName,
 				)}
 			>
@@ -461,11 +461,12 @@ export function SplitGroupTab({
 	useShellAgentStream(members.some((member) => member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = members.map((member) => withMemberAgent(member, agents));
-	// Two or more other sessions' panes fold into one "+N": their headers already
-	// name them, and the strip stays one tab wide rather than repeating them all.
-	const folded = shown.filter((member) => sessionPaneId(member.key)).length >= 2
-		? shown.filter((member) => sessionPaneId(member.key) && member.key !== focusedKey)
-		: [];
+	// Two or more other sessions' panes fold into one "+N", focused or not: their
+	// headers already name them and show which has focus, and the tab keeps its
+	// width as focus moves between them.
+	const sessionPanes = shown.filter((member) => sessionPaneId(member.key));
+	const folded = sessionPanes.length >= 2 ? sessionPanes : [];
+	const foldedFocus = folded.findIndex((member) => member.key === focusedKey);
 	const listed = folded.length > 0 ? shown.filter((member) => !folded.includes(member)) : shown;
 	const frame = (
 		<span
@@ -573,15 +574,17 @@ export function SplitGroupTab({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={folded.map((member) => member.label).join(", ")}
+								aria-selected={active && foldedFocus >= 0}
 								className={cn(
 									"inline-flex h-full items-center px-2 text-control leading-4 tabular-nums",
-									active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",
+									active && foldedFocus >= 0 ? "text-foreground" : active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",
 								)}
 								data-split-folded=""
-								onClick={() => folded[0]?.onSelect()}
+								// Each press moves to the next of them, so every pane can be reached.
+								onClick={() => folded[(foldedFocus + 1) % folded.length]?.onSelect()}
 								onPointerDown={(event) => event.stopPropagation()}
 								role="tab"
-								tabIndex={-1}
+								tabIndex={active && foldedFocus >= 0 ? 0 : -1}
 								type="button"
 							>
 								+{folded.length}
