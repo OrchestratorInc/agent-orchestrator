@@ -116,8 +116,10 @@ ao pane remove session:<worker-1>                              # take one out ag
   print nothing.
 - Errors are final answers: `SPLIT_PANES_OFF`, `SESSION_NOT_ON_SCREEN`,
   `TAB_NOT_FOUND`, `NO_ROOM`, `NO_DESKTOP_WINDOW`, `PANE_TERMINAL_NOT_FOUND`,
-  `PANE_TERMINAL_EXITED`, `UNSAVED_DRAFT` (a session pane's chat holds a draft
-  that could not be saved; `remove` and `ungroup` leave it for the user). Report
-  them to the user instead of looping.
+  `PANE_TERMINAL_EXITED`, `UNSAVED_DRAFT`. Report them to the user instead of
+  looping. `UNSAVED_DRAFT` means a session pane's chat holds a draft that is not
+  safely saved yet: either its save failed, or an attachment in it is still
+  being saved (nothing has failed then). `remove` and `ungroup` leave that pane
+  for the user to close.
 - `run`, `read`, `send` and `interrupt` work without the window. They need only
   the terminal tab's key.
