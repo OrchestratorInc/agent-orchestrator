@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,54 +114,71 @@ func BenchmarkColdChatProbeContention(b *testing.B) {
 			b.StopTimer()
 			var total time.Duration
 			for range b.N {
-				st := openStore(b)
-				conv := newFakeConversation()
-				var dispatched time.Time
-				conv.onSend = func(string) { dispatched = time.Now() }
-				entered, release := make(chan struct{}), make(chan struct{})
-				slow := fakeDriver{conv: conv, probe: func() error {
-					close(entered)
-					<-release
-					return nil
-				}}
-				fast := fakeDriver{conv: conv}
-				if harness == domain.HarnessCodex {
-					fast = slow
-				}
-				service := chatsvc.New(chatsvc.Options{
-					Store: st, Sessions: st,
-					NewID:   uuid.NewString,
-					Drivers: probeRegistry{fakeRegistry: fakeRegistry{driver: fast}, other: slow},
-				})
-				cfg := chatsvc.StartConfig{
-					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
-					WorkspacePath: b.TempDir(),
-				}
-				if harness != "" {
-					service.PrewarmChat(harness)
-					<-entered
-				}
-				b.StartTimer()
-				started := time.Now()
-				if harness != "" {
-					time.AfterFunc(250*time.Millisecond, func() { close(release) })
-				}
-				_, err := service.Start(context.Background(), cfg)
-				if err == nil {
-					_, err = service.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "fixture", Origin: domain.MessageOriginHuman})
-				}
-				b.StopTimer()
-				if err != nil {
-					b.Fatal(err)
-				}
-				if dispatched.IsZero() {
-					b.Fatal("first message did not reach the provider")
-				}
-				total += dispatched.Sub(started)
-				if harness != "" {
-					<-release
-				}
-				_ = service.Stop(context.Background(), testSession)
+				func() {
+					dataDir, workspace := b.TempDir(), b.TempDir()
+					st := openStoreAt(b, dataDir)
+					defer func() {
+						if err := st.Close(); err != nil {
+							b.Error(err)
+						}
+						for _, dir := range []string{dataDir, workspace} {
+							if err := os.RemoveAll(dir); err != nil {
+								b.Error(err)
+							}
+						}
+					}()
+					conv := newFakeConversation()
+					var dispatched time.Time
+					conv.onSend = func(string) { dispatched = time.Now() }
+					entered, release := make(chan struct{}), make(chan struct{})
+					slow := fakeDriver{conv: conv, probe: func() error {
+						close(entered)
+						<-release
+						return nil
+					}}
+					fast := fakeDriver{conv: conv}
+					if harness == domain.HarnessCodex {
+						fast = slow
+					}
+					service := chatsvc.New(chatsvc.Options{
+						Store: st, Sessions: st,
+						NewID:   uuid.NewString,
+						Drivers: probeRegistry{fakeRegistry: fakeRegistry{driver: fast}, other: slow},
+					})
+					defer func() {
+						if err := service.Stop(context.Background(), testSession); err != nil {
+							b.Error(err)
+						}
+					}()
+					cfg := chatsvc.StartConfig{
+						SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+						WorkspacePath: workspace,
+					}
+					if harness != "" {
+						service.PrewarmChat(harness)
+						<-entered
+					}
+					b.StartTimer()
+					started := time.Now()
+					if harness != "" {
+						time.AfterFunc(250*time.Millisecond, func() { close(release) })
+					}
+					_, err := service.Start(context.Background(), cfg)
+					if err == nil {
+						_, err = service.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "fixture", Origin: domain.MessageOriginHuman})
+					}
+					b.StopTimer()
+					if err != nil {
+						b.Fatal(err)
+					}
+					if dispatched.IsZero() {
+						b.Fatal("first message did not reach the provider")
+					}
+					total += dispatched.Sub(started)
+					if harness != "" {
+						<-release
+					}
+				}()
 			}
 			b.ReportMetric(float64(total.Microseconds())/float64(b.N)/1000, "dispatch_ms/op")
 		})
