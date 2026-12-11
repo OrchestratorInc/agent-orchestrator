@@ -1948,7 +1948,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
 	});
 
-	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside the last bubble", () => {
+	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside each bubble", () => {
 		const turnId = "settled-bubbles";
 		const at = "2026-08-11T10:01:00Z";
 		const call = (id: string, sequence: number, summary: string) => ({
@@ -1975,12 +1975,13 @@ describe("ChatWorkspace timeline", () => {
 		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
 		expect(faces).toHaveLength(1);
 		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "between");
-		// Copy sits beside the closing bubble, not on a row under it.
+		// Each bubble is a message of its own: Copy sits beside every one, not on a row under the last.
 		const copies = document.querySelectorAll("[data-bubble-copy]");
-		expect(copies).toHaveLength(1);
-		expect(copies[0].previousElementSibling).toHaveTextContent("Both are up.");
+		expect(copies).toHaveLength(2);
+		expect(copies[0].previousElementSibling).toHaveTextContent("Starting two workers.");
+		expect(copies[1].previousElementSibling).toHaveTextContent("Both are up.");
 		// Its time comes with it, as it does on the row under an answer that is not a bubble.
-		expect(copies[0].querySelector('[aria-label^="Sent "]')).not.toBeNull();
+		for (const copy of copies) expect(copy.querySelector('[aria-label^="Sent "]')).not.toBeNull();
 		expect(document.querySelector("[data-turn-actions]")).toBeNull();
 		unmount();
 

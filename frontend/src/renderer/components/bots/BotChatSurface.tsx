@@ -1,12 +1,12 @@
 import { PanelRight } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { useBotChatStyle } from "../../stores/ui-store";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
-import { noDragStyle, PageTopbar } from "../PageTopbar";
+import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
 import { BotChatReader } from "./BotChatReader";
@@ -60,6 +60,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId);
 	const chatStyle = useBotChatStyle(bot.id);
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
+	// Set while setup waits for an answer typed in the composer (a repo to clone).
+	const [setupAnswer, setSetupAnswer] = useState<(text: string) => void>();
+	const claimComposer = useCallback((take: ((text: string) => void) | undefined) => setSetupAnswer(() => take), []);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	const isNew = bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
@@ -85,33 +88,6 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
-			<PageTopbar
-				lead={
-					<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
-						<BotMascot color={bot.color} size="sm" />
-						<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
-						{headerBadge}
-					</div>
-				}
-				actions={
-					<div className="flex items-center gap-1" style={noDragStyle}>
-						{inspector.enabled ? inspector.trigger : null}
-						{/* Hidden, with the composer, while the setup questions are open. */}
-						{setupActive ? null : (
-							<Button
-								variant="quiet"
-								size="icon-sm"
-								aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
-								title={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
-								aria-pressed={panelOpen}
-								onClick={() => onPanelOpenChange(!panelOpen)}
-							>
-								<PanelRight aria-hidden="true" />
-							</Button>
-						)}
-					</div>
-				}
-			/>
 			<div
 				ref={splitRef}
 				className="session-split relative flex min-h-0 flex-1 overflow-hidden"
@@ -119,14 +95,20 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					"--session-inspector-max-width": inspectorMaxWidthCss(SIZING.maxPercent, SIZING.chatMinWidth),
 					"--session-inspector-motion-duration": `${INSPECTOR_SPRING_MS}ms`,
 					"--session-inspector-motion-easing": INSPECTOR_SPRING_EASING,
-					// This split starts under the page's top bar, not at the window's top
-					// like a session's, so its panels' fills start at its own top edge.
-					// Without this the floating frame drops them one more bar height.
-					"--floating-panel-top": "0px",
 				} as CSSProperties}
 			>
-				<div data-panel="" className="relative flex min-w-0 flex-1" {...(inspector.enabled ? inspector.contentProps : {})}>
-					<div className="relative min-w-0 flex-1" data-setup-open={setupActive || undefined}>
+				{/* As on a session's page, the top bar heads the chat's column and the rail runs up beside it, its tabs in the bar's band. */}
+				<div data-panel="" className="relative flex min-w-0 flex-1 flex-col" {...(inspector.enabled ? inspector.contentProps : {})}>
+					<PageTopbar
+						lead={
+							<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
+								<BotMascot color={bot.color} size="sm" />
+								<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
+								{headerBadge}
+							</div>
+						}
+					/>
+					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
 						{!homeSessionId ? (
 							noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>
 						) : (setupActive && !setupRecord) || setupUnknown ? (
@@ -139,11 +121,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 								home={home}
 								hideStartup={hideStartup}
 								setupActive={setupActive}
+								setupAnswer={setupAnswer}
 								{...(inspector.enabled ? inspector.chat : {})}
 								// The setup is asked in the chat itself, at the top of the thread, as soon
 								// as the chat opens; afterwards its answers stay there.
 								timelineStart={setupActive && setupRecord ? (
-									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
+									<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} onClaimComposer={claimComposer} />
 								) : setupRecord?.done ? (
 									<div className="flex flex-col gap-3.5">
 										<BotSetupGreeting bot={bot} />
@@ -178,12 +161,28 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, panelOpen, on
 					splitRef={splitRef}
 				>
 					{inspector.enabled ? inspector.rail : (
-						<aside aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.panel")} className="h-full min-h-0 overflow-y-auto">
+						<aside aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.panel")} className="h-full min-h-0 overflow-y-auto pt-toolbar">
 							<BotPanel bot={bot} />
 						</aside>
 					)}
 				</SessionInspectorRail>
 			</div>
+			<PageTopbarTrailingAction>
+				{inspector.enabled ? inspector.trigger : null}
+				{/* Hidden, with the composer, while the setup questions are open. */}
+				{setupActive ? null : (
+					<Button
+						variant="quiet"
+						size="icon-sm"
+						aria-label={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						title={t(bot.orchestrator ? "orchestratorView.details" : "bots.togglePanel")}
+						aria-pressed={panelOpen}
+						onClick={() => onPanelOpenChange(!panelOpen)}
+					>
+						<PanelRight aria-hidden="true" />
+					</Button>
+				)}
+			</PageTopbarTrailingAction>
 		</div>
 	);
 }

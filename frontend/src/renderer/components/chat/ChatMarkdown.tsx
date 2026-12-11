@@ -45,7 +45,11 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { WrapText } from "@/components/app-icons";
+import { ChevronRight, FileText, WrapText } from "@/components/app-icons";
+import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
+import { parseArtifactLink } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
@@ -137,6 +141,12 @@ const SafeOriginContent = createContext(false);
 /** Images read as their alt text and load nothing; links and code keep their chips. */
 const InertImages = createContext(false);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
+/**
+ * Set by a reply drawn as bubbles (a bot's): each link to an artifact in its text
+ * reports itself here, so the reply can show that artifact as a card under its bubbles.
+ */
+export const ArtifactLinkReport = createContext<((href: string) => void) | undefined>(undefined);
+
 const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
@@ -659,6 +669,11 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const sessionLink = Boolean(route && isAoLink(route));
 	// A place in the app (Settings, a project's board) has no hover card and is not an artifact.
 	const placeLink = Boolean(href && isAppLink(href));
+	const reportArtifact = useContext(ArtifactLinkReport);
+	const artifactHref = href && sessionLink && !placeLink && parseArtifactLink(href) ? href : undefined;
+	useEffect(() => {
+		if (artifactHref) reportArtifact?.(artifactHref);
+	}, [artifactHref, reportArtifact]);
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
 	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
@@ -1277,3 +1292,51 @@ export const UserMarkdown = memo(function UserMarkdown({ text, renderText }: {
 		</UserTextRenderer.Provider>
 	);
 });
+
+/**
+ * The artifacts a reply links to, as preview cards under its bubbles in a bubbles
+ * chat: the artifact's picture, then its name. A card opens the artifact as its
+ * link does, and hovering shows the link's own preview. A link whose artifact is
+ * not listed (yet) gets no card; the link in the text still stands.
+ */
+export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
+	const { openSession, sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
+	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	const cards = hrefs.flatMap((href) => {
+		const target = parseArtifactLink(href);
+		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
+		return session && artifact ? [{ href, session, artifact }] : [];
+	});
+	if (cards.length === 0) return null;
+	return (
+		<ul className="grid w-[min(78%,560px)] min-w-0 grid-cols-2 gap-2" data-reply-artifacts="">
+			{cards.map(({ href, session, artifact }) => {
+				const row = { ...artifact, sessionId: session.id, sessionTitle: "", cloud: session.cloud, hostId: session.hostId };
+				return (
+					<li key={href} className="min-w-0">
+						<HoverCard>
+							<HoverCardTrigger asChild>
+								<button
+									type="button"
+									onClick={() => openSession?.(href)}
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+								>
+									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
+										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+									</span>
+									<span className="flex min-w-0 items-center gap-2 px-3 py-2">
+										<FileText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+										<span className="min-w-0 flex-1 truncate text-sm text-foreground">{artifact.name}</span>
+										<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+									</span>
+								</button>
+							</HoverCardTrigger>
+							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+						</HoverCard>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}

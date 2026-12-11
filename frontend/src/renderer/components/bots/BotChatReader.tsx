@@ -20,6 +20,8 @@ export type BotChatReaderProps = {
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
+	/** While setup waits for a typed answer (a repo link), the composer shows and its message goes here, not to the bot. */
+	setupAnswer?: (text: string) => void;
 	hideStartup: boolean;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
 	subagentContainer?: HTMLDivElement | null;
@@ -35,7 +37,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange }: BotChatReaderProps & { style: BotChatStyle }) {
+export function BotChatReader({ style, bot, hostId, home, timelineStart, setupActive, setupAnswer, hideStartup, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	return (
@@ -64,8 +66,9 @@ export function BotChatReader({ style, bot, hostId, home, timelineStart, setupAc
 							// An open setup question shows even while older messages are still unread.
 							timelineStartWithOlder={setupActive}
 							openDocked
-							// No composer while the setup questions are open; it comes back once they are answered.
-							hideComposer={setupActive}
+							// No composer while the setup questions are open, unless one waits for a typed answer; it comes back once they are answered.
+							hideComposer={setupActive && !setupAnswer}
+							claimSend={setupActive ? setupAnswer : undefined}
 						/>
 					</HideLiveStartup.Provider>
 				</BubbleReplies.Provider>

@@ -44,6 +44,7 @@ import {
 	Ban,
 	Brain,
 	ChevronDown,
+	Check,
 	ChevronRight,
 	CircleAlert,
 	CircleCheck,
@@ -151,7 +152,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, OriginPreviewMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -162,6 +163,7 @@ import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { LatticeLoader } from "./LatticeLoader";
@@ -1450,6 +1452,36 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/**
+ * The commands the turn ran, in order, for a bubbles chat: a command the reply
+ * names shows whether it passed when the agent ran that same command.
+ */
+export const TurnCommandRuns = createContext<readonly { command: string; failed: boolean }[]>([]);
+
+/**
+ * A line of code the reply gives, as a card of its own in a bubbles chat. A command
+ * carries the terminal mark and how its last run in this turn ended; any other
+ * line, such as a file path, is plain.
+ */
+function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?: boolean }) {
+	const { t } = useTranslation();
+	const runs = useContext(TurnCommandRuns);
+	// The agent often runs it from another folder, as `cd app && npm run build`.
+	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
+	return (
+		<div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+			<code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={command}>{command}</code>
+			{run ? (
+				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
+					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
+					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
+				</span>
+			) : null}
+		</div>
+	);
+}
+
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
@@ -1984,11 +2016,21 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const leadReply = useContext(BubbleLeadReply);
 	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
+	// In a bubbles chat, the parts a long reply is drawn as; unset while it is one bubble.
+	// The artifacts the reply links to, shown as cards under its bubbles.
+	const [artifactLinks, setArtifactLinks] = useState<readonly string[]>([]);
+	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
+	const bubbleParts = useMemo(() => {
+		if (!bubble) return undefined;
+		const parts = replyBubbleParts(visibleText);
+		return parts.length > 1 || parts[0]?.kind !== "text" || artifactLinks.length > 0 ? parts : undefined;
+	}, [bubble, visibleText, artifactLinks]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
 	// when the turn settles, so nothing moves.
-	const copyReady = showCopy && !message.streaming && !live;
+	// In a bubbles chat every reply is a message of its own, so each one copies, not only the turn's last.
+	const copyReady = (showCopy || bubble) && !message.streaming && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
@@ -2013,13 +2055,51 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
+			{bubbleParts ? (
+				// A long reply reads as several small bubbles, and a table as a box of its own.
+				// One body still holds them all, so find and comments read it as one message.
+				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-2.5">
+					{bubbleParts.map((part, index) => {
+						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
+						const cards = lines.length > 0 ? lines : undefined;
+						return (
+						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
+						<div key={index} className="group/part flex min-w-0 items-center gap-1">
+							{cards ? (
+								<div data-bubble-part={part.kind} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
+									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
+								</div>
+							) : (
+							<div
+								data-bubble-part={part.kind}
+								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+							>
+								<ChatMarkdown text={part.text} streaming={renderingStreaming && index === bubbleParts.length - 1} />
+							</div>
+							)}
+							{copyReady ? (
+								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									<div className="size-7 shrink-0">
+										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
+									</div>
+									<MessageTimestamp createdAt={message.createdAt} />
+								</div>
+							) : null}
+						</div>
+					);})}
+					<ReplyArtifactCards hrefs={artifactLinks} />
+				</div>
+			) : (
 			<div
 				data-chat-message-body=""
 				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
 			>
 				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
 			</div>
-			{bubble && copyReady ? (
+			)}
+			</ArtifactLinkReport.Provider>
+			{bubble && copyReady && !bubbleParts ? (
 				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
 				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
 					<div className="size-7 shrink-0">
@@ -5413,10 +5493,31 @@ export function TurnChangedFiles({
 	 */
 	items?: ConversationItem[];
 }) {
+	const { t } = useTranslation();
+	const bubbleReplies = useContext(BubbleReplies);
+	const face = useContext(LiveWorkingMarkOverride);
 	const [expanded, setExpanded] = useState(false);
 	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	if (diff.files.length === 0) return null;
+	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
+	if (bubbleReplies) {
+		return (
+			<button
+				type="button"
+				onClick={onReview}
+				disabled={!onReview}
+				// Under the bubbles, past the face's column.
+				className={cn("flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover", face !== undefined && "ml-7")}
+				data-turn-changes=""
+			>
+				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
+				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
+				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
+			</button>
+		);
+	}
 
 	const previewLimit = 4;
 	const hidden = Math.max(0, diff.files.length - previewLimit);
