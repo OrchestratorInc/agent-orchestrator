@@ -38,7 +38,6 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, endpoint = fa
 	const [error, setError] = useState("");
 	const [removing, setRemoving] = useState<CloudCpAgentAccount | null>(null);
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
-	// Each subscription login's plan usage, as the local Accounts card shows it.
 	const showLimits = isCloudLimitAgent(agent);
 	const limits = useCloudAgentAccountLimits(showLimits);
 	const readings = new Map((limits.data ?? []).map((reading) => [reading.accountId, reading]));
@@ -144,11 +143,11 @@ function CloudAccountRow({ account, reading, now, busy, onMakeDefault, onSignInA
 			</div>
 		</div>
 		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
-		{!invalid && reading && reading.windows.length > 0 ? <>
+		{!invalid && reading ? <>
 			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
-			<div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
+			{reading.windows.length > 0 ? <div className={cn(CLOUD_LIMIT_GRID, "mt-2 gap-y-2")}>
 				{reading.windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
-			</div>
+			</div> : null}
 		</> : null}
 	</div>;
 }

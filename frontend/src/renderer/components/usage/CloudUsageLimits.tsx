@@ -123,12 +123,7 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 	);
 }
 
-/**
- * How current a Cloud account's reading is, as Usage → Cloud shows it: when it
- * was checked, whether it is older than CLOUD_LIMITS_STALE_AFTER_MS (a reading
- * only arrives with the account's own Cloud use, and the login may be used
- * elsewhere), and a signed-out login or a reached limit.
- */
+/** A reading arrives only with the account's own Cloud use, so it can be stale. */
 export function cloudReadingStatus(reading: CloudCpAgentAccountLimits | undefined, signedOut: boolean, now: Date, t: TFunction, language: string) {
 	const observedAt = reading?.observedAt;
 	const stale = !signedOut && observedAt !== undefined && now.getTime() - new Date(observedAt).getTime() > CLOUD_LIMITS_STALE_AFTER_MS;

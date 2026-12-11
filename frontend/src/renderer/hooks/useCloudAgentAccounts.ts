@@ -116,9 +116,10 @@ export function useCloudAgentAccountActions() {
 		refresh,
 		/**
 		 * Asks for fresh readings where the vendor answers (Codex, agy), then
-		 * reloads the accounts and connections. The reload happens even when the
-		 * readings fail, and the failure is thrown after it. The wait is bounded,
-		 * so a request that never answers cannot leave the panel busy.
+		 * reloads the accounts and connections. The reload starts even when the
+		 * readings fail, and the failure is thrown without waiting for it. The
+		 * readings wait is bounded, so a request that never answers cannot leave
+		 * the panel busy.
 		 */
 		refreshLimits: async () => {
 			const identity = refreshIdentity.current;
@@ -147,11 +148,15 @@ export function useCloudAgentAccountActions() {
 				queryClient.setQueryData(key, readings);
 			}
 			// Everything but the limits reading just written, which is not fetched again.
-			await Promise.all([
+			const reload = Promise.all([
 				queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: (query) => query.queryKey[1] !== "limits" }),
 				queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
 			]);
-			if (failure !== null) throw failure;
+			if (failure !== null) {
+				void reload.catch(() => {});
+				throw failure;
+			}
+			await reload;
 		},
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
