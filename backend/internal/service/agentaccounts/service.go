@@ -333,7 +333,9 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 	}
 	var wg sync.WaitGroup
 	for _, account := range accounts {
-		wg.Go(func() { s.refreshReading(ctx, account, refresh) })
+		if s.needsReading(account.ID, refresh) {
+			wg.Go(func() { s.refreshReading(ctx, account, refresh) })
+		}
 	}
 	wg.Wait()
 	views := make([]AccountView, 0, len(accounts))

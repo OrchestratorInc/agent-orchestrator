@@ -1443,7 +1443,7 @@ func waitRefreshSignal(t *testing.T, ch <-chan struct{}) {
 	}
 }
 
-func startRefreshList(t *testing.T, svc *Service, ctx context.Context, force bool) <-chan []AccountView {
+func startRefreshList(ctx context.Context, t *testing.T, svc *Service, force bool) <-chan []AccountView {
 	t.Helper()
 	waiting := &refreshWaitContext{Context: ctx, waiting: make(chan struct{})}
 	done := make(chan []AccountView, 1)
@@ -1509,7 +1509,7 @@ func TestConcurrentAccountRefreshes(t *testing.T) {
 			svc.SetLimitLog(log)
 			var results []<-chan []AccountView
 			for range 4 {
-				results = append(results, startRefreshList(t, svc, context.Background(), mode == "forced"))
+				results = append(results, startRefreshList(context.Background(), t, svc, mode == "forced"))
 			}
 			if got := calls.Load(); got > 1 {
 				t.Fatalf("overlapping provider calls = %d, want 1", got)
@@ -1587,9 +1587,12 @@ func TestAccountRefreshCallerCancellation(t *testing.T) {
 			defer cancelFirstCtx()
 			secondCtx, cancelSecondCtx := context.WithCancel(context.Background())
 			defer cancelSecondCtx()
-			first := startRefreshList(t, svc, firstCtx, true)
+			first := startRefreshList(firstCtx, t, svc, true)
 			waitRefreshSignal(t, started)
-			second := startRefreshList(t, svc, secondCtx, true)
+			svc.mu.Lock()
+			flight := svc.refreshes[domain.DeviceAgentAccountID(provider.Provider())]
+			svc.mu.Unlock()
+			second := startRefreshList(secondCtx, t, svc, true)
 			canceled, remaining := first, second
 			cancelOne, cancelOther := cancelFirstCtx, cancelSecondCtx
 			if !tc.cancelFirst {
@@ -1614,6 +1617,7 @@ func TestAccountRefreshCallerCancellation(t *testing.T) {
 			cancelOther()
 			refreshListResult(t, remaining)
 			waitRefreshSignal(t, stopped)
+			waitRefreshSignal(t, flight.done)
 			if svc.cachedReading(domain.DeviceAgentAccountID(provider.Provider())) != nil || len(log.all()) != 0 {
 				t.Fatal("canceled refresh updated cache or history")
 			}
@@ -1640,7 +1644,7 @@ func TestAccountRefreshInvalidationAndIsolation(t *testing.T) {
 	svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
 	log := &fakeLimitLog{}
 	svc.SetLimitLog(log)
-	first := startRefreshList(t, svc, context.Background(), true)
+	first := startRefreshList(context.Background(), t, svc, true)
 	waitRefreshSignal(t, started)
 	id := domain.DeviceAgentAccountID(provider.Provider())
 	svc.mu.Lock()
@@ -1678,7 +1682,7 @@ func TestAccountRefreshRemoval(t *testing.T) {
 	svc := New(&memStore{accounts: []domain.AgentAccount{account}}, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
 	log := &fakeLimitLog{}
 	svc.SetLimitLog(log)
-	first := startRefreshList(t, svc, context.Background(), true)
+	first := startRefreshList(context.Background(), t, svc, true)
 	waitRefreshSignal(t, started)
 	svc.mu.Lock()
 	old := svc.refreshes[account.ID]
