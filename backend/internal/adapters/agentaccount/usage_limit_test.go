@@ -387,3 +387,28 @@ func TestCodexRefreshCallCounts(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexReadAccountCheckedSkipsUsage(t *testing.T) {
+	email, plan := "a@example.com", "pro"
+	client := &limitsAccountClient{
+		account: ports.CodexAccountObservation{Authentication: domain.AgentAuthenticationAuthorized,
+			Method: domain.CodexAuthMethodChatGPT, Email: &email, WorkspaceID: "ws-2"},
+		capacity: ports.CodexCapacityObservation{Plan: &plan},
+	}
+	factory := &limitsAccountFactory{client: client}
+	cli := &Codex{Accounts: factory}
+	checked := false
+	probe := cli.ReadAccountChecked(context.Background(), "/account", func(identity domain.AgentAccountIdentityCheck) bool {
+		checked = true
+		if identity.Email != email || identity.Plan != plan || identity.OrgID != "ws-2" {
+			t.Fatalf("identity = %+v", identity)
+		}
+		return false
+	})
+	if !checked || probe.IdentityErr != nil || probe.LimitsErr != nil || probe.Limits != nil || !probe.Identity.SignedIn {
+		t.Fatalf("checked = %v, probe = %+v", checked, probe)
+	}
+	if factory.opens != 1 || client.reads != 1 || client.capacities != 1 || client.usages != 0 || client.closes != 1 {
+		t.Fatalf("factory = %+v, client = %+v", factory, client)
+	}
+}

@@ -85,6 +85,12 @@ type AgentAccountCombinedReader interface {
 	ReadAccount(ctx context.Context, home string) AgentAccountProbe
 }
 
+// AgentAccountCheckedCombinedReader checks identity before reading activity.
+type AgentAccountCheckedCombinedReader interface {
+	AgentAccountCombinedReader
+	ReadAccountChecked(ctx context.Context, home string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) AgentAccountProbe
+}
+
 // AgentAccountStore persists accounts, the default per provider, and which
 // account each session uses.
 type AgentAccountStore interface {

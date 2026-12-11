@@ -52,6 +52,7 @@ type Codex struct {
 
 var _ ports.AgentAccountProviderCLI = (*Codex)(nil)
 var _ ports.AgentAccountCombinedReader = (*Codex)(nil)
+var _ ports.AgentAccountCheckedCombinedReader = (*Codex)(nil)
 
 // Provider names Codex.
 func (*Codex) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderCodex }
@@ -127,6 +128,11 @@ func codexIdentity(account ports.CodexAccountObservation) domain.AgentAccountIde
 
 // ReadAccount reads identity, limits and activity through one Codex client.
 func (c *Codex) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	return c.ReadAccountChecked(ctx, home, nil)
+}
+
+// ReadAccountChecked skips activity when acceptIdentity rejects the observed login.
+func (c *Codex) ReadAccountChecked(ctx context.Context, home string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) ports.AgentAccountProbe {
 	client, err := c.open(ctx, home)
 	if err != nil {
 		return ports.AgentAccountProbe{IdentityErr: err}
@@ -147,6 +153,9 @@ func (c *Codex) ReadAccount(ctx context.Context, home string) ports.AgentAccount
 	}
 	if capacity.Plan != nil {
 		out.Identity.Plan = *capacity.Plan
+	}
+	if acceptIdentity != nil && !acceptIdentity(out.Identity) {
+		return out
 	}
 	limits := codexLimits(ctx, client, capacity)
 	out.Limits = &limits

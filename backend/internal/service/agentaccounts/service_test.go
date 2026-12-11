@@ -1419,6 +1419,65 @@ func TestFailedReadKeepsMismatchPublishedAfterItsSnapshot(t *testing.T) {
 	}
 }
 
+type checkedCombinedCLI struct {
+	*fakeClaude
+	identity   domain.AgentAccountIdentityCheck
+	usageReads int
+}
+
+func (c *checkedCombinedCLI) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	return c.ReadAccountChecked(ctx, home, nil)
+}
+
+func (c *checkedCombinedCLI) ReadAccountChecked(_ context.Context, _ string, acceptIdentity func(domain.AgentAccountIdentityCheck) bool) ports.AgentAccountProbe {
+	probe := ports.AgentAccountProbe{Identity: c.identity}
+	if acceptIdentity == nil || acceptIdentity(c.identity) {
+		c.usageReads++
+		probe.Limits = &domain.AgentAccountLimits{FetchedAt: time.Now().UTC()}
+	}
+	return probe
+}
+
+func TestReadChecksSavedIdentityBeforeCombinedUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, email, org string
+		device, metered  bool
+		problem          domain.AgentAccountProblemKind
+		usageReads       int
+	}{
+		{name: "matching", email: "a@example.com", org: "ws-1", usageReads: 1},
+		{name: "email case", email: "A@example.com", org: "ws-1", usageReads: 1},
+		{name: "other login", email: "b@example.com", org: "ws-1", problem: domain.AgentAccountProblemOtherLogin},
+		{name: "other workspace", email: "a@example.com", org: "ws-2", problem: domain.AgentAccountProblemOtherOrg},
+		{name: "omitted workspace", email: "a@example.com", usageReads: 1},
+		{name: "device login changed", email: "b@example.com", org: "ws-2", device: true, usageReads: 1},
+		{name: "metered", email: "a@example.com", org: "ws-1", metered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &checkedCombinedCLI{fakeClaude: &fakeClaude{}, identity: domain.AgentAccountIdentityCheck{
+				SignedIn: true, LoggedIn: true, Email: tc.email, OrgID: tc.org,
+			}}
+			account := domain.AgentAccount{ID: "saved", Provider: domain.AgentAccountProviderClaude, Home: "/account",
+				Email: "a@example.com", Kind: domain.AgentAccountKindSubscription}
+			if tc.device {
+				account.ID, account.Home = "device-claude", ""
+			}
+			if tc.metered {
+				account.Kind = domain.AgentAccountKindMetered
+			}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), fakeTerminals{}, nil)
+			svc.lastOrg[account.ID] = seenOrg{id: "ws-1"}
+			got := svc.read(context.Background(), account)
+			if got.identityProblem != tc.problem || got.mismatch != (tc.problem != "") || provider.usageReads != tc.usageReads {
+				t.Fatalf("problem = %q, mismatch = %v, usage reads = %d", got.identityProblem, got.mismatch, provider.usageReads)
+			}
+			if (got.limits != nil) != (tc.usageReads != 0) {
+				t.Fatalf("limits = %+v", got.limits)
+			}
+		})
+	}
+}
+
 type refreshProvider struct {
 	*fakeAgy
 	probe func(context.Context, string) ports.AgentAccountProbe
