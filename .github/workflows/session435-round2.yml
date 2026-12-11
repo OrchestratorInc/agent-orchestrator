@@ -1,0 +1,120 @@
+name: Session 435 digest and interaction checks
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/settled-response']
+    paths: ['.github/workflows/session435-round2.yml']
+permissions:
+  contents: read
+jobs:
+  digest:
+    runs-on: macos-15
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Measure handler baseline and both alternatives
+        run: |
+          uname -m
+          go version
+          git fetch --depth=1 origin 41c820b0668eb9acb72c2822e6a1dbb652bc50fb c659e92fcbced7afcb422bd2ae3f5a792861be62
+          cat > internal/httpd/controllers/hill_test.go <<'GO'
+          package controllers_test
+          import (
+           "testing"
+           "fmt"
+           "hash/fnv"
+           "strings"
+           "io"
+           "log/slog"
+           "net/http/httptest"
+           "github.com/aoagents/agent-orchestrator/backend/internal/config"
+           "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+           "github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+           chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+          )
+          func BenchmarkHillChat(b *testing.B) {
+           for _,n:=range []int{4,28}{
+            snap:=chatsvc.Snapshot{SessionID:"p1-1",Mode:domain.SessionModeChat,Conversation:domain.ConversationRecord{ID:"c1",LatestSequence:int64(n+3)},AfterSequence:1,OldestSequence:2,Turns:[]domain.ConversationTurn{{ID:"t",State:domain.TurnStateRunning}},Messages:[]domain.ConversationMessage{{ID:"new",TurnID:"t",Sequence:int64(n+2),Revision:2,Streaming:true,Text:"latest text",Role:domain.MessageRoleAssistant,Origin:domain.MessageOriginProvider}}}
+            hash:=fnv.New64a()
+            for i:=0;i<n;i++{
+             fmt.Fprintf(hash,"a%d:%d:1;",i,i+2)
+             snap.Activities=append(snap.Activities,domain.ConversationActivity{ID:fmt.Sprintf("a%d",i),TurnID:"t",Sequence:int64(i+2),Revision:1,Kind:domain.ActivityKindCommand,Status:domain.ActivityStatusCompleted,Detail:[]byte(fmt.Sprintf(`{"command":"git log","output":"%s"}`,strings.Repeat("x",4096)))})
+            }
+            handler:=httpd.NewRouterWithControl(config.Config{},slog.New(slog.NewTextHandler(io.Discard,nil)),nil,httpd.APIDeps{Sessions:newFakeSessionService(),Conversations:&fakeConversationService{snapshot:snap}},httpd.ControlDeps{})
+            for _,mode:=range []string{"hit","miss"}{
+             b.Run(fmt.Sprintf("%d/%s",n,mode),func(b *testing.B){
+              digest:=fmt.Sprintf("%d-%016x",n,hash.Sum64())
+              if mode=="miss"{digest="stale"}
+              path:=fmt.Sprintf("/api/v1/sessions/p1-1/conversation?afterSequence=1&settledThrough=%d&settledDigest=%s&outputLimit=512",n+1,digest)
+              read:=func()*httptest.ResponseRecorder{
+               w:=httptest.NewRecorder()
+               handler.ServeHTTP(w,httptest.NewRequest("GET",path,nil))
+               return w
+              }
+              w:=read()
+              body:=w.Body.String()
+              if w.Code!=200||!strings.Contains(body,"latest text")||strings.Contains(body,"git log")!=(mode=="miss"){b.Fatal(body)}
+              b.ReportAllocs()
+              for b.Loop(){if r:=read();r.Code!=200||r.Body.Len()==0{b.Fatal(r.Code)}}
+             })
+            }
+           }
+          }
+          GO
+          go test -c -o "$RUNNER_TEMP/buffer" ./internal/httpd/controllers
+          git restore --source c659e92fcbced7afcb422bd2ae3f5a792861be62 -- internal/httpd/controllers/conversations.go
+          go test -c -o "$RUNNER_TEMP/first" ./internal/httpd/controllers
+          git restore --source 41c820b0668eb9acb72c2822e6a1dbb652bc50fb -- internal/httpd/controllers/conversations.go
+          go test -c -o "$RUNNER_TEMP/base" ./internal/httpd/controllers
+          for triplet in "base first buffer" "first buffer base" "buffer base first" "buffer first base" "base buffer first" "first base buffer" "base first buffer"; do
+            for side in $triplet; do
+              echo "HILL_SIDE $side"
+              "$RUNNER_TEMP/$side" -test.run '^TestSnapshotLeavesOutSettledRowsTheClientHolds$' -test.bench HillChat -test.benchmem -test.benchtime=250ms
+            done
+          done
+  backend-suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Validate combined store, preview and controller changes
+        working-directory: backend
+        env:
+          GOFLAGS: -gcflags=modernc.org/...=-race=false
+        run: |
+          git fetch --depth=1 origin 1c7cec798ee04f7ab68329cf78f14a78f1ba6322 6a85d99ab7d3c2c434fa5469b65f80f766fedd0b
+          git restore --source 1c7cec798ee04f7ab68329cf78f14a78f1ba6322 -- internal/domain/session.go internal/storage/sqlite/store/session_store.go internal/storage/sqlite/store/session_preview_store_test.go internal/preview
+          git restore --source 6a85d99ab7d3c2c434fa5469b65f80f766fedd0b -- internal/storage/sqlite/{gen/conversations.sql.go,queries/conversations.sql,store/conversation_store.go,store/conversation_range_store_test.go}
+          go test -race -count=1 ./internal/domain ./internal/preview ./internal/httpd/controllers ./internal/storage/sqlite/store
+  frontend-suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: |
+          git fetch --depth=1 origin 9c3d30d2ada7676c011acd4bf64e64ba34ba218b e1acd73f272f3b325ad8ea44f0c66c7c41dfc232
+          git restore --source 9c3d30d2ada7676c011acd4bf64e64ba34ba218b -- frontend/src/renderer/hooks/useConversation.ts frontend/src/renderer/hooks/useConversation.local-tail.test.ts
+          git restore --source e1acd73f272f3b325ad8ea44f0c66c7c41dfc232 -- frontend/src/main/browser-view-host.ts frontend/src/main/browser-view-host.test.ts
+          (cd packages/product-ui && npm ci)
+          (cd frontend && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci)
+      - name: Browser and conversation suites
+        working-directory: frontend
+        run: npx vitest run src/main/browser-view-host.test.ts src/renderer/hooks/useConversation src/renderer/hooks/mergeConversationPages.test.ts
+      - name: Typecheck
+        if: success() || failure()
+        working-directory: frontend
+        run: npm run typecheck
