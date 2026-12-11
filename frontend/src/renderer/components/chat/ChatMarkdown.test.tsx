@@ -174,13 +174,16 @@ describe("ChatMarkdown", () => {
 		const { container, unmount } = renderWithQueries(
 			<ChatLinkProvider onSessionLinkOpen={vi.fn()}><UserMarkdown text={text} /></ChatLinkProvider>,
 		);
-		const chips = container.querySelectorAll('[data-message-token="session"]');
-		expect(chips).toHaveLength(2);
-		expect(chips[0]).toHaveTextContent("Fix login");
-		expect(chips[0]).toHaveClass("bg-interactive-active", "text-foreground");
-		expect(chips[0]).toHaveAttribute("href", "ao://sessions/project/session");
-		// A bare link reads as the session's title, as the composer's chip did.
-		expect(chips[1]).toHaveTextContent("Fix login redirect");
+		expect(container.querySelectorAll('[data-message-token="session"]')).toHaveLength(2);
+		const named = screen.getByRole("link", { name: "Fix login" });
+		expect(named).toHaveAttribute("data-message-token", "session");
+		expect(named).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(named).toHaveAttribute("href", "ao://sessions/project/session");
+		// A bare link shows the session's title, as the composer's chip did, and keeps
+		// the link it is in the message for find, excerpts and copy.
+		const bare = screen.getByRole("link", { name: "ao://sessions/project/session" });
+		expect(bare).toHaveAttribute("data-message-token", "session");
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^Fix login redirect$/);
 		unmount();
 
 		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);

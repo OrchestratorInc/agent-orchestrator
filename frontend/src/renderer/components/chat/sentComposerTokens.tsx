@@ -177,8 +177,9 @@ export type ComposerTokenRenderer = (text: string, renderPlain?: (text: string) 
  * A text renderer that draws a sent message's skills and files as the chips the
  * composer showed, or undefined when the message can have none. Only exact wires
  * count: a skill the session lists, or a chip this app recorded when the message
- * was sent. A chip reads as its label (`/review`, a file's name, a feature's
- * name); Copy still gives the text that was sent. It handles one run of inline text, so
+ * was sent. A chip shows its label (`/review`, a file's name, a feature's name)
+ * and keeps the sent text in the page, so find, excerpts and copy read the
+ * message as it was sent. It handles one run of inline text, so
  * a Markdown renderer can call it per text node (list items and emphasis included)
  * and leave code elements alone. Stable while the known tokens are.
  */
@@ -202,6 +203,7 @@ export function useComposerTokenRenderer(sessionId: string, text: string): Compo
 							kind={segment.token.kind}
 							value={segment.token.value}
 							label={segment.token.display}
+							text={segment.text}
 						/>
 					</ComposerChipPreview>
 				) : (

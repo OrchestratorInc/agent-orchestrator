@@ -22,7 +22,7 @@ import { ComposerFeatureIcon, featureChipId, featureDescription } from "./compos
 export type ComposerChipKind = "skill" | "file" | "session";
 
 /** The pill every composer chip sits on. */
-export const COMPOSER_CHIP_CLASS = "mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap";
+export const COMPOSER_CHIP_CLASS = "relative mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap";
 
 /** A chip that is also a link (a sent session) brightens under the pointer like a pull request chip. */
 export const COMPOSER_CHIP_LINK_CLASS = "no-underline transition-colors hover:bg-[color-mix(in_oklch,var(--color-text-primary)_11%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
@@ -46,8 +46,13 @@ export type ComposerChipSources = {
 
 export const ComposerChipSourcesContext = createContext<ComposerChipSources>({});
 
-/** The chip's mark and label, inside whatever element is the chip. */
-export function ComposerChipFace({ kind, value, label, provider }: { kind: ComposerChipKind; value: string; label: string; provider?: string }) {
+/**
+ * The chip's mark and label, inside whatever element is the chip. A sent chip
+ * passes `text`, what the message itself says there (`src/app.ts`, a feature's
+ * instruction): it stays in the page, visually hidden, so find, excerpts and
+ * copy read the message as it was sent, while the label shows and is skipped.
+ */
+export function ComposerChipFace({ kind, value, label, text, provider }: { kind: ComposerChipKind; value: string; label: string; text?: string; provider?: string }) {
 	const feature = kind === "skill" ? featureChipId(value) : undefined;
 	const Icon = kind === "skill" ? Box : value.endsWith("/") ? Folder : composerFileIcon(value);
 	return (
@@ -57,17 +62,24 @@ export function ComposerChipFace({ kind, value, label, provider }: { kind: Compo
 				: feature
 					? <ComposerFeatureIcon id={feature} className="size-icon-sm shrink-0 self-center" />
 					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
-			<span className="min-w-0 overflow-clip text-ellipsis">{label}</span>
+			{text !== undefined && text !== label ? (
+				<>
+					<span aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
+					<span className="sr-only">{text}</span>
+				</>
+			) : <span className="min-w-0 overflow-clip text-ellipsis">{label}</span>}
 		</>
 	);
 }
 
 /** A chip as a pill of its own (the composer's, and a sent skill or file). */
-export function ComposerChip({ kind, value, label, provider, className, ...props }: {
+export function ComposerChip({ kind, value, label, text, provider, className, ...props }: {
 	kind: ComposerChipKind;
 	/** The skill name (or `feature:<id>`), the workspace path, or the session link. */
 	value: string;
 	label: string;
+	/** What the message says where a sent chip stands, when it differs from the label. */
+	text?: string;
 	provider?: string;
 } & ComponentProps<"span">) {
 	return (
@@ -77,7 +89,7 @@ export function ComposerChip({ kind, value, label, provider, className, ...props
 			title={kind === "file" && value !== label ? value : undefined}
 			{...props}
 		>
-			<ComposerChipFace kind={kind} value={value} label={label} provider={provider} />
+			<ComposerChipFace kind={kind} value={value} label={label} text={text} provider={provider} />
 		</span>
 	);
 }
@@ -93,7 +105,7 @@ export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }:
 		? source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId)
 		: undefined;
 	const name = label === href ? session?.title.trim() || label : label;
-	return <ComposerChipFace kind="session" value={href} label={name} provider={session?.provider} />;
+	return <ComposerChipFace kind="session" value={href} label={name} text={label} provider={session?.provider} />;
 }
 
 /** A skill's or feature's name over what it does, as the `/` menu describes it. */
