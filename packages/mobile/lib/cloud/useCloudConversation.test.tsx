@@ -888,6 +888,21 @@ describe("queued messages", () => {
 		expect(failures.every(isAbortError)).toBe(true);
 	});
 
+	it("ends a wait as closed, not unconfirmed, when the chat is covered during its last pause", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS - 100); });
+		// Past the deadline while the last pause still runs.
+		vi.setSystemTime(Date.now() + 200);
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await act(async () => { await deleting; });
+		expect(isAbortError(failure)).toBe(true);
+	});
+
 	it("deletes a queued message", async () => {
 		const { client, log } = queuedCloud(() => []);
 		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
