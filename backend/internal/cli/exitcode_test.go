@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -21,6 +23,48 @@ func TestExitCode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ExitCode(tc.err); got != tc.want {
 				t.Errorf("ExitCode(%v) = %d, want %d", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMistypedCommandsAndFlagsSuggestAndHint(t *testing.T) {
+	setConfigEnv(t)
+	cases := []struct {
+		args       []string
+		wantErr    string
+		suggestion string
+		hint       string
+		code       int
+	}{
+		{args: []string{"sesion", "ls"}, wantErr: `unknown command "sesion" for "ao"`, suggestion: "session", hint: "`ao --help`", code: 1},
+		{args: []string{"session", "lst"}, wantErr: `unknown command "lst" for "ao session"`, suggestion: "ls", hint: "`ao session --help`", code: 2},
+		{args: []string{"session", "ls", "--jsno"}, wantErr: "unknown flag: --jsno", suggestion: "--json", hint: "`ao session ls --help`", code: 2},
+		{args: []string{"session", "-p", "x", "lst"}, wantErr: "unknown shorthand flag: 'p' in -p", hint: "`ao session --help`", code: 2},
+		{args: []string{"help", "session"}},
+		{args: []string{"session", "help"}},
+		{args: []string{"session"}},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			_, _, err := executeCLIRoot(t, Deps{}, tc.args...)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if tc.suggestion != "" && !slices.Contains(suggestionsFor(err), tc.suggestion) {
+				t.Errorf("suggestions = %v, want %q", suggestionsFor(err), tc.suggestion)
+			}
+			if !strings.Contains(hintFor(err), tc.hint) {
+				t.Errorf("hint = %q, want %q", hintFor(err), tc.hint)
+			}
+			if got := ExitCode(err); got != tc.code {
+				t.Errorf("exit = %d, want %d", got, tc.code)
 			}
 		})
 	}

@@ -52,6 +52,8 @@ type apiResponseError struct {
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
 
+const startDaemonHint = "start it with `ao start`"
+
 // errDaemonNotRunning distinguishes a missing/stale run file from transport
 // failures so hooks can keep expected restart noise out of the agent's stderr.
 var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
@@ -145,10 +147,10 @@ func (c *commandContext) postStream(ctx context.Context, path string, body io.Re
 		return err
 	}
 	if info == nil {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: "start it with `ao start`"}
+		return daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	if !c.daemonAlive(ctx, info) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: "start it with `ao start`"}
+		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, fullPath)
@@ -424,10 +426,10 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 		return nil, err
 	}
 	if info == nil {
-		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: "start it with `ao start`"}
+		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running", cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	if !c.daemonAlive(ctx, info) {
-		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: "start it with `ao start`"}
+		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s)", cfg.RunFilePath), cause: errDaemonNotRunning, hint: startDaemonHint}
 	}
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
 	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.

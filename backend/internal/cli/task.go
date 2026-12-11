@@ -482,7 +482,7 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 
 func (r taskResult) withCause(err error) taskResult {
 	r.cause = err
-	r.Fix = cmp.Or(r.Fix, ErrorHint(err))
+	r.Fix = cmp.Or(r.Fix, hintFor(err))
 	return r
 }
 

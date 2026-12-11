@@ -294,8 +294,8 @@ command, subcommand or flag, `Did you mean this?` follows with the closest
 names, and when the next step is known a last `hint:` line names the command to
 run: `ao start` when the daemon is down, `ao login` when not signed in,
 `ao session ls` or `ao project ls` for an unknown id, `ao whoami` for a refused
-grant. A mistyped subcommand (`ao session lst`) exits `1`, as a mistyped command
-does, instead of printing help.
+grant. A mistyped subcommand (`ao session lst`) is wrong usage and exits `2`,
+as `ao task strat` does, instead of printing help.
 
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
 failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,

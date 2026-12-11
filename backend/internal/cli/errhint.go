@@ -29,17 +29,16 @@ func (e unknownNameError) Error() string     { return e.err.Error() }
 func (e unknownNameError) Unwrap() error     { return e.err }
 func (e unknownNameError) errorHint() string { return e.hint }
 
-// ErrorHint returns the next command to run after err, or "".
-func ErrorHint(err error) string {
-	var h interface{ errorHint() string }
-	if errors.As(err, &h) {
-		return h.errorHint()
+func hintFor(err error) string {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if h, ok := err.(interface{ errorHint() string }); ok && h.errorHint() != "" {
+			return h.errorHint()
+		}
 	}
 	return ""
 }
 
-// ErrorSuggestions returns the closest command or flag names to a mistyped one.
-func ErrorSuggestions(err error) []string {
+func suggestionsFor(err error) []string {
 	var u unknownNameError
 	if errors.As(err, &u) {
 		return u.suggestions
@@ -51,19 +50,19 @@ func ErrorSuggestions(err error) []string {
 func WriteError(w io.Writer, err error) {
 	var b strings.Builder
 	b.WriteString(err.Error())
-	if s := ErrorSuggestions(err); len(s) > 0 {
+	if s := suggestionsFor(err); len(s) > 0 {
 		b.WriteString("\n\nDid you mean this?\n")
 		for _, name := range s {
 			b.WriteString("\t" + name + "\n")
 		}
 	}
-	if h := ErrorHint(err); h != "" {
+	if h := hintFor(err); h != "" {
 		b.WriteString("\nhint: " + h)
 	}
 	_, _ = fmt.Fprintln(w, strings.TrimRight(b.String(), "\n"))
 }
 
-func unknownCommandError(root *cobra.Command, args []string) error {
+func findUnknownCommand(root *cobra.Command, args []string) error {
 	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
 		return nil
 	}
@@ -74,11 +73,14 @@ func unknownCommandError(root *cobra.Command, args []string) error {
 	fresh := NewRootCommand(Deps{})
 	fresh.InitDefaultHelpCmd()
 	cmd, rest, _ := fresh.Find(args)
-	cmd.FParseErrWhitelist.UnknownFlags = true
-	if cmd.ParseFlags(rest) != nil || cmd.Flags().NArg() == 0 {
+	cmd.FParseErrWhitelist.UnknownFlags = !cmd.HasParent()
+	if cmd.ParseFlags(rest) != nil || cmd.Flags().NArg() == 0 || cmd.Flags().Arg(0) == "help" {
 		return nil
 	}
-	return unknownSubcommand(cmd, cmd.Flags().Arg(0))
+	if !cmd.HasParent() {
+		return unknownSubcommand(cmd, cmd.Flags().Arg(0))
+	}
+	return usageError{unknownSubcommand(cmd, cmd.Flags().Arg(0))}
 }
 
 func unknownSubcommand(cmd *cobra.Command, typed string) error {

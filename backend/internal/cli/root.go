@@ -44,7 +44,7 @@ func executeWithDeps(deps Deps, args []string) error {
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
 	cmd := NewRootCommand(deps)
-	if err := unknownCommandError(cmd, args); err != nil {
+	if err := findUnknownCommand(cmd, args); err != nil {
 		return err
 	}
 	cmd.SetArgs(args)
