@@ -2106,7 +2106,9 @@ func headRevOrEmptyTree(ctx context.Context, root string) string {
 func buildSectionSummaries(root string, statuses map[string]WorkspaceFileStatus, counts map[string][2]int, previous map[string]string) []WorkspaceFileSummary {
 	paths := make([]string, 0, len(statuses))
 	for rel := range statuses {
-		paths = append(paths, rel)
+		if utf8.ValidString(rel) {
+			paths = append(paths, rel)
+		}
 	}
 	sort.Strings(paths)
 	files := make([]WorkspaceFileSummary, 0, len(paths))
@@ -2136,6 +2138,9 @@ func buildUntrackedSummaries(root string, paths []string) []WorkspaceFileSummary
 	files := make([]WorkspaceFileSummary, 0, len(sorted))
 	for _, rel := range sorted {
 		rel = filepath.ToSlash(rel)
+		if !utf8.ValidString(rel) {
+			continue
+		}
 		additions, _ := countUntrackedTextLines(root, rel)
 		size, binary := workspaceFileSizeAndBinary(root, rel, WorkspaceFileAdded)
 		files = append(files, WorkspaceFileSummary{Path: rel, Status: WorkspaceFileAdded, Additions: additions, Size: size, Binary: binary})

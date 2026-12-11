@@ -84,8 +84,13 @@ func TestWorkspaceFilesListAndOpenPOSIXNames(t *testing.T) {
 				writeWorkspaceFile(t, root, name, content)
 			}
 			const invalidName = "broken-\xff.txt"
+			const invalidStaged = "staged-\xff.txt"
 			if runtime.GOOS == "linux" {
 				writeWorkspaceFile(t, root, invalidName, "invalid UTF-8 filename\n")
+				if kind == "git" {
+					writeWorkspaceFile(t, root, invalidStaged, "invalid UTF-8 staged filename\n")
+					runGit(t, root, "add", "--", invalidStaged)
+				}
 			}
 			svc := &Service{store: st}
 			listed, err := svc.ListWorkspaceFiles(context.Background(), "ao-1")
@@ -100,9 +105,15 @@ func TestWorkspaceFilesListAndOpenPOSIXNames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{invalidName, "broken-\ufffd.txt"} {
+			sections := [][]WorkspaceFileSummary{listed.Sections.Untracked, listed.Sections.Staged, listed.Sections.Uncommitted}
+			for _, name := range []string{invalidName, "broken-\ufffd.txt", invalidStaged, "staged-\ufffd.txt"} {
 				if seen[name] || slices.Contains(picker.Paths, name) {
 					t.Errorf("unrepresentable filename was listed as %q", name)
+				}
+				for _, section := range sections {
+					if slices.ContainsFunc(section, func(file WorkspaceFileSummary) bool { return file.Path == name }) {
+						t.Errorf("unrepresentable filename was listed in a change section as %q", name)
+					}
 				}
 			}
 			for name, content := range names {
