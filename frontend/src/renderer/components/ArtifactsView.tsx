@@ -667,14 +667,14 @@ export function ArtifactsView() {
 										<TooltipContent side="bottom">{t("artifacts.select")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								<CreateArtifactMenu
+								{emptyPage ? null : <CreateArtifactMenu
 									workspaces={workspaces ?? []}
 									create={createArtifact.create}
 									pending={createArtifact.pending}
 									label="new"
 									align="end"
 									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
-								/>
+								/>}
 							</>
 						)}
 					</div>

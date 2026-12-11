@@ -968,7 +968,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
  */
 export function EmptyMessage({ icon: Icon, title, action, scene, description }: { icon: AppIcon; title: ReactNode; action?: ReactNode; scene?: RutoScene; description?: ReactNode }) {
 	return (
-		<div className="flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 pb-[15vh] text-center" data-testid="empty-message">
+		<div className={cn("flex min-h-[180px] flex-1 flex-col items-center justify-center gap-3 p-6 text-center", scene ? "pb-empty-offset-y" : "pb-[15vh]")} data-testid="empty-message">
 			{scene ? <EmptyState actions={action} description={description} scene={scene} size="panel" title={title} /> : (
 				<>
 					<span aria-hidden="true" className="flex size-10 items-center justify-center rounded-lg bg-interactive-hover text-muted-foreground">

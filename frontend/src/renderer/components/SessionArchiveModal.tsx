@@ -31,6 +31,7 @@ import {
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isMacPlatform } from "../lib/platform";
+import { cn } from "../lib/utils";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { EmptyState } from "./EmptyState";
@@ -494,17 +495,23 @@ export function SessionArchiveModal({
 						/>
 					</CommandBar>
 					<div
-						className="h-[calc(88vh-6rem)] max-h-[calc(88vh-6rem)] scrollbar-none scroll-py-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-1 pb-3 outline-none"
+						className={cn(
+							"h-[calc(88vh-6rem)] max-h-[calc(88vh-6rem)] scrollbar-none scroll-py-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-1 pb-3 outline-none",
+							sessions.length === 0 && "flex flex-col",
+						)}
 						data-slot="command-list"
 						onScroll={onListScroll}
 						ref={scrollerRef}
 					>
-						{shown.length === 0 && sessions.length === 0 ? (
+						{sessions.length === 0 && loadFailed ? (
+							<div className="flex flex-1 items-center justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y text-center text-control text-muted-foreground" role="alert">
+								{t("archiveModal.loadFailed")}
+							</div>
+						) : sessions.length === 0 ? (
 							<EmptyState
-								className="px-[var(--size-command-pad-x)] pt-16 pb-8"
+								className="flex-1 justify-center px-[var(--size-command-pad-x)] pb-empty-offset-y"
 								description={t("archiveModal.emptyDescription")}
-								role="status"
-								scene={loadFailed ? undefined : "archive"}
+								scene="archive"
 								title={t("archiveModal.empty")}
 							/>
 						) : shown.length === 0 ? (

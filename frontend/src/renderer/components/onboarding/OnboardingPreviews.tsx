@@ -834,7 +834,7 @@ export function PreviewBoard({
 					<ProjectBoardEmpty
 						illustration={false}
 						actions={
-							<div className="mt-5 flex items-center gap-2">
+							<div className="mt-4 flex items-center gap-2">
 								<span className="inline-flex">
 									<Button type="button" size="sm" variant="primary" tabIndex={-1}>
 										<OrchestratorIcon className="size-icon-sm" aria-hidden="true" />
