@@ -121,7 +121,7 @@ function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSe
 					data-testid="fork-turn"
 					className={cn(fork.unavailable && "opacity-40")}
 				>
-					<GitFork aria-hidden="true" className={cn("size-3.5", fork.pending && "animate-pulse motion-reduce:animate-none")} />
+					<GitFork aria-hidden="true" className={cn("size-icon-sm", fork.pending && "animate-pulse motion-reduce:animate-none")} />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{fork.error ? fork.error.message : fork.tooltip}</TooltipContent>

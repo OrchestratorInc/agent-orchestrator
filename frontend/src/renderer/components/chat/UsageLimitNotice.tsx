@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Gauge, Loader2, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -13,6 +13,8 @@ export interface UsageLimitNoticeProps {
 	/** Prevents starting work; cancellation only waits for an in-flight request. */
 	disabled?: boolean;
 	error?: string;
+	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
+	hint?: ReactNode;
 	className?: string;
 }
 
@@ -20,7 +22,7 @@ export function UsageLimitMarker() {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="usage-limit-marker" className="flex min-w-0 items-center gap-2.5 py-1">
-			<Gauge aria-hidden="true" className="size-4 shrink-0 text-warning" />
+			<Gauge aria-hidden="true" className="size-icon-md shrink-0 text-warning" />
 			<strong className="text-balance text-xs font-medium text-foreground">{t("chat.usageLimit.title")}</strong>
 		</div>
 	);
@@ -34,6 +36,7 @@ export function UsageLimitNotice({
 	pending = false,
 	disabled = false,
 	error,
+	hint,
 	className,
 }: UsageLimitNoticeProps) {
 	const { t } = useTranslation();
@@ -66,6 +69,7 @@ export function UsageLimitNotice({
 			aria-busy={pending || undefined}
 			className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", className)}
 		>
+			{scheduled ? null : hint}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
 					{t(ready ? "chat.usageLimit.waiting" : "chat.usageLimit.scheduled")}
@@ -76,7 +80,7 @@ export function UsageLimitNotice({
 					type="button" size="sm" variant="primary" onClick={onResume}
 					disabled={pending || disabled}
 				>
-					{pending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
+					{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-icon-sm" />}
 					{t("chat.usageLimit.resume")}
 				</Button>
 			) : null}

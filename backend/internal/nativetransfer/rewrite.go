@@ -3,12 +3,12 @@ package nativetransfer
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 var windowsPath = regexp.MustCompile(`^(?:[A-Za-z]:|\\\\[^\\/]+)[\\/]`)
@@ -32,7 +32,7 @@ func newPathMap(pairs map[string]string) (pathMap, error) {
 	var m pathMap
 	for old, new := range pairs {
 		if !isAbsPath(old) || strings.Trim(windowsPath.ReplaceAllString(old, ""), `/\`) == "" {
-			return nil, fmt.Errorf("nativetransfer: refusing to rewrite path prefix %q", old)
+			return nil, errors.Errorf("nativetransfer: refusing to rewrite path prefix %q", old)
 		}
 		if old == new {
 			continue
@@ -71,7 +71,7 @@ func (m pathMap) rewriteLine(line []byte) ([]byte, bool, error) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return nil, false, fmt.Errorf("nativetransfer: decode record: %w", err)
+		return nil, false, errors.Errorf("nativetransfer: decode record: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, false, errors.New("nativetransfer: record has trailing data")
