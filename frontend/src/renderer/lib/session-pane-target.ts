@@ -12,6 +12,8 @@ export type SessionPaneTarget = {
 	canOpen: (sessionId: string) => boolean;
 	/** Shows the session beside the pane in focus, or focuses it where it already is. */
 	open: (sessionId: string, side: SplitSide) => void;
+	/** Whether the session is a pane of the split on screen now. */
+	showing: (sessionId: string) => boolean;
 };
 
 let current: SessionPaneTarget | null = null;

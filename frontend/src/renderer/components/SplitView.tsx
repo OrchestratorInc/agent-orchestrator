@@ -303,6 +303,8 @@ export type SplitGroupMember = {
 	onClose: () => void;
 	/** Another session's pane: opens that session on its own. */
 	onOpen?: () => void;
+	/** Another session's pane: its sidebar status (working, waiting on you, unread), shown on its header. */
+	status?: ReactNode;
 	/** A shell whose running agent should show, as on its strip tab. */
 	agentHandleId?: string;
 	resumeHarness?: string;
@@ -379,6 +381,7 @@ export function SplitPaneHeader({
 				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
+			{member.status}
 			<span className="min-w-1 flex-1" />
 			{/* Like a tab's close: shown on the focused pane, on hover otherwise. */}
 			{member.onOpen ? (

@@ -65,8 +65,11 @@ ao pane remove session:<worker-1>                              # take one out ag
 
 - Each pane is that session's live chat (or its agent's terminal): the user
   reads it and types to it there. You still talk to workers with `ao send`.
-- Only sessions on this computer can be shown; Cloud and remote sessions, and
-  your own session, are refused.
+- Only sessions on this computer can be shown; Cloud and remote sessions,
+  archived or ended sessions, and your own session, are refused. An ended
+  session's pane leaves the split.
+- Panes split their row evenly. One that would be under 160px is refused
+  with `NO_ROOM`: remove a pane or split the other way (`--side`).
 - A session pane lives only in a split. Removing it, or the split, closes it;
   the session keeps running.
 
@@ -107,7 +110,7 @@ ao pane remove session:<worker-1>                              # take one out ag
   lines. `close` prints a one-line confirmation, and `send` and `interrupt`
   print nothing.
 - Errors are final answers: `SPLIT_PANES_OFF`, `SESSION_NOT_ON_SCREEN`,
-  `TAB_NOT_FOUND`, `NO_DESKTOP_WINDOW`, `PANE_TERMINAL_NOT_FOUND`,
+  `TAB_NOT_FOUND`, `NO_ROOM`, `NO_DESKTOP_WINDOW`, `PANE_TERMINAL_NOT_FOUND`,
   `PANE_TERMINAL_EXITED`. Report them to the user instead of looping.
 - `run`, `read`, `send` and `interrupt` work without the window. They need only
   the terminal tab's key.
