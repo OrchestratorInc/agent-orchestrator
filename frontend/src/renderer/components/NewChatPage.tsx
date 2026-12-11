@@ -250,7 +250,15 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// A send whose response was lost is retried with the same request id. It is saved
 	// with its project and request, so the retry repeats exactly that request, even
 	// after a reload; the page returns to that project until it is resolved.
-	const pendingLaunch = readPendingLaunch(hostKey, draftScope);
+	// A New Task request made while a send starts its session lets that send finish
+	// in the background: the page becomes a fresh new chat at once, and a send from
+	// an earlier generation of the page neither navigates nor touches what it shows.
+	const pageGeneration = useRef(0);
+	// Sends let go that way, until they settle. One the composer then still holds
+	// (its answer was lost) is this page's pending launch again.
+	const detachedSends = useRef(new Set<string>());
+	const savedLaunch = readPendingLaunch(hostKey, draftScope);
+	const pendingLaunch = savedLaunch && !detachedSends.current.has(savedLaunch.clientMessageId) ? savedLaunch : undefined;
 	useEffect(() => {
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
@@ -320,6 +328,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		settings: LaunchSettings,
 		interfaceMode: "chat" | "tui",
 		target: { projectId: string; hostId?: string },
+		generation: number,
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
@@ -337,7 +346,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
 		setTimeout(() => {
-			if (!mounted.current) return;
+			// A page that has since become a fresh new chat already let this send go.
+			if (!mounted.current || pageGeneration.current !== generation) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
 				// What was typed meanwhile, sent or not, waits in the session's composer.
@@ -381,6 +391,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 
 	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		const target = { ...targetRef.current };
+		const generation = pageGeneration.current;
+		const showing = () => pageGeneration.current === generation;
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
@@ -393,7 +405,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			// A send held while an earlier one started also waits for that start to finish.
+			if (!(await until(() => !mounted.current || (taskRef.current.canSubmit && !taskRef.current.isSubmitting) || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
@@ -407,15 +420,15 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const launch = taskRef.current;
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
-			setLaunched(settings);
+			if (showing()) setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const sessionId = await launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
 			opening.showInSession(sessionId);
 			resolveLaunch(clientMessageId);
-			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
+			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target, generation);
 		} catch (error) {
-			setEcho(undefined);
+			if (showing()) setEcho(undefined);
 			// Only a refusal from the daemon is final: it returns the brief with the
 			// reason. A lost response, or a failure after the session may have started,
 			// stays uncertain, so the composer retries with the same request id. A refused
@@ -428,6 +441,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const refused = Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
 			setReportedSendError(refused.message);
 			throw refused;
+		} finally {
+			// Settled: one the composer still holds is the page's pending launch again.
+			if (detachedSends.current.delete(clientMessageId)) setLaunchRevision((revision) => revision + 1);
 		}
 	};
 
@@ -452,6 +468,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		if (!text || fallbackInFlight.current || attachmentsPreparing) return;
 		fallbackInFlight.current = true;
 		const target = { ...targetRef.current };
+		const generation = pageGeneration.current;
 		fallbackRequest.current ??= crypto.randomUUID();
 		const clientMessageId = fallbackRequest.current;
 		const opening = openingAttachments(text, heldAttachments);
@@ -472,12 +489,12 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			writeChatComposerText(draftScope, "");
 			writeChatAttachments(draftScope, []);
 			purgeFileAttachments(chatDraftScopeKey(draftScope));
-			await openSession(sessionId, brief, settings, fallback === "tui" ? "tui" : task.effectiveInterface, target);
+			await openSession(sessionId, brief, settings, fallback === "tui" ? "tui" : task.effectiveInterface, target, generation);
 		} catch (error) {
 			if (!sendIsUncertain(error)) fallbackRequest.current = undefined;
 			// The hook keeps the reason; the notice below shows it.
 			setFallbackFailed(true);
-			setEcho(undefined);
+			if (pageGeneration.current === generation) setEcho(undefined);
 		} finally {
 			fallbackInFlight.current = false;
 			setFallbackStarting(false);
@@ -485,6 +502,18 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	};
 
 	const pending = Boolean(echo);
+	// ⌘N or any other New Task request while the session starts: a fresh new chat now.
+	const resetNonce = useUiStore((state) => state.newChatResetNonce);
+	const seenResetNonce = useRef(resetNonce);
+	useEffect(() => {
+		if (seenResetNonce.current === resetNonce) return;
+		seenResetNonce.current = resetNonce;
+		if (!echo) return;
+		pageGeneration.current += 1;
+		detachedSends.current.add(echo.clientMessageId);
+		setEcho(undefined);
+		setLaunched(undefined);
+	}, [echo, resetNonce]);
 	const frozen = pending || Boolean(pendingLaunch);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
 	// A saved send took a report page to its project; once settled, the report goes back.

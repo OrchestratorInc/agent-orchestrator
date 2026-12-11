@@ -643,6 +643,42 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.busy).toBe(false);
 	});
 
+	it("becomes a fresh new chat at once on a New Task request while the session starts, which finishes in the background", async () => {
+		useUiStore.setState({ newChatSending: false });
+		let resolve!: (sessionId: string) => void;
+		h.launch.mockReturnValue(new Promise<string>((done) => { resolve = done; }));
+		const queryClient = renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		expect(useUiStore.getState().newChatSending).toBe(true);
+
+		// ⌘N for the same project changes no URL: the page starts over by itself.
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		expect(h.workspace?.localEchos).toBeUndefined();
+		expect(h.workspace?.busy).toBe(false);
+		expect(useUiStore.getState().newChatSending).toBe(false);
+
+		await act(async () => {
+			resolve("sess-1");
+			await sent;
+			await new Promise((done) => setTimeout(done, 0));
+		});
+		// The session was still created with its brief, and the page stays a new chat.
+		expect(queryClient.getQueryData(["conversation-local-echos"])).toEqual({
+			"sess-1": [expect.objectContaining({ clientMessageId: "cid-1", text: "Fix the build", opening: true })],
+		});
+		expect(h.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "sess-1" }) }));
+		expect(h.workspace?.localEchos).toBeUndefined();
+	});
+
+	it("ignores a New Task request when no send is starting", () => {
+		renderPage();
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		expect(h.workspace?.localEchos).toBeUndefined();
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
 	it("starts the fallback once when its button is clicked twice", async () => {
 		h.fallbackAction = "tui";
 		h.launchFallback.mockReturnValue(new Promise<string>(() => undefined));
