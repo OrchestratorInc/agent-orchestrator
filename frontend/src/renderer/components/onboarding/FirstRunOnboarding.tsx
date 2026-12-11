@@ -287,6 +287,16 @@ export function FirstRunOnboarding() {
 		setOpen(false);
 		markSeen();
 	}, [open, projectCount, ready]);
+	// Opened before the daemon was up, the flow's checks were answered "not
+	// ready", and some (GitHub sign-in) are not asked again on their own: ask
+	// every one again once the daemon is ready.
+	const daemonReady = usesPreviewWorkspaceData || daemonStatus.state === "ready";
+	const checksAskedEarly = useRef(launchOpened);
+	useEffect(() => {
+		if (!checksAskedEarly.current || !daemonReady) return;
+		checksAskedEarly.current = false;
+		resetToolChecks();
+	}, [daemonReady]);
 	// A daemon that fails to start before that check steps the flow aside, so
 	// its failure shows. Still pending, the flow opens again once it is ready.
 	useEffect(() => {
@@ -310,7 +320,7 @@ export function FirstRunOnboarding() {
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
-			daemonReady={usesPreviewWorkspaceData || daemonStatus.state === "ready"}
+			daemonReady={daemonReady}
 			onPersonMoved={() => setPersonMoved(true)}
 			onImportOpen={() => {
 				projectsBeforeImport.current ??= projectCount;

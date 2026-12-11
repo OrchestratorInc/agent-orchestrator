@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
@@ -108,8 +109,10 @@ describe("FirstRunOnboarding flow", () => {
 		useUiStore.setState({ firstRunLaunch: true });
 		mocks.daemonStatus = { state: "starting" };
 		mocks.workspacesLoaded = false;
+		const resetQueries = vi.spyOn(QueryClient.prototype, "resetQueries");
 		const { container, rerenderOnboarding } = renderOnboarding();
 		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+		expect(resetQueries).not.toHaveBeenCalled();
 		// The copy waits for the checks the daemon answers.
 		expect(container.querySelector("h1")).toBeNull();
 		expect(aoBridge.appState.getFirstRunProjectPrompt).not.toHaveBeenCalled();
@@ -119,6 +122,9 @@ describe("FirstRunOnboarding flow", () => {
 		rerenderOnboarding();
 		expect(await pageTitle()).toHaveTextContent("Your tools");
 		expect(useUiStore.getState().firstRunLaunch).toBe(true);
+		// Checks answered before the daemon was up are asked again.
+		expect(resetQueries).toHaveBeenCalledWith({ queryKey: githubAuthRequirementQueryOptions.queryKey });
+		resetQueries.mockRestore();
 	});
 
 	it("closes a first-run launch whose project list arrives with projects, even resumed", async () => {
