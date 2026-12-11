@@ -3208,6 +3208,32 @@ function tailCoversHistory(pages: ConversationSnapshot[], live: ConversationSnap
 	return remoteConversationFloor(mergeConversationPages(pages) ?? live) >= live.oldestSequence - 1;
 }
 
+// A text delta leaves the turn arrays intact. Keep just the latest merge
+// per older array so the selector can reuse both the order and the reference.
+type PageTurns = ConversationSnapshot["turns"];
+const turnMerges = new WeakMap<PageTurns, { live: PageTurns; merged: PageTurns }>();
+
+function mergePageTurns(older: PageTurns, live: PageTurns): PageTurns {
+	const cached = turnMerges.get(older);
+	if (cached?.live === live) return cached.merged;
+	const liveTurnIds = new Set(live.map((t) => t.id));
+	const mergedTurns: ConversationSnapshot["turns"] = [];
+	for (const turn of older) {
+		if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+	}
+	for (const turn of live) mergedTurns.push(turn);
+	let turnsSorted = true;
+	for (let i = 1; i < mergedTurns.length; i++) {
+		if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+			turnsSorted = false;
+			break;
+		}
+	}
+	if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+	turnMerges.set(older, { live, merged: mergedTurns });
+	return mergedTurns;
+}
+
 /** Merge the newest live page with any older pages loaded on demand. */
 export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
 	const live = pages[0];
@@ -3219,26 +3245,12 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
 	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
 	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
-		const liveTurnIds = new Set(live.turns.map((t) => t.id));
-		const mergedTurns: ConversationSnapshot["turns"] = [];
-		for (const turn of older.turns) {
-			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
-		}
-		for (const turn of live.turns) mergedTurns.push(turn);
-		let turnsSorted = true;
-		for (let i = 1; i < mergedTurns.length; i++) {
-			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
-				turnsSorted = false;
-				break;
-			}
-		}
-		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
 		return {
 			...live,
 			oldestSequence: older.oldestSequence,
 			hasMoreBefore: older.hasMoreBefore,
 			items: [...older.items, ...live.items],
-			turns: mergedTurns,
+			turns: mergePageTurns(older.turns, live.turns),
 			batchedDeliveries: undefined,
 		};
 	}
