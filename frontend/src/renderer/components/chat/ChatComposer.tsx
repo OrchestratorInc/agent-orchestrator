@@ -271,6 +271,11 @@ const STEER_NEXT_AFTER_SEND_MS = 1000;
 
 /** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
 const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
+/** A narrow composer's short form of the running placeholders with no "lead, hints" form. */
+const RUNNING_PLACEHOLDER_SHORT: Record<string, string> = {
+	"Next message you send will be queued": "Queue a follow-up",
+	"Next message you send will steer the agent": "Steer the agent",
+};
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -3534,6 +3539,7 @@ export const ChatComposer = memo(function ChatComposer({
 								? runningPlaceholder
 								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
+					placeholderShort={!disabledPlaceholder && !disabled && nextMessageQueues ? RUNNING_PLACEHOLDER_SHORT[runningPlaceholder] : undefined}
 					menuOpen={menuOpen}
 					menuId={menuId}
 					activeIndex={activeIndex}

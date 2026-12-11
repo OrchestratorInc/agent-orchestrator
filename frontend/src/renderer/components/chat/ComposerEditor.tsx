@@ -1577,14 +1577,16 @@ const EditorBridge = forwardRef<
  */
 const PLACEHOLDER_FADE_MS = 80;
 
-function FadingPlaceholder({ text }: { text: string }) {
-	const [shown, setShown] = useState(text);
+function FadingPlaceholder({ text, shortText }: { text: string; shortText?: string }) {
+	const [shownPair, setShown] = useState({ text, shortText });
+	const shown = shownPair.text;
 	useEffect(() => {
 		if (text === shown) return;
-		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
+		const timer = setTimeout(() => setShown({ text, shortText }), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
-	}, [text, shown]);
-	const lead = shown.split(", ")[0];
+	}, [text, shortText, shown]);
+	// The given short form, or the lead phrase before the hints.
+	const lead = shownPair.shortText ?? shown.split(", ")[0];
 	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
@@ -1615,6 +1617,8 @@ export const ComposerEditor = forwardRef<
 		dictating?: boolean;
 		label: string;
 		placeholder: string;
+		/** What a narrow field shows instead, when the placeholder has no "lead, hints" form. */
+		placeholderShort?: string;
 		promptSuggestion?: ComposerPromptSuggestion;
 		menuOpen: boolean;
 		menuId: string;
@@ -1640,6 +1644,7 @@ export const ComposerEditor = forwardRef<
 		dictating,
 		label,
 		placeholder,
+		placeholderShort,
 		promptSuggestion,
 		menuOpen,
 		menuId,
@@ -1704,7 +1709,7 @@ export const ComposerEditor = forwardRef<
 					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
 					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
 						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
-							<FadingPlaceholder text={placeholder} />
+							<FadingPlaceholder shortText={placeholderShort} text={placeholder} />
 						</span>
 						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
 							{t("chat.dictation.placeholder")}
@@ -1713,7 +1718,7 @@ export const ComposerEditor = forwardRef<
 				)}
 			</div>
 		),
-		[compact, dictating, placeholder, suggestion, t],
+		[compact, dictating, placeholder, placeholderShort, suggestion, t],
 	);
 
 	return (
