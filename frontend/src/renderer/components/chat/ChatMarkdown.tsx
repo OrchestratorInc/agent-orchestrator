@@ -172,19 +172,18 @@ const EMPTY_LINK_WORKSPACES: WorkspaceSummary[] = [];
  * link in it. Empty outside a ChatLinkProvider, or without a query client to
  * read them with.
  */
-const ChatLinkWorkspaces = createContext<{ workspaces: WorkspaceSummary[]; ready?: boolean; demand?: () => void }>({ workspaces: EMPTY_LINK_WORKSPACES });
+const ChatLinkWorkspaces = createContext<{ workspaces: WorkspaceSummary[]; demand?: () => void }>({ workspaces: EMPTY_LINK_WORKSPACES });
 
 /**
  * Reads the link workspaces for its ChatLinkProvider. A leaf beside the chat,
  * not a wrapper around it, so starting the read never remounts the chat.
  */
-function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces, onReady }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void; onReady: (ready: boolean) => void }) {
-	const { workspaces, ready } = useSessionLinkSource(hostId, kind);
+function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void }) {
+	const { workspaces } = useSessionLinkSource(hostId, kind);
 	// A source with no data answers a fresh [] on every render; one empty list
 	// keeps the provider's re-render from asking again.
 	const shared = workspaces.length === 0 ? EMPTY_LINK_WORKSPACES : workspaces;
 	useLayoutEffect(() => onWorkspaces(shared), [onWorkspaces, shared]);
-	useLayoutEffect(() => onReady(ready), [onReady, ready]);
 	return null;
 }
 
@@ -245,15 +244,14 @@ export function ChatLinkProvider({
 	const hasQueryClient = useContext(QueryClientContext) !== undefined;
 	const [linkWorkspacesDemanded, setLinkWorkspacesDemanded] = useState(false);
 	const [linkWorkspaces, setLinkWorkspaces] = useState(EMPTY_LINK_WORKSPACES);
-	const [linkWorkspacesReady, setLinkWorkspacesReady] = useState(false);
 	const demandLinkWorkspaces = useCallback(() => setLinkWorkspacesDemanded(true), []);
-	const linkWorkspacesValue = useMemo(() => ({ workspaces: linkWorkspaces, ready: linkWorkspacesReady, demand: demandLinkWorkspaces }), [linkWorkspaces, linkWorkspacesReady, demandLinkWorkspaces]);
+	const linkWorkspacesValue = useMemo(() => ({ workspaces: linkWorkspaces, demand: demandLinkWorkspaces }), [linkWorkspaces, demandLinkWorkspaces]);
 	return <ChatPathMenuContext.Provider value={pathMenuValue}>
 		<OpenChatLink.Provider value={value}>
 			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}>{children}</ChatLinkWorkspaces.Provider>
 		</OpenChatLink.Provider>
 		{hasQueryClient && linkWorkspacesDemanded
-			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} onReady={setLinkWorkspacesReady} />
+			? <ChatLinkWorkspacesSource key={`${sessionLinkHostId ?? ""}:${sessionLinkSourceKind ?? ""}`} hostId={sessionLinkHostId} kind={sessionLinkSourceKind} onWorkspaces={setLinkWorkspaces} />
 			: null}
 	</ChatPathMenuContext.Provider>;
 }
@@ -556,16 +554,17 @@ function MarkdownLink(props: MarkdownLinkProps) {
 	// artifact link keeps the file link it can open.
 	const safeOriginContent = useContext(SafeOriginContent);
 	const { openSession } = useContext(OpenChatLink);
-	if (href && !safeOriginContent && openSession && isWebSessionLink(href)) return <WebSessionLink {...props} href={href} />;
+	const hasQueryClient = useContext(QueryClientContext) !== undefined;
+	if (href && !safeOriginContent && openSession && hasQueryClient && isWebSessionLink(href)) return <WebSessionLink {...props} href={href} />;
 	return href && !safeOriginContent && openSession && !isWebLink(href) && !isAoLink(href) && hasArtifactDirectorySegment(href)
 		? <ArtifactFileLink {...props} href={href} />
 		: <MarkdownLinkTarget {...props} />;
 }
 
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
-	const workspaces = useChatLinkWorkspaces();
-	const { ready } = useContext(ChatLinkWorkspaces);
-	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
+	const { sessionLinkHostId, sessionLinkSourceKind } = useContext(OpenChatLink);
+	const source = useSessionLinkSource(sessionLinkHostId, sessionLinkSourceKind);
+	return <MarkdownLinkTarget {...props} sessionRoute={source.ready ? sessionLinkForWebLink(props.href, source.workspaces) : undefined} />;
 }
 
 /**
