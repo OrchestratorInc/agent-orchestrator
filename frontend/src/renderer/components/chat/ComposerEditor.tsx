@@ -1584,12 +1584,20 @@ function FadingPlaceholder({ text }: { text: string }) {
 		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
 	}, [text, shown]);
+	const lead = shown.split(", ")[0];
+	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
-			{shown}
+			{/* A narrow field shows only the lead phrase ("Ask anything"), not the hints after it. */}
+			{short ? (
+				<>
+					<span data-placeholder-full="">{shown}</span>
+					<span data-placeholder-short="">{short}</span>
+				</>
+			) : shown}
 		</span>
 	);
 }

@@ -56,6 +56,7 @@ import {
 	layoutBoxes,
 	layoutCss,
 	leafKeys,
+	MIN_PANE_PX,
 	newGroupId,
 	placeInGroup,
 	reconcileGroups,
@@ -120,8 +121,8 @@ import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
 import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
-import { getSessionRowIndicator, isSessionRowWorkingIndicator, sessionNeedsInput } from "../lib/session-presentation";
-import { ShellAgentIcon } from "./ShellTerminalTab";
+import { getSessionRowIndicator } from "../lib/session-presentation";
+import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
 import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
@@ -1482,8 +1483,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Another session's pane is focused in place: it is never selected itself,
 	// so the tab selected under it (one of this session's own) keeps the split on
 	// screen. The focus lapses once that selection moves or the pane leaves.
-	const [sessionPaneFocus, setSessionPaneFocus] = useState<{ key: string; under: string } | null>(null);
-	const focusedPaneKey = sessionPaneFocus && sessionPaneFocus.under === selectedTabKey && shownGroup && leafKeys(shownGroup.root).includes(sessionPaneFocus.key)
+	// It belongs to one session's view: this view stays mounted across session
+	// switches, so focus kept from another session's split does not carry over.
+	const [sessionPaneFocus, setSessionPaneFocus] = useState<{ key: string; under: string; sessionId: string } | null>(null);
+	const focusedPaneKey = sessionPaneFocus && sessionPaneFocus.sessionId === sessionId && sessionPaneFocus.under === selectedTabKey && shownGroup && leafKeys(shownGroup.root).includes(sessionPaneFocus.key)
 		? sessionPaneFocus.key
 		: selectedTabKey;
 	const singleAuxiliaryTabOrder = useMemo(
@@ -2314,14 +2317,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					if (under === SESSION_TAB_KEY) selectSessionTerminal();
 					else activateAuxiliaryTab(under);
 				}
-				setSessionPaneFocus({ key, under });
+				setSessionPaneFocus({ key, under, sessionId });
 				return;
 			}
 			setSessionPaneFocus(null);
 			if (key === SESSION_TAB_KEY) selectSessionTerminal();
 			else activateAuxiliaryTab(key);
 		},
-		[activateAuxiliaryTab, groups, selectSessionTerminal, selectedTabKey],
+		[activateAuxiliaryTab, groups, selectSessionTerminal, selectedTabKey, sessionId],
 	);
 	// ⌘D's action, set further down; tab menus reuse it.
 	// An agent's `ao pane split terminal` uses it too, with its own anchor.
@@ -2594,15 +2597,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (paneSessionId) {
 				const shown = localSessionsById.get(paneSessionId);
 				if (!shown) return { key, onSelect, onClose, label: paneSessionId, icon: null };
-				// Its agent's logo carries the state the sidebar flags: working, or waiting on the user.
-				const state = isSessionRowWorkingIndicator(getSessionRowIndicator(shown)) ? "working" : sessionNeedsInput(shown) ? "waiting" : "idle";
 				return {
 					key,
 					onSelect,
 					onClose,
 					onOpen: () => navigateToSession(shown.workspaceId, shown.id),
 					label: sessionPaneTitle(shown),
-					icon: <ShellAgentIcon agent={{ harness: shown.provider, state }} done={false} />,
+					icon: <AgentAvatar className="size-icon-sm!" decorative provider={shown.provider} />,
+					// The header shows the session's sidebar status, so a pane waiting on
+					// the user reads the same as its row.
+					status: <SessionStatusDot indicator={getSessionRowIndicator(shown)} session={shown} />,
 				};
 			}
 			if (key === SESSION_TAB_KEY) {
@@ -2738,14 +2742,34 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
+		// With no room that way it stacks the other way; with none either, the
+		// session opens on its own instead of as a sliver.
+		const fits = [side, side === "right" || side === "left" ? "bottom" : "right"].find((candidate) =>
+			sessionPaneFits(anchor, key, candidate as SplitSide),
+		) as SplitSide | undefined;
+		if (!fits) {
+			const shown = localSessionsById.get(id);
+			if (shown) navigateToSession(shown.workspaceId, shown.id);
+			return;
+		}
 		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
 		const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 		if (under !== selectedTabKey) selectTab(under);
-		updateGroups((current) => splitSessionPaneBeside(current, anchor, key, side));
-		setSessionPaneFocus({ key, under });
+		updateGroups((current) => splitSessionPaneBeside(current, anchor, key, fits));
+		setSessionPaneFocus({ key, under, sessionId });
 		// Someone opened the pane to talk to it, so the caret follows.
 		focusPaneInput(key);
 	};
+	// Whether every pane of the split stays at least MIN_PANE_PX across and
+	// down once this session pane joins it, at the size the split has now.
+	const sessionPaneFits = (anchor: string, key: string, side: SplitSide) => {
+		const rect = (splitScreenRef.current ?? centerColumnRef.current)?.getBoundingClientRect();
+		const group = groupContaining(splitSessionPaneBeside(groups, anchor, key, side), key);
+		if (!rect?.width || !group) return true;
+		return [...layoutBoxes(group.root).leaves.values()].every((box) => box.w * rect.width >= MIN_PANE_PX && box.h * rect.height >= MIN_PANE_PX);
+	};
+	const shownPaneKeysRef = useRef<string[]>([]);
+	shownPaneKeysRef.current = shownGroup ? leafKeys(shownGroup.root) : [];
 	const canShowSessionPaneRef = useRef(canShowSessionPane);
 	canShowSessionPaneRef.current = canShowSessionPane;
 	// Only the view in use takes panes: not one held while another session
@@ -2758,6 +2782,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			sessionId,
 			canOpen: (id) => canShowSessionPaneRef.current(id),
 			open: (id, side) => openSessionPaneRef.current(id, side),
+			showing: (id) => shownPaneKeysRef.current.includes(sessionPaneKey(id)),
 		});
 	}, [sessionId, takesPanes]);
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
@@ -2875,6 +2900,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
 				// The pane comes on screen, but focus and the caret stay with the
 				// person, so their next Cmd-W or keystroke goes where it did.
+				if (!sessionPaneFits(anchor, tab, side)) {
+					throw new PaneCommandError("NO_ROOM", `A pane there would be under ${MIN_PANE_PX}px. Close or remove a pane, or split the other way (--side).`);
+				}
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 				if (under !== selectedTabKey) selectTab(under);
 				updateGroups((current) => splitSessionPaneBeside(current, anchor, tab, side));
@@ -3845,7 +3873,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		hasInspector,
 	);
-	useSessionShortcut("model-picker", () => { openComposerModelPicker(); }, hasInspector);
+	// In a split, the focused pane's composer: another session's pane has its own.
+	useSessionShortcut("model-picker", () => {
+		const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === focusedPaneKeyRef.current);
+		openComposerModelPicker(pane ?? document);
+	}, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
 	// Leaving a session drops its in-flight width transition and Browser floor;

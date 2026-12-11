@@ -3416,8 +3416,10 @@ const SessionRow = memo(function SessionRow({
 							return;
 						}
 						// ⌘-click (Ctrl-click off macOS) shows the session beside the one
-						// on screen, while split panes are on; a plain click opens it.
-						const paneTarget = (isMac ? event.metaKey : event.ctrlKey) && !session.hostId && !session.cloud ? sessionPaneTargetFor(session.id) : null;
+						// on screen, while split panes are on; a plain click opens it, or
+						// focuses its pane when it is already in the split on screen.
+						const splitTarget = !session.hostId && !session.cloud ? sessionPaneTargetFor(session.id) : null;
+						const paneTarget = splitTarget && ((isMac ? event.metaKey : event.ctrlKey) || splitTarget.showing(session.id)) ? splitTarget : null;
 						if (paneTarget) {
 							paneTarget.open(session.id, "right");
 							return;

@@ -4140,9 +4140,29 @@ html[data-new-desktop-ui] .subagent-thread {
 	container: composer-field / inline-size;
 }
 
+[data-placeholder-short] {
+	display: none;
+}
+
 @container composer-field (max-width: 400px) {
+	[data-placeholder-full] {
+		display: none;
+	}
+
+	[data-placeholder-short] {
+		display: inline;
+	}
+
 	[data-composer-placeholder] > .grid {
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* A suggested next message keeps to two lines rather than filling a narrow pane. */
+	[data-testid="prompt-suggestion"] {
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
 	}
 
 	[data-composer-placeholder] > .grid > * {
