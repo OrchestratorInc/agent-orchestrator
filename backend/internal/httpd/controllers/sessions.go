@@ -3540,6 +3540,9 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 		return views
 	}
 	for i := range views {
+		if views[i].Mode != domain.SessionModeChat {
+			continue
+		}
 		if text, ok := texts[views[i].ID]; ok {
 			if line := latestMessageLine(text); line != "" {
 				views[i].LatestMessage = line

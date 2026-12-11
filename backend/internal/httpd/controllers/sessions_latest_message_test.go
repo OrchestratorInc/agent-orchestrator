@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func (f *fakeLatestMessages) SessionLatestMessages(_ context.Context, ids []doma
 // Only chat sessions are looked up, and a failed read keeps each row's own
 // metadata line instead of failing the list.
 func TestWithLatestMessagesFillsChatRows(t *testing.T) {
-	r := httptest.NewRequest("GET", "/api/v1/sessions", nil)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
 	views := func() []SessionView {
 		chat := SessionView{LatestMessage: "from hooks"}
 		chat.ID, chat.Mode = "chat-1", domain.SessionModeChat
