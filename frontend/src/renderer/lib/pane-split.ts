@@ -128,8 +128,11 @@ export function reconcileGroups(
 			root = renameLeaf(root, (key) => (key === standIn ? SESSION_TAB_KEY : undefined));
 			sessionFree = false;
 		}
+		// A split showing other sessions evens out the row a pane leaves (a
+		// worker that ended), as closing one does.
+		const evenly = kept.some((key) => sessionPaneId(key));
 		for (const key of leafKeys(root)) {
-			if (!available.has(key) && root) root = removeLeaf(root, key);
+			if (!available.has(key) && root) root = evenly ? removeLeafEvenly(root, key) : removeLeaf(root, key);
 		}
 		// Other sessions' panes only stand beside this session's own tabs; a
 		// split left with nothing else goes back to a plain tab.
@@ -152,14 +155,16 @@ export function newGroupId(): string {
 /**
  * The groups with one tab taken out; a group left with one tab dissolves.
  * `evenly` gives the row (or column) the tab leaves equal shares again, so
- * closing one of three even panes leaves two halves.
+ * closing one of three even panes leaves two halves; a split showing other
+ * sessions always does.
  */
 export function withoutTab(groups: TabGroup[], key: string, evenly = false): TabGroup[] {
 	let changed = false;
 	const next = groups.flatMap((group) => {
 		if (!leafKeys(group.root).includes(key)) return [group];
 		changed = true;
-		const root = evenly ? removeLeafEvenly(group.root, key) : removeLeaf(group.root, key);
+		const even = evenly || leafKeys(group.root).some((leaf) => sessionPaneId(leaf));
+		const root = even ? removeLeafEvenly(group.root, key) : removeLeaf(group.root, key);
 		return root?.type === "split" ? [{ ...group, root }] : [];
 	});
 	return changed ? next : groups;

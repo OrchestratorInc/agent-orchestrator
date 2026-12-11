@@ -14,6 +14,8 @@ export type SessionPaneTarget = {
 	open: (sessionId: string, side: SplitSide) => void;
 	/** Whether the session is a pane of the split on screen now. */
 	showing: (sessionId: string) => boolean;
+	/** The other session whose pane has focus, if one does. */
+	focusedPaneSessionId: () => string | undefined;
 };
 
 let current: SessionPaneTarget | null = null;
@@ -24,6 +26,15 @@ export function registerSessionPaneTarget(target: SessionPaneTarget): () => void
 	return () => {
 		if (current === target) current = null;
 	};
+}
+
+/**
+ * The other session whose pane has focus in `sessionId`'s view, if one does.
+ * Shortcuts that act on the session on screen stand down meanwhile, so they
+ * never act on a session other than the one underlined.
+ */
+export function focusedPaneSessionId(sessionId: string): string | undefined {
+	return current?.sessionId === sessionId ? current.focusedPaneSessionId() : undefined;
 }
 
 /** The target that can show `sessionId` in a pane right now, if any. */

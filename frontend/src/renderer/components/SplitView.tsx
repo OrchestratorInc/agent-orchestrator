@@ -15,7 +15,7 @@ import { agentLabel } from "@aoagents/product-ui";
 import { ArrowUpRight, GripVertical, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { beginPaneTabDrag } from "../lib/pane-drag";
-import { MIN_PANE_PX, ratioVar, type CssDivider } from "../lib/pane-split";
+import { MIN_PANE_PX, ratioVar, sessionPaneId, type CssDivider } from "../lib/pane-split";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../lib/terminal-font-size";
 import { cn } from "../lib/utils";
 import type { Theme } from "../stores/ui-store";
@@ -456,6 +456,12 @@ export function SplitGroupTab({
 	useShellAgentStream(members.some((member) => member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = members.map((member) => withMemberAgent(member, agents));
+	// Two or more other sessions' panes fold into one "+N": their headers already
+	// name them, and the strip stays one tab wide rather than repeating them all.
+	const folded = shown.filter((member) => sessionPaneId(member.key)).length >= 2
+		? shown.filter((member) => sessionPaneId(member.key) && member.key !== focusedKey)
+		: [];
+	const listed = folded.length > 0 ? shown.filter((member) => !folded.includes(member)) : shown;
 	const frame = (
 		<span
 			aria-label={t("splitPane.group", { names: shown.map((member) => member.label).join(", ") })}
@@ -469,7 +475,7 @@ export function SplitGroupTab({
 			data-terminal-tab-frame
 			role="group"
 		>
-			{shown.map((member, index) => {
+			{listed.map((member, index) => {
 				const focused = member.key === focusedKey;
 				// The aria-label hides the badge's own text, so it names the agent's state too.
 				const stateLabel = member.agent ? shellAgentStateLabel(t, member.agent, false) : undefined;
@@ -555,6 +561,31 @@ export function SplitGroupTab({
 					</Fragment>
 				);
 			})}
+			{folded.length > 0 ? (
+				<>
+					<span aria-hidden="true" className="my-2.5 w-px shrink-0 self-stretch bg-border" />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Pressable
+								aria-label={folded.map((member) => member.label).join(", ")}
+								className={cn(
+									"inline-flex h-full items-center px-2 text-control leading-4 tabular-nums",
+									active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",
+								)}
+								data-split-folded=""
+								onClick={() => folded[0]?.onSelect()}
+								onPointerDown={(event) => event.stopPropagation()}
+								role="tab"
+								tabIndex={-1}
+								type="button"
+							>
+								+{folded.length}
+							</Pressable>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{folded.map((member) => member.label).join(", ")}</TooltipContent>
+					</Tooltip>
+				</>
+			) : null}
 			{active ? (
 				<span
 					aria-hidden="true"

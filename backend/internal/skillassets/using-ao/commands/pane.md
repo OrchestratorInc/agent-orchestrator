@@ -65,10 +65,14 @@ ao pane remove session:<worker-1>                              # take one out ag
 
 - Each pane is that session's live chat (or its agent's terminal): the user
   reads it and types to it there. You still talk to workers with `ao send`.
+  A terminal pane shares the agent's terminal with its own view; whichever is
+  on screen sets the terminal's size.
 - Only sessions on this computer can be shown; Cloud and remote sessions,
   archived or ended sessions, and your own session, are refused. An ended
-  session's pane leaves the split.
-- Panes split their row evenly. One that would be under 160px is refused
+  session's pane leaves the split, the rest even out, and the user gets a
+  notice with a way to open it.
+- Panes split their row evenly, and even out again when one leaves. One that
+  would be under 160px (below its title bar) is refused
   with `NO_ROOM`: remove a pane or split the other way (`--side`).
 - A session pane lives only in a split. Removing it, or the split, closes it;
   the session keeps running.
