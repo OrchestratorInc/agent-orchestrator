@@ -579,54 +579,83 @@ def run_nightly(name, probe_t, lookup_t):
     return p.returncode, p.stdout + p.stderr, time.monotonic() - t0
 
 try:
-    # Single hanging probe times out within bounded per-probe wait.
     state["tags"] = ["v0.1.0-nightly.1"]
     state["modes"] = {"v0.1.0-nightly.1": "hang"}
     rc, out, dt = run_nightly("hang1", 1, 5)
     assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
     assert dt < 4.0, f"single probe took too long: {dt:.2f}s"
 
-    # Multiple hanging candidates respect the shared overall deadline.
     state["tags"] = [f"v0.1.0-nightly.{i}" for i in range(1, 5)]
     state["modes"] = {t: "hang" for t in state["tags"]}
     rc, out, dt = run_nightly("hang4", 2, 3)
     assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
     assert dt < 5.5, f"multi-candidate lookup exceeded shared deadline: {dt:.2f}s"
 
-    # 404 on first candidate falls back to second candidate.
     state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
     state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "200"}
     rc, out, dt = run_nightly("fallback", 2, 10)
     assert rc == 0 and "v0.1.0-nightly.2" in out, (rc, out)
 
-    # All 404 reports missing nightly release.
     state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "404"}
     rc, out, dt = run_nightly("all404", 2, 10)
     assert rc != 0 and "no nightly release has" in out, (rc, out)
 
-    # HTTP 503 reports server failure rather than missing nightly release.
     state["tags"] = ["v0.1.0-nightly.1"]
     state["modes"] = {"v0.1.0-nightly.1": "503"}
     rc, out, dt = run_nightly("err503", 2, 10)
     assert rc != 0 and "HTTP 503" in out and "no nightly release has" not in out, (rc, out)
 
-    # HTTP 503 followed by timeout reports timeout rather than stale HTTP 503.
     state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
     state["modes"] = {"v0.1.0-nightly.1": "503", "v0.1.0-nightly.2": "hang"}
     rc, out, dt = run_nightly("503thenhang", 1, 5)
-    assert rc != 0 and "timed out looking up nightly release" in out and "HTTP 503" not in out, (rc, out)
+    assert rc != 0 and "HTTP 503" in out and "timed out looking up nightly release" not in out, (rc, out)
 
-    # Zero-padded lookup/probe timeouts normalize cleanly without octal/zero bugs.
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "hang", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("hangthen200", 1, 5)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "503", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("503then200", 2, 10)
+    assert rc != 0 and "HTTP 503" in out, (rc, out)
+
     state["tags"] = ["v0.1.0-nightly.3"]
     state["modes"] = {"v0.1.0-nightly.3": "200"}
     rc, out, dt = run_nightly("padded", "002", "008")
     assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
 
-    # Direct successful nightly lookup.
     state["tags"] = ["v0.1.0-nightly.3"]
     state["modes"] = {"v0.1.0-nightly.3": "200"}
     rc, out, dt = run_nightly("ok", 2, 10)
     assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
+
+    file_rel = os.path.join(root, "file-rel")
+    asset_name = os.path.basename(bundle)
+    tag2_dir = os.path.join(file_rel, "download", "v0.1.0-nightly.2")
+    os.makedirs(tag2_dir, exist_ok=True)
+    with open(os.path.join(tag2_dir, asset_name), "wb") as f:
+        f.write(bundle_bytes)
+    with open(os.path.join(tag2_dir, asset_name + ".sha256"), "w") as f:
+        f.write(f"{digest}  {asset_name}\n")
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    h_file = os.path.join(root, "nightly-file")
+    os.makedirs(h_file, exist_ok=True)
+    p = subprocess.run(
+        ["sh", installer, "--nightly"],
+        env={
+            "HOME": h_file,
+            "PATH": os.environ["PATH"],
+            "AO_INSTALL_BASE_URL": f"file://{file_rel}",
+            "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+            "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+            "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+        },
+        capture_output=True,
+        text=True,
+    )
+    file_out = p.stdout + p.stderr
+    assert p.returncode == 0 and "v0.1.0-nightly.2" in file_out, (p.returncode, file_out)
 finally:
     srv.shutdown()
 PY
