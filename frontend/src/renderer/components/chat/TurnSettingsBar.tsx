@@ -474,7 +474,7 @@ export function TurnSettingsBar({
 				<div className="flex h-7 min-w-0 flex-1 items-center gap-0.5">
 					{unified && agentSwitch && harness ? (
 						<>
-							{beforePicker}
+							{beforePicker ? <span data-composer-optional="" className="contents">{beforePicker}</span> : null}
 							<AgentModelPicker
 								currentHarness={harness}
 								current={current}
@@ -528,7 +528,7 @@ export function TurnSettingsBar({
 						/>
 					) : null}
 
-					{afterPicker}
+					{afterPicker ? <span data-composer-optional="" className="contents">{afterPicker}</span> : null}
 
 					{standaloneExecutionMode && onChangeConfigOption ? (
 						<ExecutionModePicker
@@ -557,7 +557,7 @@ export function TurnSettingsBar({
 				</div>
 
 				{showRightDropdown || children || (unified && planOn) ? (
-					<div className="flex h-7 shrink-0 items-center gap-1">
+					<div data-composer-end="" className="flex h-7 shrink-0 items-center gap-1">
 						{children}
 						{showPermissions && pending && agentSwitch ? (
 							<Picker
@@ -1604,7 +1604,7 @@ function Picker({
 					    never reads as one more muted label, while the text stays neutral. */}
 					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
 						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
-					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
+					<span data-composer-label={alert || LeadIcon ? "" : undefined} className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>
 			<OptionMenuContent

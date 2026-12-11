@@ -1683,7 +1683,7 @@ export const ComposerEditor = forwardRef<
 
 	const placeholderNode = useCallback(
 		() => (
-			<div aria-hidden="true" className={cn(
+			<div aria-hidden="true" data-composer-placeholder="" className={cn(
 				"py-1 leading-relaxed text-muted-foreground",
 				compact ? "text-sm!" : "text-base!",
 				COMPOSER_TEXT_INSET,
@@ -1711,7 +1711,7 @@ export const ComposerEditor = forwardRef<
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
 					contentEditable={

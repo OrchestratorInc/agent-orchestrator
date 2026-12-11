@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	edgeAt,
+	evenOutAround,
 	expandGroupTabOrder,
 	groupTabKey,
 	halfOf,
@@ -213,5 +214,20 @@ describe("splitBeside", () => {
 		const groups = splitBeside([], "session", "sh-1", "right");
 		expect(ungroupById(groups, groups[0]!.id)).toEqual([]);
 		expect(ungroupById(groups, "missing")).toBe(groups);
+	});
+
+	it("evens out only the row a new pane joined", () => {
+		const column: SplitNode = { type: "split", dir: "column", ratio: 0.3, a: { type: "leaf", key: "x" }, b: { type: "leaf", key: "y" } };
+		let root: SplitNode = { type: "split", dir: "row", ratio: 0.5, a: { type: "leaf", key: "session" }, b: column };
+		root = insertBeside(root, "y", "z", "bottom");
+		root = insertBeside(root, "session", "w", "right");
+		const even = evenOutAround(root, "w");
+		const boxes = layoutBoxes(even).leaves;
+		expect(boxes.get("session")!.w).toBeCloseTo(1 / 3);
+		expect(boxes.get("w")!.w).toBeCloseTo(1 / 3);
+		expect(boxes.get("x")!.w).toBeCloseTo(1 / 3);
+		// The column beside it keeps the heights it had.
+		expect(boxes.get("x")!.h).toBeCloseTo(0.3);
+		expect(evenOutAround(root, "missing")).toBe(root);
 	});
 });

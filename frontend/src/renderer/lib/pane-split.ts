@@ -181,6 +181,43 @@ export function splitBeside(groups: TabGroup[], anchor: string, key: string, sid
 	return [...withoutTab(groups, key), { id: newGroupId(), root: insertBeside({ type: "leaf", key: anchor }, anchor, key, side), focus: key }];
 }
 
+/**
+ * Gives every pane in the row (or column) that `key` just joined the same
+ * share, so a third pane splits the width in thirds rather than halving one
+ * neighbour. Splits outside that run keep their ratios.
+ */
+export function evenOutAround(root: SplitNode, key: string): SplitNode {
+	type Split = Extract<SplitNode, { type: "split" }>;
+	const path: Split[] = [];
+	const find = (node: SplitNode): boolean => {
+		if (node.type === "leaf") return node.key === key;
+		path.push(node);
+		if (find(node.a) || find(node.b)) return true;
+		path.pop();
+		return false;
+	};
+	if (!find(root) || path.length === 0) return root;
+	const dir = path[path.length - 1].dir;
+	let top = path.length - 1;
+	while (top > 0 && path[top - 1].dir === dir) top--;
+	const run = path[top];
+	const count = (node: SplitNode): number => (node.type === "split" && node.dir === dir ? count(node.a) + count(node.b) : 1);
+	const even = (node: SplitNode): SplitNode => {
+		if (node.type === "leaf" || node.dir !== dir) return node;
+		const a = even(node.a);
+		const b = even(node.b);
+		return { ...node, ratio: count(a) / (count(a) + count(b)), a, b };
+	};
+	const replace = (node: SplitNode): SplitNode => {
+		if (node === run) return even(node);
+		if (node.type === "leaf") return node;
+		const a = replace(node.a);
+		const b = replace(node.b);
+		return a === node.a && b === node.b ? node : { ...node, a, b };
+	};
+	return replace(root);
+}
+
 /** Every tab of the group becomes a tab of its own again. */
 export function ungroupById(groups: TabGroup[], groupId: string): TabGroup[] {
 	const next = groups.filter((group) => group.id !== groupId);

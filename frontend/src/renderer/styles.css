@@ -4110,6 +4110,50 @@ html[data-new-desktop-ui] .subagent-thread {
 	--composer-bg-solid: var(--color-bg-elevated);
 }
 
+/* Narrow composers, like a chat in a split pane, keep one row of controls:
+   optional ones drop first, then labels fold to their icons. Each control
+   keeps its title and accessible name, and the menus still show the values. */
+.chat-composer-footer {
+	container: composer-footer / inline-size;
+}
+
+@container composer-footer (max-width: 400px) {
+	.chat-composer-footer [data-composer-optional],
+	.chat-composer-footer [data-composer-label] {
+		display: none;
+	}
+}
+
+@container composer-footer (max-width: 280px) {
+	.chat-composer-footer [data-composer-model] {
+		display: none;
+	}
+}
+
+@container composer-footer (max-width: 220px) {
+	.chat-composer-footer [data-composer-end] {
+		display: none;
+	}
+}
+
+/* A narrow field keeps its placeholder on one line instead of wrapping into
+   the space the draft will use. */
+.composer-field {
+	container: composer-field / inline-size;
+}
+
+@container composer-field (max-width: 400px) {
+	[data-composer-placeholder] > .grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	[data-composer-placeholder] > .grid > * {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+
 .composer-tile-remove {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
