@@ -107,8 +107,7 @@ type Service struct {
 	refreshes map[string]*accountRefresh
 	readSeq   uint64
 	logins    map[string]*login
-	// removing holds accounts being removed. No launch resolves to one, so an
-	// agent cannot start on a login AO is about to delete.
+	// removing prevents launches and refreshes after removal starts.
 	removing       map[string]bool
 	lastOrg        map[string]seenOrg
 	defaultChanged func(domain.AgentAccountProvider)
@@ -120,6 +119,8 @@ type Service struct {
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
 	keyMu sync.Mutex
+
+	historyMu sync.Mutex
 
 	// identityMu serializes UpdateIdentity's read and write, so two partial
 	// updates never write back a field the other just changed.
@@ -273,12 +274,18 @@ func (s *Service) keepingLimits(ctx context.Context) bool {
 }
 
 func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, orgID, plan string, limits domain.AgentAccountLimits) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
 	if len(limits.Windows) == 0 || !s.keepingLimits(ctx) {
 		return
 	}
 	s.mu.Lock()
 	log := s.limitLog
+	removed := s.removing[account.ID]
 	s.mu.Unlock()
+	if removed {
+		return
+	}
 	at := limits.FetchedAt
 	if at.IsZero() {
 		at = s.now()
@@ -424,13 +431,22 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccount, refresh bool) *reading {
 	for ctx.Err() == nil {
 		s.mu.Lock()
+		if s.removing[account.ID] {
+			s.mu.Unlock()
+			return nil
+		}
 		if !s.needsReadingLocked(account.ID, refresh) {
 			r := s.readings[account.ID]
 			s.mu.Unlock()
 			return r
 		}
 		f := s.refreshes[account.ID]
-		if f != nil && f.account != account {
+		if f != nil && f.ctx.Err() != nil {
+			delete(s.refreshes, account.ID)
+			f = nil
+		}
+		if f != nil && (f.account.Provider != account.Provider || f.account.Home != account.Home ||
+			f.account.Email != account.Email || f.account.Plan != account.Plan || f.account.Kind != account.Kind) {
 			s.cancelRefreshLocked(account.ID)
 			f = nil
 		}
@@ -480,6 +496,7 @@ func (s *Service) refreshReading(ctx context.Context, account domain.AgentAccoun
 
 func (s *Service) cancelRefreshLocked(id string) {
 	if f := s.refreshes[id]; f != nil {
+		f.retry = false
 		f.cancel()
 		delete(s.refreshes, id)
 	}
@@ -488,12 +505,35 @@ func (s *Service) cancelRefreshLocked(id string) {
 // read asks the provider's CLI for the account's identity and limits.
 func (s *Service) read(ctx context.Context, account domain.AgentAccount) *reading {
 	s.mu.Lock()
-	if f := s.refreshes[account.ID]; f != nil {
-		f.retry = true
+	if ctx.Err() != nil || s.removing[account.ID] {
+		r := s.readings[account.ID]
+		s.mu.Unlock()
+		return r
 	}
-	s.cancelRefreshLocked(account.ID)
+	if previous := s.refreshes[account.ID]; previous != nil {
+		s.cancelRefreshLocked(account.ID)
+		previous.retry = true
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	f := &accountRefresh{account: account, ctx: waitCtx, cancel: cancel, done: make(chan struct{}), waiters: 1, retry: true}
+	if s.refreshes == nil {
+		s.refreshes = make(map[string]*accountRefresh)
+	}
+	s.refreshes[account.ID] = f
 	s.mu.Unlock()
-	return s.probe(ctx, account)
+	r := s.probe(ctx, account)
+	s.mu.Lock()
+	f.result = r
+	if s.refreshes[account.ID] == f {
+		delete(s.refreshes, account.ID)
+	}
+	f.waiters--
+	if f.waiters == 0 {
+		f.cancel()
+	}
+	close(f.done)
+	s.mu.Unlock()
+	return r
 }
 
 func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
@@ -629,7 +669,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		return r
 	}
 	s.mu.Lock()
-	if caller.Err() != nil {
+	if caller.Err() != nil || s.removing[account.ID] {
 		s.mu.Unlock()
 		return r
 	}
@@ -1359,10 +1399,13 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	s.removing[accountID] = true
 	stop := s.stopAgents
 	s.mu.Unlock()
+	removed := false
 	defer func() {
-		s.mu.Lock()
-		delete(s.removing, accountID)
-		s.mu.Unlock()
+		if !removed {
+			s.mu.Lock()
+			delete(s.removing, accountID)
+			s.mu.Unlock()
+		}
 	}()
 	if stop != nil {
 		if err := stop(ctx, accountID); err != nil {
@@ -1378,15 +1421,19 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 			s.log.Warn("sign out removed account", "account", accountID, "error", err)
 		}
 	}
+	s.historyMu.Lock()
 	if err := s.store.DeleteAgentAccount(ctx, accountID); err != nil {
+		s.historyMu.Unlock()
 		return err
 	}
-	s.removeFolder(account.Home)
+	removed = true
 	s.mu.Lock()
 	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
+	s.historyMu.Unlock()
+	s.removeFolder(account.Home)
 	s.notifyDefaultChanged(account.Provider)
 	return nil
 }
