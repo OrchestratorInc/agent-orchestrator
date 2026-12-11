@@ -89,6 +89,15 @@ func TestOpenNamedPhoneNeedsNoBootAndNoRoom(t *testing.T) {
 	if used != iosDeviceMemory || len(running) != 1 {
 		t.Fatalf("usage = %d over %+v, want only the simulator counted", used, running)
 	}
+	// Nor while it is being opened: a phone's reservation holds no memory either.
+	svc.mu.Lock()
+	svc.reserved[deviceKey(lease.Device)+"-opening"] = reservation{slot: slot{session: "s-4", platform: ports.DevicePlatformAndroid}, physical: true}
+	used, running = svc.usageLocked(nil)
+	delete(svc.reserved, deviceKey(lease.Device)+"-opening")
+	svc.mu.Unlock()
+	if used != iosDeviceMemory || len(running) != 1 {
+		t.Fatalf("usage with a phone being opened = %d over %+v, want only the simulator counted", used, running)
+	}
 	// Taken by name by another session: in use, like any device.
 	if _, err := svc.Open(context.Background(), "s-3", OpenRequest{DeviceID: "69101XEA33V537"}); apiCode(err) != "DEVICE_IN_USE" {
 		t.Fatalf("open taken phone err = %v, want DEVICE_IN_USE", err)

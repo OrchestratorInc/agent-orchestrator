@@ -162,7 +162,7 @@ type Service struct {
 	// for a session that has no lease on it yet. Each counts against the cap
 	// and keeps other opens off the device until the lease is written or the
 	// open fails.
-	reserved map[string]slot
+	reserved map[string]reservation
 	// releasing holds the devices (by deviceKey) whose lease just ended while their driver
 	// claims are released (and the device shut down, when asked). Until that
 	// finishes no other session may take them, or the cleanup would hit the
@@ -1266,9 +1266,9 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 				// device is: counted while room is made, so another open or a
 				// second wake of this device does not plan room for it again.
 				if s.reserved == nil {
-					s.reserved = map[string]slot{}
+					s.reserved = map[string]reservation{}
 				}
-				s.reserved[key] = sl
+				s.reserved[key] = reservation{slot: sl, physical: current.Physical}
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -1276,7 +1276,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 			}
 			defer func() {
 				s.mu.Lock()
-				if s.reserved[key] == sl {
+				if s.reserved[key].slot == sl {
 					delete(s.reserved, key)
 				}
 				s.mu.Unlock()
@@ -1396,9 +1396,9 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.markRoomLocked(&plan)
 	key := deviceKey(device)
 	if s.reserved == nil {
-		s.reserved = map[string]slot{}
+		s.reserved = map[string]reservation{}
 	}
-	s.reserved[key] = sl
+	s.reserved[key] = reservation{slot: sl, physical: device.Physical}
 	s.mu.Unlock()
 	// Committed, like a reopen above: the boot finishes and the lease is
 	// written even if the caller goes away meanwhile.
@@ -1413,7 +1413,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 			return
 		}
 		s.mu.Lock()
-		if s.reserved[key] == sl {
+		if s.reserved[key].slot == sl {
 			delete(s.reserved, key)
 		}
 		_, held := s.ownerOfLocked(key)
