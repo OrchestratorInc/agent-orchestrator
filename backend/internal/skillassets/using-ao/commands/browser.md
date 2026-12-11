@@ -390,7 +390,8 @@ password or code field (`BROWSER_SECRET_FIELD_LOCKED`); click elsewhere or submi
 While a page holds a filled password, selectors or raw refs that test a `value`
 (for example `input[value^="a"]`) are refused; use snapshot refs. Filled passwords and codes are also masked in
 later `snapshot`, `get value`, console and network output. Saved credentials work
-in the Browser panel only, not in Chrome mode yet.
+in the Browser panel only, not in Chrome mode or on loopback origins (`localhost`,
+`127.0.0.0/8`, `[::1]`).
 
 ## Chrome mode: the user's own Chrome
 
