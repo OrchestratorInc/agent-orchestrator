@@ -173,7 +173,7 @@ func newGoalCreateCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&pauseOnFailure, "pause-on-failure", false, "Pause the goal when a step fails")
 	f.IntVar(&maxParallel, "max-parallel", 0, "Workers that may run at once, 1 to 10 (default 3)")
 	f.BoolVar(&noPlan, "no-plan", false, "Do not ask the orchestrator to plan; add steps yourself")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -204,7 +204,7 @@ func newGoalListCommand(ctx *commandContext) *cobra.Command {
 		return w.Flush()
 	}}
 	cmd.Flags().StringVarP(&project, "project", "p", "", "Only this project's goals")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -220,7 +220,7 @@ func newGoalShowCommand(ctx *commandContext) *cobra.Command {
 		}
 		return printGoal(cmd.OutOrStdout(), response.Goal)
 	}}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -237,18 +237,17 @@ func newGoalActionCommand(ctx *commandContext, action, short string) *cobra.Comm
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "goal %s is %s\n", response.Goal.ID, response.Goal.Status)
 		return err
 	}}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
 func newGoalDeleteCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{Use: "delete <goal>", Aliases: []string{"rm"}, Short: "Delete a goal and its plan; its workers are left alone", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
+	return markJSON(&cobra.Command{Use: "delete <goal>", Aliases: []string{"rm"}, Short: "Delete a goal and its plan; its workers are left alone", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
 		if err := ctx.deleteJSON(cmd.Context(), goalPath(args[0]), nil); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "deleted goal %s\n", args[0])
-		return err
-	}}
+		return ctx.printResult(cmd.OutOrStdout(), map[string]any{"deleted": true, "goalId": args[0]}, "deleted goal "+args[0])
+	}})
 }
 
 func newPlanCommand(ctx *commandContext) *cobra.Command {
@@ -304,7 +303,7 @@ func newPlanSetCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "Plan JSON file, or - for stdin")
 	cmd.Flags().IntVar(&request, "request", 0, "The plan request this plan answers, from AO's plan request; refused if the goal was replanned since")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -355,7 +354,7 @@ func newPlanStepAddCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&detail, "detail", "", "The worker's task")
 	f.StringVar(&criteria, "criteria", "", "How to tell the step is done")
 	f.StringSliceVar(&after, "after", nil, "Keys of steps this one waits for (comma-separated)")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -370,22 +369,20 @@ func newPlanStepResolveCommand(ctx *commandContext, name, resolution, short stri
 		if err := ctx.patchJSON(cmd.Context(), goalPath(args[0], "steps", args[1]), body, &response); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "step %s of goal %s: %s\n", args[1], response.Goal.ID, stepStatus(response.Goal, args[1]))
-		return err
+		return ctx.printResult(cmd.OutOrStdout(), response, fmt.Sprintf("step %s of goal %s: %s", args[1], response.Goal.ID, stepStatus(response.Goal, args[1])))
 	}}
 	cmd.Flags().StringVar(&note, "note", "", "Why (maximum 1000 characters)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newPlanStepRetryCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{Use: "retry <goal> <step>", Short: "Start a fresh attempt at a step with a new worker", Args: usageArgs(cobra.ExactArgs(2)), RunE: func(cmd *cobra.Command, args []string) error {
+	return markJSON(&cobra.Command{Use: "retry <goal> <step>", Short: "Start a fresh attempt at a step with a new worker", Args: usageArgs(cobra.ExactArgs(2)), RunE: func(cmd *cobra.Command, args []string) error {
 		var response goalEnvelopeDTO
 		if err := ctx.postJSON(cmd.Context(), goalPath(args[0], "steps", args[1], "retry"), struct{}{}, &response); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "step %s of goal %s: %s\n", args[1], response.Goal.ID, stepStatus(response.Goal, args[1]))
-		return err
-	}}
+		return ctx.printResult(cmd.OutOrStdout(), response, fmt.Sprintf("step %s of goal %s: %s", args[1], response.Goal.ID, stepStatus(response.Goal, args[1])))
+	}})
 }
 
 func stepStatus(g goalDTO, ref string) string {
