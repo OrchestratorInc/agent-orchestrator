@@ -141,8 +141,8 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 			}
 			for _, want := range []string{
 				"~~~powershell\n& {\n    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n@'\n{",
-				"\n'@ | ao review post-github --session worker-1\n}",
-				"\n@'\n<one-paragraph review Markdown>\n'@ | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body -\n}",
+				"\n'@ | ao review post-github --session worker-1\n",
+				"\n@'\n<one-paragraph review Markdown>\n'@ | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body -\n",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("Windows review prompt missing %q", want)
@@ -150,6 +150,9 @@ func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 			}
 			if strings.Contains(prompt, "printf") || strings.Contains(prompt, "~~~sh\n") {
 				t.Error("Windows Codex review prompt contains POSIX instructions")
+			}
+			if strings.Count(prompt, "if (-not $?) { throw ") != 2 {
+				t.Error("both PowerShell blocks must surface native command failures")
 			}
 		})
 	}
