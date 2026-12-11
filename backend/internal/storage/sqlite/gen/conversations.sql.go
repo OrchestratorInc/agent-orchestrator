@@ -1946,7 +1946,7 @@ SELECT t.id, t.state, t.error_message,
         ORDER BY said.sequence DESC LIMIT 1
     ), '') AS TEXT) AS final_message
 FROM conversations c
-JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
+JOIN conversation_messages m ON m.conversation_id = c.id
 JOIN conversation_turns t ON t.id = m.turn_id
 WHERE c.session_id = ?1
   AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'

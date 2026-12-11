@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -137,25 +138,36 @@ func (s *Store) ResolveSessionNotifications(
 	defer s.writeMu.Unlock()
 	var rows []gen.Notification
 	err := s.inTx(ctx, "resolve session notifications", func(q *gen.Queries) error {
-		var err error
-		rows, err = q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
-			ResolvedAt: nullTime(at),
-			SessionID:  id,
-			Type:       typ,
-		})
-		if err != nil {
-			return err
+		if typ == domain.NotificationNeedsInput {
+			answered, err := q.ListAnsweredNeedsInputSessions(ctx)
+			if err != nil || !slices.Contains(answered, id) {
+				return err
+			}
 		}
-		_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
-			SessionID: id,
-			Type:      typ,
-		})
+		var err error
+		rows, err = resolveSessionNotifications(ctx, q, id, typ, at)
 		return err
 	})
 	if err != nil {
 		return nil, errors.Errorf("resolve session notifications %s/%s: %w", id, typ, err)
 	}
 	return notificationsFromGen(rows), nil
+}
+
+func resolveSessionNotifications(ctx context.Context, q *gen.Queries, id domain.SessionID, typ domain.NotificationType, at time.Time) ([]gen.Notification, error) {
+	rows, err := q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
+		ResolvedAt: nullTime(at),
+		SessionID:  id,
+		Type:       typ,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
+		SessionID: id,
+		Type:      typ,
+	})
+	return rows, err
 }
 
 // ResolvePRNotifications marks every open notification of one type on a PR
@@ -266,14 +278,17 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 	defer s.writeMu.Unlock()
 	var resolved []domain.NotificationRecord
 	err = s.inTx(ctx, "reconcile resolved notifications", func(q *gen.Queries) error {
-		needsInput, err := q.ResolveStaleNeedsInputNotifications(ctx, nullTime(at))
+		answered, err := q.ListAnsweredNeedsInputSessions(ctx)
 		if err != nil {
-			return errors.Errorf("reconcile needs-input notifications: %w", err)
+			return errors.Errorf("list answered needs-input notifications: %w", err)
 		}
-		if _, err := q.DeleteStaleDismissedNeedsInputNotifications(ctx); err != nil {
-			return errors.Errorf("delete dismissed needs-input notifications: %w", err)
+		for _, id := range answered {
+			rows, err := resolveSessionNotifications(ctx, q, id, domain.NotificationNeedsInput, at)
+			if err != nil {
+				return errors.Errorf("reconcile needs-input notifications %s: %w", id, err)
+			}
+			resolved = append(resolved, notificationsFromGen(rows)...)
 		}
-		resolved = notificationsFromGen(needsInput)
 		approvals, err := q.ResolveOpenBrowserApprovalNotifications(ctx, nullTime(at))
 		if err != nil {
 			return errors.Errorf("reconcile browser approval notifications: %w", err)

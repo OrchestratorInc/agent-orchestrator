@@ -67,6 +67,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case m.isBotSession(parent):
 		return fail(errors.Errorf("%w: a bot's sessions do not start subagents", ErrSubagentInvalid))
+	case domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
+		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal; the user can switch the session to Chat", ErrSubagentInvalid))
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
 		return fail(err)
@@ -218,6 +220,9 @@ func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord)
 	for _, rec := range recs {
 		byID[rec.ID] = rec
 	}
+	if parent, ok := byID[seed.ParentSessionID]; !ok || parent.IsTerminated || m.sessionEnding(parent.ID) {
+		return domain.SessionRecord{}, false, errors.Errorf("%w: start it from a running session", ErrSubagentInvalid)
+	}
 	if depth := subagentDepth(byID, seed); depth > maxSubagentDepth {
 		return domain.SessionRecord{}, false, errors.Errorf("%w: subagents nest at most %d deep; do this work yourself", ErrSubagentLimit, maxSubagentDepth)
 	}
@@ -242,6 +247,13 @@ func (m *Manager) createSubagent(ctx context.Context, seed domain.SessionRecord)
 	}
 	rec, err := m.store.CreateSession(ctx, seed)
 	return rec, true, err
+}
+
+func (m *Manager) sessionEnding(id domain.SessionID) bool {
+	m.agentOpMu.Lock()
+	defer m.agentOpMu.Unlock()
+	operation := m.agentOperations[id]
+	return operation == agentOperationKill || operation == agentOperationRetire
 }
 
 func (m *Manager) familyRecords(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
@@ -404,7 +416,6 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	return err
 }
 
-// prepareSubagentWorkspace installs the agent's hooks in a folder another session owns, so a failure removes nothing.
 // createSubagentWorktree gives a subagent its own worktree and branch at source's last commit.
 func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch, source string) (ports.WorkspaceInfo, error) {
 	id := in.record.ID
@@ -442,6 +453,7 @@ func (m *Manager) createSubagentWorktree(ctx context.Context, in subagentLaunch,
 	return ws, nil
 }
 
+// prepareSubagentWorkspace installs the agent's hooks in a folder another session owns, so a failure removes nothing.
 func (m *Manager) prepareSubagentWorkspace(ctx context.Context, agent ports.Agent, in subagentLaunch, folder, systemPromptFile string, env map[string]string) error {
 	hooks := ports.WorkspaceHookConfig{
 		SessionID: string(in.record.ID), WorkspacePath: folder, DataDir: m.dataDir, Env: env, Config: in.cfg.AgentConfig,
@@ -498,13 +510,22 @@ func (m *Manager) checkSubagentHealth(ctx context.Context, rec domain.SessionRec
 	return err
 }
 
+// EndSubagent terminates one subagent and those below it.
+func (m *Manager) EndSubagent(ctx context.Context, id domain.SessionID) error {
+	_, err := m.Kill(ctx, id)
+	return err
+}
+
 // EndSubagents terminates the subagents id started, deepest first.
 func (m *Manager) EndSubagents(ctx context.Context, id domain.SessionID) error {
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil || !found {
 		return err
 	}
+	// A start either finishes before this list or sees the session ending.
+	m.subagentMu.Lock()
 	subagents, err := m.subagentsOf(ctx, rec)
+	m.subagentMu.Unlock()
 	if err != nil {
 		return err
 	}

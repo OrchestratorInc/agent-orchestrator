@@ -189,6 +189,19 @@ func TestSubagentRefusedInPlanModeOrWithoutARunningParent(t *testing.T) {
 		t.Fatalf("plan mode: err = %v", err)
 	}
 	st.conversations = nil
+	if err := m.beginKillOperation(context.Background(), parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {
+		t.Fatalf("parent being archived: err = %v", err)
+	}
+	m.endAgentOperation(parent.ID, agentOperationKill)
+	terminal := parent
+	terminal.Mode, terminal.Harness = domain.SessionModeTUI, domain.HarnessOpenCodeV2
+	st.sessions[parent.ID] = terminal
+	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {
+		t.Fatalf("terminal that cannot be woken: err = %v", err)
+	}
 	parent.IsTerminated = true
 	st.sessions[parent.ID] = parent
 	if _, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID)); !errors.Is(err, ErrSubagentInvalid) {

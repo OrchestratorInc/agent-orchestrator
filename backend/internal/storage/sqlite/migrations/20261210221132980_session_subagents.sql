@@ -47,16 +47,16 @@ CREATE INDEX idx_sessions_live_subagents ON sessions(parent_session_id) WHERE ki
 
 -- +goose Down
 -- +goose StatementBegin
-DROP INDEX idx_sessions_live_subagents;
-
-DELETE FROM reports WHERE project_id = '' OR length(note) > 1000;
-
 CREATE TEMP TABLE session_subagents_down_guard (
     subagents INTEGER CHECK (subagents = 0)
 );
 INSERT INTO session_subagents_down_guard
 SELECT COUNT(*) FROM sessions WHERE kind = 'subagent';
 DROP TABLE session_subagents_down_guard;
+
+DROP INDEX idx_sessions_live_subagents;
+
+DELETE FROM reports WHERE project_id = '' OR length(note) > 1000;
 
 PRAGMA writable_schema=ON;
 

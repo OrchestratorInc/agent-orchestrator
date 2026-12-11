@@ -3703,7 +3703,7 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 		return nil
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
-		m.logger.Warn("retire replacement: end subagents failed", "sessionID", id, "error", err)
+		return errors.Errorf("retire replacement %s: end subagents: %w", id, err)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)

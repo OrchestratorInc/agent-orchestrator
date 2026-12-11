@@ -73,4 +73,15 @@ func TestSubagentOwesAResultUntilItsNewestTurnIsReported(t *testing.T) {
 		t.Fatalf("claimed = %+v, %v, want a quiet report", claimed, err)
 	}
 	awaits(false)
+	// A branch that has no messages yet does not hide what came before it.
+	branch := domain.ConversationBranch{
+		ID: "branch-sub", ConversationID: "conv-sub", ProviderConversationID: "provider-branch", CreatedAt: histClock.Add(time.Hour),
+	}
+	if err := s.CreateAndActivateConversationBranch(ctx, sub.ID, branch, "gen-2", histClock.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	awaits(false)
+	if got, err := s.SubagentOutcomes(ctx, sub.ID); err != nil || len(got) != 2 {
+		t.Fatalf("outcomes on a new branch = %+v, %v, want both turns", got, err)
+	}
 }

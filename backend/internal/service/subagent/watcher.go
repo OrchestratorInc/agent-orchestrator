@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
@@ -43,6 +44,7 @@ type Chat interface {
 // Sessions ends subagents.
 type Sessions interface {
 	EndSubagents(context.Context, domain.SessionID) error
+	EndSubagent(context.Context, domain.SessionID) error
 }
 
 // Reports files a subagent's report.
@@ -347,29 +349,34 @@ func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	children := map[domain.SessionID][]domain.SessionID{}
+	children := map[domain.SessionID][]domain.SessionRecord{}
 	for _, session := range sessions {
 		if session.Kind == domain.KindSubagent && !session.IsTerminated {
-			children[session.ParentSessionID] = append(children[session.ParentSessionID], session.ID)
+			children[session.ParentSessionID] = append(children[session.ParentSessionID], session)
 		}
 	}
 	return w.stopBelow(ctx, id, children)
 }
 
-func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children map[domain.SessionID][]domain.SessionID) (bool, error) {
+func (w *Watcher) stopBelow(ctx context.Context, id domain.SessionID, children map[domain.SessionID][]domain.SessionRecord) (bool, error) {
 	var errs []error
 	running := false
 	for _, child := range children[id] {
-		below, err := w.stopBelow(ctx, child, children)
+		below, err := w.stopBelow(ctx, child.ID, children)
 		errs = append(errs, err)
 		w.mu.Lock()
-		w.stopped[child] = true
+		w.stopped[child.ID] = true
 		w.mu.Unlock()
-		err = w.chat.Interrupt(ctx, child)
+		if child.ProvisionState.IsProvisioning() {
+			err = w.sessions.EndSubagent(ctx, child.ID)
+		} else {
+			err = w.chat.Interrupt(ctx, child.ID)
+		}
 		if err != nil {
-			w.mu.Lock()
-			delete(w.stopped, child)
-			w.mu.Unlock()
+			w.takeStopped(child.ID)
+			if !errors.Is(err, chat.ErrNoActiveTurn) && !errors.Is(err, chat.ErrNoController) {
+				errs = append(errs, errors.Errorf("stop subagent %s: %w", child.ID, err))
+			}
 		}
 		running = running || below || err == nil
 	}

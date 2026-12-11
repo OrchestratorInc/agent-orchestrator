@@ -266,11 +266,11 @@ SELECT EXISTS (
                 WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')
                   AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
                       SELECT m.turn_id FROM conversations c
-                      JOIN conversation_messages m ON m.conversation_id = c.id AND m.branch_id = c.active_branch_id
+                      JOIN conversation_messages m ON m.conversation_id = c.id
                       JOIN conversation_turns t ON t.id = m.turn_id
                       WHERE c.session_id = child.id
                         AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND t.state <> 'cancelled'
-                      ORDER BY m.sequence DESC LIMIT 1
+                      GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
                   ))
             )
       )

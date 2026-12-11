@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
@@ -26,13 +27,16 @@ type fake struct {
 	ended       []domain.SessionID
 	interrupted []domain.SessionID
 	abandoned   []domain.SessionID
+	// interruptErr is what stopping a session that is not running answers.
+	interruptErr error
 }
 
 func newFake() *fake {
 	return &fake{
 		now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), sessions: map[domain.SessionID]domain.SessionRecord{},
 		outcomes: map[domain.SessionID][]domain.SubagentOutcome{}, awaits: map[domain.SessionID]bool{},
-		unsettled: map[domain.SessionID]bool{}, running: map[domain.SessionID]bool{}, filed: map[string]report.SubagentReport{},
+		interruptErr: chat.ErrNoActiveTurn,
+		unsettled:    map[domain.SessionID]bool{}, running: map[domain.SessionID]bool{}, filed: map[string]report.SubagentReport{},
 	}
 }
 
@@ -76,9 +80,14 @@ func (f *fake) ChatSettled(_ context.Context, id domain.SessionID) (bool, error)
 
 func (f *fake) Interrupt(_ context.Context, id domain.SessionID) error {
 	if !f.running[id] {
-		return errors.New("no turn in flight")
+		return f.interruptErr
 	}
 	f.interrupted = append(f.interrupted, id)
+	return nil
+}
+
+func (f *fake) EndSubagent(_ context.Context, id domain.SessionID) error {
+	f.ended = append(f.ended, id)
 	return nil
 }
 
@@ -250,6 +259,24 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	f.pass(w, 10*time.Second)
 	if !f.filed["subagent:t1"].Silent || f.filed["subagent:t2"].Silent {
 		t.Fatalf("filed = %+v, want only the stopped turn kept quiet", f.filed)
+	}
+}
+
+func TestStopTreeEndsAStartingSubagentAndNamesOneItCouldNotStop(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
+	f.add("stuck", "parent", domain.KindSubagent, domain.ActivityActive)
+	f.add("starting", "parent", domain.KindSubagent, domain.ActivityIdle)
+	starting := f.sessions["starting"]
+	starting.ProvisionState = domain.SessionProvisionProvisioning
+	f.sessions["starting"] = starting
+	f.interruptErr = errors.New("the agent did not answer")
+	running, err := f.watcher().StopTree(context.Background(), "parent")
+	if !running || !slices.Equal(f.ended, []domain.SessionID{"starting"}) {
+		t.Fatalf("running = %v ended = %v, want the starting subagent ended", running, f.ended)
+	}
+	if !errors.Is(err, f.interruptErr) {
+		t.Fatalf("err = %v, want the failed stop", err)
 	}
 }
 

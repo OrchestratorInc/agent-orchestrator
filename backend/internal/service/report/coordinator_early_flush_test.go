@@ -540,3 +540,19 @@ func TestCoordinatorHoldsASubagentsResultForItsParent(t *testing.T) {
 		t.Fatalf("interrupted %v: a failed subagent does not stop its parent's turn", got)
 	}
 }
+
+func TestCoordinatorHoldsASubagentsResultForAParentThatCannotTakeIt(t *testing.T) {
+	start := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	result := doneAt("done-a", "a", start, "first result")
+	result.TargetSessionID = "parent"
+
+	h := newEarlyFlushHarness(start)
+	h.delivery.submitErrFor = map[domain.SessionID]error{"parent": ErrReportDeliveryModeUnsupported}
+	h.store.setSessions(earlyOrchestrator(), earlyWorker("parent", domain.ActivityIdle, start), subagentOf("parent", "a", domain.ActivityIdle, start))
+	h.store.add(result)
+	h.now = start.Add(3 * domain.SubagentFlushDebounce)
+	h.run(t)
+	if got := h.delivery.submitted(); len(got) != 0 || h.store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("submissions = %#v report = %+v, want it held for the parent", got, h.store.reports[0])
+	}
+}

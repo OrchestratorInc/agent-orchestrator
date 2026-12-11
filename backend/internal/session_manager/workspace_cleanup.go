@@ -518,8 +518,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 			}
 		}
 	}
-	subagents, err := m.subagentsOf(ctx, rec)
-	if err != nil {
+	if err := m.deleteSubagents(ctx, rec, cleanup); err != nil {
 		return errors.Errorf("delete %s: %w", id, err)
 	}
 	deleted, err := deleter.DeleteTerminatedSession(ctx, id)
@@ -535,9 +534,20 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
 	m.cleanupChatHost(ctx, id)
+	return nil
+}
+
+func (m *Manager) deleteSubagents(ctx context.Context, rec domain.SessionRecord, cleanup bool) error {
+	if err := m.EndSubagents(ctx, rec.ID); err != nil {
+		return err
+	}
+	subagents, err := m.subagentsOf(ctx, rec)
+	if err != nil {
+		return err
+	}
 	for _, subagent := range subagents {
 		if err := m.DeleteSession(ctx, subagent.ID, cleanup); err != nil {
-			m.logger.Warn("delete: subagent kept", "sessionID", subagent.ID, "error", err)
+			return err
 		}
 	}
 	return nil

@@ -428,6 +428,9 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	}
 	err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey())
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
+		if batch.fromSubagent() {
+			return c.awaitRecipient(ctx, lane, batch)
+		}
 		orchestrator, found, lookupErr := c.activeOrchestrator(ctx, lane.ProjectID)
 		switch {
 		case lookupErr != nil:
