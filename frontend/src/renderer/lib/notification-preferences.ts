@@ -17,7 +17,7 @@ import type { NotificationFilters } from "../../shared/ui-locale";
  * get a kind: a switch that gates nothing would read as broken.
  */
 export const NOTIFICATION_KINDS = [
-	{ id: "needs_input", types: ["needs_input"] },
+	{ id: "needs_input", types: ["needs_input", "browser_approval"] },
 	{ id: "agent_completed", types: ["agent_completed"] },
 	{ id: "agent_failed", types: ["agent_failed"] },
 	{ id: "pr_opened", types: ["pr_opened"] },

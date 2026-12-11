@@ -2602,7 +2602,7 @@
 	"settings.notifications.thisComputer": "Este computador",
 	"settings.notifications.cloud": "Nuvem",
 	"settings.notifications.kind.needsInput": "O agente precisa de você",
-	"settings.notifications.kind.needsInput.description": "Um agente está esperando sua resposta.",
+	"settings.notifications.kind.needsInput.description": "Um agente está esperando sua resposta ou aprovação.",
 	"settings.notifications.kind.agentCompleted": "Agente concluído",
 	"settings.notifications.kind.agentCompleted.description": "Um agente na nuvem concluiu o trabalho.",
 	"settings.notifications.kind.agentFailed": "Agente parou com erro",

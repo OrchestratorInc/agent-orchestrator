@@ -81,7 +81,7 @@ export function SharedWithYouNotifier() {
 			// A link the person opened themselves isn't news to them; only a
 			// share someone else made (directly or through a team) is announced.
 			// While this device's notifications, or its Cloud machine, are off
-			// (Settings > General), a share is only remembered: it is not announced
+			// (Settings > Notifications), a share is only remembered: it is not announced
 			// then or later, as an OS alert missed while off is not replayed.
 			const device = useNotificationPreferencesStore.getState();
 			const quiet = !device.loaded || !isSourceAllowed(device, "cloud");

@@ -2549,7 +2549,7 @@
 	"settings.notifications.thisComputer": "이 컴퓨터",
 	"settings.notifications.cloud": "클라우드",
 	"settings.notifications.kind.needsInput": "에이전트가 입력을 기다림",
-	"settings.notifications.kind.needsInput.description": "에이전트가 입력을 기다리고 있습니다.",
+	"settings.notifications.kind.needsInput.description": "에이전트가 입력이나 승인을 기다리고 있습니다.",
 	"settings.notifications.kind.agentCompleted": "에이전트 완료",
 	"settings.notifications.kind.agentCompleted.description": "클라우드 에이전트가 작업을 완료했습니다.",
 	"settings.notifications.kind.agentFailed": "에이전트가 오류로 중지됨",

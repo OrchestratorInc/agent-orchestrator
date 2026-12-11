@@ -90,7 +90,7 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
-/** This device's notification settings (Settings > General), not the Cloud mention switches. */
+/** This device's notification settings (Settings > Notifications), not the Cloud mention switches. */
 function useDeliveryPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
@@ -998,7 +998,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
 						<Button
-							disabled={nothingToClear || localLoading || clearingAll || clearAll.isPending}
+							disabled={!preferencesLoaded || !preferences.enabled || nothingToClear || localLoading || clearingAll || clearAll.isPending}
 							onClick={handleClearAll}
 							size="sm"
 							type="button"

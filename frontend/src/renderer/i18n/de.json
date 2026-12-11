@@ -2549,7 +2549,7 @@
 	"settings.notifications.thisComputer": "Dieser Computer",
 	"settings.notifications.cloud": "Cloud",
 	"settings.notifications.kind.needsInput": "Agent braucht dich",
-	"settings.notifications.kind.needsInput.description": "Ein Agent wartet auf deine Eingabe.",
+	"settings.notifications.kind.needsInput.description": "Ein Agent wartet auf deine Eingabe oder Freigabe.",
 	"settings.notifications.kind.agentCompleted": "Agent fertig",
 	"settings.notifications.kind.agentCompleted.description": "Ein Cloud-Agent hat seine Arbeit abgeschlossen.",
 	"settings.notifications.kind.agentFailed": "Agent mit Fehler gestoppt",

@@ -133,7 +133,7 @@ export function CloudMentionRuntime() {
 		if (event.kind === "notification_created") void prefetchMentionedSession(queryClient, client, baseUrl, target);
 		if (!shouldAlertCloudNotification(event, preferencesRef.current ?? DEFAULT_NOTIFICATION_PREFERENCES)) return;
 		const row = event.notification;
-		// This device's Notifications switch and Cloud machine (Settings > General)
+		// This device's Notifications switch and Cloud machine (Settings > Notifications)
 		// apply as they do to every other Cloud row; nothing alerts before they load.
 		const device = useNotificationPreferencesStore.getState();
 		if (!device.loaded || !isNotificationAllowed(device, row.type, "cloud")) return;

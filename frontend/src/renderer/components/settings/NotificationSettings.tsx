@@ -239,7 +239,7 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 					type="button"
 					variant="quiet"
 					size="none"
-					className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-3.5"
+					className="-ml-1 h-6 gap-1 self-start px-1 text-control [&_svg]:size-icon-sm"
 					onClick={onBack}
 					data-manage-notifications-back=""
 				>

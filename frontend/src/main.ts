@@ -316,6 +316,7 @@ import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants
 import { watchSettingsWindow } from "./main/settings-window-watch";
 import {
 	alreadyLooking,
+	allowedWhileNotificationsOff,
 	createTaggedToasts,
 	dockBounceType,
 	playsOwnSound,
@@ -4816,7 +4817,7 @@ ipcMain.handle(
 	"notifications:show",
 	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
 		const none: NotificationShowResult = { toasted: false, heldOut: false };
-		if (!notification.id || !mainWindow || !notificationsEnabled) return none;
+		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
 		// A cloud mention or aside reply about a session not on screen alerts

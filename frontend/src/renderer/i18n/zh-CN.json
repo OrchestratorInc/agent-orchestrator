@@ -2531,7 +2531,7 @@
 	"settings.notifications.thisComputer": "这台电脑",
 	"settings.notifications.cloud": "云端",
 	"settings.notifications.kind.needsInput": "智能体需要你",
-	"settings.notifications.kind.needsInput.description": "有智能体正在等待你的输入。",
+	"settings.notifications.kind.needsInput.description": "有智能体正在等待你的输入或批准。",
 	"settings.notifications.kind.agentCompleted": "智能体已完成",
 	"settings.notifications.kind.agentCompleted.description": "云端智能体已完成工作。",
 	"settings.notifications.kind.agentFailed": "智能体因错误停止",

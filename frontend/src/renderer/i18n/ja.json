@@ -2549,7 +2549,7 @@
 	"settings.notifications.thisComputer": "このコンピューター",
 	"settings.notifications.cloud": "クラウド",
 	"settings.notifications.kind.needsInput": "エージェントが入力を待っています",
-	"settings.notifications.kind.needsInput.description": "エージェントがあなたの入力を待っています。",
+	"settings.notifications.kind.needsInput.description": "エージェントがあなたの入力または承認を待っています。",
 	"settings.notifications.kind.agentCompleted": "エージェントが完了",
 	"settings.notifications.kind.agentCompleted.description": "クラウドのエージェントが作業を完了しました。",
 	"settings.notifications.kind.agentFailed": "エージェントがエラーで停止",

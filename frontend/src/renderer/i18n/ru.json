@@ -3052,7 +3052,7 @@
 	"settings.notifications.thisComputer": "Этот компьютер",
 	"settings.notifications.cloud": "Облако",
 	"settings.notifications.kind.needsInput": "Агенту нужны вы",
-	"settings.notifications.kind.needsInput.description": "Агент ждёт вашего ответа.",
+	"settings.notifications.kind.needsInput.description": "Агент ждёт вашего ответа или подтверждения.",
 	"settings.notifications.kind.agentCompleted": "Агент завершил работу",
 	"settings.notifications.kind.agentCompleted.description": "Облачный агент завершил свою работу.",
 	"settings.notifications.kind.agentFailed": "Агент остановился с ошибкой",

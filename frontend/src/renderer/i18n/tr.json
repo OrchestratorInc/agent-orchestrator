@@ -3005,7 +3005,7 @@
 	"settings.notifications.thisComputer": "Bu bilgisayar",
 	"settings.notifications.cloud": "Bulut",
 	"settings.notifications.kind.needsInput": "Ajan sana ihtiyaç duyuyor",
-	"settings.notifications.kind.needsInput.description": "Bir ajan girdini bekliyor.",
+	"settings.notifications.kind.needsInput.description": "Bir ajan girdini veya onayını bekliyor.",
 	"settings.notifications.kind.agentCompleted": "Ajan bitirdi",
 	"settings.notifications.kind.agentCompleted.description": "Bir bulut ajanı işini tamamladı.",
 	"settings.notifications.kind.agentFailed": "Ajan hatayla durdu",

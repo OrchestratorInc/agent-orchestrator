@@ -1287,6 +1287,7 @@ describe("NotificationCenter with notification preferences", () => {
 		await screen.findByRole("dialog", { name: "Notifications" });
 		expect(screen.getByText("Notifications are off. Turn them on in Settings › Notifications.")).toBeInTheDocument();
 		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 		expect(markAllMock).not.toHaveBeenCalled();
 		expect(cloudMarkReadMock).not.toHaveBeenCalled();
 	});

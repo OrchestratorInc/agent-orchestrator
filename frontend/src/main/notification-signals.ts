@@ -65,6 +65,14 @@ export function showsWhileLooking(type: string | undefined): boolean {
 }
 
 /**
+ * Whether a notification may alert at all. The Notifications switch silences
+ * everything except a safety notice such as another computer using this one.
+ */
+export function allowedWhileNotificationsOff(type: string | undefined, notificationsEnabled: boolean): boolean {
+	return notificationsEnabled || showsWhileLooking(type);
+}
+
+/**
  * Whether to fire an OS toast. Deliberately independent of the type list: every
  * backend notification type gets a toast, so adding a new type in
  * `notification.go` can never silently drop its toast (the bug this replaced).
