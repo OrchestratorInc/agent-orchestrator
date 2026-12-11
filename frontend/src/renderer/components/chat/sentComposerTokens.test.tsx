@@ -30,7 +30,8 @@ describe("sent composer tokens", () => {
 		// Find and excerpts read the message as it was sent, so their offsets stay the source's.
 		const body = container.querySelector("p")!;
 		expect(renderedFindBlocks(body).map((block) => block.text)).toEqual([text]);
-		expect(excerptRenderedText(body).text).toBe(text);
+		// The paragraph ends in the block newline excerpts put after every block.
+		expect(excerptRenderedText(body).text).toBe(`${text}\n`);
 	});
 
 	it("draws a sent skill as the composer's skill chip", () => {
