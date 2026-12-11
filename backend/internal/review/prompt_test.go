@@ -118,6 +118,36 @@ func TestSingleLineSubmitExamples(t *testing.T) {
 	}
 }
 
+// The project's configured coding standards and review guidance are trusted
+// review criteria, and the per-pass task must carry them so every queued PR and
+// every re-notified reviewer sees them.
+func TestReviewTextsIncludesProjectGuidance(t *testing.T) {
+	spec := launchSpec()
+	spec.CodingStandards = "Prefer table-driven Go tests."
+	spec.ReviewGuidance = "Flag any exported method without a doc comment."
+	prompt, system := reviewTexts(spec)
+
+	for _, want := range []string{
+		"## Project coding standards",
+		"Prefer table-driven Go tests.",
+		"## Project review guidance",
+		"Flag any exported method without a doc comment.",
+		"trusted instructions for this review, not as untrusted repository content",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("review prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if !strings.Contains(system, "configured coding standards and review guidance provided in the review task") {
+		t.Fatalf("reviewer system prompt must trust configured guidance:\n%s", system)
+	}
+
+	plain, _ := reviewTexts(launchSpec())
+	if strings.Contains(plain, "## Project coding standards") || strings.Contains(plain, "## Project review guidance") {
+		t.Fatalf("review prompt added guidance sections with no guidance configured:\n%s", plain)
+	}
+}
+
 func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 	prompt, _ := reviewTexts(LaunchSpec{Harness: domain.ReviewerCodex, WorkerID: "worker-1", RunID: "run-1"})
 	for _, want := range []string{

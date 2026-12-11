@@ -744,6 +744,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
+	guidance, err := e.reviewGuidance(ctx, worker.ProjectID)
+	if err != nil {
+		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, errors.Errorf("review guidance: %w", err))
+	}
 	if !freshReviewer && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
@@ -801,7 +805,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, launchAgentSessionID, launchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, launchAgentSessionID, launchID, guidance)
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
@@ -824,7 +828,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err := e.markRunsLaunching(ctx, created, reviewRow.ReviewerLaunchID); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, guidance)
 		launchSpec.InterfaceMode = selectedMode
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("notify reviewer: %w", err))
@@ -879,7 +883,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		previousStopped = true
 		if deferInitialMessage {
-			launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
+			launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID, guidance)
 			launchSpec.InterfaceMode = selectedMode
 			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("notify replacement reviewer: %w", err))
@@ -1571,6 +1575,7 @@ func reviewLaunchSpec(
 	index int,
 	agentSessionID string,
 	launchID string,
+	guidance reviewGuidance,
 ) LaunchSpec {
 	return LaunchSpec{
 		RunID:           run.ID,
@@ -1583,6 +1588,8 @@ func reviewLaunchSpec(
 		AgentConfig:     config,
 		WorkspacePath:   worker.Metadata.WorkspacePath,
 		AgentSessionID:  agentSessionID,
+		CodingStandards: guidance.CodingStandards,
+		ReviewGuidance:  guidance.ReviewGuidance,
 		PreviousRuns:    nil,
 		PRURL:           run.PRURL,
 		TargetSHA:       run.TargetSHA,
@@ -2178,6 +2185,19 @@ func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string
 		return nil, err
 	}
 	return project.Config.Env, nil
+}
+
+// reviewGuidance resolves the project's configured coding standards and review
+// guidance for the native reviewer.
+func (e *Engine) reviewGuidance(ctx stdctx.Context, id domain.ProjectID) (reviewGuidance, error) {
+	if e.projects == nil {
+		return reviewGuidance{}, nil
+	}
+	project, ok, err := e.projects.GetProject(ctx, string(id))
+	if err != nil || !ok {
+		return reviewGuidance{}, err
+	}
+	return loadReviewGuidance(project.Path, project.Config)
 }
 
 func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, handleID, agentSessionID, reviewerLaunchID string, activityState domain.ActivityState, now time.Time) (domain.Review, error) {

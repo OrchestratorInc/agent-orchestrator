@@ -53,6 +53,20 @@ type ProjectConfig struct {
 	// are appended to OrchestratorRules for orchestrator sessions.
 	OrchestratorRulesFile string `json:"orchestratorRulesFile,omitempty"`
 
+	// CodingStandards are project-specific coding standards the native reviewer
+	// applies when judging a change.
+	CodingStandards string `json:"codingStandards,omitempty"`
+	// CodingStandardsFile is a repo-relative Markdown/text file whose contents
+	// are appended to CodingStandards for the native reviewer.
+	CodingStandardsFile string `json:"codingStandardsFile,omitempty"`
+	// ReviewGuidance are project-specific review instructions for the native
+	// reviewer: what to inspect, how to prioritize findings, and how to phrase
+	// required changes.
+	ReviewGuidance string `json:"reviewGuidance,omitempty"`
+	// ReviewGuidanceFile is a repo-relative Markdown/text file whose contents
+	// are appended to ReviewGuidance for the native reviewer.
+	ReviewGuidanceFile string `json:"reviewGuidanceFile,omitempty"`
+
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
 	// Worker and Orchestrator are role-specific harness/agent-config overrides.
@@ -307,6 +321,12 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
 		return errors.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
+	}
+	if err := validateRepoRelative(c.CodingStandardsFile); err != nil {
+		return errors.Errorf("codingStandardsFile %q: %w", c.CodingStandardsFile, err)
+	}
+	if err := validateRepoRelative(c.ReviewGuidanceFile); err != nil {
+		return errors.Errorf("reviewGuidanceFile %q: %w", c.ReviewGuidanceFile, err)
 	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {

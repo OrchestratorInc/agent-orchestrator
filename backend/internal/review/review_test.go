@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -414,10 +416,13 @@ func (f fakePRs) ListPRsBySession(_ context.Context, _ domain.SessionID) ([]doma
 	return f.prs, nil
 }
 
-type fakeProjects struct{ cfg domain.ProjectConfig }
+type fakeProjects struct {
+	cfg  domain.ProjectConfig
+	path string
+}
 
 func (f fakeProjects) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
-	return domain.ProjectRecord{ID: id, Config: f.cfg}, true, nil
+	return domain.ProjectRecord{ID: id, Path: f.path, Config: f.cfg}, true, nil
 }
 
 type chatReviewAdapter struct{}
@@ -3812,5 +3817,72 @@ func TestFailedReviewLaunchKeepsArchivedReviewerHidden(t *testing.T) {
 				t.Fatalf("failed trigger reopened archive: %+v, %v", saved, err)
 			}
 		})
+	}
+}
+
+func TestTriggerLoadsProjectReviewGuidance(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "standards.md"), []byte("Always wrap errors."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "review.md"), []byte("Call out missing migration tests."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projects := fakeProjects{path: dir, cfg: domain.ProjectConfig{
+		CodingStandards:     "Prefer table tests.",
+		CodingStandardsFile: "standards.md",
+		ReviewGuidanceFile:  "review.md",
+	}}
+	launcher := &fakeLauncher{handle: "pane"}
+	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), projects, launcher)
+	if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAgent}); err != nil {
+		t.Fatalf("TriggerWithOptions: %v", err)
+	}
+	spec := launcher.gotSpec
+	for _, want := range []string{"Prefer table tests.", "Always wrap errors."} {
+		if !strings.Contains(spec.CodingStandards, want) {
+			t.Fatalf("coding standards = %q, want %q", spec.CodingStandards, want)
+		}
+	}
+	if !strings.Contains(spec.ReviewGuidance, "Call out missing migration tests.") {
+		t.Fatalf("review guidance = %q, want the file contents", spec.ReviewGuidance)
+	}
+}
+
+func TestLoadReviewGuidanceRejectsEscapingPaths(t *testing.T) {
+	if _, err := loadReviewGuidance(t.TempDir(), domain.ProjectConfig{CodingStandardsFile: "../escape.md"}); err == nil {
+		t.Fatal("expected a guidance path outside the project root to fail")
+	}
+}
+
+func TestLoadReviewGuidanceRejectsExternalSymlink(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "external.md")
+	if err := os.WriteFile(target, []byte("external rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "standards.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := loadReviewGuidance(dir, domain.ProjectConfig{CodingStandardsFile: "standards.md"}); err == nil {
+		t.Fatal("expected a guidance path that symlinks outside the project root to fail")
+	}
+}
+
+func TestLoadReviewGuidanceAllowsInternalSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "rules.md")
+	if err := os.WriteFile(target, []byte("internal rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "standards.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	got, err := loadReviewGuidance(dir, domain.ProjectConfig{CodingStandardsFile: "standards.md"})
+	if err != nil {
+		t.Fatalf("internal symlink rejected: %v", err)
+	}
+	if !strings.Contains(got.CodingStandards, "internal rules") {
+		t.Fatalf("coding standards = %q, want the linked file contents", got.CodingStandards)
 	}
 }
