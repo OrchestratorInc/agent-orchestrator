@@ -135,6 +135,12 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
   clientForHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
 }));
 
+const pullRequestListRow = (n: number) => {
+  const row = screen.getAllByTestId("pull-request-list-row").find((element) => element.textContent?.includes(`#${n}`));
+  if (!row) throw new Error(`no pull request row for #${n}`);
+  return row;
+};
+
 const pr = (
   n: number,
   state: PRState,
@@ -1029,11 +1035,13 @@ describe("SessionInspector PR section", () => {
     );
   };
   // The PR's own tab, where its conversation lives.
-  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}) => {
+  // gets answers a test's own reads ahead of the defaults, from the first
+  // render on: the pane reads its PR's files as soon as it shows the PR.
+  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}, gets?: (path: string) => unknown) => {
     const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+    getMock.mockImplementation(async (path: string) => gets?.(path) ?? (path === "/api/v1/sessions/{sessionId}/pr"
       ? { data: { prs: [summary], linkedPrs: [] } }
-      : respond(path));
+      : respond(path)));
     return renderWithQuery(
       <PRTabPane session={session([pr(summary.number, summary.state, { url: summary.url })])} url={summary.url} {...props} />,
       undefined,
@@ -1084,6 +1092,8 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
     expect(side.getAllByText("Not available for this pull request yet.")).toHaveLength(2);
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+    // A Cloud session's files are read elsewhere, so its PR has no Files tab.
+    expect(pane.queryByRole("tab", { name: /^Files/ })).not.toBeInTheDocument();
     // The local daemon has no details to read for a Cloud PR.
     expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
   });
@@ -1144,6 +1154,89 @@ describe("SessionInspector PR section", () => {
     await waitFor(() => expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
       ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
     ]));
+  });
+
+  // The right sidebar has no Files panel by default, so the PR carries its own
+  // changed files, as a provider's Files tab does. They are read while the PR
+  // is on screen, straight from the PR: never the worktree's manifest or branch
+  // list, which the PR doesn't need and which would only hold the tab up.
+  it("offers the PR's changed files as a tab, read before it is opened", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3, headSha: "sha-7" }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+      ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: "sha-7", baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined }
+      : undefined);
+    const reads = (wanted: string) => getMock.mock.calls.filter(([path]) => path === wanted);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    const files = pane.getByRole("tab", { name: /^Files/ });
+    expect(files).toHaveTextContent("3");
+    expect(pane.getByTestId("pr-tab-side")).toBeInTheDocument();
+    await waitFor(() => expect(reads("/api/v1/sessions/{sessionId}/workspace/history").map(([, options]) => (options as { params: { query?: unknown } }).params.query))
+      .toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
+    const manifestReads = reads("/api/v1/sessions/{sessionId}/workspace/manifest").length;
+
+    await userEvent.click(files);
+
+    expect(files).toHaveAttribute("aria-selected", "true");
+    // The files take the whole width.
+    expect(pane.queryByTestId("pr-tab-side")).not.toBeInTheDocument();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(reads("/api/v1/sessions/{sessionId}/workspace/manifest")).toHaveLength(manifestReads);
+    expect(reads("/api/v1/sessions/{sessionId}/workspace/branches")).toHaveLength(0);
+    expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
+  });
+
+  // An older daemon ignores the PR and reads the worktree's history, which
+  // would show the session's own changes under the PR's name.
+  it("says so when the daemon can't read the PR's files", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", changedFiles: 3 }), {}, (path) => path === "/api/v1/sessions/{sessionId}/workspace/history"
+      ? { data: { sessionId: "sess-1", commits: [], commitsTruncated: false }, error: undefined }
+      : undefined);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+
+    await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
+
+    expect(await pane.findByText("This pull request's files can't be read here.")).toBeInTheDocument();
+  });
+
+  // Even with the PR's branch checked out here: a branch reads against the
+  // default branch (a stacked PR would show its parent's changes) and may hold
+  // unpushed commits, so the tab stays on the PR's own range.
+  it("reads the PR's own commits in its Files tab, not a local branch that carries it", async () => {
+    let current = prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "sha-7" });
+    const { queryClient } = servePRTab(current, {}, (path) => {
+      if (path === "/api/v1/sessions/{sessionId}/pr") return { data: { prs: [current], linkedPrs: [] } };
+      if (path === "/api/v1/sessions/{sessionId}/workspace/branches") {
+        return { data: { sessionId: "sess-1", supported: true, truncated: false, branches: [
+          { kind: "local", name: "feat/7", checkedOut: true, isDefault: false, tipSha: "sha-7", prNumber: 7, prUrl: "https://example.com/pr/7" },
+        ] }, error: undefined };
+      }
+      // A read that succeeds, so a retry can't pass for a fresh read below.
+      if (path === "/api/v1/sessions/{sessionId}/workspace/history") {
+        return { data: { sessionId: "sess-1", commits: [], commitsTruncated: false, view: { kind: "pull_request", name: "feat/7", tipSha: current.headSha, baseSha: "base-7", baseRef: "main", rangeMode: "since_base" } }, error: undefined };
+      }
+      return undefined;
+    });
+    const historyQueries = () => getMock.mock.calls
+      .filter(([path]) => path === "/api/v1/sessions/{sessionId}/workspace/history")
+      .map(([, options]) => (options as { params: { query?: unknown } }).params.query);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+
+    await userEvent.click(pane.getByRole("tab", { name: /^Files/ }));
+
+    await waitFor(() => expect(historyQueries()).toContainEqual({ prNumber: 7, sourceUrl: "https://example.com/pr/7" }));
+    // Give a move to the local branch the chance to happen; it must not.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
+    expect(pane.queryByText("This pull request's files can't be read here.")).not.toBeInTheDocument();
+
+    // A push to the PR moves its head: its history is read again, still as the PR.
+    // The first read succeeded, so nothing retries it, and the open tab shares
+    // the prefetch's read: the second read is the head's.
+    const prReads = () => historyQueries().filter((query) => (query as { prNumber?: number } | undefined)?.prNumber === 7).length;
+    expect(prReads()).toBe(1);
+    current = { ...current, headSha: "sha-7-pushed" };
+    act(() => seedPRSummaries(queryClient, [current]));
+    await waitFor(() => expect(prReads()).toBe(2));
+    expect(historyQueries()).not.toContainEqual(expect.objectContaining({ branch: expect.anything() }));
   });
 
   it("states the PR's own commit count in its tab's header, once read", async () => {
@@ -1530,7 +1623,7 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     expect(pane.getByRole("heading", { level: 2 })).toHaveTextContent(summary.title);
     expect(pane.getByText(/#7$/)).toBeInTheDocument();
-    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4"]);
+    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4", "Files2"]);
     expect(pane.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     const panel = (text: HTMLElement) => text.closest("[role='tabpanel']");
     expect(panel(pane.getByText("Adds the search box."))).toHaveAttribute("data-state", "active");
@@ -1656,11 +1749,11 @@ describe("SessionInspector PR section", () => {
     it("marks the provider link with the GitHub logo only on a GitHub PR", async () => {
       const { unmount } = serveStack({});
       const github = await screen.findByRole("link", { name: "Open on GitHub" });
-      expect(github.querySelector(".lucide-arrow-up-right")).toBeNull();
+      expect(github.querySelector(".icon-arrow-up-right")).toBeNull();
       unmount();
 
       serveStack({}, { provider: "gitlab" });
-      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".lucide-arrow-up-right")).not.toBeNull();
+      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".icon-arrow-up-right")).not.toBeNull();
     });
 
     it("shows no stack for a GitLab PR, or ask for one", async () => {
@@ -1831,55 +1924,73 @@ describe("SessionInspector PR section", () => {
     expect(side.getByText("linus")).toBeInTheDocument();
     expect(side.getByText("grace")).toBeInTheDocument();
     expect(side.queryByText("ada")).not.toBeInTheDocument();
-    // Each check by name, failures first.
-    expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
     expect(side.getByText("Merge conflict")).toBeInTheDocument();
   });
 
-  it("names a PR's checks in the side column, failures first, and opens the rest in place", async () => {
+  it("draws a PR's checks as one bar and names only the failing ones", async () => {
     const names = ["a", "b", "c", "d", "e", "f", "g"];
-    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }] } });
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }, { name: "y", status: "in_progress" as const }, { name: "docs", status: "skipped" as const }] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    const rows = () => within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem");
-    expect(rows()[0]).toHaveTextContent("z");
-    expect(rows()).toHaveLength(6);
-    // The rest open here, not on the provider's site.
-    const more = side.getByRole("button", { name: "+2 more" });
-    expect(more).toHaveAttribute("aria-expanded", "false");
-    expect(side.queryByRole("link", { name: /more/ })).not.toBeInTheDocument();
-    await userEvent.click(more);
-    expect(rows().map((row) => row.textContent?.replace(/(passed|failed)$/, ""))).toEqual(["z", ...names]);
-    const fewer = side.getByRole("button", { name: "Show fewer" });
-    expect(fewer).toHaveAttribute("aria-expanded", "true");
-    expect(fewer).toHaveAttribute("aria-controls", side.getByRole("list", { name: "Checks" }).id);
-    await userEvent.click(fewer);
-    expect(rows()).toHaveLength(6);
-    // A failing PR's figure still counts every check, shown or not.
-    expect(side.getByRole("img", { name: "7 of 8 passed" })).toHaveTextContent("7/8");
+    const bar = side.getByRole("progressbar", { name: "Checks" });
+    expect(bar).toHaveAttribute("aria-valuenow", "7");
+    expect(bar).toHaveAttribute("aria-valuemax", "9");
+    expect(bar).toHaveAttribute("aria-valuetext", "7 of 9 passed");
+    expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("1 failing · 1 running · 7 passed");
+    expect(side.getByRole("img", { name: "7 of 9 passed" })).toHaveTextContent("7/9");
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["zfailed"]);
+    expect(side.queryByText("a")).not.toBeInTheDocument();
+    expect(side.queryByRole("button", { name: /more/ })).not.toBeInTheDocument();
   });
 
-  it("lists all thirty checks of a long run once opened", async () => {
-    const checks = Array.from({ length: 30 }, (_, index) => ({ name: `job-${String(index).padStart(2, "0")}`, status: index === 4 ? "failed" as const : "passed" as const }));
-    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+  it("names the first eight failures, then links the rest to the provider's checks page", async () => {
+    const checks = Array.from({ length: 10 }, (_, index) => ({ name: `job-${index}`, status: "failed" as const }));
+    servePRTab({ ...conversationPR(), url: "https://github.com/acme/repo/pull/7", ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    await userEvent.click(side.getByRole("button", { name: "+24 more" }));
-    const rows = within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem");
-    expect(rows).toHaveLength(30);
-    expect(rows[0]).toHaveTextContent("job-04");
+    const list = within(side.getByRole("list", { name: "Failing" }));
+    expect(list.getAllByRole("listitem")).toHaveLength(9);
+    expect(list.getByRole("link", { name: "+2 more" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7/checks");
+  });
+
+  it("names every failure when the provider has no checks page to link to", async () => {
+    const checks = Array.from({ length: 10 }, (_, index) => ({ name: `job-${index}`, status: "failed" as const }));
+    const gitlab = "https://gitlab.com/acme/repo/-/merge_requests/7";
+    const base = conversationPR();
+    servePRTab({ ...base, url: gitlab, htmlUrl: gitlab, provider: "gitlab", mergeability: { ...base.mergeability, prUrl: gitlab }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")).toHaveLength(10);
+    expect(side.queryByText("+2 more")).not.toBeInTheDocument();
+  });
+
+  it("names a cancelled run with its link, and leaves it out of the bar", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "deploy", status: "cancelled", url: "https://github.com/acme/repo/runs/3" }] } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(side.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuemax", "1");
+    const list = within(side.getByRole("list", { name: "Failing" }));
+    expect(list.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["deployskipped"]);
+    expect(list.getByRole("link", { name: "deploy" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/3");
+  });
+
+  it("draws a green run with no list under it", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "unit", status: "passed" }] } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(side.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuenow", "2");
+    expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("2 passed");
+    expect(side.queryByRole("list", { name: "Failing" })).not.toBeInTheDocument();
   });
 
   it("keeps two checks that share a name, each with its own run", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [
-        { name: "build", status: "passed", url: "https://github.com/acme/repo/runs/2" },
+        { name: "build", status: "failed", url: "https://github.com/acme/repo/runs/2" },
         { name: "build", status: "failed", url: "https://github.com/acme/repo/runs/1" },
         { name: "lint", status: "passed" },
       ] } });
-      const list = within(within(await screen.findByTestId("pr-tab-side")).getByRole("list", { name: "Checks" }));
+      const list = within(within(await screen.findByTestId("pr-tab-side")).getByRole("list", { name: "Failing" }));
       const builds = list.getAllByRole("link", { name: "build" });
       expect(builds.map((link) => link.getAttribute("href"))).toEqual(["https://github.com/acme/repo/runs/1", "https://github.com/acme/repo/runs/2"]);
-      expect(list.getAllByRole("listitem")).toHaveLength(3);
+      expect(list.getAllByRole("listitem")).toHaveLength(2);
       expect(errors.mock.calls.flat().join("\n")).not.toMatch(/same key/);
     } finally {
       errors.mockRestore();
@@ -1894,23 +2005,22 @@ describe("SessionInspector PR section", () => {
     })], { cloud: { orgId: "org-1" } });
     renderWithQuery(<PRTabPane session={cloud} url="https://example.com/pr/7" />);
     const side = within(await screen.findByTestId("pr-tab-side"));
-    expect(within(side.getByRole("list", { name: "Checks" })).getByRole("link", { name: "lint" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
+    expect(within(side.getByRole("list", { name: "Failing" })).getByRole("link", { name: "lint" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
     expect(side.getByTestId("pr-tab-checks-failing-only")).toHaveTextContent("Only failing checks are listed for this PR.");
-    // A pass count from the failures alone would be wrong.
     expect(side.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
+    expect(side.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("keeps a focused check link focused when a refresh reorders the checks", async () => {
     const run = (name: string, status: "passed" | "failed" | "in_progress") => ({ name, status, url: `https://github.com/acme/repo/runs/${name}` });
-    const before = { ...conversationPR(), ci: { autoInjectCI: true, state: "pending" as const, failingChecks: [], checks: [run("build", "in_progress"), run("lint", "passed"), run("unit", "passed")] } };
+    const before = { ...conversationPR(), ci: { autoInjectCI: true, state: "failing" as const, failingChecks: [], checks: [run("build", "in_progress"), run("lint", "failed"), run("unit", "passed")] } };
     const { queryClient } = servePRTab(before);
     const side = within(await screen.findByTestId("pr-tab-side"));
     const lint = side.getByRole("link", { name: "lint" });
     lint.focus();
     expect(lint).toHaveFocus();
-    // build finishes and fails: it stays first, and a new failure ahead of lint shifts it down a row.
-    act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "passed"), run("unit", "passed")] } }]));
-    await waitFor(() => expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
+    act(() => seedPRSummaries(queryClient, [{ ...before, ci: { ...before.ci, state: "failing", checks: [run("build", "failed"), run("e2e", "failed"), run("lint", "failed"), run("unit", "passed")] } }]));
+    await waitFor(() => expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem")[1]).toHaveTextContent("e2e"));
     // The same link element is still there and still focused, not remounted.
     expect(side.getByRole("link", { name: "lint" })).toBe(lint);
     expect(lint).toHaveFocus();
@@ -1920,7 +2030,7 @@ describe("SessionInspector PR section", () => {
   it("names a cancelled run when CI is unknown and only the failures are listed", async () => {
     servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "unknown", failingChecks: [{ name: "e2e", status: "cancelled", conclusion: "cancelled", url: "https://github.com/acme/repo/runs/9" }], checks: [] } });
     const side = within(await screen.findByTestId("pr-tab-side"));
-    expect(within(side.getByRole("list", { name: "Checks" })).getByRole("link", { name: "e2e" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/9");
+    expect(within(side.getByRole("list", { name: "Failing" })).getByRole("link", { name: "e2e" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/9");
     expect(side.getByTestId("pr-tab-checks-failing-only")).toBeInTheDocument();
     expect(side.queryByText("No checks reported")).not.toBeInTheDocument();
   });
@@ -6734,7 +6844,54 @@ describe("SessionInspector Cloud reviews", () => {
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitemradio", { name: /^Cursor/ })).not.toBeInTheDocument();
   });
-  it("installs a missing cloud reviewer harness before selecting it", async () => {
+  it("selects Agy as a Cloud reviewer and reads the saved selection back", async () => {
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code", "agy"], reviews: [], runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
+      harnesses: [{ harness: "claude-code", status: "ready" }, { harness: "agy", status: "ready" }],
+    });
+    cloudCpMock.updateSessionPreferences.mockResolvedValue({
+      session: { harness: "claude-code", reviewerHarness: "agy" },
+    });
+    const cloudSession = session([], { cloud: { orgId: "org-1" } });
+    const view = renderWithQuery(<SessionInspector session={cloudSession} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^AGY$/ }));
+    await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("org-1", "sess-1", { reviewerHarness: "agy" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
+    view.unmount();
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "agy",
+      availableReviewerHarnesses: ["claude-code", "agy"], reviews: [], runs: [],
+    });
+    renderWithQuery(<SessionInspector session={{ ...cloudSession, reviewerHarness: "agy" }} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName("Select reviewer agent: AGY"));
+    await openReviewerMenu("Agent");
+    expect(await screen.findByRole("menuitemradio", { name: /^AGY$/ })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("does not offer an Agy reviewer without an available owner credential", async () => {
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code",
+      availableReviewerHarnesses: ["claude-code"], reviews: [], runs: [],
+    });
+    cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({
+      harnesses: [{ harness: "claude-code", status: "ready" }, { harness: "agy", status: "ready" }],
+    });
+    renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    await openReviewerMenu("Agent");
+    expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /^AGY/ })).not.toBeInTheDocument();
+    expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
+  });
+
+  it.each([{ harness: "cursor", label: "Cursor" }, { harness: "agy", label: "AGY" }])(
+    "installs a missing $harness Cloud reviewer before selecting it", async ({ harness, label }) => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
@@ -6749,7 +6906,7 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
       reviewerHarness: "claude-code",
-      availableReviewerHarnesses: ["claude-code", "cursor"],
+      availableReviewerHarnesses: ["claude-code", harness],
       reviews: [],
       runs: [],
     });
@@ -6757,16 +6914,16 @@ describe("SessionInspector Cloud reviews", () => {
       harnesses: [
         { harness: "claude-code", status: "ready" },
         { harness: "codex", status: "ready" },
-        { harness: "cursor", status: "missing" },
+        { harness, status: "missing" },
       ],
     });
     cloudCpMock.installSessionReviewerHarness.mockResolvedValue({
-      harness: "cursor",
+      harness,
       status: "ready",
       version: "2026.08.11",
     });
     cloudCpMock.updateSessionPreferences.mockResolvedValue({
-      session: { harness: "claude-code", reviewerHarness: "cursor" },
+      session: { harness: "claude-code", reviewerHarness: harness },
     });
 
     renderWithQuery(
@@ -6776,17 +6933,17 @@ describe("SessionInspector Cloud reviews", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await openReviewerMenu("Agent");
     // Only signed-in agents are offered; one not on the runtime yet says so.
-    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Needs install");
+    expect(await screen.findByRole("menuitemradio", { name: new RegExp(`^${label}`) })).toHaveTextContent("Needs install");
     expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     await userEvent.click(
       await screen.findByRole("menuitemradio", {
-        name: /^Cursor/,
+        name: new RegExp(`^${label}`),
       }),
     );
 
     // The pill's accessible name carries the agent, not only the label.
     expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveAccessibleName(
-      "Select reviewer agent: Cursor",
+      `Select reviewer agent: ${label}`,
     );
     const install = await screen.findByRole("button", { name: "Install" });
     expect(cloudCpMock.updateSessionPreferences).not.toHaveBeenCalled();
@@ -6796,7 +6953,7 @@ describe("SessionInspector Cloud reviews", () => {
       expect(cloudCpMock.installSessionReviewerHarness).toHaveBeenCalledWith(
         "org-1",
         "sess-1",
-        "cursor",
+        harness,
       ),
     );
     await waitFor(() =>
@@ -6804,7 +6961,7 @@ describe("SessionInspector Cloud reviews", () => {
         "org-1",
         "sess-1",
         {
-          reviewerHarness: "cursor",
+          reviewerHarness: harness,
         },
       ),
     );
@@ -8688,7 +8845,8 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
+    expect(screen.queryByTestId("inspector-launcher-item-pr")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-pullRequests")).toHaveTextContent("Pull requests");
   });
 
   it("shows the PR asked for when only the SCM summary knows it", () => {
@@ -8751,9 +8909,11 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: /^Pull request #12,/ }));
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
 
-    // The launcher's Pull request opens a PR that has no tab yet.
+    // The launcher's Pull requests lists the session's PRs; picking one opens its tab.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-pullRequests"));
+    expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(3);
+    await userEvent.click(pullRequestListRow(14));
     expect(screen.getByRole("tab", { name: /^Pull request #14,/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab", { name: /^Pull request #/ })).toHaveLength(3);
 
@@ -8805,7 +8965,8 @@ describe("SessionInspector modular sidebar", () => {
     };
     renderWithQuery(<Inspector />);
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-pullRequests"));
+    await userEvent.click(pullRequestListRow(12));
     expect(screen.getAllByRole("tab", { name: /^Pull request #12,/ })).toHaveLength(1);
     expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });

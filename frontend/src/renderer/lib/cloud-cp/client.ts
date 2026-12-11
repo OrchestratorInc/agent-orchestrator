@@ -91,6 +91,12 @@ import type { CloudCpCreditLedger,
 	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
 	CloudCpCreatedServiceKey,
+	CloudCpCreateCustomModelConnectionRequest,
+	CloudCpCustomModelConnectionList,
+	CloudCpCustomModelConnectionResponse,
+	CloudCpUpdateCustomModelConnectionRequest,
+	CloudCpVerifyCustomModelRequest,
+	CloudCpVerifyCustomModelResponse,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -302,6 +308,17 @@ export interface CloudCpClient {
 	/** Changes an automation; any change but enabled makes the caller the person it runs as. */
 	updateAutomation(orgId: string, automationId: string, body: CloudCpUpdateAutomationRequest, options?: CloudCpRequestOptions): Promise<{ automation: CloudCpAutomation }>;
 	deleteAutomation(orgId: string, automationId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's custom model connections here (offered when offering.features lists custom-model-endpoints). */
+	listCustomModelConnections(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionList>;
+	/** Saves a connection; the answer says whether the endpoint listed its models. */
+	createCustomModelConnection(orgId: string, body: CloudCpCreateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Changes a connection; manualModels replaces the whole list. */
+	updateCustomModelConnection(orgId: string, connectionId: string, body: CloudCpUpdateCustomModelConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	deleteCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Lists the endpoint's models again now. */
+	refreshCustomModelConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpCustomModelConnectionResponse>;
+	/** Sends the endpoint one minimal request for the model and records the outcome; costs the endpoint's owner a few tokens. */
+	verifyCustomModel(orgId: string, connectionId: string, body: CloudCpVerifyCustomModelRequest, options?: CloudCpRequestOptions): Promise<CloudCpVerifyCustomModelResponse>;
 	listAutomationRuns(orgId: string, automationId: string, query?: { limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationRunList>;
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
@@ -1259,6 +1276,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { body, signal: o?.signal }),
 		deleteAutomation: (orgId, automationId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { signal: o?.signal }),
+		listCustomModelConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/custom-model-connections`, { signal: o?.signal }),
+		createCustomModelConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections`, { body, signal: o?.signal }),
+		updateCustomModelConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { body, signal: o?.signal }),
+		deleteCustomModelConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}`, { signal: o?.signal }),
+		refreshCustomModelConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/refresh`, { signal: o?.signal }),
+		verifyCustomModel: (orgId, connectionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/custom-model-connections/${seg(connectionId)}/models/verify`, { body, signal: o?.signal }),
 		listAutomationRuns: (orgId, automationId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
