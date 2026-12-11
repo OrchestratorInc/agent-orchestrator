@@ -303,7 +303,7 @@ export type SplitGroupMember = {
 	onClose: () => void;
 	/** Another session's pane: opens that session on its own. */
 	onOpen?: () => void;
-	/** Another session's pane: its sidebar status (working, waiting on you, unread), shown on its header. */
+	/** Another session's pane: its sidebar mark while working or flagged, shown beside its logo. */
 	status?: ReactNode;
 	/** A shell whose running agent should show, as on its strip tab. */
 	agentHandleId?: string;
@@ -379,40 +379,50 @@ export function SplitPaneHeader({
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
+				{member.status}
 				<span className="truncate">{shown.label}</span>
 			</span>
-			{member.status}
 			<span className="min-w-1 flex-1" />
-			{/* Like a tab's close: shown on the focused pane, on hover otherwise. */}
-			{member.onOpen ? (
-				<Pressable
-					aria-label={t("shell.openSession", { title: shown.label })}
-					className={cn(terminalTabActionClassName, "shrink-0", !focused && tabHoverRevealClassName)}
-					onClick={(event) => {
-						event.stopPropagation();
-						member.onOpen?.();
-					}}
-					onPointerDown={(event) => event.stopPropagation()}
-					title={t("shell.openSession", { title: shown.label })}
-					type="button"
-				>
-					<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-				</Pressable>
-			) : null}
-			{closable ? (
-				<Pressable
-					aria-label={t("splitPane.closePane", { name: shown.label })}
-					className={cn(terminalTabActionClassName, "shrink-0", !focused && tabHoverRevealClassName)}
-					onClick={(event) => {
-						event.stopPropagation();
-						member.onClose();
-					}}
-					onPointerDown={(event) => event.stopPropagation()}
-					type="button"
-				>
-					<X aria-hidden="true" className="size-icon-sm" />
-				</Pressable>
-			) : null}
+			{/* Like a tab's close: shown on the focused pane, on hover otherwise. At
+			    rest they take no room, so an unfocused pane's title runs the full
+			    width; on hover they fade in over its end. */}
+			{member.onOpen || closable ? <span
+				className={cn(
+					"flex shrink-0 items-center gap-1",
+					!focused && "absolute inset-y-0 right-0 bg-linear-to-l from-background from-75% to-transparent pr-2 pl-4",
+					!focused && tabHoverRevealClassName,
+				)}
+			>
+				{member.onOpen ? (
+					<Pressable
+						aria-label={t("shell.openSession", { title: shown.label })}
+						className={cn(terminalTabActionClassName, "shrink-0")}
+						onClick={(event) => {
+							event.stopPropagation();
+							member.onOpen?.();
+						}}
+						onPointerDown={(event) => event.stopPropagation()}
+						title={t("shell.openSession", { title: shown.label })}
+						type="button"
+					>
+						<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				) : null}
+				{closable ? (
+					<Pressable
+						aria-label={t("splitPane.closePane", { name: shown.label })}
+						className={cn(terminalTabActionClassName, "shrink-0")}
+						onClick={(event) => {
+							event.stopPropagation();
+							member.onClose();
+						}}
+						onPointerDown={(event) => event.stopPropagation()}
+						type="button"
+					>
+						<X aria-hidden="true" className="size-icon-sm" />
+					</Pressable>
+				) : null}
+			</span> : null}
 			{/* The same underline as the strip's selected tab: typing goes to this pane. */}
 			{focused ? <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-foreground/80" /> : null}
 		</div>

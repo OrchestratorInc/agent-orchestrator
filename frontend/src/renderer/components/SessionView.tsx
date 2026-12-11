@@ -184,6 +184,7 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
+import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
@@ -1486,9 +1487,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// It belongs to one session's view: this view stays mounted across session
 	// switches, so focus kept from another session's split does not carry over.
 	const [sessionPaneFocus, setSessionPaneFocus] = useState<{ key: string; under: string; sessionId: string } | null>(null);
-	const focusedPaneKey = sessionPaneFocus && sessionPaneFocus.sessionId === sessionId && sessionPaneFocus.under === selectedTabKey && shownGroup && leafKeys(shownGroup.root).includes(sessionPaneFocus.key)
-		? sessionPaneFocus.key
-		: selectedTabKey;
+	// The pane holding the caret, if any: it wins, so the underline, Cmd-W and
+	// Cmd-Shift-M never point at one pane while the person types in another
+	// (an agent's `ao pane focus` brings a pane on screen without the caret).
+	const [caretPaneKey, setCaretPaneKey] = useState<string | null>(null);
+	const shownLeafKeys = shownGroup ? leafKeys(shownGroup.root) : [];
+	const focusedPaneKey = caretPaneKey && shownLeafKeys.includes(caretPaneKey)
+		? caretPaneKey
+		: sessionPaneFocus && sessionPaneFocus.sessionId === sessionId && sessionPaneFocus.under === selectedTabKey && shownLeafKeys.includes(sessionPaneFocus.key)
+			? sessionPaneFocus.key
+			: selectedTabKey;
 	const singleAuxiliaryTabOrder = useMemo(
 		() => resolvedAuxiliaryTabOrder.filter((key) => !groupedKeySet.has(key)),
 		[groupedKeySet, resolvedAuxiliaryTabOrder],
@@ -2367,7 +2375,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const onFocusMove = (event: Event) => {
 			const screen = splitScreenRef.current;
 			const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]") : null;
-			if (screen && pane?.dataset.splitPane && screen.contains(pane)) focusPaneRef.current(pane.dataset.splitPane);
+			const key = screen && pane?.dataset.splitPane && screen.contains(pane) ? pane.dataset.splitPane : null;
+			if (event.type === "focusin") setCaretPaneKey(key);
+			if (key) focusPaneRef.current(key);
 		};
 		document.addEventListener("pointerdown", onFocusMove, true);
 		document.addEventListener("focusin", onFocusMove, true);
@@ -2597,6 +2607,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (paneSessionId) {
 				const shown = localSessionsById.get(paneSessionId);
 				if (!shown) return { key, onSelect, onClose, label: paneSessionId, icon: null };
+				const paneIndicator = getSessionRowIndicator(shown);
 				return {
 					key,
 					onSelect,
@@ -2604,9 +2615,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					onOpen: () => navigateToSession(shown.workspaceId, shown.id),
 					label: sessionPaneTitle(shown),
 					icon: <AgentAvatar className="size-icon-sm!" decorative provider={shown.provider} />,
-					// The header shows the session's sidebar status, so a pane waiting on
-					// the user reads the same as its row.
-					status: <SessionStatusDot indicator={getSessionRowIndicator(shown)} session={shown} />,
+					// A working or flagged session shows its sidebar mark beside the logo,
+					// so a pane waiting on the user reads the same as its row. A quiet one
+					// shows nothing: being on screen keeps it read.
+					status: paneIndicator === null ? undefined : <SessionStatusDot indicator={paneIndicator} session={shown} />,
 				};
 			}
 			if (key === SESSION_TAB_KEY) {
@@ -2785,6 +2797,22 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			showing: (id) => shownPaneKeysRef.current.includes(sessionPaneKey(id)),
 		});
 	}, [sessionId, takesPanes]);
+	// A session watched in a pane is being read, like the routed one: its
+	// finished turns don't pile up as unread in the sidebar.
+	const markRead = useSessionReadStore((state) => state.markRead);
+	const watchedReadMarks = takesPanes
+		? shownPaneKeysRef.current.flatMap((key) => {
+			const shown = localSessionsById.get(sessionPaneId(key) ?? "");
+			return shown ? [`${sessionReadKey(shown)} ${shown.updatedAt}`] : [];
+		}).join("\n")
+		: "";
+	useEffect(() => {
+		for (const mark of watchedReadMarks ? watchedReadMarks.split("\n") : []) {
+			const at = mark.lastIndexOf(" ");
+			const updated = Date.parse(mark.slice(at + 1));
+			if (Number.isFinite(updated)) markRead(mark.slice(0, at), updated);
+		}
+	}, [markRead, watchedReadMarks]);
 	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
 	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
 
