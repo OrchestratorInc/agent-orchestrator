@@ -355,7 +355,7 @@ export function SplitPaneHeader({
 	const header = (
 		<div
 			className={cn(
-				"pane-split-header absolute flex items-center gap-1 overflow-hidden border-b border-border pr-2 pl-1",
+				"pane-split-header group absolute flex items-center gap-1 overflow-hidden border-b border-border pr-2 pl-1",
 				focused ? "bg-overlay text-foreground" : "bg-background text-passive hover:text-foreground",
 			)}
 			data-focused={focused || undefined}
@@ -380,10 +380,11 @@ export function SplitPaneHeader({
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
+			{/* Like a tab's close: shown on the focused pane, on hover otherwise. */}
 			{member.onOpen ? (
 				<Pressable
 					aria-label={t("shell.openSession", { title: shown.label })}
-					className={cn(terminalTabActionClassName, "shrink-0")}
+					className={cn(terminalTabActionClassName, "shrink-0", !focused && tabHoverRevealClassName)}
 					onClick={(event) => {
 						event.stopPropagation();
 						member.onOpen?.();
@@ -398,7 +399,7 @@ export function SplitPaneHeader({
 			{closable ? (
 				<Pressable
 					aria-label={t("splitPane.closePane", { name: shown.label })}
-					className={cn(terminalTabActionClassName, "shrink-0")}
+					className={cn(terminalTabActionClassName, "shrink-0", !focused && tabHoverRevealClassName)}
 					onClick={(event) => {
 						event.stopPropagation();
 						member.onClose();
