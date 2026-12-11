@@ -1945,7 +1945,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("go build ./...")).toBeNull();
 		expect(screen.queryByText("go vet ./...")).toBeNull();
 		expect(screen.getByText("Starting two workers.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
-		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+		// The live edge is the bot's working bubble: no timer and no step.
+		expect(screen.getByTestId("bot-working-bubble")).toBeInTheDocument();
+		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
 	it("keeps a settled bubbles turn's mid-turn replies, with one face and Copy beside each bubble", () => {
@@ -2026,6 +2028,43 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
 		expect(screen.getByText("Search issues")).toBeInTheDocument();
+	});
+
+	it.each(["completed", "running"] as const)("shows no failed call in a bubbles chat (%s turn)", (state) => {
+		const turnId = "bubbles-failure";
+		const at = "2026-08-11T10:01:00Z";
+		const call = (id: string, sequence: number, activity: Pick<ConversationActivity, "activityKind" | "status" | "summary" | "detail">) => ({
+			kind: "activity" as const, id, turnId, sequence, revision: 0, createdAt: at, ...activity,
+		});
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			...(state === "running" ? { controller: { state: "busy" as const } } : {}),
+			latestSequence: 6,
+			turns: [{ id: turnId, state, requestedAt: at, startedAt: at, ...(state === "completed" ? { completedAt: "2026-08-11T10:01:30Z" } : {}) }],
+			items: [
+				{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Look it up", streaming: false, createdAt: at },
+				call("build", 2, { activityKind: "command", status: "failed", summary: "go build ./...", detail: { command: "go build ./...", exitCode: 1, output: "undefined: Foo" } }),
+				say("note", 3, "Now the tracker."),
+				call("lookup", 4, { activityKind: "mcp_tool", status: "failed", summary: "search_issues", detail: { server: "github", toolName: "search_issues", error: "rate limited" } }),
+				say("reply", 5, "The tracker was unavailable."),
+			],
+		};
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		expect(screen.getByText("Now the tracker.")).toBeVisible();
+		expect(screen.getByText("The tracker was unavailable.")).toBeVisible();
+		expect(screen.queryByText("Search issues")).toBeNull();
+		expect(screen.queryByText(/go build/)).toBeNull();
+		expect(screen.queryByText(/rate limited|undefined: Foo/)).toBeNull();
+		expect(screen.queryByText(/Worked for/)).toBeNull();
 	});
 
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {

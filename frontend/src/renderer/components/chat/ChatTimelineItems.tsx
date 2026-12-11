@@ -166,6 +166,7 @@ import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
+import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
@@ -2292,6 +2293,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const reducedMotion = useReducedMotion();
 	const labelId = useId();
 	const markOverride = useContext(LiveWorkingMarkOverride);
+	const bubbles = useContext(BubbleReplies);
 	const hideStartup = useContext(HideLiveStartup);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
@@ -2338,6 +2340,20 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
+	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
+	// nothing else. A failed start and a provider retry keep the row that explains them.
+	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
+		const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
+		return (
+			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
+				<BotWorkingBubble
+					face={markOverride}
+					label={said}
+					phrase={said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task)}
+				/>
+			</div>
+		);
+	}
 	const row = (
 		<>
 			<span aria-hidden="true" className={markOverride && !failed ? "flex shrink-0 items-center" : STEP_MARK_SLOT_CLASS}>
