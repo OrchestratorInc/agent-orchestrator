@@ -7948,6 +7948,20 @@ describe("hidden browser background throttling", () => {
 		expect(throttled(views[0]!)).toBe(true);
 	});
 
+	it("restores background throttling when the tab capturing network traffic closes", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
+		await host.execute("sess-1", "network-start", { durationSeconds: 30 });
+		expect(views.map(throttled)).toEqual([false, false, false]);
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+		expect(views.slice(1).map(throttled)).toEqual([true, false]);
+	});
+
 	it("throttles a hidden idle session again when its network capture expires", async () => {
 		const { emit, host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;

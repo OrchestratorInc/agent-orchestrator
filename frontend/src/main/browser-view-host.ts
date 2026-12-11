@@ -1914,11 +1914,14 @@ export function createBrowserViewHost(
     // active tab. Remove it before activating the surviving opener.
     if (closedContents) session.tabs.delete(tabId);
     if (nextTabId) activateTab(session, nextTabId, false);
+    const wasCapturing = tab.networkCapture?.active;
     disposeNetworkCapture(tab, "tab-closed");
     if (session.networkTabId === tabId) session.networkTabId = undefined;
     if (wasLastTab)
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
+    // The replacement was selected while capture still exempted every tab.
+    if (wasCapturing) syncTabThrottling(session);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
     if (closedContents) {
       options.mainWindow.contentView.removeChildView?.(tab.view);
