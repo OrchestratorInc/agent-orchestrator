@@ -1,13 +1,19 @@
 import remarkGfm from "remark-gfm";
 import { defineDocs, defineConfig } from "fumadocs-mdx/config";
+import harnessRows from "./.generated/agent-harnesses.json";
+import { remarkReferenceBlocks } from "./scripts/reference-blocks.mjs";
 
 export const docs = defineDocs({
   dir: "content",
+  docs: {
+    // Keeps each article's Markdown for llms.txt and the `.md` copies.
+    postprocess: { includeProcessedMarkdown: { headingIds: false } },
+  },
 });
 
 export default defineConfig({
   mdxOptions: {
-    remarkPlugins: [remarkGfm],
+    remarkPlugins: [remarkGfm, [remarkReferenceBlocks, { rows: harnessRows }]],
     remarkStructureOptions: {
       stringify: {
         stringify(node) {

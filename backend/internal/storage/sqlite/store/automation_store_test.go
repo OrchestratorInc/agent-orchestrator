@@ -23,11 +23,17 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 		ProjectID:   "scheduled",
 		DisplayName: "Morning triage",
 		Prompt:      "Review new issues",
+		TemplateID:  "daily_issue_triage_v1",
+		UseCase:     "issue_triage",
 		Kind:        domain.KindWorker,
 		Harness:     domain.HarnessCodex,
+		Model:       "gpt-5",
+		Mode:        "agent",
+		Effort:      "high",
 		RRuleText:   "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
 		Timezone:    "Asia/Calcutta",
 		Enabled:     true,
+		Trigger:     domain.AutomationTriggerSchedule,
 		NextRunAt:   now.Add(24 * time.Hour),
 		LastRunAt:   &lastRun,
 		CreatedAt:   now,
@@ -44,6 +50,25 @@ func TestAutomationCreateAndGetRoundTripsDefinition(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("automation round trip = %#v, want %#v", got, want)
+	}
+
+	want.Model, want.Mode, want.Effort = "capable", "", "low"
+	want.UpdatedAt = now.Add(time.Minute)
+	if updated, err := store.UpdateAutomation(ctx, want); err != nil || !updated {
+		t.Fatalf("UpdateAutomation: updated=%v err=%v", updated, err)
+	}
+	got, ok, err = store.GetAutomation(ctx, want.ID)
+	if err != nil || !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("updated automation = %#v, want %#v; ok=%v err=%v", got, want, ok, err)
+	}
+	got.TemplateID = "custom" // Store updates must never rewrite origin.
+	got.UseCase = "ci_triage"
+	if ok, err := store.UpdateAutomation(ctx, got); err != nil || !ok {
+		t.Fatalf("update: %v %v", ok, err)
+	}
+	updated, ok, err := store.GetAutomation(ctx, got.ID)
+	if err != nil || !ok || updated.TemplateID != want.TemplateID || updated.UseCase != "ci_triage" || updated.Model != want.Model || updated.Mode != want.Mode || updated.Effort != want.Effort {
+		t.Fatalf("metadata update: %+v %v", updated, err)
 	}
 }
 
@@ -118,6 +143,47 @@ func TestSessionPersistsAutomationRunOrigin(t *testing.T) {
 	}
 	if got.AutomationRunID == nil || *got.AutomationRunID != runID {
 		t.Fatalf("session automation run = %v, want %q", got.AutomationRunID, runID)
+	}
+}
+
+func TestLatestAutomationRunSessionIDSkipsRunsWithoutSession(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Scan",
+		Prompt: "Scan", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY",
+		Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.LatestAutomationRunSessionID(ctx, "automation-1"); err != nil || found {
+		t.Fatalf("no runs: found=%v err=%v", found, err)
+	}
+	var want domain.SessionID
+	for i, runID := range []domain.AutomationRunID{"run-old", "run-new", "run-failed"} {
+		at := now.Add(time.Duration(i) * time.Hour)
+		if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: runID, AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunSpawning, CreatedAt: at, UpdatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+		if runID == "run-failed" {
+			continue
+		}
+		rec := sampleRecord("scheduled")
+		rec.AutomationRunID = &runID
+		created, err := store.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.MarkAutomationRunRunning(ctx, runID, created.ID, at); err != nil {
+			t.Fatal(err)
+		}
+		want = created.ID
+	}
+	got, found, err := store.LatestAutomationRunSessionID(ctx, "automation-1")
+	if err != nil || !found || got != want {
+		t.Fatalf("latest session = %q found=%v err=%v, want %q", got, found, err, want)
 	}
 }
 
@@ -226,6 +292,7 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
 	rec := domain.Automation{
 		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage",
+		TemplateID: "custom", UseCase: "unknown",
 		Prompt: "Review issues", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY",
 		Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
 	}
@@ -233,13 +300,16 @@ func TestAutomationUpdatePersistsAllMutableFields(t *testing.T) {
 		t.Fatalf("CreateAutomation: %v", err)
 	}
 	lastRun := now.Add(time.Hour)
+	rec.Trigger = domain.AutomationTriggerSchedule
 	rec.DisplayName = "Weekly triage"
 	rec.Prompt = "Review the weekly queue"
+	rec.UseCase = "repo_digest"
 	rec.Kind = domain.KindOrchestrator
 	rec.Harness = domain.HarnessClaudeCode
 	rec.RRuleText = "FREQ=WEEKLY"
 	rec.Timezone = "Asia/Calcutta"
 	rec.Enabled = false
+	rec.ContinueSession = true
 	rec.NextRunAt = now.Add(7 * 24 * time.Hour)
 	rec.LastRunAt = &lastRun
 	rec.UpdatedAt = now.Add(2 * time.Hour)
@@ -327,9 +397,69 @@ func TestAutomationMaterializationUsesNextRunCompareAndSwap(t *testing.T) {
 	}
 }
 
+// Removing a project archives it. Dropping the project filter from the due
+// query must make this test fail: the scheduler would keep firing (and
+// failing) the archived project's automation on every occurrence.
+func TestAutomationDueScanSkipsArchivedProjects(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "live")
+	seedProject(t, store, "removed")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	for _, projectID := range []domain.ProjectID{"live", "removed"} {
+		if _, err := store.CreateAutomation(ctx, domain.Automation{
+			ID: domain.AutomationID("automation-" + string(projectID)), ProjectID: projectID, DisplayName: "Triage", Prompt: "Review",
+			Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+			NextRunAt: base, CreatedAt: base, UpdatedAt: base,
+		}); err != nil {
+			t.Fatalf("CreateAutomation(%s): %v", projectID, err)
+		}
+	}
+	if archived, err := store.ArchiveProject(ctx, "removed", base); err != nil || !archived {
+		t.Fatalf("ArchiveProject: archived=%v err=%v", archived, err)
+	}
+
+	due, err := store.ListDueAutomations(ctx, base.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatalf("ListDueAutomations: %v", err)
+	}
+	if len(due) != 1 || due[0].ID != "automation-live" {
+		t.Fatalf("due automations = %#v, want only automation-live", due)
+	}
+}
+
+// A Scratchpad automation has no project, so the archived-project filter must
+// not drop it: a NULL project_id never matches "IN (projects)", and the
+// scheduler would then never run it.
+func TestAutomationDueScanIncludesScratchpadAutomations(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "removed")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	for _, rec := range []domain.Automation{
+		{ID: "automation-scratchpad", DisplayName: "Cleanup", Prompt: "Clean up", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+		{ID: "automation-removed", ProjectID: "removed", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base},
+	} {
+		if _, err := store.CreateAutomation(ctx, rec); err != nil {
+			t.Fatalf("CreateAutomation(%s): %v", rec.ID, err)
+		}
+	}
+	if archived, err := store.ArchiveProject(ctx, "removed", base); err != nil || !archived {
+		t.Fatalf("ArchiveProject: archived=%v err=%v", archived, err)
+	}
+
+	due, err := store.ListDueAutomations(ctx, base.Add(time.Hour), 10)
+	if err != nil {
+		t.Fatalf("ListDueAutomations: %v", err)
+	}
+	if len(due) != 1 || due[0].ID != "automation-scratchpad" {
+		t.Fatalf("due automations = %#v, want only automation-scratchpad", due)
+	}
+}
+
 // The claim transaction is the non-overlap boundary. Once one occurrence is
 // spawning, later pending work for that definition cannot be leased.
-func TestAutomationClaimLeasesOldestPendingWithoutOverlap(t *testing.T) {
+func TestAutomationClaimSupersedesStalePendingWithoutOverlap(t *testing.T) {
 	store := newTestStore(t)
 	seedProject(t, store, "scheduled")
 	ctx := context.Background()
@@ -350,15 +480,162 @@ func TestAutomationClaimLeasesOldestPendingWithoutOverlap(t *testing.T) {
 		}
 	}
 	lease := base.Add(time.Minute)
-	claimed, ok, err := store.ClaimNextAutomationRun(ctx, base, lease)
-	if err != nil || !ok || claimed.ID != "run-1" || claimed.Status != domain.AutomationRunSpawning || claimed.AttemptCount != 1 {
+	claimed, ok, err := store.ClaimNextAutomationRun(ctx, base.Add(time.Hour), lease)
+	if err != nil || !ok || claimed.ID != "run-2" || claimed.Status != domain.AutomationRunSpawning || claimed.AttemptCount != 1 {
 		t.Fatalf("first claim = %#v ok=%v err=%v", claimed, ok, err)
+	}
+	stale, ok, err := store.GetAutomationRun(ctx, "run-1")
+	if err != nil || !ok || stale.Status != domain.AutomationRunFailed || stale.AttemptCount != 0 || stale.FinishedAt == nil || stale.ErrorMessage != "Superseded by a newer scheduled occurrence" {
+		t.Fatalf("stale run=%+v ok=%v err=%v", stale, ok, err)
 	}
 	if claimed.LeaseExpiresAt == nil || !claimed.LeaseExpiresAt.Equal(lease) {
 		t.Fatalf("lease = %v, want %s", claimed.LeaseExpiresAt, lease)
 	}
-	if second, ok, err := store.ClaimNextAutomationRun(ctx, base, lease); err != nil || ok {
+	if second, ok, err := store.ClaimNextAutomationRun(ctx, base.Add(time.Hour), lease); err != nil || ok {
 		t.Fatalf("overlapping claim = %#v ok=%v err=%v", second, ok, err)
+	}
+}
+
+func TestAutomationClaimHoldsLaneUntilRunningOnlyForCalls(t *testing.T) {
+	for _, tc := range []struct {
+		trigger     string
+		nextClaimed bool
+	}{{domain.AutomationTriggerSchedule, false}, {domain.AutomationTriggerCall, true}} {
+		t.Run(tc.trigger, func(t *testing.T) {
+			store := newTestStore(t)
+			seedProject(t, store, "scheduled")
+			ctx := context.Background()
+			base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+			auto := domain.Automation{
+				ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review",
+				Kind: domain.KindWorker, Trigger: tc.trigger, Enabled: true, CreatedAt: base, UpdatedAt: base,
+			}
+			if tc.trigger == domain.AutomationTriggerCall {
+				auto.HookKey = "key-1"
+			} else {
+				auto.RRuleText, auto.Timezone, auto.NextRunAt = "FREQ=HOURLY", "UTC", base.Add(3*time.Hour)
+			}
+			if _, err := store.CreateAutomation(ctx, auto); err != nil {
+				t.Fatal(err)
+			}
+			for i, scheduled := range []time.Time{base, base.Add(time.Hour)} {
+				if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{
+					ID: domain.AutomationRunID("run-" + string(rune('1'+i))), AutomationID: "automation-1",
+					ScheduledFor: scheduled, Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lease := base.Add(time.Minute)
+			if _, ok, err := store.ClaimNextAutomationRun(ctx, base, lease); err != nil || !ok {
+				t.Fatalf("first claim ok=%v err=%v", ok, err)
+			}
+			if _, ok, err := store.ClaimNextAutomationRun(ctx, base, lease); err != nil || ok {
+				t.Fatalf("claim beside a spawning run ok=%v err=%v, want blocked", ok, err)
+			}
+			if tc.trigger == domain.AutomationTriggerCall {
+				extra := domain.AutomationRun{ID: "run-3", AutomationID: "automation-1", ScheduledFor: base, Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}
+				if status, err := store.InsertCalledAutomationRun(ctx, extra, base.Add(-time.Hour), 2); err != nil || status != domain.AutomationCallQueueFull {
+					t.Fatalf("insert beside one spawning and one pending run = %q %v, want queue full", status, err)
+				}
+			}
+			session, err := store.CreateSession(ctx, sampleRecord("scheduled"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := store.MarkAutomationRunRunning(ctx, "run-1", session.ID, base); err != nil || !ok {
+				t.Fatalf("mark running ok=%v err=%v", ok, err)
+			}
+			next, ok, err := store.ClaimNextAutomationRun(ctx, base, lease)
+			if err != nil || ok != tc.nextClaimed || (ok && next.ID != "run-2") {
+				t.Fatalf("claim beside a running run = %s ok=%v err=%v, want claimed=%v", next.ID, ok, err, tc.nextClaimed)
+			}
+		})
+	}
+}
+
+func TestClaimKeepsQueuedCalls(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker,
+		Trigger: domain.AutomationTriggerCall, HookKey: "key-1", Enabled: true, CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		at := base.Add(time.Duration(i) * time.Second)
+		run := domain.AutomationRun{ID: domain.AutomationRunID("run-" + string(rune('1'+i))), AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunPending, CreatedAt: at, UpdatedAt: at}
+		if status, err := store.InsertCalledAutomationRun(ctx, run, base.Add(-time.Hour), 20); err != nil || status != domain.AutomationCallAccepted {
+			t.Fatalf("insert %s = %q %v", run.ID, status, err)
+		}
+	}
+	claimed, ok, err := store.ClaimNextAutomationRun(ctx, base.Add(time.Minute), base.Add(2*time.Minute))
+	if err != nil || !ok || claimed.ID != "run-1" {
+		t.Fatalf("claim = %s ok=%v err=%v, want run-1", claimed.ID, ok, err)
+	}
+	for _, id := range []domain.AutomationRunID{"run-2", "run-3"} {
+		if run, _, err := store.GetAutomationRun(ctx, id); err != nil || run.Status != domain.AutomationRunPending {
+			t.Fatalf("%s = %s %q err=%v, want pending", id, run.Status, run.ErrorMessage, err)
+		}
+	}
+}
+
+func TestInsertCalledAutomationRunRefusesAPausedAutomation(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	now := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker,
+		Trigger: domain.AutomationTriggerCall, HookKey: "key-1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.AutomationRun{ID: "run-1", AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now}
+	if status, err := store.InsertCalledAutomationRun(ctx, run, now.Add(-time.Hour), 20); err != nil || status != domain.AutomationCallDisabled {
+		t.Fatalf("insert into a paused automation = %q %v, want disabled", status, err)
+	}
+	if _, ok, err := store.GetAutomationRun(ctx, "run-1"); err != nil || ok {
+		t.Fatalf("paused automation got run ok=%v err=%v", ok, err)
+	}
+}
+
+// A running run keeps the outcome recorded before its session is closed, so a
+// later pass can end it correctly. Only a running run accepts one.
+func TestAutomationRunRecordsOutcomeWhileRunning(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review",
+		Kind: domain.KindOrchestrator, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+		NextRunAt: base.Add(24 * time.Hour), CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, status := range []domain.AutomationRunStatus{domain.AutomationRunRunning, domain.AutomationRunPending} {
+		if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{
+			ID: domain.AutomationRunID("run-" + string(status)), AutomationID: "automation-1",
+			ScheduledFor: base.Add(time.Duration(i) * time.Hour), Status: status, CreatedAt: base, UpdatedAt: base,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, failure := range []string{"Did not finish before the next scheduled run", ""} {
+		if ok, err := store.RecordAutomationRunOutcome(ctx, "run-running", failure, base); err != nil || !ok {
+			t.Fatalf("record %q: ok=%v err=%v", failure, ok, err)
+		}
+		run, _, err := store.GetAutomationRun(ctx, "run-running")
+		if err != nil || run.Status != domain.AutomationRunRunning || run.ErrorMessage != failure {
+			t.Fatalf("run=%+v err=%v, want running with %q", run, err, failure)
+		}
+	}
+	if ok, err := store.RecordAutomationRunOutcome(ctx, "run-pending", "unused", base); err != nil || ok {
+		t.Fatalf("record on pending run: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -389,5 +666,141 @@ func TestAutomationDeleteCascadesRunsButPreservesSession(t *testing.T) {
 	got, ok, err := store.GetSession(ctx, session.ID)
 	if err != nil || !ok || got.AutomationRunID != nil {
 		t.Fatalf("surviving session = %#v ok=%v err=%v", got, ok, err)
+	}
+}
+
+// A Scratchpad automation has no project: it is stored with a NULL project and
+// read back with an empty one, listed with all automations but left out of any
+// project's own list.
+func TestAutomationScratchpadRoundTripsWithoutProject(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "alpha")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	scratchpad := domain.Automation{ID: "scratch-1", DisplayName: "Notes digest", Prompt: "Summarize", TemplateID: "custom", UseCase: "unknown", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Trigger: domain.AutomationTriggerSchedule, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base}
+	for _, rec := range []domain.Automation{
+		scratchpad,
+		{ID: "alpha-1", ProjectID: "alpha", DisplayName: "Project", Prompt: "Review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base.Add(time.Second), UpdatedAt: base},
+	} {
+		if _, err := store.CreateAutomation(ctx, rec); err != nil {
+			t.Fatalf("CreateAutomation %s: %v", rec.ID, err)
+		}
+	}
+	got, ok, err := store.GetAutomation(ctx, "scratch-1")
+	if err != nil || !ok || !reflect.DeepEqual(got, scratchpad) {
+		t.Fatalf("scratchpad round trip = %#v, want %#v; ok=%v err=%v", got, scratchpad, ok, err)
+	}
+	all, err := store.ListAutomations(ctx, domain.AutomationFilter{Limit: 10})
+	if err != nil || all.Total != 2 || len(all.Items) != 2 {
+		t.Fatalf("all automations = %+v, %v; want both", all, err)
+	}
+	projectID := domain.ProjectID("alpha")
+	alpha, err := store.ListAutomations(ctx, domain.AutomationFilter{ProjectID: &projectID, Limit: 10})
+	if err != nil || alpha.Total != 1 || len(alpha.Items) != 1 || alpha.Items[0].ID != "alpha-1" {
+		t.Fatalf("alpha automations = %+v, %v; want only alpha-1", alpha, err)
+	}
+}
+
+func createRunNowAutomation(t *testing.T, store interface {
+	CreateAutomation(context.Context, domain.Automation) (domain.Automation, error)
+}, enabled bool, base time.Time) {
+	t.Helper()
+	if _, err := store.CreateAutomation(context.Background(), domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review",
+		Kind: domain.KindWorker, RRuleText: "FREQ=HOURLY", Timezone: "UTC", Enabled: enabled,
+		NextRunAt: base.Add(3 * time.Hour), CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Run now queues at most one run: an open run of any kind is returned instead.
+func TestInsertManualAutomationRunRefusesBesideOpenRun(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	createRunNowAutomation(t, store, false, base)
+	run := domain.AutomationRun{ID: "run-1", AutomationID: "automation-1", ScheduledFor: base, Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}
+	got, inserted, err := store.InsertManualAutomationRun(ctx, run)
+	if err != nil || !inserted || got.ID != "run-1" || !got.Manual {
+		t.Fatalf("insert = %+v inserted=%v err=%v", got, inserted, err)
+	}
+	if read, ok, err := store.GetAutomationRun(ctx, "run-1"); err != nil || !ok || !read.Manual {
+		t.Fatalf("read back = %+v ok=%v err=%v, want manual", read, ok, err)
+	}
+	second := run
+	second.ID = "run-2"
+	got, inserted, err = store.InsertManualAutomationRun(ctx, second)
+	if err != nil || inserted || got.ID != "run-1" || got.Status != domain.AutomationRunPending {
+		t.Fatalf("second insert = %s inserted=%v err=%v, want the open run-1", got.ID, inserted, err)
+	}
+	if _, ok, err := store.GetAutomationRun(ctx, "run-2"); err != nil || ok {
+		t.Fatalf("second run stored ok=%v err=%v", ok, err)
+	}
+}
+
+// A paused automation's scheduled runs wait, but its manual run is claimed.
+func TestClaimTakesManualRunOfPausedAutomation(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	createRunNowAutomation(t, store, false, base)
+	if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: "run-scheduled", AutomationID: "automation-1", ScheduledFor: base, Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	lease := base.Add(time.Minute)
+	if got, ok, err := store.ClaimNextAutomationRun(ctx, base, lease); err != nil || ok {
+		t.Fatalf("claim of a paused scheduled run = %s ok=%v err=%v, want none", got.ID, ok, err)
+	}
+	if ok, err := store.FailAutomationRun(ctx, "run-scheduled", "test", base); err != nil || !ok {
+		t.Fatalf("fail ok=%v err=%v", ok, err)
+	}
+	manual := domain.AutomationRun{ID: "run-manual", AutomationID: "automation-1", ScheduledFor: base.Add(time.Second), Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}
+	if _, inserted, err := store.InsertManualAutomationRun(ctx, manual); err != nil || !inserted {
+		t.Fatalf("insert inserted=%v err=%v", inserted, err)
+	}
+	got, ok, err := store.ClaimNextAutomationRun(ctx, base.Add(time.Second), lease)
+	if err != nil || !ok || got.ID != "run-manual" || got.Status != domain.AutomationRunSpawning || !got.Manual {
+		t.Fatalf("claim = %+v ok=%v err=%v, want the manual run", got, ok, err)
+	}
+}
+
+// A waiting manual run is never superseded by a newer scheduled occurrence,
+// and never supersedes an older one.
+func TestClaimDoesNotSupersedeManualRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		manualAt, scheduleAt time.Duration
+		claimed              domain.AutomationRunID
+	}{
+		{"scheduled occurrence comes due after", 0, time.Hour, "run-manual"},
+		{"scheduled occurrence was due before", 30 * time.Minute, 0, "run-scheduled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			seedProject(t, store, "scheduled")
+			ctx := context.Background()
+			base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+			createRunNowAutomation(t, store, true, base)
+			if _, inserted, err := store.InsertManualAutomationRun(ctx, domain.AutomationRun{ID: "run-manual", AutomationID: "automation-1", ScheduledFor: base.Add(tc.manualAt), Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}); err != nil || !inserted {
+				t.Fatalf("insert inserted=%v err=%v", inserted, err)
+			}
+			if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: "run-scheduled", AutomationID: "automation-1", ScheduledFor: base.Add(tc.scheduleAt), Status: domain.AutomationRunPending, CreatedAt: base, UpdatedAt: base}); err != nil {
+				t.Fatal(err)
+			}
+			now := base.Add(time.Hour)
+			got, ok, err := store.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute))
+			if err != nil || !ok || got.ID != tc.claimed {
+				t.Fatalf("claim = %s ok=%v err=%v, want %s", got.ID, ok, err, tc.claimed)
+			}
+			for _, id := range []domain.AutomationRunID{"run-manual", "run-scheduled"} {
+				run, _, err := store.GetAutomationRun(ctx, id)
+				if err != nil || run.Status == domain.AutomationRunFailed {
+					t.Fatalf("%s = %s %q err=%v, want it kept", id, run.Status, run.ErrorMessage, err)
+				}
+			}
+		})
 	}
 }

@@ -17,7 +17,11 @@ import type {
 } from "../../shared/browser-annotations";
 import type { BrowserProfileViewState } from "../../shared/browser-profiles";
 import { aoBridge } from "../lib/bridge";
+import { appI18n } from "../i18n";
+import { hostLoopbackUrl } from "../lib/loopback";
+import { isMacPlatform } from "../lib/platform";
 import { subscribeBrowserOverlaySync } from "../lib/browser-overlay-sync";
+import { INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
 export type { BrowserNavState };
 
@@ -74,6 +78,10 @@ type UseBrowserViewOptions = {
 	 * remain visible even if the DB still carries a preview_url.
 	 */
 	terminated?: boolean;
+	/** Destroy this view on unmount instead of retaining it for a session switch. */
+	transient?: boolean;
+	/** The daemon tears down native targets when the session ends, even for durable artifacts. */
+	sessionEnded?: boolean;
 	/**
 	 * Preview target driven by the daemon (via `ao preview`, streamed over CDC).
 	 * When set, the view navigates here automatically; an empty value clears it.
@@ -93,6 +101,8 @@ export type BrowserViewModel = {
 	navState: BrowserNavState;
 	slotRef: (node: HTMLDivElement | null) => void;
 	navigate: (url: string) => Promise<void>;
+	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
+	navigateFromAddress?: (url: string) => Promise<void>;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -106,6 +116,7 @@ export type BrowserViewModel = {
 	tabNotice: string;
 	selectTab: (tabId: string) => Promise<void>;
 	closeTab: (tabId: string) => Promise<void>;
+	muteTab: (tabId: string, muted: boolean) => Promise<void>;
 	openTab: (url?: string) => Promise<void>;
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
@@ -117,7 +128,7 @@ export type BrowserViewModel = {
 	closeDevTools: () => Promise<void>;
 	setDevToolsPlacement: (placement: BrowserDevToolsPlacement) => Promise<void>;
 	agentBrowserActive: boolean;
-	agentBrowserActivity: BrowserAgentActivityState | null;
+	agentBrowserActivity: ObservedBrowserAgentActivity | null;
 	destroy: () => void;
 	annotationMode: boolean;
 	annotationState?: Pick<BrowserAnnotationStatePayload, "count" | "screenshotCount" | "hasDraft">;
@@ -139,6 +150,9 @@ const EMPTY_TABS_STATE: BrowserTabsState = {
 	activeTabId: "",
 	tabs: [],
 };
+
+const EMPTY_TABS: BrowserTabState[] = [];
+const EMPTY_CLOSED_TABS: ClosedBrowserTab[] = [];
 
 const EMPTY_DEVTOOLS_STATE: BrowserDevToolsState = {
 	viewId: "",
@@ -162,7 +176,7 @@ const EMPTY_PROFILE_STATE: BrowserProfileViewState = {
 	temporary: true,
 };
 
-type PreviewTrigger = { revision: number | null; target: string; origin: string };
+type PreviewTrigger = { revision: number | null; target: string; origin: string; sessionEnded: boolean };
 
 // The native view survives React session switches, so remember which preview
 // trigger was already consumed for each session. This prevents switching back
@@ -180,6 +194,26 @@ export function resetConsumedPreviewTriggersForTest(): void {
 // good, even though nothing about it actually changed.
 const closedTabsBySession = new Map<string, ClosedBrowserTab[]>();
 
+// The last native view, page and tabs each session showed. A native view
+// outlives a session switch, so switching back can show it in the same frame
+// instead of waiting for `ensure` to answer: the panel is transparent over a
+// live page, so that wait painted the bare window (black) for 100-150 ms.
+type CachedNativeView = { viewId: string; navState: BrowserNavState; tabsState: BrowserTabsState };
+const nativeViewBySession = new Map<string, CachedNativeView>();
+
+export function resetNativeViewCacheForTest(): void {
+	nativeViewBySession.clear();
+}
+
+// Main reports every view's navigation and tabs, including sessions that are
+// not on screen. Keep their cached state current so switching back never shows
+// an address bar or tab list from before an agent navigated that page.
+function refreshCachedNativeView(viewId: string, update: Partial<Omit<CachedNativeView, "viewId">>): void {
+	for (const [sessionId, cached] of nativeViewBySession) {
+		if (cached.viewId === viewId) nativeViewBySession.set(sessionId, { ...cached, ...update });
+	}
+}
+
 export function resetClosedTabsForTest(): void {
 	closedTabsBySession.clear();
 }
@@ -189,6 +223,16 @@ const HIDDEN_RECT: BrowserRect = { x: 0, y: 0, width: 0, height: 0 };
 // Keep revisions monotonic across hook remounts. performance.timeOrigin gives a
 // newly loaded shell a newer range while staying below Number.MAX_SAFE_INTEGER.
 let nextLayoutRevision = Math.floor(globalThis.performance?.timeOrigin ?? Date.now()) * 1_000;
+
+function sameRect(a: BrowserRect, b: BrowserRect): boolean {
+	return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function scrollCanMoveSlot(target: EventTarget | null, slot: Element | null): boolean {
+	if (!slot || !(target instanceof Node)) return true;
+	if (target.nodeType === Node.DOCUMENT_NODE) return true;
+	return target.contains(slot);
+}
 
 function claimLayoutRevision(): number {
 	nextLayoutRevision += 1;
@@ -202,8 +246,7 @@ let browserHoleOwner: string | null = null;
 
 function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	const root = document.documentElement;
-	// Custom properties on :root restyle the whole document, so only write them
-	// while the translucent window actually needs the hole.
+	// Only the translucent window needs the hole.
 	if (rect && root.dataset.windowTranslucent !== "true") rect = null;
 	if (!rect) {
 		if (browserHoleOwner !== viewId) return;
@@ -213,30 +256,46 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	}
 	browserHoleOwner = viewId;
 	root.dataset.browserHole = "true";
-	root.style.setProperty("--browser-hole-x", `${rect.x}px`);
-	root.style.setProperty("--browser-hole-y", `${rect.y}px`);
-	root.style.setProperty("--browser-hole-w", `${rect.width}px`);
-	root.style.setProperty("--browser-hole-h", `${rect.height}px`);
+	// This runs on every frame of an inspector slide. The hole properties are
+	// registered non-inheriting (styles.css) and live on the shell root, whose
+	// tint pseudo-element alone reads them, so a write restyles that one element
+	// instead of the whole document, as :root custom properties did.
+	const shell = document.querySelector<HTMLElement>(".app-shell-root");
+	if (!shell) return;
+	shell.style.setProperty("--browser-hole-x", `${rect.x}px`);
+	shell.style.setProperty("--browser-hole-y", `${rect.y}px`);
+	shell.style.setProperty("--browser-hole-w", `${rect.width}px`);
+	shell.style.setProperty("--browser-hole-h", `${rect.height}px`);
 }
 
 // ResizeHandle.tsx sits at the inspector panel's left edge with a
-// `--size-resize-handle-offset` (6px) negative inset, so only its right half
-// (0 to 6px, inside the panel) survives the panel's `overflow-hidden` — the
-// left half is clipped away. That surviving 6px is inside `[data-panel]`, the
+// `--size-resize-handle-offset` (6px) negative inset. The panel clips to its
+// box plus 2px on the left (room for the hover line), so the handle's right half
+// (0 to 6px, inside the panel) is what the pointer reaches. That 6px is inside `[data-panel]`, the
 // same territory the browser view fills, so without this reserve the native
 // view covers the handle at rest and a drag can never start once a page is
 // loaded (only continuing an already-started drag is handled elsewhere, via
 // the `is-resizing-x` watcher below). Keep in sync with tokens.css.
 const RESIZE_HANDLE_RESERVE_PX = 6;
 
+// The inspector rail opens and closes by sweeping a clip across a panel that
+// never moves (SessionInspectorRail). A native page cannot be clipped, and
+// narrowing it would reflow it every frame, so it shows only while the rail's
+// gap is as wide as the panel: once the sweep lands, and not after a close starts.
+function inspectorRailSweeping(panel: HTMLElement): boolean {
+	if (panel.dataset.slot !== "inspector-container") return false;
+	const gap = panel.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="inspector-gap"]');
+	if (!gap) return false;
+	return gap.getBoundingClientRect().width + 1 < panel.getBoundingClientRect().width;
+}
+
 // The native WebContentsView is a window-level overlay, so DOM `overflow:
 // hidden` never clips it — it paints wherever the slot's bounding box lands.
-// During inspector open/close the column slides on a transform (the slot box
-// moves without a ResizeObserver size change), so also clip to `.session-split`.
 function visibleSlotRect(node: HTMLElement): BrowserRect {
 	const rect = node.getBoundingClientRect();
 	let { left, top, right, bottom } = rect;
 	const panel = node.closest<HTMLElement>("[data-panel]");
+	if (panel && inspectorRailSweeping(panel)) return { x: left, y: top, width: 0, height: 0 };
 	if (panel) {
 		const bounds = panel.getBoundingClientRect();
 		left = Math.max(left, bounds.left + RESIZE_HANDLE_RESERVE_PX);
@@ -249,7 +308,7 @@ function visibleSlotRect(node: HTMLElement): BrowserRect {
 		const bounds = split.getBoundingClientRect();
 		left = Math.max(left, bounds.left);
 		top = Math.max(top, bounds.top);
-		right = Math.min(right, bounds.right);
+		if (panel?.dataset.slot !== "inspector-container") right = Math.min(right, bounds.right);
 		bottom = Math.min(bottom, bounds.bottom);
 	}
 	return {
@@ -275,6 +334,11 @@ function hiddenByFullscreen(node: HTMLElement): boolean {
 	return Boolean(fullscreen) && !fullscreen!.contains(node);
 }
 
+/** An agent command event, marked with whether its start arrived while this
+ *  session's view was the one on screen. A command that began while the user
+ *  was elsewhere and finishes after they switch in is not theirs to reveal. */
+export type ObservedBrowserAgentActivity = BrowserAgentActivityState & { startObserved: boolean };
+
 export function useBrowserView({
 	sessionId,
 	origin,
@@ -282,9 +346,14 @@ export function useBrowserView({
 	active,
 	poppedOut,
 	terminated,
+	transient,
+	sessionEnded,
 	previewUrl,
 	previewRevision,
 }: UseBrowserViewOptions): BrowserViewModel {
+	const lifecycleRef = useRef({ sessionId, terminated });
+	lifecycleRef.current = { sessionId, terminated };
+	const transientClosedRef = useRef(false);
 	const [viewId, setViewId] = useState("");
 	const [navState, setNavState] = useState<BrowserNavState>(EMPTY_NAV_STATE);
 	const [annotationMode, setAnnotationModeState] = useState(false);
@@ -301,7 +370,8 @@ export function useBrowserView({
 	const [tabNotice, setTabNotice] = useState("");
 	const [closedTabs, setClosedTabs] = useState<ClosedBrowserTab[]>([]);
 	const [agentBrowserActive, setAgentBrowserActive] = useState(false);
-	const [agentBrowserActivity, setAgentBrowserActivity] = useState<BrowserAgentActivityState | null>(null);
+	const [agentBrowserActivity, setAgentBrowserActivity] = useState<ObservedBrowserAgentActivity | null>(null);
+	const observedCommandStartsRef = useRef(new Set<string>());
 	const [stateSessionId, setStateSessionId] = useState(sessionId);
 	const slotNodeRef = useRef<HTMLDivElement | null>(null);
 	const viewIdRef = useRef("");
@@ -311,6 +381,10 @@ export function useBrowserView({
 	const frameRef = useRef<number | null>(null);
 	const appliedLayoutRevisionRef = useRef(0);
 	const settleTimerRef = useRef<number | null>(null);
+	// What the last setBounds told main, so a scroll that moved nothing sends nothing.
+	const lastSentBoundsRef = useRef<{ viewId: string; rect: BrowserRect; visible: boolean } | null>(null);
+	// The queued measure came only from scrolling; any other trigger clears it.
+	const scrollOnlyMeasureRef = useRef(false);
 	const observerRef = useRef<ResizeObserver | null>(null);
 	const previewTriggerRef = useRef<PreviewTrigger | null>(null);
 	const tabNoticeTimerRef = useRef<number | null>(null);
@@ -354,6 +428,7 @@ export function useBrowserView({
 	const sendHiddenBounds = useCallback((id = viewIdRef.current) => {
 		if (!id) return;
 		publishBrowserHole(id, null);
+		lastSentBoundsRef.current = { viewId: id, rect: HIDDEN_RECT, visible: false };
 		window.ao?.browser.setBounds({
 			viewId: id,
 			revision: claimLayoutRevision(),
@@ -362,7 +437,10 @@ export function useBrowserView({
 		});
 	}, []);
 
-	const measureAndSend = useCallback(() => {
+	// onlyIfChanged is for scroll-driven measures alone. Main can hide a view on
+	// its own (clearing the page, closing the last tab), so every other trigger
+	// always re-sends the geometry.
+	const measureAndSend = useCallback((onlyIfChanged = false) => {
 		// measureAndSend runs both from the scheduleMeasure() rAF callback and as a
 		// direct synchronous call (parking on overlay open, the settle timer). A
 		// direct call may land while a scheduled frame is still queued, so cancel
@@ -378,16 +456,18 @@ export function useBrowserView({
 		const node = slotNodeRef.current;
 		if (!id) return;
 		if (!activeRef.current || !node || !node.isConnected || hiddenByFullscreen(node)) {
+			// A hidden view stays hidden while the page scrolls: say so once.
+			const last = lastSentBoundsRef.current;
+			if (onlyIfChanged && last?.viewId === id && !last.visible) return;
 			sendHiddenBounds(id);
 			return;
 		}
 		const rect = visibleSlotRect(node);
-		const payload = {
-			viewId: id,
-			revision: claimLayoutRevision(),
-			rect,
-			visible: rect.width > 0 && rect.height > 0,
-		};
+		const visible = rect.width > 0 && rect.height > 0;
+		const last = lastSentBoundsRef.current;
+		if (onlyIfChanged && last?.viewId === id && last.visible === visible && sameRect(last.rect, rect)) return;
+		const payload = { viewId: id, revision: claimLayoutRevision(), rect, visible };
+		lastSentBoundsRef.current = { viewId: id, rect, visible };
 		publishBrowserHole(id, payload.visible ? rect : null);
 		window.ao?.browser.setBounds(payload);
 	}, [sendHiddenBounds]);
@@ -402,10 +482,22 @@ export function useBrowserView({
 	}, []);
 
 	const scheduleMeasure = useCallback(() => {
+		scrollOnlyMeasureRef.current = false;
 		if (frameRef.current !== null) return;
 		frameRef.current = window.requestAnimationFrame
-			? window.requestAnimationFrame(() => measureAndSend())
-			: window.setTimeout(() => measureAndSend(), 16);
+			? window.requestAnimationFrame(() => measureAndSend(scrollOnlyMeasureRef.current))
+			: window.setTimeout(() => measureAndSend(scrollOnlyMeasureRef.current), 16);
+	}, [measureAndSend]);
+
+	// Scrolling only moves the slot when the document or an element containing
+	// it scrolls; chat, terminal and list scrolling beside it cannot.
+	const scheduleScrollMeasure = useCallback((event: Event) => {
+		if (!scrollCanMoveSlot(event.target, slotNodeRef.current)) return;
+		if (frameRef.current !== null) return;
+		scrollOnlyMeasureRef.current = true;
+		frameRef.current = window.requestAnimationFrame
+			? window.requestAnimationFrame(() => measureAndSend(scrollOnlyMeasureRef.current))
+			: window.setTimeout(() => measureAndSend(scrollOnlyMeasureRef.current), 16);
 	}, [measureAndSend]);
 
 	// A ResizeObserver only fires on size changes, so a position-only layout shift
@@ -462,14 +554,20 @@ export function useBrowserView({
 
 	useEffect(() => {
 		let disposed = false;
+		transientClosedRef.current = false;
 		// Preview revisions are scoped to a session. A native view survives session
 		// switches, so seed from the per-session consumed trigger to avoid
 		// reasserting previewUrl over manual navigation on switch-back.
 		previewTriggerRef.current = hasNativeBrowser ? (consumedPreviewTriggers.get(sessionId) ?? null) : null;
+		const cached = hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
+		// The view this run owns, so its cleanup never hides or clears the next
+		// session's view, which the switch below may already have shown.
+		let ownViewId = cached?.viewId ?? "";
+		if (cached) viewIdRef.current = cached.viewId;
 		setStateSessionId(sessionId);
-		setViewId("");
-		setNavState(EMPTY_NAV_STATE);
-		setTabsState(EMPTY_TABS_STATE);
+		setViewId(cached?.viewId ?? "");
+		setNavState(cached?.navState ?? EMPTY_NAV_STATE);
+		setTabsState(cached?.tabsState ?? EMPTY_TABS_STATE);
 		// Tab ids (`t1`, `t2`, ...) restart per session, so a stale order from the
 		// previous session could otherwise silently reapply to the new one.
 		setTabOrder([]);
@@ -484,9 +582,16 @@ export function useBrowserView({
 		setClosedTabs(closedTabsBySession.get(sessionId) ?? []);
 		setAgentBrowserActive(false);
 		setAgentBrowserActivity(null);
+		observedCommandStartsRef.current.clear();
 		if (tabNoticeTimerRef.current !== null) {
 			window.clearTimeout(tabNoticeTimerRef.current);
 			tabNoticeTimerRef.current = null;
+		}
+		if (terminated) {
+			consumedPreviewTriggers.delete(sessionId);
+			closedTabsBySession.delete(sessionId);
+			nativeViewBySession.delete(sessionId);
+			return;
 		}
 		if (!hasNativeBrowser) {
 			const state = {
@@ -514,8 +619,14 @@ export function useBrowserView({
 			};
 		}
 		window.ao?.browser.ensure(sessionId, false).then((state) => {
-			if (disposed) return;
+			if (disposed) {
+				if (transient || (lifecycleRef.current.sessionId === sessionId && lifecycleRef.current.terminated)) {
+					window.ao?.browser.destroy(state.viewId);
+				}
+				return;
+			}
 			viewIdRef.current = state.viewId;
+			ownViewId = state.viewId;
 			setViewId(state.viewId);
 			setNavState(state);
 			void window.ao?.browser
@@ -540,7 +651,13 @@ export function useBrowserView({
 		});
 		return () => {
 			disposed = true;
-			const id = viewIdRef.current;
+			if (transient) {
+				transientClosedRef.current = true;
+				consumedPreviewTriggers.delete(sessionId);
+				closedTabsBySession.delete(sessionId);
+				nativeViewBySession.delete(sessionId);
+			}
+			const id = ownViewId;
 			if (id) {
 				if (annotationModeRef.current) {
 					void window.ao?.browser.setAnnotationMode({
@@ -549,20 +666,65 @@ export function useBrowserView({
 					});
 					setAnnotationModeState(false);
 				}
-				sendHiddenBounds(id);
+				if (transient || (lifecycleRef.current.sessionId === sessionId && lifecycleRef.current.terminated)) {
+					window.ao?.browser.destroy(id);
+				} else if (viewIdRef.current === id) {
+					// Otherwise a session switch already took over this view and
+					// hides it once the destination's view is shown.
+					sendHiddenBounds(id);
+				}
 			}
-			viewIdRef.current = "";
+			if (viewIdRef.current === id) viewIdRef.current = "";
 		};
 	}, [
+		sessionEnded,
+		terminated,
 		hasNativeBrowser,
 		scheduleSettleMeasure,
 		sendHiddenBounds,
 		sessionId,
+		transient,
 	]);
+
+	// Swap native views as the destination session first paints: show its
+	// cached view, then hide the departing one, so no frame shows neither.
+	// Measure in that first frame, not at commit: the commit's layout is not
+	// final (the address bar renders inline until its top-bar host is known),
+	// and measuring there placed the page 36 px low for ~100 ms.
+	const shownSessionRef = useRef(sessionId);
+	useLayoutEffect(() => {
+		if (shownSessionRef.current === sessionId) return;
+		shownSessionRef.current = sessionId;
+		const cached = hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
+		if (!cached) return;
+		const previous = viewIdRef.current;
+		viewIdRef.current = cached.viewId;
+		activeRef.current = active;
+		let frame: number | null = window.requestAnimationFrame(() => {
+			frame = null;
+			// `ensure` may already have answered with a new view for this session;
+			// it shows that one. Either way the departing view must go.
+			if (viewIdRef.current === cached.viewId) measureAndSend();
+			if (previous && previous !== viewIdRef.current) sendHiddenBounds(previous);
+		});
+		return () => {
+			if (frame === null) return;
+			window.cancelAnimationFrame(frame);
+			if (previous && previous !== cached.viewId) sendHiddenBounds(previous);
+		};
+	}, [active, hasNativeBrowser, measureAndSend, sendHiddenBounds, sessionId, terminated]);
+
+	useEffect(() => {
+		if (!hasNativeBrowser || stateSessionId !== sessionId || !viewId || terminated) return;
+		nativeViewBySession.set(sessionId, { viewId, navState, tabsState });
+	}, [hasNativeBrowser, navState, sessionId, stateSessionId, tabsState, terminated, viewId]);
 
 	useEffect(() => {
 		return window.ao?.browser.onNavState((state) => {
-			if (state.viewId !== viewIdRef.current) return;
+			if (state.viewId !== viewIdRef.current) {
+				refreshCachedNativeView(state.viewId, { navState: state });
+				return;
+			}
 			setNavState(state);
 		});
 	}, []);
@@ -584,7 +746,10 @@ export function useBrowserView({
 
 	useEffect(() => {
 		return window.ao?.browser.onTabsState((state) => {
-			if (state.viewId !== viewIdRef.current) return;
+			if (state.viewId !== viewIdRef.current) {
+				refreshCachedNativeView(state.viewId, { tabsState: state });
+				return;
+			}
 			setTabsState(state);
 			const change = state.change;
 			if (change?.kind === "popup") {
@@ -637,8 +802,17 @@ export function useBrowserView({
 	useEffect(() => {
 		return window.ao?.browser.onAgentActivity((state) => {
 			if (state.viewId !== viewIdRef.current) return;
+			const starts = observedCommandStartsRef.current;
+			let startObserved = false;
+			if (state.commandId) {
+				if (state.phase === "started") starts.add(state.commandId);
+				startObserved = starts.has(state.commandId);
+				if (state.phase === "finished") starts.delete(state.commandId);
+				// Bound memory if a finish is ever lost.
+				if (starts.size > 64) starts.delete(starts.values().next().value!);
+			}
 			setAgentBrowserActive(state.active);
-			setAgentBrowserActivity(state);
+			setAgentBrowserActivity({ ...state, startObserved });
 		});
 	}, []);
 
@@ -698,23 +872,93 @@ export function useBrowserView({
 		};
 	}, [hasNativeBrowser, scheduleSettleMeasure]);
 
+	// The inspector opens and closes as the rail's gap animates its width while
+	// a clip sweeps across the panel. The native page is not a DOM node, so it
+	// follows only through setBounds: it must hide the frame a close starts and
+	// show the frame an open lands (visibleSlotRect), which resize observers
+	// would see late. Track every frame of the sweep instead.
+	useEffect(() => {
+		if (!hasNativeBrowser) return;
+		const running = new Set<string>();
+		let frame: number | null = null;
+		let deadline = 0;
+		const isInspectorSlide = (event: TransitionEvent) => {
+			const slot = event.target instanceof Element ? event.target.getAttribute("data-slot") : null;
+			return (slot === "inspector-gap" || slot === "inspector-container") &&
+				(event.propertyName === "width" || event.propertyName === "transform");
+		};
+		// Only while the page is on screen: a hidden view would otherwise be
+		// re-parked through IPC on every frame of a Summary or Files slide.
+		const step = () => {
+			frame = null;
+			if (!activeRef.current) return;
+			measureAndSend();
+			// Past the backstop, forget motions whose end never came (a rail
+			// unmounted mid-sweep), so they cannot hold back later settles.
+			if (performance.now() >= deadline) running.clear();
+			if (running.size > 0) frame = window.requestAnimationFrame(step);
+		};
+		const onRun = (event: TransitionEvent) => {
+			if (!isInspectorSlide(event) || !activeRef.current) return;
+			running.add(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+			// Backstop for a transition whose end event never arrives (hidden window).
+			deadline = performance.now() + 1_000;
+			if (frame === null) frame = window.requestAnimationFrame(step);
+		};
+		const onSweepStart = () => {
+			if (!activeRef.current) return;
+			running.add("sweep");
+			deadline = performance.now() + 1_000;
+			if (frame === null) frame = window.requestAnimationFrame(step);
+		};
+		const onSweepEnd = () => settle("sweep");
+		const onEnd = (event: TransitionEvent) => {
+			if (!isInspectorSlide(event)) return;
+			settle(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+		};
+		function settle(key: string) {
+			running.delete(key);
+			if (running.size > 0) return;
+			// The slide has landed: send the final rect now and drop the frame
+			// already queued for it.
+			if (frame !== null) {
+				window.cancelAnimationFrame(frame);
+				frame = null;
+			}
+			if (activeRef.current) measureAndSend();
+		}
+		document.addEventListener("transitionrun", onRun);
+		document.addEventListener("transitionend", onEnd);
+		document.addEventListener("transitioncancel", onEnd);
+		document.addEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+		document.addEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
+		return () => {
+			document.removeEventListener("transitionrun", onRun);
+			document.removeEventListener("transitionend", onEnd);
+			document.removeEventListener("transitioncancel", onEnd);
+			document.removeEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+			document.removeEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
+			if (frame !== null) window.cancelAnimationFrame(frame);
+		};
+	}, [hasNativeBrowser, measureAndSend]);
+
 	useEffect(() => {
 		const handle = () => scheduleMeasure();
 		// Fullscreen animates on macOS, so settle-measure: hiding lands on the
 		// leading edge, and the restore on exit waits for the final geometry.
 		const handleFullscreenChange = () => scheduleSettleMeasure();
 		window.addEventListener("resize", handle);
-		window.addEventListener("scroll", handle, true);
+		window.addEventListener("scroll", scheduleScrollMeasure, true);
 		document.addEventListener("fullscreenchange", handleFullscreenChange);
 		return () => {
 			window.removeEventListener("resize", handle);
-			window.removeEventListener("scroll", handle, true);
+			window.removeEventListener("scroll", scheduleScrollMeasure, true);
 			document.removeEventListener("fullscreenchange", handleFullscreenChange);
 			observerRef.current?.disconnect();
 			cancelScheduledMeasure();
 			if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
 		};
-	}, [cancelScheduledMeasure, scheduleMeasure, scheduleSettleMeasure]);
+	}, [cancelScheduledMeasure, scheduleMeasure, scheduleScrollMeasure, scheduleSettleMeasure]);
 
 	const withView = useCallback(async (fn: (id: string) => Promise<BrowserNavState | void>) => {
 		const id = viewIdRef.current;
@@ -748,6 +992,8 @@ export function useBrowserView({
 					accentForeground: styles.getPropertyValue("--primary-foreground").trim(),
 					destructive: styles.getPropertyValue("--destructive").trim(),
 				},
+				// The native dictation helper runs on macOS only.
+				dictation: isMacPlatform(),
 			});
 			setAnnotationModeState(enabled);
 		},
@@ -825,28 +1071,53 @@ export function useBrowserView({
 		[hasNativeBrowser, showTabNotice, updateClosedTabs],
 	);
 
+	const muteTab = useCallback(
+		async (tabId: string, muted: boolean) => {
+			const viewId = viewIdRef.current;
+			if (!viewId || !hasNativeBrowser) return;
+			try {
+				const state = await window.ao!.browser.muteTab({ viewId, tabId, muted });
+				if (viewIdRef.current === state.viewId) setTabsState(state);
+			} catch {
+				// Mute is a toggle, so a stale push is self-correcting on the next
+				// click; resync quietly rather than showing a failure notice.
+				const state = await window.ao!.browser.getTabs(viewId).catch(() => undefined);
+				if (state && viewIdRef.current === state.viewId) setTabsState(state);
+			}
+		},
+		[hasNativeBrowser],
+	);
+
 	const openTab = useCallback(
-		async (url?: string) => {
-			if (!hasNativeBrowser) return;
+		async (url?: string, preview?: boolean) => {
+			if (!hasNativeBrowser || transientClosedRef.current) return;
 			let viewId = viewIdRef.current;
 			if (!viewId) {
 				const ensured = await window.ao!.browser.ensure(sessionId, false);
+				if (transientClosedRef.current) {
+					window.ao?.browser.destroy(ensured.viewId);
+					return;
+				}
 				viewId = ensured.viewId;
 				viewIdRef.current = viewId;
 				setViewId(viewId);
 				setNavState(ensured);
 			}
-			const state = await window.ao!.browser.openTab({ viewId, url });
+			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
 			if (viewIdRef.current === state.viewId) setTabsState(state);
 		},
 		[hasNativeBrowser, sessionId],
 	);
 	const openLink = useCallback(
 		async (url: string) => {
-			if (!hasNativeBrowser) return;
+			if (!hasNativeBrowser || transientClosedRef.current) return;
 			let id = viewIdRef.current;
 			if (!id) {
 				const ensured = await window.ao!.browser.ensure(sessionId, false);
+				if (transientClosedRef.current) {
+					window.ao?.browser.destroy(ensured.viewId);
+					return;
+				}
 				id = ensured.viewId;
 				viewIdRef.current = id;
 				setViewId(id);
@@ -864,6 +1135,7 @@ export function useBrowserView({
 				// Keep the last known tabs as a fallback if the native host is briefly
 				// unavailable; opening the link remains better than dropping the click.
 			}
+			if (transientClosedRef.current) return;
 			// A link is the person's: it never selects or loads into an agent tab.
 			const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
 			if (existingTab) {
@@ -949,20 +1221,41 @@ export function useBrowserView({
 	}, [navState.url, setAnnotationMode]);
 
 	const navigate = useCallback(
-		(url: string) => {
+		(url: string, preview?: boolean) => {
 			if (!hasNativeBrowser) {
 				const normalized = url.trim();
 				setNavState((current) => ({
 					...current,
 					url: normalized,
-					title: normalized ? "AO preview" : "",
+					title: normalized ? "Orchestrator preview" : "",
 					isLoading: false,
 				}));
 				return Promise.resolve();
 			}
-			return withView((id) => window.ao!.browser.navigate({ viewId: id, url }));
+			return withView((id) => window.ao!.browser.navigate({ viewId: id, url, ...(preview ? { preview } : {}) }));
 		},
 		[hasNativeBrowser, withView],
+	);
+
+	// A Cloud session's localhost is its sandbox's, not this computer's. An
+	// address typed for it loads in the agent's browser tab, which drives the
+	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
+	const cloudSession = Boolean(cloudAgentBrowser);
+	const navigateFromAddress = useCallback(
+		async (url: string) => {
+			if (!cloudSession || !hasNativeBrowser || !hostLoopbackUrl(url)) return navigate(url);
+			const id = viewIdRef.current;
+			const tabs = id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
+			if (tabs?.find((tab) => tab.active)?.remote) return navigate(url);
+			const agentTab = tabs?.find((tab) => tab.remote);
+			if (agentTab) {
+				await selectTab(agentTab.id);
+				return navigate(url);
+			}
+			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
+			return navigate(url);
+		},
+		[cloudSession, hasNativeBrowser, navigate, selectTab, showTabNotice],
 	);
 
 	// A preview never lands in an agent tab: it goes to the person's preview
@@ -971,12 +1264,11 @@ export function useBrowserView({
 		async (url: string) => {
 			const id = viewIdRef.current;
 			const tabs = hasNativeBrowser && id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
-			if (!tabs?.find((tab) => tab.active)?.remote) return navigate(url);
-			const preview = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost(?::\d+)?\//;
-			const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || preview.test(tab.url)));
-			if (!own) return openTab(url);
+			if (!tabs?.find((tab) => tab.active)?.remote) return navigate(url, true);
+			const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
+			if (!own) return openTab(url, true);
 			await selectTab(own.id);
-			return navigate(url);
+			return navigate(url, true);
 		},
 		[hasNativeBrowser, navigate, openTab, selectTab],
 	);
@@ -1083,9 +1375,12 @@ export function useBrowserView({
 		const source = origin ? `${origin.hostId}:${origin.sessionId}:${origin.proxyBase}` : "local";
 		const revision = typeof previewRevision === "number" ? previewRevision : null;
 		const previous = previewTriggerRef.current;
-		if (previous?.revision === revision && previous.target === target && previous.origin === source) return;
-		if (revision !== null && previous?.revision === revision && previous.origin === source) return;
-		const consumed: PreviewTrigger = { revision, target, origin: source };
+		// Reassert once after daemon teardown, but preserve manual navigation when
+		// revisiting an already-ended artifact session.
+		const sameLifecycle = previous?.sessionEnded === Boolean(sessionEnded);
+		if (sameLifecycle && previous?.revision === revision && previous.target === target && previous.origin === source) return;
+		if (sameLifecycle && revision !== null && previous?.revision === revision && previous.origin === source) return;
+		const consumed: PreviewTrigger = { revision, target, origin: source, sessionEnded: Boolean(sessionEnded) };
 		previewTriggerRef.current = consumed;
 		if (hasNativeBrowser) consumedPreviewTriggers.set(sessionId, consumed);
 		if (target) {
@@ -1101,7 +1396,7 @@ export function useBrowserView({
 			void clear();
 		}
 		return undefined;
-	}, [clear, hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUrl, sessionId, showPreview, terminated, viewId]);
+	}, [clear, hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUrl, sessionEnded, sessionId, showPreview, terminated, viewId]);
 
 	const destroy = useCallback(() => {
 		const id = viewIdRef.current;
@@ -1120,56 +1415,83 @@ export function useBrowserView({
 		setClosedTabs([]);
 	}, [sendHiddenBounds]);
 
-	// Termination invalidates the complete session-owned browser, including all
-	// tabs, captures, profile state, and target mappings. `clear` remains the
-	// explicit preview-reset operation.
-	useEffect(() => {
-		if (!terminated || !viewId) return;
-		consumedPreviewTriggers.delete(sessionId);
-		closedTabsBySession.delete(sessionId);
-		destroy();
-	}, [destroy, sessionId, terminated, viewId]);
-
 	// Hook state survives a `sessionId` prop change until the reset effect above
 	// commits. Keep navigation, tab, and activity state hidden during that
 	// intervening render so consumers can never interpret the departed session's
 	// state as belonging to the destination session.
 	const stateBelongsToSession = stateSessionId === sessionId;
+	// That render may still show the destination's own cached page, which is
+	// already on screen, so the panel stays transparent over it.
+	const switchingTo = !stateBelongsToSession && hasNativeBrowser && !terminated ? nativeViewBySession.get(sessionId) : undefined;
 
-	return {
-		viewId: stateBelongsToSession ? viewId : "",
-		navState: stateBelongsToSession ? navState : EMPTY_NAV_STATE,
-		slotRef,
-		navigate,
-		goBack: () => (hasNativeBrowser ? withView((id) => window.ao!.browser.goBack(id)) : Promise.resolve()),
-		goForward: () => (hasNativeBrowser ? withView((id) => window.ao!.browser.goForward(id)) : Promise.resolve()),
-		reload: () => (hasNativeBrowser ? withView((id) => window.ao!.browser.reload(id)) : Promise.resolve()),
-		stop: () => (hasNativeBrowser ? withView((id) => window.ao!.browser.stop(id)) : Promise.resolve()),
-		findState: stateBelongsToSession ? findState : EMPTY_FIND_STATE,
-		findOpenRequest: stateBelongsToSession ? findOpenRequest : 0,
-		findInPage,
-		stopFindInPage,
-		tabs: stateBelongsToSession ? tabs : [],
-		activeTabId: stateBelongsToSession ? tabsState.activeTabId : "",
-		tabNotice: stateBelongsToSession ? tabNotice : "",
-		selectTab,
-		closeTab,
-		openTab,
-		openLink,
-		reorderTabs,
-		closedTabs: stateBelongsToSession ? closedTabs : [],
-		reopenClosedTab,
-		devtoolsState: stateBelongsToSession ? devtoolsState : EMPTY_DEVTOOLS_STATE,
-		profileState: stateBelongsToSession ? profileState : EMPTY_PROFILE_STATE,
-		openDevTools: () => runDevtools("open"),
-		closeDevTools: () => runDevtools("close"),
-		setDevToolsPlacement: (placement) => runDevtools("setPlacement", placement),
-		agentBrowserActive: stateBelongsToSession && agentBrowserActive,
-		agentBrowserActivity: stateBelongsToSession ? agentBrowserActivity : null,
-		destroy,
-		annotationMode,
-		annotationState,
-		setAnnotationMode,
-		annotationAction,
-	};
+	const modelViewId = stateBelongsToSession ? viewId : (switchingTo?.viewId ?? "");
+	const modelNavState = stateBelongsToSession ? navState : (switchingTo?.navState ?? EMPTY_NAV_STATE);
+	const modelFindState = stateBelongsToSession ? findState : EMPTY_FIND_STATE;
+	const modelFindOpenRequest = stateBelongsToSession ? findOpenRequest : 0;
+	const modelTabs = stateBelongsToSession ? tabs : (switchingTo?.tabsState.tabs ?? EMPTY_TABS);
+	const modelActiveTabId = stateBelongsToSession ? tabsState.activeTabId : (switchingTo?.tabsState.activeTabId ?? "");
+	const modelTabNotice = stateBelongsToSession ? tabNotice : "";
+	const modelClosedTabs = stateBelongsToSession ? closedTabs : EMPTY_CLOSED_TABS;
+	const modelDevtoolsState = stateBelongsToSession ? devtoolsState : EMPTY_DEVTOOLS_STATE;
+	const modelProfileState = stateBelongsToSession ? profileState : EMPTY_PROFILE_STATE;
+	const modelAgentBrowserActive = stateBelongsToSession && agentBrowserActive;
+	const modelAgentBrowserActivity = stateBelongsToSession ? agentBrowserActivity : null;
+	const goBack = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.goBack(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
+	const goForward = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.goForward(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
+	const reload = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.reload(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
+	const stop = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.stop(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
+	const openDevTools = useCallback(() => runDevtools("open"), [runDevtools]);
+	const closeDevTools = useCallback(() => runDevtools("close"), [runDevtools]);
+	const setDevToolsPlacement = useCallback((placement: BrowserDevToolsPlacement) => runDevtools("setPlacement", placement), [runDevtools]);
+
+	// One object per distinct state, so the panel and other consumers skip
+	// renders their parent makes for unrelated reasons (a session switch renders
+	// SessionView several times while this state settles once).
+	return useMemo<BrowserViewModel>(
+		() => ({
+			viewId: modelViewId,
+			navState: modelNavState,
+			slotRef,
+			navigate,
+			navigateFromAddress,
+			goBack,
+			goForward,
+			reload,
+			stop,
+			findState: modelFindState,
+			findOpenRequest: modelFindOpenRequest,
+			findInPage,
+			stopFindInPage,
+			tabs: modelTabs,
+			activeTabId: modelActiveTabId,
+			tabNotice: modelTabNotice,
+			selectTab,
+			closeTab,
+			muteTab,
+			openTab,
+			openLink,
+			reorderTabs,
+			closedTabs: modelClosedTabs,
+			reopenClosedTab,
+			devtoolsState: modelDevtoolsState,
+			profileState: modelProfileState,
+			openDevTools,
+			closeDevTools,
+			setDevToolsPlacement,
+			agentBrowserActive: modelAgentBrowserActive,
+			agentBrowserActivity: modelAgentBrowserActivity,
+			destroy,
+			annotationMode,
+			annotationState,
+			setAnnotationMode,
+			annotationAction,
+		}),
+		[
+			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, goBack, goForward, reload, stop, modelFindState,
+			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
+			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
+			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,
+			modelAgentBrowserActivity, destroy, annotationMode, annotationState, setAnnotationMode, annotationAction,
+		],
+	);
 }

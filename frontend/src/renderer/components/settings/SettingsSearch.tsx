@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search } from "@/components/app-icons";
 import type { ReactNode } from "react";
 import { Input } from "../ui/input";
 
@@ -26,7 +26,7 @@ export function SettingsSearch({
 			<div className="relative min-w-0 flex-1">
 				<Search
 					aria-hidden="true"
-					className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-settings-muted"
+					className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-settings-muted"
 				/>
 				<Input
 					aria-label={ariaLabel}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,9 @@ type hibernationConversation struct {
 	backgroundErr     error
 	backgroundChecks  atomic.Int32
 	onBackgroundCheck func(context.Context)
+	// afterNextRead runs once, after the next session read and before that
+	// read's (now possibly stale) record is returned.
+	afterNextRead atomic.Pointer[func()]
 }
 
 type hibernationSessionStore struct {
@@ -41,7 +45,11 @@ type hibernationSessionStore struct {
 
 func (s *hibernationSessionStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 	s.conversation.sessionReads.Add(1)
-	return s.Store.GetSession(ctx, id)
+	rec, found, err := s.Store.GetSession(ctx, id)
+	if hook := s.conversation.afterNextRead.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return rec, found, err
 }
 
 func (s *hibernationSessionStore) SetSessionHibernated(ctx context.Context, id domain.SessionID, revision int64, at *time.Time) (bool, error) {
@@ -96,16 +104,20 @@ func settledHibernationHarness(t *testing.T, state domain.TurnState, gate ...fun
 	if len(gate) != 0 {
 		enabled = gate[0]
 	}
+	return hibernationHarnessWith(t, state, func(opts *chatsvc.Options) { opts.HibernationEnabled = enabled })
+}
+
+func hibernationHarnessWith(t *testing.T, state domain.TurnState, configure func(*chatsvc.Options), imports ...*domain.SessionImportSource) (*harness, *hibernationConversation) {
+	t.Helper()
 	conv := &hibernationConversation{fakeConversation: newFakeConversation()}
-	st := openStore(t)
+	st := openStore(t, imports...)
 	h := &harness{st: st, conv: conv.fakeConversation, activity: &recordingActivity{}, clock: time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)}
 	var nextID atomic.Int32
-	h.svc = chatsvc.New(chatsvc.Options{
+	opts := chatsvc.Options{
 		Store: st, Reader: fullSnapshotReader(st), Sessions: &hibernationSessionStore{Store: st, conversation: conv},
 		Drivers:  fakeRegistry{driver: fakeDriver{conv: conv}},
 		Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
-		NewID:              func() string { return fmt.Sprintf("hibernate-%d", nextID.Add(1)) },
-		HibernationEnabled: enabled,
+		NewID: func() string { return fmt.Sprintf("hibernate-%d", nextID.Add(1)) },
 		StopProviderHost: func(context.Context, domain.SessionID) error {
 			conv.hostStops.Add(1)
 			if conv.hostShutdownErr != nil {
@@ -113,7 +125,9 @@ func settledHibernationHarness(t *testing.T, state domain.TurnState, gate ...fun
 			}
 			return conv.Close()
 		},
-	})
+	}
+	configure(&opts)
+	h.svc = chatsvc.New(opts)
 	ctx := context.Background()
 	ctrl, err := h.svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()})
 	if err != nil {
@@ -142,12 +156,13 @@ func settledHibernationHarness(t *testing.T, state domain.TurnState, gate ...fun
 		t.Fatalf("get session = %v, %v", found, err)
 	}
 	rec.Kind = domain.KindWorker
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now()}
+	// Back-date the activity rather than moving the clock: tests that parse a
+	// usage-limit reset time rely on the harness clock staying where it started.
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-chatsvc.IdleBeforeHibernate)}
 	rec.Metadata.ProviderConversationID = conv.ProviderConversationID()
 	if err := h.st.UpdateSession(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
-	h.advance(30 * time.Second)
 	return h, conv
 }
 
@@ -649,7 +664,13 @@ func TestRelayChatTurnWithIDWakesHibernatedSession(t *testing.T) {
 		NewID: func() string { return fmt.Sprintf("relay-wake-%d", nextID.Add(1)) },
 	})
 	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
+	releaseWake := make(chan struct{})
 	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		select {
+		case <-releaseWake:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		rec, found, err := h.st.GetSession(ctx, id)
 		if err != nil || !found || rec.HibernatedAt == nil {
 			return fmt.Errorf("read hibernated session: found=%v, marker=%v, err=%w", found, rec.HibernatedAt, err)
@@ -665,9 +686,19 @@ func TestRelayChatTurnWithIDWakesHibernatedSession(t *testing.T) {
 		return err
 	})
 
+	// The relay returns while the wake is still blocked: a caller holding the
+	// session's input lease must not wait on the resume that needs it drained.
 	turnID, err := wakeService.RelayChatTurnWithID(ctx, testSession, "CI failed; fix it", "ci-nudge-1")
 	if err != nil || turnID == "" {
 		t.Fatalf("RelayChatTurnWithID = %q, %v", turnID, err)
+	}
+	if got := resumed.sentTexts(); len(got) != 0 {
+		t.Fatalf("relay reached the provider before the wake finished: %v", got)
+	}
+	close(releaseWake)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(resumed.sentTexts()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
 	}
 	if resumeConfig.ProviderConversationID != old.ProviderConversationID() {
 		t.Fatalf("native resume id = %q, want %q", resumeConfig.ProviderConversationID, old.ProviderConversationID())
@@ -680,6 +711,83 @@ func TestRelayChatTurnWithIDWakesHibernatedSession(t *testing.T) {
 	rec, found, err := h.st.GetSession(ctx, testSession)
 	if err != nil || !found || rec.HibernatedAt != nil {
 		t.Fatalf("session after relay wake: found=%v, marker=%v, err=%v", found, rec.HibernatedAt, err)
+	}
+}
+
+// A relay that read the session just before hibernation recorded its marker
+// waits on the controller gate, then finds the session asleep. It must queue
+// and return rather than wake inline: its caller may hold the session's input
+// lease, which the resume waits to drain.
+func TestRelayRacingHibernationQueuesInsteadOfWakingInline(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	stopping, releaseStop := make(chan struct{}), make(chan struct{})
+	conv.started, conv.release = stopping, releaseStop
+	wakeEntered, releaseWake := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(releaseWake) })
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		close(wakeEntered)
+		select {
+		case <-releaseWake:
+			return errors.New("test finished")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	// The relay's first session read returns the pre-marker record; hibernation
+	// then takes the gate, writes the marker and blocks stopping the provider.
+	hibernated := make(chan error, 1)
+	startHibernation := func() {
+		go func() {
+			slept, err := h.svc.HibernateChat(ctx, testSession)
+			if err == nil && !slept {
+				err = errors.New("hibernation declined")
+			}
+			hibernated <- err
+		}()
+		<-stopping
+	}
+	conv.afterNextRead.Store(&startHibernation)
+	type relayResult struct {
+		turnID string
+		err    error
+	}
+	relayed := make(chan relayResult, 1)
+	go func() {
+		turnID, err := h.svc.RelayChatTurnWithID(ctx, testSession, "CI failed; fix it", "ci-race-1")
+		relayed <- relayResult{turnID, err}
+	}()
+	select {
+	case <-stopping:
+	case <-time.After(2 * time.Second):
+		t.Fatal("hibernation did not start during the relay's read")
+	}
+	close(releaseStop)
+	if err := <-hibernated; err != nil {
+		t.Fatalf("HibernateChat: %v", err)
+	}
+
+	select {
+	case got := <-relayed:
+		if got.err != nil || got.turnID == "" {
+			t.Fatalf("RelayChatTurnWithID = %q, %v", got.turnID, got.err)
+		}
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			for _, turn := range s.Turns {
+				if turn.ID == got.turnID {
+					return turn.State == domain.TurnStateQueued
+				}
+			}
+			return false
+		})
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay waited on the wake instead of queueing")
+	}
+	select {
+	case <-wakeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background wake did not start")
 	}
 }
 
@@ -828,6 +936,213 @@ func TestFailedBackgroundWakeSettlesAllQueuedMessagesOnce(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("queued turns were not settled after wake failure; wake attempts=%d", wakeCalls.Load())
+}
+
+// errSlowWake is how the provider reports AO's own deadline cutting a history
+// load short: a history-load failure, not a context error.
+var errSlowWake = errors.New(`chat conversation history load failed: ACP session/load: {"code":-32603,"message":"Internal error","data":{"error":"context deadline exceeded"}}`)
+
+// backgroundWakeHarness hibernates a chat and returns a service whose wake runs
+// attempt, numbered from 1, then starts the resumed conversation.
+func backgroundWakeHarness(t *testing.T, attempt func(ctx context.Context, n int32) error) (*harness, *chatsvc.Service, *fakeConversation, *atomic.Int32) {
+	t.Helper()
+	h, old := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("hibernate = %v, %v", hibernated, err)
+	}
+	resumed := newFakeConversation()
+	resumed.turnSeq = 1
+	wakeService := chatsvc.New(chatsvc.Options{
+		Store: h.st, Reader: fullSnapshotReader(h.st), Sessions: h.st,
+		Drivers:  fakeRegistry{driver: fakeDriver{conv: resumed}},
+		Activity: h.activity, Log: slog.New(slog.DiscardHandler), Now: h.now,
+		NewID: func() string { return "wake-retry" },
+	})
+	t.Cleanup(func() { _ = wakeService.Stop(context.Background(), testSession) })
+	var calls atomic.Int32
+	wakeService.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		n := calls.Add(1)
+		// A wake clears the hibernation marker before it launches the agent,
+		// so a later attempt resumes a stopped agent. This bookkeeping runs
+		// outside the attempt's deadline: on a slow runner a store call can
+		// outlast the short test limit, and its deadline error would be a
+		// timeout the wake rightly retries, not the answer attempt gives.
+		storeCtx := context.WithoutCancel(ctx)
+		rec, found, err := h.st.GetSession(storeCtx, id)
+		if err != nil || !found {
+			return fmt.Errorf("read session: found=%v err=%w", found, err)
+		}
+		if rec.HibernatedAt != nil {
+			if cleared, err := h.st.SetSessionHibernated(storeCtx, id, rec.Revision, nil); err != nil || !cleared {
+				return fmt.Errorf("clear hibernation: applied=%v err=%w", cleared, err)
+			}
+		}
+		if err := attempt(ctx, n); err != nil {
+			return err
+		}
+		_, err = wakeService.Start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: domain.HarnessCodex,
+			WorkspacePath: t.TempDir(), ProviderConversationID: old.ProviderConversationID(),
+		})
+		return err
+	})
+	return h, wakeService, resumed, &calls
+}
+
+// waitForDeadline stands in for an agent too slow to load its history before
+// the wake's deadline.
+func waitForDeadline(ctx context.Context) error {
+	<-ctx.Done()
+	return errSlowWake
+}
+
+// A wake that ran out of time is tried again before the queued message fails.
+func TestBackgroundWakeRetriesAWakeThatRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(200 * time.Millisecond)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
+		if n == 1 {
+			return waitForDeadline(ctx)
+		}
+		return nil
+	})
+	turn, err := svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-retry",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := resumed.sentTexts(); len(got) == 1 && got[0] == "send while cold" {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
+}
+
+// The history load has a shorter deadline than the wake attempt. When that
+// deadline cuts the load short, the attempt's own context is still live, and
+// the wake is tried again all the same.
+func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
+	// Nothing waits for this limit: the first attempt ends when the load's
+	// deadline does, and the second succeeds at once. It is generous so the
+	// harness's store calls on a slow runner cannot use it up first.
+	defer chatsvc.SetChatWakeLimit(10 * time.Second)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
+		if n > 1 {
+			return nil
+		}
+		loadCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		<-loadCtx.Done()
+		if ctx.Err() != nil {
+			t.Errorf("the attempt's own deadline expired; the test needs the load's to expire first")
+		}
+		return fmt.Errorf("resume agent: chat resume failed: ACP session/load: %w", loadCtx.Err())
+	})
+	turn, err := svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-load-retry",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := resumed.sentTexts(); len(got) == 1 && got[0] == "send while cold" {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
+}
+
+// A sign-in demand or a refused history load that arrives as the attempt's
+// deadline passes is the provider's answer, so the wake is not tried again.
+func TestBackgroundWakeDoesNotRetryAProviderRefusalAtTheDeadline(t *testing.T) {
+	for name, refusal := range map[string]error{
+		"sign-in demand":       ports.ErrChatAuthRequired,
+		"refused history load": ports.ErrChatHistoryLoadFailed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer chatsvc.SetChatWakeLimit(100 * time.Millisecond)()
+			_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, _ int32) error {
+				<-ctx.Done()
+				return fmt.Errorf("resume agent: ACP session/load: %w", refusal)
+			})
+			ctx := context.Background()
+			turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "send while cold", ClientMessageID: "cold-refusal",
+			})
+			if err != nil || turn.State != domain.TurnStateQueued {
+				t.Fatalf("cold send = %+v, %v", turn, err)
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				snapshot, err := svc.Snapshot(ctx, testSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if last := snapshot.Turns[len(snapshot.Turns)-1]; last.State == domain.TurnStateFailed {
+					if calls.Load() != 1 {
+						t.Fatalf("wake attempts = %d, want 1", calls.Load())
+					}
+					if got := resumed.sentTexts(); len(got) != 0 {
+						t.Fatalf("provider received %v after the wake failed", got)
+					}
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatalf("queued message was not failed; wake attempts=%d", calls.Load())
+		})
+	}
+}
+
+// When every attempt runs out of time, the queued message fails with an error
+// that says so, rather than blaming the agent's history.
+func TestBackgroundWakeFailsQueuedMessageAfterEveryAttemptRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(100 * time.Millisecond)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, _ int32) error {
+		return waitForDeadline(ctx)
+	})
+	ctx := context.Background()
+	turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-timeout",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, err := svc.Snapshot(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := snapshot.Turns[len(snapshot.Turns)-1]
+		if last.State == domain.TurnStateFailed {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			if !strings.Contains(last.ErrorMessage, chatsvc.ErrChatWakeTimedOut.Error()) ||
+				!strings.Contains(last.ErrorMessage, "tried 2 times") {
+				t.Fatalf("failure reason = %q, want the wake timeout and attempt count", last.ErrorMessage)
+			}
+			if got := resumed.sentTexts(); len(got) != 0 {
+				t.Fatalf("provider received %v after the wake failed", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not failed; wake attempts=%d", calls.Load())
 }
 
 func TestSendAfterFailedHibernationCompletesShutdownBeforeWake(t *testing.T) {
@@ -1138,13 +1453,13 @@ func TestSendDuringHibernationAcceptsThenWakesNativeConversation(t *testing.T) {
 	if err := svc.DrainQueued(ctx, testSession); err != nil {
 		t.Fatal(err)
 	}
-	h.advance(6 * time.Minute)
+	h.advance(chatsvc.IdleBeforeHibernate + time.Minute)
 	rec, found, err := st.GetSession(ctx, testSession)
 	if err != nil || !found {
 		t.Fatalf("get session = %v, %v", found, err)
 	}
 	rec.Kind = domain.KindWorker
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-6 * time.Minute)}
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-chatsvc.IdleBeforeHibernate - time.Minute)}
 	rec.Metadata.ProviderConversationID = first.ProviderConversationID()
 	if err := st.UpdateSession(ctx, rec); err != nil {
 		t.Fatal(err)
@@ -1201,5 +1516,82 @@ func TestSendDuringHibernationAcceptsThenWakesNativeConversation(t *testing.T) {
 	rec, found, err = st.GetSession(ctx, testSession)
 	if err != nil || !found || rec.HibernatedAt != nil {
 		t.Fatalf("session after wake = %+v, %v, %v", rec.HibernatedAt, found, err)
+	}
+}
+
+// A switch on a chat that went to sleep wakes it first, as a message would,
+// instead of being refused because the source agent is not running.
+func TestProviderSwitchWakesASleepingChatFirst(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+	woken := false
+	h.svc.SetWakeCallback(func(context.Context, domain.SessionID) error {
+		woken = true
+		return errors.New("provider would not start")
+	})
+	err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex})
+	if !woken || err == nil || !strings.Contains(err.Error(), "could not be woken") {
+		t.Fatalf("woken=%v err=%v; want the switch to wake the chat first", woken, err)
+	}
+}
+
+// A relay queued for a hibernated session keeps the sender facts the live
+// controller path records: transcript attribution and the orchestrator's
+// interaction with its worker.
+func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
+	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
+	ctx := context.Background()
+	if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
+		t.Fatalf("HibernateChat = %v, %v", hibernated, err)
+	}
+	h.svc.SetWakeCallback(func(ctx context.Context, _ domain.SessionID) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	sender, err := h.st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex,
+		Mode: domain.SessionModeChat, DisplayName: "Project orchestrator",
+		CreatedAt: h.now(), UpdatedAt: h.now(),
+	})
+	if err != nil {
+		t.Fatalf("create sender: %v", err)
+	}
+	interactionAt := h.now().Add(-time.Minute)
+
+	turnID, err := h.svc.RelaySessionChatTurn(ctx, testSession, "please rebase", "relay-sender-1", ports.MessageDeliveryOptions{
+		SenderSessionID: string(sender.ID), InteractionAt: interactionAt,
+	})
+	if err != nil || turnID == "" {
+		t.Fatalf("cold relay = %q, %v", turnID, err)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, found, err := h.st.ConversationMessageByClientID(ctx, conversation.ID, "relay-sender-1")
+	if err != nil || !found {
+		t.Fatalf("queued message found=%v err=%v", found, err)
+	}
+	if message.SenderSessionID != string(sender.ID) || message.SenderProjectID != string(testProject) || message.SenderDisplayName != "Project orchestrator" {
+		t.Fatalf("queued message sender = %q/%q/%q, want %s/%s/Project orchestrator",
+			message.SenderSessionID, message.SenderProjectID, message.SenderDisplayName, sender.ID, testProject)
+	}
+	rec, found, err := h.st.GetSession(ctx, testSession)
+	if err != nil || !found || !rec.Metadata.LatestInteractionAt.Equal(interactionAt) {
+		t.Fatalf("worker latest interaction = %v (found=%v err=%v), want %v", rec.Metadata.LatestInteractionAt, found, err, interactionAt)
+	}
+
+	if _, err := h.svc.RelaySessionChatTurn(ctx, testSession, "/compact", "relay-sender-2", ports.MessageDeliveryOptions{
+		SenderName: "ao send on mac-pro", AuthoredByUser: true,
+	}); err != nil {
+		t.Fatalf("cold relay from outside a session: %v", err)
+	}
+	outside, found, err := h.st.ConversationMessageByClientID(ctx, conversation.ID, "relay-sender-2")
+	if err != nil || !found || outside.SenderDisplayName != "ao send on mac-pro" || outside.SenderSessionID != "" {
+		t.Fatalf("outside message sender = %q/%q (found=%v err=%v), want the given name and no session",
+			outside.SenderSessionID, outside.SenderDisplayName, found, err)
 	}
 }

@@ -13,9 +13,13 @@ type fakeStore struct {
 	ok      bool
 	created domain.ReportRecord
 	reports []domain.ReportRecord
+	others  map[domain.SessionID]domain.SessionRecord
 }
 
-func (f *fakeStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if other, found := f.others[id]; found || (f.others != nil && id != f.session.ID) {
+		return other, found, nil
+	}
 	return f.session, f.ok, nil
 }
 func (f *fakeStore) CreateReport(_ context.Context, r domain.ReportRecord) (domain.ReportRecord, error) {
@@ -90,6 +94,7 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"missing session", worker, CreateInput{Message: "message"}},
 		{"unknown session", &fakeStore{}, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: "done"}},
 		{"orchestrator", &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindOrchestrator}}, CreateInput{SessionID: "ao-1", State: domain.ReportDone, Note: "done"}},
+		{"bot worker", &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
 	} {
@@ -132,5 +137,30 @@ func TestCreateShowsEachReportedArtifactAfterTheReportIsStored(t *testing.T) {
 		SessionID: "ao-7", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "report.html"}},
 	}); err == nil || len(calls) != 0 {
 		t.Fatalf("unknown session: err = %v, recorded %q", err, calls)
+	}
+}
+
+func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *testing.T) {
+	tests := []struct {
+		name   string
+		parent domain.SessionID
+		others map[domain.SessionID]domain.SessionRecord
+		want   domain.SessionID
+	}{
+		{name: "worker parent", parent: "lead", others: map[domain.SessionID]domain.SessionRecord{"lead": {ID: "lead", ProjectID: "p", Kind: domain.KindWorker}}, want: "lead"},
+		{name: "orchestrator parent", parent: "orch", others: map[domain.SessionID]domain.SessionRecord{"orch": {ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator}}},
+		{name: "parent on another machine", parent: "remote-7", others: map[domain.SessionID]domain.SessionRecord{}},
+		{name: "no parent"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := &fakeStore{session: domain.SessionRecord{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: tt.parent}, ok: true, others: tt.others}
+			if _, err := New(Deps{Store: st}).Create(context.Background(), CreateInput{SessionID: "kid", State: domain.ReportDone, Note: "done"}); err != nil {
+				t.Fatal(err)
+			}
+			if st.created.TargetSessionID != tt.want {
+				t.Fatalf("target = %q, want %q", st.created.TargetSessionID, tt.want)
+			}
+		})
 	}
 }

@@ -1,28 +1,34 @@
 package acp
 
 import (
-	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func normalizeAdditionalDirectories(cwd string, directories []string, supported bool) ([]string, error) {
+// implicitWorkspaceDirectories marks a binding whose agent reaches the whole
+// workspace root through its own process: child directories need no ACP
+// additional-directories support and are not sent on the wire (see
+// acpdriver.Config.ImplicitWorkspaceDirectories).
+func normalizeAdditionalDirectories(cwd string, directories []string, supported, implicitWorkspace bool) ([]string, error) {
 	if len(directories) == 0 {
 		return nil, nil
 	}
-	if !supported {
-		return nil, fmt.Errorf("ACP agent does not support additional workspace directories")
+	if !supported && implicitWorkspace {
+		return nil, nil
 	}
 	seen := map[string]struct{}{filepath.Clean(cwd): {}}
 	out := make([]string, 0, len(directories))
 	for _, directory := range directories {
 		if !filepath.IsAbs(directory) {
-			return nil, fmt.Errorf("additional workspace directory must be absolute, got %q", directory)
+			return nil, errors.Errorf("additional workspace directory must be absolute, got %q", directory)
 		}
 		clean := filepath.Clean(directory)
 		if _, duplicate := seen[clean]; duplicate {
@@ -31,7 +37,52 @@ func normalizeAdditionalDirectories(cwd string, directories []string, supported 
 		seen[clean] = struct{}{}
 		out = append(out, clean)
 	}
-	return out, nil
+	if supported {
+		return out, nil
+	}
+	workspace, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return nil, errors.Errorf("resolve workspace directory: %w", err)
+	}
+	info, err := os.Stat(workspace)
+	if err != nil {
+		return nil, errors.Errorf("stat workspace directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, errors.Errorf("workspace path must be a directory, got %q", cwd)
+	}
+	for _, directory := range out {
+		relative, err := filepath.Rel(cwd, directory)
+		if err != nil || !filepath.IsLocal(relative) {
+			return nil, errors.Errorf("ACP agent does not support additional workspace directories outside cwd: %q", directory)
+		}
+		resolved, err := filepath.EvalSymlinks(directory)
+		if err != nil {
+			return nil, errors.Errorf("resolve additional workspace directory %q: %w", directory, err)
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return nil, errors.Errorf("stat additional workspace directory %q: %w", directory, err)
+		}
+		if !info.IsDir() {
+			return nil, errors.Errorf("additional workspace path must be a directory, got %q", directory)
+		}
+		relative, err = filepath.Rel(workspace, resolved)
+		if err != nil || !filepath.IsLocal(relative) {
+			return nil, errors.Errorf("ACP agent does not support additional workspace directories outside cwd: %q", directory)
+		}
+	}
+	return nil, nil
+}
+
+// sessionDirectories is the additional directories a session is created with:
+// the workspace's own, plus the binding's optional ones where supported.
+func (d *Driver) sessionDirectories(launch LaunchConfig, directories []string, init acpsdk.InitializeResponse) ([]string, error) {
+	supported := init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil
+	if supported && d.cfg.OptionalDirectories != nil {
+		directories = append(slices.Clone(directories), d.cfg.OptionalDirectories(launch)...)
+	}
+	return normalizeAdditionalDirectories(launch.WorkspacePath, directories, supported, d.cfg.ImplicitWorkspaceDirectories)
 }
 
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
@@ -42,39 +93,47 @@ func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCap
 	for _, config := range configs {
 		name := strings.TrimSpace(config.Name)
 		if name == "" {
-			return nil, fmt.Errorf("ACP MCP server name is required")
+			return nil, errors.Errorf("ACP MCP server name is required")
 		}
 		switch strings.ToLower(strings.TrimSpace(config.Type)) {
 		case "", "stdio":
 			if strings.TrimSpace(config.Command) == "" {
-				return nil, fmt.Errorf("ACP MCP server %q requires a command", name)
+				return nil, errors.Errorf("ACP MCP server %q requires a command", name)
 			}
+			// Claude Code skips a server whose args is null rather than [].
 			servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
-				Name: name, Command: config.Command, Args: config.Args,
+				Name: name, Command: config.Command, Args: append([]string{}, config.Args...),
 				Env: environmentVariables(config.Env),
 			}})
 		case "http":
+			if !caps.Http && config.Relay != nil && strings.TrimSpace(config.Relay.Command) != "" {
+				servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
+					Name: name, Command: config.Relay.Command, Args: append([]string{}, config.Relay.Args...),
+					Env: environmentVariables(config.Relay.Env),
+				}})
+				continue
+			}
 			if !caps.Http {
-				return nil, fmt.Errorf("ACP agent does not support HTTP MCP server %q", name)
+				return nil, errors.Errorf("ACP agent does not support HTTP MCP server %q", name)
 			}
 			if strings.TrimSpace(config.URL) == "" {
-				return nil, fmt.Errorf("ACP MCP server %q requires a URL", name)
+				return nil, errors.Errorf("ACP MCP server %q requires a URL", name)
 			}
 			servers = append(servers, acpsdk.McpServer{Http: &acpsdk.McpServerHttpInline{
 				Name: name, Type: "http", Url: config.URL, Headers: httpHeaders(config.Headers),
 			}})
 		case "sse":
 			if !caps.Sse {
-				return nil, fmt.Errorf("ACP agent does not support SSE MCP server %q", name)
+				return nil, errors.Errorf("ACP agent does not support SSE MCP server %q", name)
 			}
 			if strings.TrimSpace(config.URL) == "" {
-				return nil, fmt.Errorf("ACP MCP server %q requires a URL", name)
+				return nil, errors.Errorf("ACP MCP server %q requires a URL", name)
 			}
 			servers = append(servers, acpsdk.McpServer{Sse: &acpsdk.McpServerSseInline{
 				Name: name, Type: "sse", Url: config.URL, Headers: httpHeaders(config.Headers),
 			}})
 		default:
-			return nil, fmt.Errorf("unsupported ACP MCP transport %q for %q", config.Type, name)
+			return nil, errors.Errorf("unsupported ACP MCP transport %q for %q", config.Type, name)
 		}
 	}
 	return servers, nil

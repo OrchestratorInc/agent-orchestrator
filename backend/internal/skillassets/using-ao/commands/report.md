@@ -13,25 +13,32 @@ ao report --stuck --note <text> [output flags]
 ao report --done --note <text> [output flags]
 ```
 
+`--note` and free-form text are each limited to 1000 characters.
+
 Output flags are repeatable:
 
 ```text
---artifact <opaque-reference>
+--artifact <absolute-path>
 --pr-created <pr-or-mr-url>
 --pr-reviewed <pr-or-mr-url>
 ```
 
 Use reports for meaningful transitions, decisions, blockers, required input,
-outputs, and terminal judgment. Do not narrate routine commands. Outputs do not
+outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
 Attach a reviewable deliverable as soon as it is ready, not only at `--done`:
-use `--artifact <reference>` on the report for the milestone that produced it.
-Examples include a requested document, a rendered dashboard, or another output
-the orchestrator or human needs to open directly. `--artifact` takes any opaque
-reference string; it is not validated as a URL.
+use `--artifact <absolute-path>` on the report for the milestone that produced it,
+one flag per deliverable, not its supporting files. Examples include a requested
+document, a rendered dashboard, or another output the orchestrator or human
+needs to open directly. `--artifact` takes only a path to a file in the session
+artifact directory; mention issues, links, and other URLs in the note.
+`--artifact` does not make a file appear as a session artifact: run
+[`ao artifact add`](artifact.md) for that, before you report it.
 In a chat session, an HTML file from the artifact directory that you attach
-with `--artifact` also shows in the thread.
+with `--artifact` shows in the thread as a row naming it, not as the page
+itself; the reader opens it in the Artifacts tab. If the reader should read the
+page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Do not attach them unless requested or
@@ -40,7 +47,7 @@ when a separate deliverable is useful, prefer one consolidated report over
 individual logs. Ordinary progress updates and concise final answers do not
 need separate artifact files.
 
-Saving a local artifact or attaching its reference to an AO report is not
+Saving a local artifact or attaching its reference to an Orchestrator report is not
 external publishing authorization. Publish externally only within the
 user-authorized scope.
 
@@ -48,8 +55,12 @@ user-authorized scope.
 
 `--needs-input` requests immediate non-interrupting delivery. `--stuck`
 requests immediate delivery plus a rate-limited interrupt. Informational work
-batches for up to one hour, while the first done report opens a fixed five
-minute settlement window.
+batches for up to one hour. The first done report opens a five minute
+settlement window: the batch, including pending informational reports, is
+scheduled for delivery about 15 seconds after no other project worker is still
+working, and at the latest when the window closes. Provisioning counts as work.
+After provisioning, idle, waiting, or exited workers do not hold the batch.
+Killed workers do not hold it. Reports stay pending without an active orchestrator.
 
 **Examples:**
 

@@ -1,15 +1,16 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -51,6 +52,13 @@ var (
 	// ErrTurnProviderMismatch reports a durable turn owned by an earlier agent
 	// provider. Its opaque provider turn id is invalid in the current controller.
 	ErrTurnProviderMismatch = errors.New("conversation turn belongs to a different agent provider")
+	// ErrFilesNotRestorable refuses a rollback asked to restore files AO has no
+	// way to put back. Nothing was changed; a conversation-only rollback still works.
+	ErrFilesNotRestorable = errors.New("chat rollback cannot restore files")
+	// ErrFilesChanged refuses a file restore whose preview no longer matches the
+	// worktree: files changed after the user was shown the list. Nothing was
+	// changed; a fresh preview lists what a restore would do now.
+	ErrFilesChanged = errors.New("the worktree changed since the rollback preview")
 	// ErrTitleRequired refuses a blank thread title. The provider refuses one too,
 	// and reporting it here keeps the error about the caller's input.
 	ErrTitleRequired = errors.New("thread title is required")
@@ -93,7 +101,7 @@ func classify(err error) error {
 	}
 	var refusal providerRefusal
 	if errors.As(err, &refusal) && refusal.ChatRefusal() {
-		return fmt.Errorf("%w: %w", ErrProviderRefused, err)
+		return errors.Errorf("%w: %w", ErrProviderRefused, err)
 	}
 	return err
 }
@@ -104,14 +112,16 @@ func classify(err error) error {
 const maxTitleRunes = 80
 
 // Rollback discards a turn and everything after it, from the agent's memory and
-// from AO's timeline.
+// from AO's timeline. With filePlanID, the PlanID of the RollbackPreview the user
+// confirmed, it also puts the session's worktree back to the snapshot taken when
+// that turn was sent, and refuses with ErrFilesChanged if the files changed since.
 //
 // Refused while a turn is running, and refused BEFORE the provider is asked. The
 // provider refuses this too, but relying on that alone would make the outcome a
 // race: AO would have already decided to hide rows by the time it learned it could
 // not. The controller holds its dispatch lock across the check and the call, so
 // within AO the answer cannot change underneath.
-func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID string) (int, error) {
+func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID, filePlanID string) (int, error) {
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
 		return 0, err
@@ -120,7 +130,7 @@ func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID stri
 	if _, ok := controller.conv.(ports.ChatRollbacker); !ok {
 		return 0, ErrRollbackUnsupported
 	}
-	return controller.Rollback(ctx, turnID)
+	return controller.Rollback(ctx, turnID, filePlanID)
 }
 
 // ForkConversation branches this session's provider conversation and returns the
@@ -150,7 +160,7 @@ func (s *Service) ForkConversation(ctx context.Context, id domain.SessionID) (st
 	}
 	forked, err := forker.Fork(ctx, nil)
 	if err != nil {
-		return "", classify(fmt.Errorf("fork conversation for %s: %w", id, err))
+		return "", classify(errors.Errorf("fork conversation for %s: %w", id, err))
 	}
 	return forked, nil
 }
@@ -171,20 +181,20 @@ func (s *Service) EditMessage(
 	if msg.ClientMessageID != "" {
 		conversation, loadErr := s.store.ConversationForSession(ctx, id)
 		if loadErr != nil {
-			return EditMessageResult{}, fmt.Errorf("%w: load conversation: %w", ErrEditDeliveryUncertain, loadErr)
+			return EditMessageResult{}, errors.Errorf("%w: load conversation: %w", ErrEditDeliveryUncertain, loadErr)
 		}
 		delivery, found, loadErr := s.store.EditDelivery(ctx, conversation.ID, msg.ClientMessageID)
 		if loadErr != nil {
-			return EditMessageResult{}, fmt.Errorf("%w: load prior result: %w", ErrEditDeliveryUncertain, loadErr)
+			return EditMessageResult{}, errors.Errorf("%w: load prior result: %w", ErrEditDeliveryUncertain, loadErr)
 		}
 		if found && (delivery.RequestJSON != requestJSON || delivery.State != domain.ConversationEditReserved || delivery.ProviderWorkStarted) {
 			if delivery.RequestJSON == requestJSON && delivery.State == domain.ConversationEditReserved {
 				if err := s.store.RecoverCompletedEditDelivery(ctx, conversation.ID, msg.ClientMessageID, s.now()); err != nil {
-					return EditMessageResult{}, fmt.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
+					return EditMessageResult{}, errors.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
 				}
 				delivery, _, loadErr = s.store.EditDelivery(ctx, conversation.ID, msg.ClientMessageID)
 				if loadErr != nil {
-					return EditMessageResult{}, fmt.Errorf("%w: %w", ErrEditDeliveryUncertain, loadErr)
+					return EditMessageResult{}, errors.Errorf("%w: %w", ErrEditDeliveryUncertain, loadErr)
 				}
 			}
 			return replayEditDelivery(delivery, requestJSON)
@@ -211,7 +221,7 @@ func (s *Service) EditMessage(
 		delivery, created, reserveErr := s.store.ReserveEditDelivery(
 			ctx, source.conversation.ID, msg.ClientMessageID, requestJSON, s.now())
 		if reserveErr != nil {
-			return EditMessageResult{}, fmt.Errorf("%w: reserve delivery: %w",
+			return EditMessageResult{}, errors.Errorf("%w: reserve delivery: %w",
 				ErrEditDeliveryUncertain, reserveErr)
 		}
 		if !created && (delivery.RequestJSON != requestJSON || delivery.State != domain.ConversationEditReserved || delivery.ProviderWorkStarted) {
@@ -226,26 +236,26 @@ func (s *Service) EditMessage(
 	anchor, err := s.store.ConversationEditAnchor(ctx, source.conversation.ID, turnID)
 	if err != nil {
 		if !errors.Is(err, domain.ErrNoConversationTurn) {
-			return EditMessageResult{}, fmt.Errorf("%w: load edit anchor: %w", ErrEditDeliveryUncertain, err)
+			return EditMessageResult{}, errors.Errorf("%w: load edit anchor: %w", ErrEditDeliveryUncertain, err)
 		}
-		return reject(EditMessageResult{}, fmt.Errorf("%w: %w", ErrEditTurnInvalid, err))
+		return reject(EditMessageResult{}, errors.Errorf("%w: %w", ErrEditTurnInvalid, err))
 	}
 	var content []ports.ChatContent
 	if anchor.OriginalDeliveryContentJSON != "" {
 		if err := json.Unmarshal([]byte(anchor.OriginalDeliveryContentJSON), &content); err != nil {
-			return reject(EditMessageResult{}, fmt.Errorf("%w: decode stored prompt content: %w", ErrEditTurnInvalid, err))
+			return reject(EditMessageResult{}, errors.Errorf("%w: decode stored prompt content: %w", ErrEditTurnInvalid, err))
 		}
 	}
 	msg.Content = withoutInternalReplayContent(content)
 	if anchor.RetryActiveBranch {
 		if msg.ClientMessageID != "" {
 			if err := s.store.BeginEditProviderWork(ctx, source.conversation.ID, msg.ClientMessageID, source.generation); err != nil {
-				return EditMessageResult{}, fmt.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
+				return EditMessageResult{}, errors.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
 			}
 		}
 		branch, err := s.store.ConversationBranch(ctx, source.conversation.ID, anchor.SourceBranchID)
 		if err != nil {
-			return reject(EditMessageResult{}, fmt.Errorf("load pending edited conversation: %w", err))
+			return reject(EditMessageResult{}, errors.Errorf("load pending edited conversation: %w", err))
 		}
 		if domain.NormalizeConversationBranchStrategy(branch.Strategy) == domain.ConversationBranchStrategyApproximateContext {
 			if !canReplay {
@@ -258,7 +268,7 @@ func (s *Service) EditMessage(
 			if replayErr != nil {
 				return s.rejectUndispatchedEditDelivery(
 					ctx, source.conversation.ID, msg.ClientMessageID,
-					fmt.Errorf("prepare edited conversation retry: %w", replayErr))
+					errors.Errorf("prepare edited conversation retry: %w", replayErr))
 			}
 			msg.Content = append([]ports.ChatContent{replay}, msg.Content...)
 		}
@@ -266,7 +276,7 @@ func (s *Service) EditMessage(
 	}
 	sourceBranch, err := s.store.ConversationBranch(ctx, source.conversation.ID, anchor.SourceBranchID)
 	if err != nil {
-		return reject(EditMessageResult{}, fmt.Errorf("load source conversation branch: %w", err))
+		return reject(EditMessageResult{}, errors.Errorf("load source conversation branch: %w", err))
 	}
 	canNativeFork := anchor.PreviousProviderTurnID != "" && canFork
 	needsPriorContext := anchor.HasPriorContext
@@ -297,7 +307,7 @@ func (s *Service) EditMessage(
 	sourceStopInitiated := false
 	if msg.ClientMessageID != "" {
 		if err := s.store.BeginEditProviderWork(ctx, source.conversation.ID, msg.ClientMessageID, source.generation); err != nil {
-			return EditMessageResult{}, fmt.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
+			return EditMessageResult{}, errors.Errorf("%w: %w", ErrEditDeliveryUncertain, err)
 		}
 	}
 	if canNativeFork {
@@ -315,7 +325,7 @@ func (s *Service) EditMessage(
 			// child's active writer until the process exits. Close the fenced, idle
 			// source before another driver process resumes the child.
 			if closeErr := source.closeForBranchHandoff(operationCtx); closeErr != nil {
-				err = fmt.Errorf("close source writer after fork: %w", closeErr)
+				err = errors.Errorf("close source writer after fork: %w", closeErr)
 			} else {
 				launchEnv, prepareErr := s.prepareBranchControllerEnv(operationCtx, cfg)
 				if prepareErr != nil {
@@ -325,7 +335,7 @@ func (s *Service) EditMessage(
 						SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
 						DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 						Model: cfg.Model, Effort: cfg.Effort,
-						Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+						Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote),
 						ProviderScopeID:       sourceBranch.ProviderScopeID,
 						ProviderIDsScoped:     sourceBranch.ProviderIDsScoped,
 						AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
@@ -344,7 +354,7 @@ func (s *Service) EditMessage(
 			if replayErr != nil {
 				return s.rejectUndispatchedEditDelivery(
 					ctx, source.conversation.ID, msg.ClientMessageID,
-					fmt.Errorf("prepare edited conversation: %w", replayErr))
+					errors.Errorf("prepare edited conversation: %w", replayErr))
 			}
 		}
 		// A fresh replay process is also a controller replacement. Stop the old
@@ -355,7 +365,7 @@ func (s *Service) EditMessage(
 		operationCtx = detachedCtx
 		sourceStopInitiated = true
 		if closeErr := source.closeForBranchHandoff(operationCtx); closeErr != nil {
-			err = fmt.Errorf("close source writer before edited conversation: %w", closeErr)
+			err = errors.Errorf("close source writer before edited conversation: %w", closeErr)
 		} else {
 			launchEnv, prepareErr := s.prepareBranchControllerEnv(operationCtx, cfg)
 			if prepareErr != nil {
@@ -365,7 +375,7 @@ func (s *Service) EditMessage(
 					SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 					Env: launchEnv, Model: cfg.Model, Effort: cfg.Effort,
 					Permissions:  cfg.Permissions,
-					SystemPrompt: cfg.SystemPrompt, AdditionalDirectories: cfg.AdditionalDirectories,
+					SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote), AdditionalDirectories: cfg.AdditionalDirectories,
 					MCPServers: cfg.MCPServers, ProviderScopeID: providerScopeID, ProviderIDsScoped: true,
 				})
 				if err == nil {
@@ -375,7 +385,7 @@ func (s *Service) EditMessage(
 		}
 	}
 	if err != nil {
-		prepareErr := classify(fmt.Errorf("prepare edited conversation: %w", err))
+		prepareErr := classify(errors.Errorf("prepare edited conversation: %w", err))
 		if sourceStopInitiated {
 			if restoreErr := s.restoreClosedSourceController(
 				ctx, id, source, sourceBranch, cfg, driver); restoreErr != nil {
@@ -425,6 +435,8 @@ func (s *Service) EditMessage(
 		CreatedAt: s.now(), Strategy: domain.ConversationBranchStrategyNative,
 		ProviderScopeID:   providerScopeID,
 		ProviderIDsScoped: providerScopeID != "" || sourceBranch.ProviderIDsScoped,
+		// An edit after a switch is still on the agent the switch brought in.
+		HandoffNote: sourceBranch.HandoffNote,
 	}
 	if replayContent.Type != "" {
 		branch.Strategy = domain.ConversationBranchStrategyApproximateContext
@@ -432,13 +444,18 @@ func (s *Service) EditMessage(
 		branch.ReplayTruncated = replayTruncated
 	}
 	conversation := source.conversation
+	// The snapshot holds the settings the source started with; the picker
+	// reads the replacement's, so give it the ones chosen since (#6759).
+	conversation.Settings = source.Settings()
 	conversation.ActiveBranchID = branchID
-	replacement := newController(id, source.owner(), conversation, generation, source.harness, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.onCodexCapacityChanged, s.reader)
+	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.workspaceDir = source.workspaceDir
 	if err := s.store.CreateAndActivateConversationBranch(
 		operationCtx, id, branch, generation, s.now(),
 	); err != nil {
 		_ = provider.Close()
-		activateErr := fmt.Errorf("activate edited conversation: %w", err)
+		activateErr := errors.Errorf("activate edited conversation: %w", err)
 		if sourceStopInitiated {
 			if restoreErr := s.restoreClosedSourceController(
 				ctx, id, source, sourceBranch, cfg, driver); restoreErr != nil {
@@ -461,7 +478,7 @@ func (s *Service) EditMessage(
 	if result.Turn.ID == "" || errors.Is(sendErr, ErrProviderRefused) {
 		if err := s.store.ActivateConversationBranch(operationCtx, id, source.conversation.ID,
 			anchor.SourceBranchID, source.ProviderConversationID(), source.generation, s.now()); err != nil {
-			sendErr = errors.Join(sendErr, fmt.Errorf("restore source after rejected edit: %w", err))
+			sendErr = errors.Join(sendErr, errors.Errorf("restore source after rejected edit: %w", err))
 			// The durable head still belongs to the child. Publish its controller
 			// rather than reopening a source generation the store just rejected.
 			if installErr := s.installStartedBranchController(
@@ -472,7 +489,7 @@ func (s *Service) EditMessage(
 			return result, sendErr
 		}
 		if err := replacement.Close(operationCtx); err != nil {
-			sendErr = errors.Join(sendErr, fmt.Errorf("close rejected edited conversation: %w", err))
+			sendErr = errors.Join(sendErr, errors.Errorf("close rejected edited conversation: %w", err))
 		}
 		if sourceStopInitiated {
 			if restoreErr := s.restoreClosedSourceController(
@@ -508,7 +525,7 @@ func (s *Service) approximateReplayContent(
 	}
 	rows, err := s.reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return ports.ChatContent{}, false, fmt.Errorf("load conversation for replay: %w", err)
+		return ports.ChatContent{}, false, errors.Errorf("load conversation for replay: %w", err)
 	}
 	seed, truncated, err := buildApproximateReplayContext(rows.Messages, floor, cutoff)
 	if err != nil {
@@ -531,20 +548,29 @@ func buildApproximateReplayContext(rows []domain.ConversationMessage, floor, cut
 		Sequence int64              `json:"sequence"`
 		Role     domain.MessageRole `json:"role"`
 		Text     string             `json:"text"`
+		plain    string
+		captures []ports.ChatContent
 	}
 	type replayEnvelope struct {
 		Kind      string          `json:"kind"`
 		Messages  []replayMessage `json:"messages"`
 		Truncated bool            `json:"truncated"`
+		Warning   string          `json:"warning,omitempty"`
 	}
+	omitted := false
 	encode := func(selected []replayMessage, truncated bool) ([]byte, error) {
+		warning := ""
+		if omitted {
+			warning = "Some captured file context was omitted because it was invalid or exceeded the replay limit. Use only the available context; do not infer the missing code."
+		}
 		return json.Marshal(replayEnvelope{
-			Kind: "approximate_conversation_context", Messages: selected, Truncated: truncated,
+			Warning: warning,
+			Kind:    "approximate_conversation_context", Messages: selected, Truncated: truncated,
 		})
 	}
 	messages := make([]replayMessage, 0, len(rows))
 	for _, message := range rows {
-		if message.Sequence <= floor || message.Sequence > cutoff || message.Streaming || strings.TrimSpace(message.Text) == "" {
+		if message.Sequence <= floor || message.Sequence > cutoff || message.Streaming {
 			continue
 		}
 		switch message.Role {
@@ -552,18 +578,38 @@ func buildApproximateReplayContext(rows []domain.ConversationMessage, floor, cut
 		default:
 			continue
 		}
-		messages = append(messages, replayMessage{message.Sequence, message.Role, strings.TrimSpace(message.Text)})
+		text := strings.TrimSpace(message.Text)
+		var captures []ports.ChatContent
+		if message.Role == domain.MessageRoleUser && message.DeliveryContentJSON != "" {
+			var incomplete bool
+			captures, incomplete = replayFileReferences(message.DeliveryContentJSON)
+			omitted = omitted || incomplete
+		}
+		text = excerptDeliveryMessage(ports.ChatUserMessage{Text: text, Content: captures}).Text
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		messages = append(messages, replayMessage{Sequence: message.Sequence, Role: message.Role, Text: text, plain: strings.TrimSpace(message.Text), captures: captures})
 	}
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 	selected := make([]replayMessage, 0, len(messages))
-	truncated := false
+	truncated := omitted
 	for index := len(messages) - 1; index >= 0; index-- {
 		candidate := make([]replayMessage, len(selected)+1)
 		candidate[0] = messages[index]
 		copy(candidate[1:], selected)
 		encoded, marshalErr := encode(candidate, true)
 		if marshalErr != nil {
-			return "", false, fmt.Errorf("encode replay context: %w", marshalErr)
+			return "", false, errors.Errorf("encode replay context: %w", marshalErr)
+		}
+		for len(encoded) > approximateReplayBudget && len(candidate[0].captures) > 0 {
+			omitted, truncated = true, true
+			candidate[0].captures = candidate[0].captures[:len(candidate[0].captures)-1]
+			candidate[0].Text = excerptDeliveryMessage(ports.ChatUserMessage{Text: candidate[0].plain, Content: candidate[0].captures}).Text
+			encoded, marshalErr = encode(candidate, true)
+			if marshalErr != nil {
+				return "", false, marshalErr
+			}
 		}
 		if len(encoded) > approximateReplayBudget {
 			truncated = true
@@ -573,7 +619,7 @@ func buildApproximateReplayContext(rows []domain.ConversationMessage, floor, cut
 	}
 	encoded, err := encode(selected, truncated)
 	if err != nil {
-		return "", false, fmt.Errorf("encode replay context: %w", err)
+		return "", false, errors.Errorf("encode replay context: %w", err)
 	}
 	// The all-messages envelope uses `false`, which is one byte larger than the
 	// pessimistic `true` admission check above. Drop oldest context if that final
@@ -583,7 +629,7 @@ func buildApproximateReplayContext(rows []domain.ConversationMessage, floor, cut
 		truncated = true
 		encoded, err = encode(selected, true)
 		if err != nil {
-			return "", false, fmt.Errorf("encode replay context: %w", err)
+			return "", false, errors.Errorf("encode replay context: %w", err)
 		}
 	}
 	return string(encoded), truncated, nil
@@ -628,7 +674,7 @@ func (s *Service) sendEditedMessage(
 		}
 		if restoreConclusiveFailure {
 			if _, err := s.activateBranchLocked(ctx, controller.sessionID, sourceBranchID); err != nil {
-				sendErr = errors.Join(sendErr, fmt.Errorf("restore source after undispatched edit: %w", err))
+				sendErr = errors.Join(sendErr, errors.Errorf("restore source after undispatched edit: %w", err))
 			}
 		}
 		return s.rejectEditDelivery(
@@ -636,12 +682,12 @@ func (s *Service) sendEditedMessage(
 	}
 	if sendErr != nil {
 		if err := s.store.UpdateConversationBranchReplacement(ctx, activeBranchID, turn.ID); err != nil {
-			sendErr = errors.Join(sendErr, fmt.Errorf("record failed edited turn: %w", err))
+			sendErr = errors.Join(sendErr, errors.Errorf("record failed edited turn: %w", err))
 		}
 		var refusal providerRefusal
 		if restoreConclusiveFailure && errors.As(sendErr, &refusal) && refusal.ChatRefusal() {
 			if _, err := s.activateBranchLocked(ctx, controller.sessionID, sourceBranchID); err != nil {
-				sendErr = errors.Join(sendErr, fmt.Errorf("restore source after refused edit: %w", err))
+				sendErr = errors.Join(sendErr, errors.Errorf("restore source after refused edit: %w", err))
 			}
 		}
 		return s.rejectEditDelivery(
@@ -651,7 +697,7 @@ func (s *Service) sendEditedMessage(
 		if err := s.store.CompleteEditDelivery(
 			context.WithoutCancel(ctx), controller.conversation.ID, msg.ClientMessageID,
 			sourceBranchID, activeBranchID, turn, s.now()); err != nil {
-			return result, fmt.Errorf("%w: complete delivery: %w", ErrEditDeliveryUncertain, err)
+			return result, errors.Errorf("%w: complete delivery: %w", ErrEditDeliveryUncertain, err)
 		}
 	} else if err := s.store.UpdateConversationBranchReplacement(ctx, activeBranchID, turn.ID); err != nil {
 		return result, err
@@ -683,7 +729,7 @@ func encodeEditDeliveryRequest(turnID string, msg ports.ChatUserMessage) (string
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("encode edit delivery request: %w", err)
+		return "", errors.Errorf("encode edit delivery request: %w", err)
 	}
 	return string(encoded), nil
 }
@@ -707,7 +753,7 @@ func replayEditDelivery(
 	case domain.ConversationEditReserved:
 		return EditMessageResult{}, ErrEditDeliveryUncertain
 	default:
-		return EditMessageResult{}, fmt.Errorf("%w: invalid durable state %q",
+		return EditMessageResult{}, errors.Errorf("%w: invalid durable state %q",
 			ErrEditDeliveryUncertain, delivery.State)
 	}
 }
@@ -738,7 +784,7 @@ func replayEditRejection(delivery domain.ConversationEditDelivery) error {
 	case domain.ConversationEditRejectedProviderFailure:
 		cause = ErrEditDeliveryRejected
 	default:
-		return fmt.Errorf("%w: invalid durable rejection %q",
+		return errors.Errorf("%w: invalid durable rejection %q",
 			ErrEditDeliveryUncertain, delivery.RejectionKind)
 	}
 	return storedEditRejection{message: delivery.RejectionMessage, cause: cause}
@@ -780,7 +826,7 @@ func (s *Service) rejectEditDelivery(
 	}
 	kind, definitive, classified := classifyEditRejection(cause)
 	if !definitive {
-		return result, fmt.Errorf("%w: %w", ErrEditDeliveryUncertain, classified)
+		return result, errors.Errorf("%w: %w", ErrEditDeliveryUncertain, classified)
 	}
 	return s.persistRejectedEditDelivery(
 		ctx, conversationID, clientMessageID, result, kind, classified)
@@ -822,7 +868,7 @@ func (s *Service) persistRejectedEditDelivery(
 	if err := s.store.RejectEditDelivery(
 		context.WithoutCancel(ctx), conversationID, clientMessageID,
 		kind, cause.Error(), s.now()); err != nil {
-		return result, fmt.Errorf("%w: persist rejected result: %w",
+		return result, errors.Errorf("%w: persist rejected result: %w",
 			ErrEditDeliveryUncertain, err)
 	}
 	return result, cause
@@ -859,7 +905,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	activeBranch, err := s.store.ConversationBranch(
 		ctx, source.conversation.ID, source.conversation.ActiveBranchID)
 	if err != nil {
-		return "", fmt.Errorf("load active conversation branch: %w", err)
+		return "", errors.Errorf("load active conversation branch: %w", err)
 	}
 	if branch.Active {
 		return branch.ID, nil
@@ -886,7 +932,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 	defer cancel()
 	if err := source.closeForBranchHandoff(operationCtx); err != nil {
-		closeErr := fmt.Errorf("close source before branch activation: %w", err)
+		closeErr := errors.Errorf("close source before branch activation: %w", err)
 		if source.State() == ports.ChatControllerStopped {
 			if restoreErr := s.restoreClosedSourceController(
 				operationCtx, id, source, activeBranch, cfg, driver); restoreErr != nil {
@@ -911,13 +957,13 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		SessionID: cfg.SessionID, ProviderConversationID: branch.ProviderConversationID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cfg.Model, Effort: cfg.Effort,
-		Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 	})
 	if err != nil {
-		resumeErr := fmt.Errorf("resume conversation branch %s: %w", branchID, err)
+		resumeErr := errors.Errorf("resume conversation branch %s: %w", branchID, err)
 		if restoreErr := s.restoreClosedSourceController(
 			operationCtx, id, source, activeBranch, cfg, driver); restoreErr != nil {
 			resumeErr = errors.Join(resumeErr, restoreErr)
@@ -928,8 +974,11 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	}
 	generation := s.newID()
 	conversation := source.conversation
+	conversation.Settings = source.Settings() // as for an edit: the live settings
 	conversation.ActiveBranchID = branch.ID
-	replacement := newController(id, source.owner(), conversation, generation, source.harness, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.onCodexCapacityChanged, s.reader)
+	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.workspaceDir = source.workspaceDir
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
 		_ = cleanupUnpublishedConversation(provider, true)
@@ -967,9 +1016,15 @@ func (s *Service) branchLaunchConfig(
 	}
 	driver, err := s.drivers.Driver(cfg.Harness)
 	if err != nil {
-		return StartConfig{}, nil, fmt.Errorf("chat driver for %s: %w", cfg.Harness, err)
+		return StartConfig{}, nil, errors.Errorf("chat driver for %s: %w", cfg.Harness, err)
 	}
-	return cloneStartConfig(cfg), driver, nil
+	// The registered config is what the session was spawned with. A provider a
+	// branch launches, or a restored source, continues this conversation, so it
+	// runs with the model, effort and approval mode chosen since, as a
+	// controller rebuilt after a restart does (#6759).
+	launch := cloneStartConfig(cfg)
+	applyConversationSettings(&launch, source.Settings())
+	return launch, driver, nil
 }
 
 func (s *Service) prepareBranchControllerEnv(ctx context.Context, cfg StartConfig) (map[string]string, error) {
@@ -978,7 +1033,7 @@ func (s *Service) prepareBranchControllerEnv(ctx context.Context, cfg StartConfi
 	}
 	env, err := cfg.PrepareControllerEnv(ctx, cfg.ExpectedControllerOwner)
 	if err != nil {
-		return nil, fmt.Errorf("prepare replacement controller environment: %w", err)
+		return nil, errors.Errorf("prepare replacement controller environment: %w", err)
 	}
 	return env, nil
 }
@@ -1005,37 +1060,56 @@ func (s *Service) restoreClosedSourceController(
 	// A closed event stream can project "stopped" before host termination
 	// succeeds. Preserve any termination error before rotating its credentials.
 	if err := source.closeForBranchHandoff(recoveryCtx); err != nil {
-		return fmt.Errorf("confirm source stopped before failed native edit recovery: %w", err)
+		return errors.Errorf("confirm source stopped before failed native edit recovery: %w", err)
 	}
 	providerConversationID := source.ProviderConversationID()
 	launchEnv, err := s.prepareBranchControllerEnv(recoveryCtx, cfg)
 	if err != nil {
-		return fmt.Errorf("rotate source browser capability after failed native edit: %w", err)
+		return errors.Errorf("rotate source browser capability after failed native edit: %w", err)
 	}
+	// The source comes back with the settings it had when it stopped, not the
+	// ones it was launched with: the user may have changed them since.
+	conversation := source.conversation
+	conversation.Settings = source.Settings()
 	provider, err := driver.Resume(recoveryCtx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
-		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
-		Model: cfg.Model, Effort: cfg.Effort,
-		Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		// A branch whose agent never answered may have no native session to resume.
+		FreshIfMissing: s.branchUnanswered(recoveryCtx, id, conversation.ID, branch),
+		DataDir:        cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
+		Model: cmp.Or(conversation.Settings.Model, cfg.Model), Effort: conversation.Settings.ReasoningEffort,
+		Permissions:           cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions),
+		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
 	})
 	if err != nil {
-		return fmt.Errorf("resume source after failed native edit: %w", err)
+		return errors.Errorf("resume source after failed native edit: %w", err)
+	}
+	// A fresh start in place of the missing session has its own id, and the
+	// branch must name it before it can be activated.
+	if fresh := provider.ProviderConversationID(); fresh != "" && fresh != providerConversationID {
+		if rebinder, ok := s.store.(branchProviderRebinder); ok {
+			if err := rebinder.RebindUnansweredBranchProvider(recoveryCtx, conversation.ID, branch.ID, providerConversationID, fresh); err != nil {
+				_ = provider.Close()
+				return errors.Errorf("rebind source after failed native edit: %w", err)
+			}
+		}
+		providerConversationID = fresh
 	}
 	generation := s.newID()
-	conversation := source.conversation
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(
-		id, source.owner(), conversation, generation, source.harness, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.onCodexCapacityChanged, s.reader)
+		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.workspaceDir = source.workspaceDir
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {
 		_ = provider.Close()
-		return fmt.Errorf("reactivate source after failed native edit: %w", err)
+		return errors.Errorf("reactivate source after failed native edit: %w", err)
 	}
 	if err := s.installBranchController(recoveryCtx, id, source, replacement, branch.ID); err != nil {
-		return fmt.Errorf("install source after failed native edit: %w", err)
+		return errors.Errorf("install source after failed native edit: %w", err)
 	}
 	return nil
 }
@@ -1067,7 +1141,7 @@ func (s *Service) installStartedBranchController(
 		_ = replacement.Terminate(ctx)
 		if err := s.store.ActivateConversationBranch(ctx, id, source.conversation.ID,
 			sourceBranchID, source.ProviderConversationID(), source.generation, s.now()); err != nil {
-			return fmt.Errorf("restore source branch after controller swap conflict: %w", err)
+			return errors.Errorf("restore source branch after controller swap conflict: %w", err)
 		}
 		return ErrControllerHandoff
 	}
@@ -1080,10 +1154,16 @@ func (s *Service) installStartedBranchController(
 		s.controllers[id] = replacement
 	}
 	if cfg, ok := s.startConfigs[owner]; ok {
+		// Mirror the owner ActivateConversationBranchSession just made durable,
+		// agent-session identity included. A stale field here fails the next
+		// credential rotation's ownership fence, so a second edit or activation
+		// would report an uncertain delivery and stop the session.
 		cfg.ExpectedControllerOwner.Harness = cfg.Harness
 		cfg.ExpectedControllerOwner.Mode = domain.SessionModeChat
 		cfg.ExpectedControllerOwner.IsTerminated = false
 		cfg.ExpectedControllerOwner.RuntimeLaunchID = ""
+		cfg.ExpectedControllerOwner.AgentSessionID = replacement.ProviderConversationID()
+		cfg.ExpectedControllerOwner.AgentSessionIDLaunchID = ""
 		cfg.ExpectedControllerOwner.ProviderConversationID = replacement.ProviderConversationID()
 		cfg.ExpectedControllerOwner.ControllerGeneration = replacement.Generation()
 		s.startConfigs[owner] = cfg
@@ -1136,7 +1216,7 @@ func (s *Service) SetTitle(ctx context.Context, id domain.SessionID, title strin
 		return "", ErrRenameUnsupported
 	}
 	if err := renamer.SetTitle(ctx, normalized); err != nil {
-		return "", classify(fmt.Errorf("set title for %s: %w", id, err))
+		return "", classify(errors.Errorf("set title for %s: %w", id, err))
 	}
 	if err := controller.applyThreadTitle(ctx, normalized, s.now()); err != nil {
 		return "", err

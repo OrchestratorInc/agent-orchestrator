@@ -14,13 +14,15 @@ import { useBrowserView, type BrowserNavState } from "../hooks/useBrowserView";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import type { WorkspaceSession } from "../types/workspace";
+import { tabFadeClassName, tabWideActionTitleClassName } from "./TerminalTabFrame";
 import { TooltipProvider } from "./ui/tooltip";
 import type {
 	BrowserAnnotationCancelPayload,
 	BrowserAnnotationSubmitPayload,
 } from "../../shared/browser-annotations";
 import type { BrowserDownloadsState } from "../../shared/browser-downloads";
-import type { BrowserRuntimeState } from "../../main/browser-view-host";
+import type { BrowserProfileSwitchFailure } from "../../shared/browser-profiles";
+import type { BrowserRuntimeState, BrowserTabState } from "../../main/browser-view-host";
 
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -50,6 +52,7 @@ const hookState = vi.hoisted(() => ({
 	findState: { viewId: "42:sess-1", tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true },
 	selectTab: vi.fn(),
 	closeTab: vi.fn(),
+	muteTab: vi.fn(),
 	openTab: vi.fn(),
 	reorderTabs: vi.fn(),
 	closedTabs: [] as { id: string; title: string; url: string; favicon?: string }[],
@@ -63,7 +66,9 @@ const hookState = vi.hoisted(() => ({
 	annotationMode: false,
 	annotationState: { count: 0, screenshotCount: 0, hasDraft: false },
 	runtimeState: { connected: true, connecting: false, rejected: false } as BrowserRuntimeState | null,
-	tabs: [{ id: "t1", url: "", title: "", active: true }],
+	tabs: [
+		{ id: "t1", url: "", title: "", active: true },
+	] as BrowserTabState[],
 	activeTabId: "t1",
 	tabNotice: "",
 	agentBrowserActive: false,
@@ -105,6 +110,7 @@ vi.mock("../hooks/useBrowserView", () => ({
 			tabNotice: hookState.tabNotice,
 			selectTab: hookState.selectTab,
 			closeTab: hookState.closeTab,
+			muteTab: hookState.muteTab,
 			openTab: hookState.openTab,
 			reorderTabs: hookState.reorderTabs,
 			closedTabs: hookState.closedTabs,
@@ -233,6 +239,21 @@ function PersistentBrowserPanelView({
 	);
 }
 
+/** The panel without a session, as the Settings login browser uses it. */
+function SessionlessBrowserPanelView() {
+	const browserView = useBrowserView({ sessionId: "settings-login", active: true, poppedOut: false });
+	const annotationQueue = useBrowserAnnotationQueue({ sessionId: "settings-login", navUrl: browserView.navState.url });
+	return (
+		<BrowserPanelView
+			active
+			annotationQueue={annotationQueue}
+			browserView={browserView}
+			onTogglePopOut={() => undefined}
+			poppedOut={false}
+		/>
+	);
+}
+
 describe("BrowserPanel", () => {
 	const annotationSubmitListeners = new Set<(payload: BrowserAnnotationSubmitPayload) => void>();
 	const annotationCancelListeners = new Set<(payload: BrowserAnnotationCancelPayload) => void>();
@@ -265,6 +286,7 @@ describe("BrowserPanel", () => {
 		};
 		hookState.selectTab.mockReset();
 		hookState.closeTab.mockReset();
+		hookState.muteTab.mockReset();
 		hookState.openTab.mockReset();
 		hookState.reopenClosedTab.mockReset();
 		hookState.closedTabs = [];
@@ -767,6 +789,23 @@ describe("BrowserPanel", () => {
 		writeText.mockRestore();
 	});
 
+	it("keeps a remote session's localhost page in the Browser and copies its address as shown", async () => {
+		const url = "http://localhost:5173/app";
+		hookState.navState = { ...hookState.navState, url };
+		const openExternal = vi.spyOn(window.ao!.app, "openExternal").mockResolvedValue(undefined);
+		const writeText = vi.spyOn(window.ao!.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+
+		const open = screen.getByRole("button", { name: /open in system browser/i });
+		expect(open).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(open);
+		await userEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+		expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+		writeText.mockRestore();
+	});
+
 	it.each([
 		["a page on the host's own localhost", "http://localhost:3000/settings", "R1"],
 		["its viewer, before the first report", "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:41000/v/cdp?embed=1", ""],
@@ -791,6 +830,17 @@ describe("BrowserPanel", () => {
 		expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
 		openExternal.mockRestore();
 		writeText.mockRestore();
+	});
+
+	it("never hands an agent tab's host-local page to the person's browser", async () => {
+		const url = "http://localhost:5173/";
+		hookState.navState = { ...hookState.navState, url };
+		const agentTab = { id: "a1", url, title: "", active: true, remote: { tabId: "R1" } };
+		hookState.tabs = [agentTab];
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
+
+		await openBrowserControls();
+		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
 	});
 
 	it("opens an agent tab's public page in the system browser", async () => {
@@ -822,6 +872,18 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: /iPhone SE/ }).parentElement).toHaveClass("board-scrollbar");
 	});
 
+	it("shows the approval mode for a session's browser and leaves it out without a session", async () => {
+		const { unmount } = render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		await openBrowserControls();
+		expect(screen.getByRole("menuitem", { name: /^Approvals/ })).toBeInTheDocument();
+		unmount();
+
+		render(<SessionlessBrowserPanelView />);
+		await openBrowserControls();
+		expect(screen.getByRole("menuitem", { name: "Device preset" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /^Approvals/ })).not.toBeInTheDocument();
+	});
+
 	it("captures the active page from the controls menu and confirms the clipboard copy", async () => {
 		hookState.navState = { ...hookState.navState, url: "https://example.test/" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
@@ -834,6 +896,26 @@ describe("BrowserPanel", () => {
 			expect(useUiStore.getState().globalToast?.title).toBe("Screenshot copied to clipboard"),
 		);
 		expect(useUiStore.getState().globalToast?.placement).toBe("top-center");
+	});
+
+	it("opens the page in the person's own browser from the controls menu", async () => {
+		hookState.navState = { ...hookState.navState, url: "https://shop.test/cart" };
+		vi.spyOn(window.ao!.browser, "openInUserBrowser").mockResolvedValue({ name: "Chrome", chrome: true });
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		await openBrowserControls();
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ }));
+
+		expect(window.ao!.browser.openInUserBrowser).toHaveBeenCalledWith("42:sess-1");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("Opened in Chrome"));
+	});
+
+	it("offers to open a page elsewhere only for ordinary web pages", async () => {
+		hookState.navState = { ...hookState.navState, url: "" };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		await openBrowserControls();
+		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
 	});
 
 	it("disables screenshots until the active tab has a page", async () => {
@@ -952,6 +1034,85 @@ describe("BrowserPanel", () => {
 				profileId: "11111111-1111-4111-8111-111111111111",
 			}),
 		);
+	});
+
+	it("confirms a reloading profile switch in an in-app dialog, not a native one", async () => {
+		let confirmListener: ((request: { viewId: string; profileId: string | null }) => void) | undefined;
+		window.ao!.browser.onProfileSwitchConfirm = vi.fn((listener) => {
+			confirmListener = listener;
+			return () => {
+				if (confirmListener === listener) confirmListener = undefined;
+			};
+		});
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		await waitFor(() => expect(confirmListener).toBeDefined());
+
+		// Another session's browser asked; this panel stays quiet.
+		act(() => confirmListener!({ viewId: "7:other", profileId: null }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+		act(() => confirmListener!({ viewId: "42:sess-1", profileId: "11111111-1111-4111-8111-111111111111" }));
+		const dialog = await screen.findByRole("dialog", { name: "Switch profile?" });
+		expect(within(dialog).getByText("Switching profiles will reload the browser pages. Unsaved page state may be lost.")).toBeInTheDocument();
+		expect(window.ao!.browser.selectProfile).not.toHaveBeenCalled();
+		// Like the native alert's "No" default: a repeated Enter from the menu
+		// must not reload away unsaved page state.
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+
+		await userEvent.click(within(dialog).getByRole("button", { name: "Switch profile" }));
+		expect(window.ao!.browser.selectProfile).toHaveBeenCalledWith({
+			viewId: "42:sess-1",
+			profileId: "11111111-1111-4111-8111-111111111111",
+			confirmed: true,
+		});
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("leaves the profile alone when the in-app switch prompt is cancelled", async () => {
+		let confirmListener: ((request: { viewId: string; profileId: string | null }) => void) | undefined;
+		window.ao!.browser.onProfileSwitchConfirm = vi.fn((listener) => {
+			confirmListener = listener;
+			return () => undefined;
+		});
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		await waitFor(() => expect(confirmListener).toBeDefined());
+
+		act(() => confirmListener!({ viewId: "42:sess-1", profileId: null }));
+		const dialog = await screen.findByRole("dialog", { name: "Switch profile?" });
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+		await userEvent.keyboard("{Enter}");
+
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(window.ao!.browser.selectProfile).not.toHaveBeenCalled();
+	});
+
+	it("shows a failed profile switch as an in-app error toast", async () => {
+		let failedListener: ((failure: BrowserProfileSwitchFailure) => void) | undefined;
+		window.ao!.browser.onProfileSwitchFailed = vi.fn((listener) => {
+			failedListener = listener;
+			return () => undefined;
+		});
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		await waitFor(() => expect(failedListener).toBeDefined());
+
+		act(() => failedListener!({ viewId: "7:other", message: "Not this one." }));
+		expect(useUiStore.getState().globalToast).toBeNull();
+
+		act(() => failedListener!({ viewId: "42:sess-1", message: "Profile storage is unavailable." }));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Couldn't switch profile",
+			body: "Profile storage is unavailable.",
+			tone: "error",
+		});
+
+		// An agent took over the browser after the user confirmed: explain it in
+		// the user's language rather than echoing the main process's text.
+		act(() => failedListener!({ viewId: "42:sess-1", message: "An agent is using this browser.", reason: "agent-active" }));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Couldn't switch profile",
+			body: "An agent is using this browser. Try again when its browser action finishes.",
+			tone: "error",
+		});
 	});
 
 	it("constrains the device frame to a named preset's width, and clears it back to fit", async () => {
@@ -1195,8 +1356,14 @@ describe("BrowserPanel", () => {
 
 		expect(firstTab).toHaveAttribute("aria-selected", "false");
 		expect(secondTab).toHaveAttribute("aria-selected", "true");
-		expect(firstTab).toHaveAttribute("data-slot", "tooltip-trigger");
-		expect(screen.getByRole("button", { name: "Close tab First app" })).toHaveAttribute("data-slot", "tooltip-trigger");
+		// The shared tab frame: the full title as the tab's native tooltip, and
+		// the ghost close button at the tab's right edge.
+		expect(firstTab).toHaveAttribute("title", "First app");
+		expect(firstTab.closest("[data-terminal-tab-frame]")).not.toBeNull();
+		expect(firstTab.closest("[data-terminal-tab-frame]")).not.toHaveAttribute("data-active");
+		expect(secondTab.closest("[data-terminal-tab-frame]")).toHaveAttribute("data-active");
+		expect(tabList).toHaveAttribute("data-tab-strip");
+		expect(screen.getByRole("button", { name: "Close tab First app" }).closest("[data-terminal-tab-action]")?.previousElementSibling).toBe(firstTab);
 		await userEvent.click(firstTab);
 		expect(hookState.selectTab).toHaveBeenCalledWith("t1");
 	});
@@ -1210,9 +1377,10 @@ describe("BrowserPanel", () => {
 
 		const overlay = screen.getByTestId("browser-tab-drag-overlay");
 		expect(overlay).toHaveClass("browser-panel__tab--drag-overlay");
+		expect(overlay).toHaveAttribute("data-dragging");
 		expect(overlay).toHaveTextContent("First app");
-		expect(overlay.querySelector(".browser-panel__tab-icon")).not.toBeNull();
-		expect(overlay.querySelector(".browser-panel__tab-close")).not.toBeNull();
+		expect(overlay.querySelector("[data-terminal-tab-frame][data-active]")).not.toBeNull();
+		expect(overlay.querySelector('button[aria-label="Close tab First app"]')).not.toBeNull();
 	});
 
 	it("moves browser tab focus and selection with arrow keys", async () => {
@@ -1245,6 +1413,79 @@ describe("BrowserPanel", () => {
 		await userEvent.click(within(tabList).getByRole("button", { name: "Close tab Second app" }));
 
 		expect(hookState.closeTab).toHaveBeenCalledWith("t2");
+		// Closing an inactive tab does not select it first.
+		expect(hookState.selectTab).not.toHaveBeenCalled();
+	});
+
+	it("shows a mute control on an audible tab and mutes it on click", async () => {
+		hookState.tabs = [{ id: "t1", url: "http://localhost:3000/", title: "Loud app", active: true, audible: true, muted: false }];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		const tabList = screen.getByRole("tablist", { name: "Browser tabs" });
+		const mute = within(tabList).getByRole("button", { name: "Mute tab" });
+		expect(mute).toHaveAttribute("aria-pressed", "false");
+		await userEvent.click(mute);
+
+		expect(hookState.muteTab).toHaveBeenCalledWith("t1", true);
+	});
+
+	it("shows a pressed mute control on a muted tab and unmutes it on click", async () => {
+		hookState.tabs = [{ id: "t1", url: "http://localhost:3000/", title: "Loud app", active: true, audible: true, muted: true }];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		const tabList = screen.getByRole("tablist", { name: "Browser tabs" });
+		const unmute = within(tabList).getByRole("button", { name: "Unmute tab" });
+		expect(unmute).toHaveAttribute("aria-pressed", "true");
+		await userEvent.click(unmute);
+
+		expect(hookState.muteTab).toHaveBeenCalledWith("t1", false);
+	});
+
+	it("keeps a muted control visible after the tab stops playing sound", () => {
+		hookState.tabs = [{ id: "t1", url: "http://localhost:3000/", title: "Loud app", active: true, muted: true }];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		expect(screen.getByRole("button", { name: "Unmute tab" })).toBeInTheDocument();
+	});
+
+	it("truncates the title before both controls when a tab shows mute and close", () => {
+		hookState.tabs = [
+			{ id: "t1", url: "http://localhost:3000/", title: "Loud app with a long title", active: true, audible: true },
+			{ id: "t2", url: "http://localhost:4000/", title: "Quiet app with a long title", active: false },
+		];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		const tabList = screen.getByRole("tablist", { name: "Browser tabs" });
+		const [loud, quiet] = within(tabList).getAllByRole("tab");
+		expect(loud).toHaveClass(tabWideActionTitleClassName);
+		expect(loud).not.toHaveClass(tabFadeClassName);
+		expect(quiet).toHaveClass(tabFadeClassName);
+		expect(quiet).not.toHaveClass(tabWideActionTitleClassName);
+	});
+
+	it("hides the mute control on a quiet tab", () => {
+		hookState.tabs = [{ id: "t1", url: "http://localhost:3000/", title: "Quiet app", active: true }];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		const tabList = screen.getByRole("tablist", { name: "Browser tabs" });
+		expect(within(tabList).queryByRole("button", { name: "Mute tab" })).not.toBeInTheDocument();
+		expect(within(tabList).queryByRole("button", { name: "Unmute tab" })).not.toBeInTheDocument();
+	});
+
+	it("hides the mute control on an agent tab whose audio plays on the remote host", () => {
+		hookState.tabs = [
+			{ id: "t1", url: "http://localhost:3000/", title: "Agent page", active: true, audible: true, remote: { tabId: "" } },
+		];
+		hookState.activeTabId = "t1";
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />);
+
+		const tabList = screen.getByRole("tablist", { name: "Browser tabs" });
+		expect(within(tabList).queryByRole("button", { name: "Mute tab" })).not.toBeInTheDocument();
 	});
 
 	it("allows closing the final browser tab", async () => {
@@ -1267,7 +1508,7 @@ describe("BrowserPanel", () => {
 
 	it("shows the empty tab's close icon in its drag overlay", () => {
 		render(<BrowserTopTabDragOverlay tab={{ id: "t1", url: "about:blank", title: "", active: true }} />);
-		expect(screen.getByTestId("browser-tab-drag-overlay").querySelector(".browser-panel__tab-close")).not.toBeNull();
+		expect(screen.getByTestId("browser-tab-drag-overlay").querySelector('button[aria-label="Close tab New tab"]')).not.toBeNull();
 	});
 
 	it("shows no placeholder tab when empty and still offers the new tab button", async () => {
@@ -1354,15 +1595,21 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: "Open DevTools" })).not.toHaveAttribute("data-disabled");
 	});
 
-	it("marks blank native panels as opaque and loaded panels as live", () => {
+	it("marks blank or inactive native panels as opaque and active loaded panels as live", () => {
 		const { rerender } = render(
 			<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />,
 		);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 
 		hookState.navState = { ...hookState.navState, url: "http://localhost:3000/" };
 		rerender(<TooltipProvider><BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");
+		expect(document.documentElement).toHaveAttribute("data-browser-native-live");
+
+		rerender(<TooltipProvider><BrowserPanel active={false} onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 	});
 
 	it("swallows a failed tab selection from the tab strip", async () => {
@@ -1427,13 +1674,50 @@ describe("BrowserPanel", () => {
 		expect(screen.getByText("Connection refused")).toBeInTheDocument();
 	});
 
+	it("shows a session-ended state with disabled controls for terminated sessions", () => {
+		const terminated = { ...session, status: "terminated", isTerminated: true } as const;
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={terminated} />);
+
+		expect(screen.getByText("Session ended — browser preview unavailable.")).toBeInTheDocument();
+		expect(screen.queryByText("Enter a URL or click one in the terminal.")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Reload" })).toBeDisabled();
+		expect(screen.getByRole("textbox", { name: "Browser URL" })).toBeDisabled();
+		for (const button of screen.getAllByRole("button", { name: "Open new tab" })) {
+			expect(button).toBeDisabled();
+		}
+	});
+
+	it.each(["terminated artifact", "exited agent"])("keeps a useful browser interactive for a %s", async (kind) => {
+		const previewUrl = "http://ao-preview-artifact.abc.localhost:3001/report.html";
+		const owner = kind === "terminated artifact"
+			? { ...session, isTerminated: true, previewUrl }
+			: { ...session, isTerminated: false, activity: { state: "exited" as const, lastActivityAt: "2026-06-10T00:00:00Z" } };
+		hookState.navState = { ...hookState.navState, url: previewUrl, canGoBack: true, canGoForward: true };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={owner} />);
+		expect(screen.queryByText("Session ended — browser preview unavailable.")).not.toBeInTheDocument();
+		expect(screen.getByRole("textbox", { name: "Browser URL" })).toBeEnabled();
+		for (const name of ["Back", "Forward", "Reload"]) {
+			expect(screen.getByRole("button", { name })).toBeEnabled();
+		}
+		for (const button of screen.getAllByRole("button", { name: "Open new tab" })) expect(button).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+		expect(hookState.reload).toHaveBeenCalled();
+	});
+
+	it("does not keep a remote artifact alive after its session terminates", () => {
+		const owner = { ...session, isTerminated: true, hostId: "remote", previewUrl: "http://ao-preview-artifact.abc.localhost:3001/report.html" };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={owner} />);
+		expect(screen.getByRole("button", { name: "Reload" })).toBeDisabled();
+	});
+
 	it("toggles pop-out mode", async () => {
 		const onTogglePopOut = vi.fn();
 		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
 		render(<BrowserPanel active onTogglePopOut={onTogglePopOut} poppedOut={false} session={session} />);
 
-		await openBrowserControls();
-		await userEvent.click(screen.getByRole("menuitem", { name: /pop out/i }));
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 
 		expect(onTogglePopOut).toHaveBeenCalledWith(true);
 	});
@@ -1457,20 +1741,18 @@ describe("BrowserPanel", () => {
 		expect(screen.queryByRole("button", { name: "Return to panel" })).not.toBeInTheDocument();
 	});
 
-	it("keeps workspace sizing controls out of the browser toolbar", async () => {
+	it("exposes the shared maximize control in the browser toolbar", () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
 		expect(screen.queryByRole("button", { name: /focus browser workspace/i })).not.toBeInTheDocument();
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /pop out/i })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 	});
 
 	it("pops out an empty browser", async () => {
 		const onTogglePopOut = vi.fn();
 		render(<BrowserPanel active onTogglePopOut={onTogglePopOut} poppedOut={false} session={session} />);
 
-		await openBrowserControls();
-		const popOut = screen.getByRole("menuitem", { name: /pop out/i });
+		const popOut = screen.getByRole("button", { name: "Maximize" });
 		expect(popOut).not.toBeDisabled();
 		await userEvent.click(popOut);
 
@@ -1517,16 +1799,16 @@ describe("BrowserPanel", () => {
 		{
 			rejectionCode: "BROWSER_RUNTIME_TOKEN_REJECTED",
 			message:
-				"The AO daemon refused the browser runtime because another AO launch started it. Run `ao stop`, then reopen AO.",
+				"The Orchestrator daemon refused the browser runtime because another Orchestrator launch started it. Run `ao stop`, then reopen Orchestrator.",
 		},
 		{
 			rejectionCode: "BROWSER_RUNTIME_PROTOCOL_MISMATCH",
 			message:
-				"The AO daemon refused the browser runtime because it comes from a different AO version than this app. Run `ao stop`, then reopen AO.",
+				"The Orchestrator daemon refused the browser runtime because it comes from a different Orchestrator version than this app. Run `ao stop`, then reopen Orchestrator.",
 		},
 		// A malformed hello, a code this app doesn't know, or none: no cause is claimed.
-		{ rejectionCode: "BROWSER_RUNTIME_BAD_HELLO", message: "The AO daemon refused the browser runtime. Run `ao stop`, then reopen AO." },
-		{ rejectionCode: undefined, message: "The AO daemon refused the browser runtime. Run `ao stop`, then reopen AO." },
+		{ rejectionCode: "BROWSER_RUNTIME_BAD_HELLO", message: "The Orchestrator daemon refused the browser runtime. Run `ao stop`, then reopen Orchestrator." },
+		{ rejectionCode: undefined, message: "The Orchestrator daemon refused the browser runtime. Run `ao stop`, then reopen Orchestrator." },
 	])(
 		"says why the daemon refused the runtime ($rejectionCode), without a Reconnect that can't help (#6466)",
 		({ rejectionCode, message }) => {
@@ -1599,7 +1881,8 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("button", { name: "Send annotations" })).toHaveTextContent("2");
 		expect(screen.getByRole("button", { name: "Send annotations" })).toHaveClass(
 			"browser-panel__annotation-send",
-			"bg-primary",
+			"button-raised",
+			"[--button-color:var(--primary)]",
 			"text-primary-foreground",
 		);
 
@@ -1608,6 +1891,21 @@ describe("BrowserPanel", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Discard all comments" }));
 		expect(hookState.annotationAction).toHaveBeenCalledWith("discard-all");
+	});
+
+	it("renders the empty annotation placeholder text in the annotation context area", async () => {
+		hookState.navState = { ...hookState.navState, url: "https://example.test/docs" };
+		hookState.annotationMode = true;
+		hookState.annotationState = { count: 0, screenshotCount: 0, hasDraft: false };
+
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		const annotationToolbar = screen.getByTestId("browser-annotation-toolbar");
+		const hint = annotationToolbar.querySelector<HTMLElement>(".browser-panel__annotation-hint");
+		expect(hint).not.toBeNull();
+		expect(hint).toHaveTextContent("Point at something and say what to change");
+		const context = annotationToolbar.querySelector<HTMLElement>(".browser-panel__annotation-context");
+		expect(context).toContainElement(hint);
 	});
 
 	it("previews the original page while Enter or Space is held on the eye button", async () => {
@@ -1933,7 +2231,7 @@ describe("BrowserPanel", () => {
 	});
 
 	it("shows annotation send errors", async () => {
-		postMock.mockResolvedValue({ error: { message: "AO daemon is not ready." } });
+		postMock.mockResolvedValue({ error: { message: "Orchestrator daemon is not ready." } });
 		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
@@ -1941,12 +2239,12 @@ describe("BrowserPanel", () => {
 			annotationSubmitListeners.forEach((listener) => listener(annotationPayload("Make this button blue.")));
 		});
 
-		expect(await screen.findByText("AO daemon is not ready.")).toBeInTheDocument();
+		expect(await screen.findByText("Orchestrator daemon is not ready.")).toBeInTheDocument();
 	});
 
 	it("keeps a failed annotation queued so the user can retry it", async () => {
 		postMock
-			.mockResolvedValueOnce({ error: { message: "AO daemon is not ready." } })
+			.mockResolvedValueOnce({ error: { message: "Orchestrator daemon is not ready." } })
 			.mockResolvedValueOnce({ data: {} });
 		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
@@ -1957,7 +2255,7 @@ describe("BrowserPanel", () => {
 			);
 		});
 
-		expect(await screen.findByText("AO daemon is not ready.")).toBeInTheDocument();
+		expect(await screen.findByText("Orchestrator daemon is not ready.")).toBeInTheDocument();
 		expect(postMock).toHaveBeenCalledTimes(1);
 
 		await userEvent.click(screen.getByRole("button", { name: /retry annotation/i }));

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../../api/schema";
 import { sideConversationSnapshot } from "./sideConversation";
@@ -25,6 +26,14 @@ const message = (id: string, turnId: string, role: string, text: string, second:
 	({ id, sideId: side.id, turnId, role, text, revision: 1, sequence, streaming: false, createdAt: at(second), updatedAt: at(second) }) as SideSnapshot["messages"][number];
 
 describe("sideConversationSnapshot", () => {
+	it("keeps the opening question in the timeline and later queued questions in the dock", () => {
+		const conversation = sideConversationSnapshot({ side: { ...side, state: "opening", openingTurnId: "first" }, hasMore: false,
+			turns: [turn("first", "queued", 1), turn("next", "queued", 2)],
+			messages: [message("first-user", "first", "user", "opening", 1, 1), message("next-user", "next", "user", "later", 2, 2)], activities: [] });
+		expect(conversation.turns.map(turn => turn.id)).toEqual(["first"]);
+		expect(conversation.items).toMatchObject([{ id: "first-user", clientMessageId: "first" }]);
+		expect(conversation.controller.state).toBe("connecting");
+	});
 	it("leaves queued turns to the queue dock, like the main chat", () => {
 		const conversation = sideConversationSnapshot({
 			side,
@@ -65,6 +74,24 @@ describe("sideConversationSnapshot", () => {
 		expect(new Set(sequences).size).toBe(3);
 		expect(conversation.hasMoreBefore).toBe(false);
 		expect(conversation.items[2]).toMatchObject({ text: "Updated answer 2" });
+	});
+
+	it("shows a side command's streamed output without the stored detail's truncation mark", () => {
+		const conversation = sideConversationSnapshot({
+			side,
+			hasMore: false,
+			turns: [turn("t1", "completed", 1)],
+			messages: [],
+			activities: [{
+				id: "a1", sideId: side.id, turnId: "t1", kind: "command", status: "completed", summary: "yes",
+				text: "every line the command printed\n",
+				detail: { command: "yes", output: "only the tail", outputTruncated: true },
+				createdAt: at(1),
+			}],
+		});
+		const activity = conversation.items.find((item) => item.id === "a1");
+		expect(activity).toMatchObject({ detail: { command: "yes", output: "every line the command printed\n" } });
+		expect(activity?.kind === "activity" && activity.detail?.outputTruncated).toBeFalsy();
 	});
 
 	it("keeps an item's sequence when older pages load, so turns do not remount", () => {

@@ -1,8 +1,9 @@
 package fx
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"runtime"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
@@ -25,7 +26,7 @@ func resolveFXBinary(ctx context.Context, goos string) (string, error) {
 		return "", err
 	}
 	if goos == "windows" {
-		return "", fmt.Errorf("fx: native Windows is unsupported; use fx through WSL or follow the manual setup guidance: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("fx: native Windows is unsupported; use fx through WSL or follow the manual setup guidance: %w", ports.ErrAgentBinaryNotFound)
 	}
 	return binaryutil.ResolveBinary(ctx, fxBinarySpec)
 }
@@ -53,4 +54,12 @@ func (p *Plugin) fxBinary(ctx context.Context) (string, error) {
 	}
 	p.resolvedBinary = binary
 	return binary, nil
+}
+
+// InvalidateBinaryResolution forgets the cached executable path, so the next
+// launch resolves it again: after AO installs a managed copy, for example.
+func (p *Plugin) InvalidateBinaryResolution() {
+	p.binaryMu.Lock()
+	p.resolvedBinary = ""
+	p.binaryMu.Unlock()
 }

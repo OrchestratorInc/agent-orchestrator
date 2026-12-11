@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,25 +31,46 @@ func New() *Reviewer {
 var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerRestorer = (*Reviewer)(nil)
+var _ ports.ReviewerPromptReadinessProvider = (*Reviewer)(nil)
+
+// reviewerReadinessTimeout bounds the wait for the reviewer agent. A busy
+// machine can take tens of seconds to start OpenCode 2; the launcher caps the
+// wait below the caller's deadline, and the hints' RequireReady fails the
+// review instead of typing the task when it expires.
+const reviewerReadinessTimeout = 2 * time.Minute
 
 // Harness identifies this reviewer in the reviewer registry.
 func (r *Reviewer) Harness() domain.ReviewerHarness {
 	return domain.ReviewerOpenCodeV2
 }
 
+// InvalidateBinaryResolution forgets the worker plugin's cached executable, so
+// the next review runs the release an install just switched to.
+func (r *Reviewer) InvalidateBinaryResolution() {
+	if invalidator, ok := r.agent.(ports.AgentBinaryResolutionInvalidator); ok {
+		invalidator.InvalidateBinaryResolution()
+	}
+}
+
 // ReviewCommand launches OpenCode 2 with a final agent-level permission list.
 // Accept-edits only forces the worker adapter to materialize its selected AO
 // agent when a direct caller supplies no system prompt; the edit allow is
 // replaced before the command can be launched.
+//
+// The task is delivered as InitialMessage, not --prompt. OpenCode 2 submits a
+// --prompt as soon as its TUI starts, which can be before the inline config
+// has loaded; the session then runs on OpenCode's default agent and model,
+// silently dropping the configured reviewer model and this read-only policy.
+// The launcher instead waits for ReviewPromptReadinessHints' agent marker.
 func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
 		Config:           inv.Config,
 		SessionID:        inv.ReviewerID,
 		WorkspacePath:    inv.WorkspacePath,
-		Prompt:           inv.Prompt,
 		SystemPrompt:     inv.SystemPrompt,
 		SystemPromptFile: inv.SystemPromptFile,
 		Permissions:      ports.PermissionModeAcceptEdits,
+		Env:              inv.ProjectEnv,
 	})
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
@@ -57,10 +79,88 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	env, err := reviewerEnv(content, inv.ProjectEnv)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
+	}
 	return ports.ReviewCommandSpec{
-		Argv: argv,
-		Env:  map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+		Argv:           argv,
+		Env:            env,
+		InitialMessage: inv.Prompt,
 	}, nil
+}
+
+// ReviewPromptReadinessHints holds the task until the TUI shows AO's reviewer
+// agent, which proves the inline config — agent, model, and permissions — is
+// active for the session the task creates.
+func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.PromptReadinessHints, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromptReadinessHints{}, err
+	}
+	return ports.PromptReadinessHints{
+		InitialDelay:        500 * time.Millisecond,
+		MatchRenderedScreen: matchReviewerFooter,
+		BlockingPatterns:    []string{workeragent.NoProviderSelected},
+		PollInterval:        250 * time.Millisecond,
+		Timeout:             reviewerReadinessTimeout,
+		Lines:               200,
+		// The marker is the only evidence the inline config loaded. Without
+		// it the task could start on OpenCode's default agent, with neither
+		// the configured model nor the reviewer's deny-all permissions, in
+		// the worker's workspace, so the review fails instead.
+		RequireReady: true,
+		// The marker sits in the TUI footer, which never ends with a newline,
+		// so only the rendered screen shows it.
+		RenderedScreen: true,
+	}, nil
+}
+
+// The centered OpenCode home can show multiple status segments before its
+// version (MCP, plugin failures, and extension text). Only accept text ahead
+// of the version on a marked status row, not an unrelated version suffix.
+var reviewerHomeVersionFooter = regexp.MustCompile(`^(?:⊙[ \t]+[^\r\n]+[ \t]+)?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// At 44–63 columns OpenCode 2.4.1 drops the version and command hints.
+// Without the version, require the exact shape of the built-in counters.
+const (
+	reviewerHomeMCPCount    = `⊙[ \t]+\d+[ \t]+MCP(?:[ \t]+failed)?`
+	reviewerHomePluginCount = `⊙[ \t]+\d+[ \t]+plugins?[ \t]+failed`
+)
+
+var reviewerHomeCompactFooter = regexp.MustCompile(`^(?:` + reviewerHomeMCPCount + `(?:[ \t]+` + reviewerHomePluginCount + `)?|` + reviewerHomePluginCount + `)$`)
+
+func matchReviewerHomeFooter(row string) bool {
+	row = strings.TrimSpace(row)
+	return reviewerHomeVersionFooter.MatchString(row) || reviewerHomeCompactFooter.MatchString(row)
+}
+
+// matchReviewerFooter recognizes the actual prompt metadata row, which sits
+// immediately above the bottom edge of the prompt box. A previous turn's
+// label is not proof that its agent is still selected. Look only at the
+// last prompt box in the current viewport; the fresh home screen centers it.
+func matchReviewerFooter(reviewerID, screen string) bool {
+	agent := workeragent.SessionAgentLabel(reviewerID)
+	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
+	for i := len(lines) - 1; i > 0; i-- {
+		edge := strings.TrimLeft(lines[i], " \t")
+		if !strings.HasPrefix(edge, "╹▀") {
+			continue
+		}
+		if i < len(lines)-8 && !matchReviewerHomeFooter(lines[len(lines)-1]) {
+			return false
+		}
+		row := strings.TrimLeft(lines[i-1], " \t")
+		if len(lines[i])-len(edge) != len(lines[i-1])-len(row) {
+			return false
+		}
+		body, ok := strings.CutPrefix(row, "┃")
+		if !ok {
+			return false
+		}
+		name, model, ok := strings.Cut(strings.TrimSpace(body), "·")
+		return ok && strings.TrimSpace(name) == agent && strings.TrimSpace(model) != ""
+	}
+	return false
 }
 
 // ReviewMessage returns the centrally-authored task for an existing pane.
@@ -69,19 +169,44 @@ func (r *Reviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) 
 }
 
 // ReviewRestoreCommand resumes the native conversation and reapplies the same
-// final agent-level policy used for a fresh reviewer.
+// final agent-level policy used for a fresh reviewer. A pending run's task is
+// delivered after readiness, as in ReviewCommand, never as --prompt.
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAcceptEdits})
+	restoreInv := inv
+	restoreInv.Prompt = ""
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, restoreInv, agentrestore.Options{Permissions: ports.PermissionModeAcceptEdits})
 	if err != nil || !ok {
 		return cmd, ok, err
+	}
+	if strings.TrimSpace(inv.RunID) != "" {
+		cmd.InitialMessage = inv.Prompt
 	}
 	var content string
 	cmd.Argv, content, err = applyReviewerPolicy(cmd.Argv, inv.TaskPromptRoot)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, false, err
 	}
-	cmd.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": content}
+	cmd.Env, err = reviewerEnv(content, inv.ProjectEnv)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, false, err
+	}
 	return cmd, true, nil
+}
+
+// reviewerEnv selects the reviewer agent and turns OpenCode's release
+// highlights off, as the worker does when AO types its task: after an OpenCode
+// update the first TUI opens a "What's new" dialog that hides the agent marker
+// and swallows the typed task. A restored reviewer also gets the setting,
+// because its task is typed too.
+func reviewerEnv(configContent string, projectEnv map[string]string) (map[string]string, error) {
+	cliContent, err := workeragent.CLIConfigContent(projectEnv)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		"OPENCODE_CONFIG_CONTENT": configContent,
+		workeragent.CLIConfigEnv:  cliContent,
+	}, nil
 }
 
 // ReviewCancel stops the active OpenCode turn while preserving its pane.
@@ -175,13 +300,17 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git log *",
 		"git show *",
 		"git status *",
-		"ao review submit *",
+		"ao review submit --session * --run * --verdict * --body -",
+		"ao review post-github",
+		"base64 --decode",
+		"base64 -D",
+		"printf '%s' '*'",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
 	}
 	// Later rules win, so the mutating shapes below override the broad allows
-	// above. Any gh api flag is denied (a positive shape, not a flag blocklist);
-	// only the review-submission endpoint is re-allowed afterwards.
+	// above. The fixed post-github command validates the endpoint and passes
+	// it directly to gh, so the shell only needs read access through gh api.
 	for _, resource := range []string{
 		"gh api -*",
 		"gh api * -*",
@@ -213,18 +342,11 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
 	}
 	for _, resource := range []string{
-		"gh api --method POST repos/*/pulls/*/reviews --input -",
-		"gh api --method POST repos/*/pulls/*/reviews --input - --jq '.id'",
-		"printf '%s' '*'",
-	} {
-		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
-	}
-	for _, resource := range []string{
-		"printf '%s' '*' *>*",
-		"printf '%s' '*' *<*",
-		"printf '%s' '*' *|*",
-		"printf '%s' '*' *;*",
-		"printf '%s' '*' *&*",
+		"ao review submit *--reviews*",
+		// Reviewer payloads are base64, so shell syntax is never needed
+		// anywhere in the printf resource.
+		"printf *>*", "printf *<*", "printf *|*", "printf *;*", "printf *&*",
+		"printf *$*", "printf *`*", "printf *\n*",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
 	}

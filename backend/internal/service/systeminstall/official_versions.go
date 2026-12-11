@@ -3,13 +3,13 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // officialReleaseSource marks an advisory compared against the vendor's own
@@ -38,8 +38,10 @@ const (
 	officialPage
 )
 
-// officialSource is where a vendor's installer resolves its latest release.
-// Each entry mirrors the lookup the vendor's own install script performs.
+// officialSource is where a vendor's installer resolves its latest release,
+// which AO pins its managed update to. Each entry follows the lookup the
+// vendor's own install script performs; for an npm source, match, when set,
+// must match the release, so a release the installer refuses is never offered.
 type officialSource struct {
 	kind  officialSourceKind
 	ref   string
@@ -48,6 +50,13 @@ type officialSource struct {
 }
 
 var cursorDownloadVersion = regexp.MustCompile(`downloads\.cursor\.com/lab/(\d[0-9A-Za-z.-]*)/`)
+
+// opencodeV1Release matches an OpenCode 1 release, the only kind
+// opencode.ai/install installs: it exits for any 2.x.
+var opencodeV1Release = regexp.MustCompile(`^1\.`)
+
+// stableRelease matches a plain release, without a prerelease or build suffix.
+var stableRelease = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 func officialSourceFor(target Target, goos, goarch string) (officialSource, bool) {
 	switch target {
@@ -79,15 +88,41 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 	case TargetCursor:
 		return officialSource{kind: officialPage, ref: "https://cursor.com/install", match: cursorDownloadVersion}, true
 	case TargetOpencode:
-		return officialSource{kind: officialGitHub, ref: "anomalyco/opencode"}, true
+		// GitHub's Latest release may be OpenCode 2, which opencode.ai/install
+		// refuses; it resolves the opencode-ai npm package, OpenCode 1 only.
+		return officialSource{kind: officialNPM, ref: "opencode-ai", match: opencodeV1Release}, true
+	case TargetOpencodeV2:
+		// opencode.ai/v2/install reads the same release document.
+		return officialSource{kind: officialJSON, ref: "https://opencode.ai/update/api/latest/cli/npm", field: "version"}, true
+	case TargetMemcode:
+		// memcode.ai/install.sh downloads through memcode.ai/dl, which
+		// redirects to this repository's latest release.
+		return officialSource{kind: officialGitHub, ref: "memcode-ai/memcode"}, true
+	case TargetQwen:
+		// The standalone installer installs the CLI's vN tags. GitHub's Latest
+		// release of the repository can be another product's (an SDK, the
+		// desktop app), and the Aliyun VERSION pointer the installer reads is
+		// unreachable from some networks. The CLI's npm package is published
+		// minutes after each release's standalone assets, at the same version.
+		return officialSource{kind: officialNPM, ref: "@qwen-code/qwen-code", match: stableRelease}, true
 	case TargetGoose:
-		return officialSource{kind: officialGitHub, ref: "aaif-goose/goose"}, true
+		// download_cli.sh installs from the rolling stable release, which
+		// Goose's release workflow moves only once a release's CLI archives
+		// are published. GitHub's Latest release can be a version whose CLI
+		// archives are missing (v1.62.0 shipped only goose-acp archives), so
+		// pinning it fails the download. This stable-release document carries
+		// the version the stable release holds.
+		return officialSource{kind: officialJSON, ref: "https://github.com/aaif-goose/goose/releases/download/stable/mac-update-requirements.json", field: "version"}, true
 	case TargetKimchi:
 		return officialSource{kind: officialGitHub, ref: "getkimchi/kimchi"}, true
 	case TargetAutohand:
 		return officialSource{kind: officialGitHub, ref: "autohandai/code-cli"}, true
 	case TargetOMP:
 		return officialSource{kind: officialGitHub, ref: "can1357/oh-my-pi"}, true
+	case TargetHermes:
+		return officialSource{kind: officialGitHub, ref: "NousResearch/hermes-agent"}, true
+	case TargetStakpak:
+		return officialSource{kind: officialGitHub, ref: "stakpak/agent"}, true
 	case TargetAider:
 		// Aider's installer runs `uv tool install aider-chat@latest`.
 		return officialSource{kind: officialPyPI, ref: "aider-chat"}, true
@@ -123,6 +158,9 @@ func officialReleaseVersionWith(client *http.Client, goos, goarch string) func(c
 			raw, err = pypiLatestRelease(ctx, client, source.ref)
 		case officialNPM:
 			raw, err = npmLatestTag(ctx, client, source.ref)
+			if err == nil && source.match != nil && !source.match.MatchString(strings.TrimPrefix(strings.TrimSpace(raw), "v")) {
+				return "", errors.Errorf("%s latest %q is not a release its installer installs", source.ref, raw)
+			}
 		case officialGitHub:
 			if tag, tagErr := githubLatestReleaseTag(ctx, client, source.ref); tagErr == nil {
 				return parseOfficialVersion(officialSource{kind: officialText}, []byte(tag))
@@ -173,7 +211,7 @@ func parseOfficialVersion(source officialSource, body []byte) (string, error) {
 	// Tags such as v1.2.3 and rust-v0.160.1 carry the version after a prefix.
 	version, ok := versionSemver.find(raw)
 	if !ok {
-		return "", fmt.Errorf("no version in official release metadata %q", raw)
+		return "", errors.Errorf("no version in official release metadata %q", raw)
 	}
 	return version.display, nil
 }
@@ -195,7 +233,7 @@ func githubLatestReleaseTag(ctx context.Context, client *http.Client, repo strin
 	}
 	_ = response.Body.Close()
 	if response.StatusCode < 300 || response.StatusCode > 399 {
-		return "", fmt.Errorf("github releases/latest for %s returned status %d", repo, response.StatusCode)
+		return "", errors.Errorf("github releases/latest for %s returned status %d", repo, response.StatusCode)
 	}
 	location, err := url.Parse(response.Header.Get("Location"))
 	if err != nil {
@@ -204,11 +242,11 @@ func githubLatestReleaseTag(ctx context.Context, client *http.Client, repo strin
 	// A repository without releases redirects to its releases list instead.
 	prefix := strings.ToLower("/" + repo + "/releases/tag/")
 	if !strings.HasPrefix(strings.ToLower(location.Path), prefix) {
-		return "", fmt.Errorf("github releases/latest for %s redirected to %q", repo, location.Path)
+		return "", errors.Errorf("github releases/latest for %s redirected to %q", repo, location.Path)
 	}
 	tag, err := url.PathUnescape(location.Path[len(prefix):])
 	if err != nil || tag == "" || strings.Contains(tag, "/") {
-		return "", fmt.Errorf("github releases/latest for %s has no release tag", repo)
+		return "", errors.Errorf("github releases/latest for %s has no release tag", repo)
 	}
 	return tag, nil
 }

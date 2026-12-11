@@ -4,13 +4,16 @@ package kimiacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"strings"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -24,8 +27,11 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 			ports.ChatCapabilityHistory: true,
 			ports.ChatCapabilityPlans:   true,
 		},
-		Configure:            configure,
-		SessionOptions:       sessionOptions,
+		Configure:       configure,
+		SessionPreamble: sessionPreamble,
+		SessionOptions:  sessionOptions,
+		// Subagents are read from Kimi's session store; see subagents.go.
+		SubagentJournal:      subagentJournal(plugin),
 		ValidateTurnSettings: validateTurnSettings,
 	}, log)
 }
@@ -37,12 +43,33 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if err := kimi.PrepareACPInstructions(ctx, cfg.WorkspacePath, cfg.SystemPrompt); err != nil {
 		return nil, nil, err
 	}
+	// Imported bindings already hold a private native snapshot. Runtime setup
+	// shares OAuth through the ordinary native-store link, without config seeding.
+	if kimi.IsImportedHome(cfg.Env["KIMI_CODE_HOME"], cfg.DataDir) {
+		overrides, _, err := kimi.ImportedRuntimeEnv(ctx, cfg.Env["KIMI_CODE_HOME"], cfg.DataDir, cfg.ProviderConversationID, cfg.WorkspacePath, cfg.Model, cfg.Env)
+		return []string{"acp"}, overrides, err
+	}
+	// The chat runs in AO's Kimi home, which signs in with the user's own login.
+	if err := kimi.ShareCredentials(cfg.DataDir); err != nil {
+		return nil, nil, err
+	}
 	return []string{"acp"}, nil, nil
+}
+
+// sessionPreamble carries AO's instructions, with any handoff note, on the
+// first prompt when the project owns .kimi-code/AGENTS.md: that file is the only
+// one of Kimi Code's that AO writes, and kimi acp reads no session metadata.
+func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
+	standing := strings.TrimSpace(cfg.SystemPrompt)
+	if standing == "" || !kimi.CodeInstructionsOwnedByProject(context.Background(), cfg.WorkspacePath) {
+		return nil
+	}
+	return []acpsdk.ContentBlock{acpdriver.StandingInstructionsBlock(standing)}
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if mode := ports.NormalizePermissionMode(settings.Approval); mode != ports.PermissionModeDefault {
-		return fmt.Errorf("%w: Kimi ACP does not offer other session modes; requested %q",
+		return errors.Errorf("%w: Kimi ACP does not offer other session modes; requested %q",
 			ports.ErrChatPermissionModeUnsupported, mode)
 	}
 	return nil

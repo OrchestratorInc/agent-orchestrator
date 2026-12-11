@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -24,36 +24,60 @@ type AppSettings struct {
 	// interface transition changes a live session's committed mode, so
 	// changing this only affects sessions created afterwards.
 	DefaultSessionMode domain.SessionMode
-	// CloudOffering is the user's cloud toggle (Settings, Developer Mode). The
-	// daemon gate combines it with the deployment's control-plane URL.
-	CloudOffering bool
-	UpdatedAt     time.Time
+	// VersionRefresh moves idle open sessions to a harness release installed
+	// while they ran.
+	VersionRefresh bool
+	// ComputerUse gives new chat sessions tools to drive desktop apps through
+	// Cua Driver.
+	ComputerUse bool
+	// CommitAttribution is the Orchestrator attribution beta: new sessions
+	// credit Orchestrator on their commits and PRs.
+	CommitAttribution bool
+	// SkillSharing gives every agent the user's skills it does not load itself.
+	SkillSharing bool
+	// Canvas is the design canvas (Developer mode): new chat sessions get the
+	// canvas tools.
+	Canvas bool
+	// BotsExperience shows the bot UI in the app. Off by default.
+	BotsExperience bool
+	// SessionRetentionDays is how long an archived session is kept before the
+	// daemon deletes it; 0 keeps it.
+	SessionRetentionDays int
+	AccountHandoff       bool
+	UpdatedAt            time.Time
 }
 
 // GetAppSettings reads the preference row.
 func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	row, err := s.qr.GetAppSettings(ctx)
 	if err != nil {
-		return AppSettings{}, fmt.Errorf("read app settings: %w", err)
+		return AppSettings{}, errors.Errorf("read app settings: %w", err)
 	}
 	defaults := make(map[string]domain.HarnessDefault)
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
-		return AppSettings{}, fmt.Errorf("read harness defaults: %w", err)
+		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)
 	}
 	return AppSettings{
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
-		DefaultSessionMode: domain.NormalizeSessionMode(row.DefaultSessionMode),
-		CloudOffering:      row.CloudOffering,
-		UpdatedAt:          row.UpdatedAt,
+		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
+		VersionRefresh:       row.VersionRefresh,
+		ComputerUse:          row.ComputerUse,
+		CommitAttribution:    row.CommitAttribution,
+		SkillSharing:         row.SkillSharing,
+		Canvas:               row.Canvas,
+		BotsExperience:       row.BotsExperience,
+		SessionRetentionDays: int(row.SessionRetentionDays),
+		AccountHandoff:       row.AccountHandoff,
+		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
 
 // SetDefaultSessionMode persists the default interface for new sessions.
 func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error {
 	if !mode.Valid() {
-		return fmt.Errorf("invalid session mode %q", mode)
+		return errors.Errorf("invalid session mode %q", mode)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -61,20 +85,108 @@ func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMo
 		DefaultSessionMode: mode,
 		UpdatedAt:          now,
 	}); err != nil {
-		return fmt.Errorf("set session mode: %w", err)
+		return errors.Errorf("set session mode: %w", err)
 	}
 	return nil
 }
 
-// SetCloudOffering persists the user's cloud toggle.
-func (s *Store) SetCloudOffering(ctx context.Context, enabled bool, now time.Time) error {
+// SetVersionRefresh persists whether open sessions move to new harness releases.
+func (s *Store) SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.SetCloudOffering(ctx, gen.SetCloudOfferingParams{
-		CloudOffering: enabled,
-		UpdatedAt:     now,
+	if err := s.qw.SetVersionRefresh(ctx, gen.SetVersionRefreshParams{
+		VersionRefresh: enabled,
+		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set cloud offering: %w", err)
+		return errors.Errorf("set version refresh: %w", err)
+	}
+	return nil
+}
+
+// SetComputerUse persists whether new chat sessions get the computer-use tools.
+func (s *Store) SetComputerUse(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetComputerUse(ctx, gen.SetComputerUseParams{
+		ComputerUse: enabled,
+		UpdatedAt:   now,
+	}); err != nil {
+		return errors.Errorf("set computer use: %w", err)
+	}
+	return nil
+}
+
+// SetCommitAttribution persists the Orchestrator attribution beta switch.
+func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCommitAttribution(ctx, gen.SetCommitAttributionParams{
+		CommitAttribution: enabled,
+		UpdatedAt:         now,
+	}); err != nil {
+		return errors.Errorf("set commit attribution: %w", err)
+	}
+	return nil
+}
+
+// SetSkillSharing persists whether agents get the user's skills they miss.
+func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetSkillSharing(ctx, gen.SetSkillSharingParams{
+		SkillSharing: enabled,
+		UpdatedAt:    now,
+	}); err != nil {
+		return errors.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetCanvas persists whether new chat sessions get the design canvas.
+func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBotsExperience persists whether the app shows the bot UI.
+func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
+		BotsExperience: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set bots experience: %w", err)
+	}
+	return nil
+}
+
+// SetSessionRetentionDays persists how long archived sessions are kept.
+func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetSessionRetentionDays(ctx, gen.SetSessionRetentionDaysParams{
+		SessionRetentionDays: int64(days),
+		UpdatedAt:            now,
+	}); err != nil {
+		return errors.Errorf("set session retention: %w", err)
+	}
+	return nil
+}
+
+// SetAccountHandoff stores the usage-limit account handoff setting.
+func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetAccountHandoff(ctx, gen.SetAccountHandoffParams{
+		AccountHandoff: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set account handoff: %w", err)
 	}
 	return nil
 }

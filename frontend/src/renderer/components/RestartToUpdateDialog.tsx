@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
 import { parseNightlyVersion } from "../lib/build-channel";
@@ -10,6 +10,8 @@ import { useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { DesktopReleaseNotes } from "./DesktopReleaseNotes";
+import { displayableUpdateError } from "../../shared/update-error-message";
+import { localizedUpdateError } from "../lib/update-error-copy";
 import {
 	Dialog,
 	DialogContent,
@@ -45,12 +47,13 @@ function RestartToUpdateDialogBody() {
 	const { t, i18n } = useTranslation();
 	const close = useUiStore((state) => state.closeUpdateInstallPrompt);
 	const status = useUpdateStatus(undefined, true);
-	const workspace = useWorkspaceQuery();
+	const workspace = useWorkspaceQuery({ includeCloud: false });
 
 	const [pending, setPending] = useState(false);
 	const [targetChanged, setTargetChanged] = useState(false);
 	const [failureDetail, setFailureDetail] = useState<string | null>(null);
 	const installing = useRef(false);
+	const installStartedStatus = useRef(status);
 	const mounted = useRef(true);
 	// Keep the confirmed build details visible when preparation emits a status
 	// without release metadata (for example a download progress event).
@@ -65,8 +68,18 @@ function RestartToUpdateDialogBody() {
 		};
 	}, []);
 
+	// The rejection crosses IPC as English text. When the broadcast status
+	// describes the same failure, show its localized sentence instead (#5755).
+	const failureText = failureDetail && status.state === "error" && status.message === failureDetail
+		? localizedUpdateError(status.message, status.errorInfo, failureDetail, t)
+		: failureDetail;
 	const version = confirmedBuild?.version ?? status.staged?.version ?? status.version;
-	const releaseNotes = confirmedBuild ? confirmedBuild.releaseNotes : status.releaseNotes;
+	// The top-level notes follow status.version, which can be a newer build
+	// downloading over the staged one; the staged build's own notes ride on
+	// status.staged.
+	const releaseNotes = confirmedBuild
+		? confirmedBuild.releaseNotes
+		: status.staged?.releaseNotes ?? (status.version === version ? status.releaseNotes : undefined);
 	const nightly = parseNightlyVersion(version);
 	const buildLabel = nightly
 		? t("shell.nightlyBuild", {
@@ -84,10 +97,22 @@ function RestartToUpdateDialogBody() {
 		(workspace.data ?? []).flatMap((project) => project.sessions),
 	);
 
+	const unknownWorkers = workspace.isError || !workspace.data;
 	const hasFailed = failureDetail !== null;
+	// Native staging can finish after the watchdog rejected the install request.
+	// A fresh ready status for the displayed target restores explicit install
+	// confirmation instead of leaving a recovered update behind a relaunch action.
+	useEffect(() => {
+		if (
+			status !== installStartedStatus.current &&
+			status.state === "downloaded" && status.staged?.ready !== false &&
+			(status.staged?.version ?? status.version) === version && !pending
+		) {
+			setFailureDetail(null);
+		}
+	}, [status, pending, version]);
 
-	// Squirrel can't be reset in-process, so retry restarts AO like a manual
-	// quit-and-reopen.
+	// Start a fresh process when native staging has not recovered.
 	const retry = async () => {
 		if (installing.current) return;
 		installing.current = true;
@@ -106,6 +131,7 @@ function RestartToUpdateDialogBody() {
 		// A ref guards same-turn clicks before React commits the disabled state.
 		if (installing.current || !version) return;
 		installing.current = true;
+		installStartedStatus.current = status;
 		setConfirmedBuild({ version, releaseNotes });
 		setPending(true);
 		setFailureDetail(null);
@@ -122,9 +148,11 @@ function RestartToUpdateDialogBody() {
 		} catch (error) {
 			if (mounted.current) {
 				// Electron wraps IPC rejections with transport details. Keep the
-				// actionable main-process message, rendered as bounded plain text.
+				// actionable main-process message, rendered as plain text, and drop
+				// an updater dump (overlong text counts, as in Settings) in favor of
+				// the heading alone (#5755).
 				setFailureDetail(error instanceof Error
-					? error.message.replace(/^Error invoking remote method ['"][^'"]+['"]: (?:Error: )?/, "").trim().slice(0, 1000)
+					? displayableUpdateError(error.message.replace(/^Error invoking remote method ['"][^'"]+['"]: (?:Error: )?/, "").trim(), "")
 					: "");
 			}
 		} finally {
@@ -137,8 +165,10 @@ function RestartToUpdateDialogBody() {
 		<Dialog open onOpenChange={(next) => !next && !installing.current && close()}>
 			<DialogContent
 				className={settingsDialogContentClass}
+				data-dialog-layout="confirm"
+				data-dialog-size="wide"
 				data-testid="restart-to-update-dialog"
-				showCloseButton={!pending}
+				showCloseButton={false}
 				onEscapeKeyDown={(event) => {
 					if (installing.current) event.preventDefault();
 				}}
@@ -146,79 +176,65 @@ function RestartToUpdateDialogBody() {
 					if (installing.current) event.preventDefault();
 				}}
 			>
-				<div className={cn(settingsDialogHeaderClass, "py-4")}>
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle>{t("update.restart.title")}</DialogTitle>
-					{buildLabel && <DialogDescription>{buildLabel}</DialogDescription>}
+					{/* On failure the main process turns off install-on-quit, so the
+					    line names the build alone rather than contradict the error. */}
+					{buildLabel && (
+						<DialogDescription>
+							{failureDetail === null ? t("update.restart.installsOnQuit", { build: buildLabel }) : buildLabel}
+						</DialogDescription>
+					)}
 				</div>
 
-				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
-					{(workspace.isError || !workspace.data) && <p role="status">{t("update.restart.unknownWorkers", { defaultValue: "Current worker state could not be confirmed. Installing restarts AO and may interrupt current tasks." })}</p>}
+				{(unknownWorkers || atRisk.length > 0 || releaseNotes || targetChanged || failureDetail !== null) && (
+				<div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "gap-3")}>
+					{unknownWorkers && <p role="status" className="text-control leading-5 text-settings-label">{t("update.restart.unknownWorkers")}</p>}
 					{atRisk.length > 0 && (
-						<div
-							className="rounded-md border border-warning/30 bg-warning/8 px-3 py-2.5"
-							data-testid="restart-sessions-warning"
-						>
-							<p className="flex items-start gap-2 text-xs font-medium leading-5 text-warning">
-								<AlertTriangle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-								<span className="min-w-0">
-									{t("update.restart.sessionsTitle", { count: atRisk.length })}
-								</span>
+						<div className="rounded-(--radius-control) bg-warning/8 px-3 py-2.5" data-testid="restart-sessions-warning">
+							<p className="flex items-start gap-2 text-control font-medium leading-5 text-warning">
+								<AlertTriangle className="mt-[3.5px] size-icon-sm shrink-0" aria-hidden="true" />
+								<span className="min-w-0">{t("update.restart.sessionsTitle", { count: atRisk.length })}</span>
 							</p>
-							<ul className="mt-2 space-y-1 pl-6">
+							<ul className="mt-1 space-y-0.5 pl-6">
 								{atRisk.map((session) => (
-									<li key={session.id} className="truncate text-xs leading-4 text-settings-label">
+									<li key={session.id} className="truncate text-caption leading-4 text-settings-label">
 										{session.workspaceName} · {session.title}
 									</li>
 								))}
 							</ul>
-							<p className="mt-2 pl-6 text-xs leading-4 text-settings-muted">
-								{t("update.restart.sessionsBody")}
-							</p>
+							<p className="mt-1.5 pl-6 text-caption leading-4 text-settings-muted">{t("update.restart.sessionsBody")}</p>
 						</div>
 					)}
 
 					{/* The notes are the only region that shrinks, so they grow with their
 					    content up to the dialog's max height and scroll only past that. */}
-					<section className="flex min-h-0 flex-col gap-1.5">
-						<p className="text-caption font-medium uppercase tracking-wide text-settings-muted">
-							{t("update.restart.whatsNew")}
-						</p>
-						{releaseNotes ? (
-							<DesktopReleaseNotes
-								notes={releaseNotes}
-								textClassName="settings-thin-scrollbar min-h-0 overflow-y-auto text-pretty text-sm leading-5 text-settings-label"
-							/>
-						) : (
-							<p className="text-sm leading-5 text-settings-muted">{t("update.restart.noNotes")}</p>
-						)}
-					</section>
+					{releaseNotes ? (
+						<DesktopReleaseNotes
+							notes={releaseNotes}
+							textClassName="harness-list-scrollbar min-h-0 max-h-[min(26rem,55svh)] overflow-y-auto overscroll-contain pr-2 pb-1 [--edge-fade-size:32px] text-pretty text-control leading-5 text-settings-label"
+						/>
+					) : null}
 
 					{targetChanged && (
-						<p role="status" className="text-sm text-settings-label">
-							{t("update.restart.targetChanged")}
-						</p>
+						<p role="status" className="text-control leading-5 text-settings-label">{t("update.restart.targetChanged")}</p>
 					)}
 					{failureDetail !== null && (
-						<div role="alert" className="space-y-1 text-sm text-destructive">
+						<div role="alert" className="space-y-1 text-control leading-5 text-destructive">
 							<p>{t("update.restart.prepareFailed")}</p>
-							{failureDetail && <p className="whitespace-pre-line break-words">{failureDetail}</p>}
+							{failureDetail && <p className="whitespace-pre-line break-words">{failureText}</p>}
 						</div>
 					)}
-					{/* On failure the main process turns off install-on-quit, so hide
-					    this line rather than contradict the error above. */}
-					{failureDetail === null && (
-						<p className="text-xs leading-4 text-settings-muted">{t("update.restart.installsOnQuit")}</p>
-					)}
 				</div>
+				)}
 
-				<div className={cn(settingsDialogFooterClass, "py-4")}>
-					<Button type="button" variant="outline" size="sm" onClick={close} disabled={pending}>
+				<div data-slot="dialog-footer" className={cn(settingsDialogFooterClass, "border-t-0")}>
+					<Button type="button" variant="secondary" onClick={close} disabled={pending}>
 						{t("confirm.cancel")}
 					</Button>
 					<Button
 						type="button"
 						variant="primary"
-						size="sm"
 						onClick={hasFailed ? retry : confirm}
 						disabled={pending || (!hasFailed && !version)}
 					>

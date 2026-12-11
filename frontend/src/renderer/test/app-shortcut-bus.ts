@@ -19,6 +19,10 @@ export const appShortcutBus = {
 	emit(event: AppShortcutEvent): void {
 		for (const listener of [...listeners]) listener(event);
 	},
+	/** How many listeners main's channel has, as the preload would count them. */
+	listenerCount(): number {
+		return listeners.size;
+	},
 	reset(): void {
 		listeners.clear();
 	},

@@ -22,7 +22,6 @@ package copilotacp
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -30,6 +29,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -56,7 +56,10 @@ func New(plugin Plugin, log *slog.Logger) ports.ChatDriver {
 
 func config(plugin Plugin) nativeacp.Config {
 	return nativeacp.Config{
-		Harness: domain.HarnessCopilot,
+		Harness:     domain.HarnessCopilot,
+		HideCommand: hiddenCommands,
+		// Subagents arrive tagged only with their agent; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
 		Capabilities: ports.ChatCapabilities{
 			// Copilot reports token usage on every prompt response.
 			ports.ChatCapabilityUsage: true,
@@ -80,7 +83,8 @@ func config(plugin Plugin) nativeacp.Config {
 // session's agent profile is written before launch. Spawn installs it already;
 // writing it here too covers a restore into a workspace that lost it.
 func configure(ctx context.Context, plugin Plugin, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	args := append([]string{"--acp"}, launchApprovalArgs(cfg.Permissions)...)
+	// AO controls release switching for Chat as well as the terminal.
+	args := append([]string{"--acp", "--no-auto-update"}, launchApprovalArgs(cfg.Permissions)...)
 	if strings.TrimSpace(cfg.SystemPrompt) != "" {
 		if err := plugin.InstallAgentProfile(ctx, ports.WorkspaceHookConfig{
 			SessionID:     string(cfg.SessionID),
@@ -108,7 +112,7 @@ func launchApprovalArgs(permissions ports.PermissionMode) []string {
 // the standing instructions. Copilot ignores --agent under --acp but offers
 // every profile as an "agent" value and keeps the choice across session/load.
 func launchSessionOptions(cfg acpdriver.LaunchConfig) []acpdriver.SessionOption {
-	name := copilot.AgentProfileName(string(cfg.SessionID), cfg.SystemPrompt, "")
+	name := copilot.AgentProfileName(cfg.WorkspacePath, string(cfg.SessionID), cfg.SystemPrompt, "")
 	if name == "" {
 		return nil
 	}
@@ -156,7 +160,7 @@ func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnS
 	if requested == ports.PermissionModeBypassPermissions || requested == baseline {
 		return nil
 	}
-	return fmt.Errorf(
+	return errors.Errorf(
 		"%w: a Copilot Chat session started in %s can switch only between %s and %s; restart Chat to use %s",
 		acpdriver.ErrACPSetterUnsupported, ports.NormalizePermissionMode(initial),
 		baseline, ports.PermissionModeBypassPermissions, requested)

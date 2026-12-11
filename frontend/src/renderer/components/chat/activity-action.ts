@@ -1,0 +1,297 @@
+import { appI18n } from "../../i18n/instance";
+import { isSessionLink } from "../../lib/session-links";
+import { isWebLink } from "../../lib/external-link-policy";
+import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
+import { aoKillShownBy, runsAOSpawn } from "./activity-step";
+
+export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
+
+export type ActivityDisplayDescriptor = {
+	label: string;
+	labelKey: string;
+	state: ActivityDisplayState;
+	batchPolicy: "ordinary" | "boundary";
+	href?: string;
+	linkLabelKey?: "chat.action.openSession" | "chat.action.openPullRequest";
+	operationId?: string;
+	ariaLabel: string;
+};
+
+const ACTION_LABELS = {
+	"session.spawned": "chat.action.session.spawned",
+	"session.terminated": "chat.action.session.terminated",
+	"session.renamed": "chat.action.session.renamed",
+	"session.restored": "chat.action.session.restored",
+	"session.agent_switched": "chat.action.session.agent_switched",
+	"pull_request.claimed": "chat.action.pull_request.claimed",
+	"pull_request.created": "chat.action.pull_request.created",
+} as const;
+
+type AOActionName = keyof typeof ACTION_LABELS;
+
+const COUNT_KEYS = {
+	"session.spawned": "chat.action.count.session.spawned",
+	"session.terminated": "chat.action.count.session.terminated",
+	"session.renamed": "chat.action.count.session.renamed",
+	"session.restored": "chat.action.count.session.restored",
+	"session.agent_switched": "chat.action.count.session.agent_switched",
+	"pull_request.claimed": "chat.action.count.pull_request.claimed",
+	"pull_request.created": "chat.action.count.pull_request.created",
+} as const;
+
+export function isAOActionName(value: string): value is AOActionName {
+	return Object.prototype.hasOwnProperty.call(ACTION_LABELS, value);
+}
+
+export function aoActionName(activity: ConversationActivity): string {
+	const action = activity.detail?.action;
+	return typeof action === "string" ? action : "";
+}
+
+export function summarizeAOActions(activities: ConversationActivity[]): string {
+	const names = activities.map(aoActionName);
+	const action = names[0] ?? "";
+	if (isAOActionName(action) && names.every((name) => name === action)) {
+		if (names.length === 1) return appI18n.t(ACTION_LABELS[action]);
+		return appI18n.t(COUNT_KEYS[action], { count: names.length });
+	}
+	const counts = new Map<string, number>();
+	for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+	const parts: string[] = [];
+	const seen = new Set<string>();
+	for (const name of names) {
+		if (seen.has(name)) continue;
+		seen.add(name);
+		const count = counts.get(name) ?? 1;
+		if (isAOActionName(name)) {
+			parts.push(count === 1 ? appI18n.t(ACTION_LABELS[name]) : appI18n.t(COUNT_KEYS[name], { count }));
+			continue;
+		}
+		parts.push(count === 1 ? appI18n.t("chat.action.unknown") : appI18n.t("chat.action.performed", { count }));
+	}
+	return parts.join(" · ");
+}
+
+export function describeConversationActivity(activity: ConversationActivity): ActivityDisplayDescriptor | undefined {
+	if (activity.activityKind !== "ao_action") return undefined;
+	const action = aoActionName(activity);
+	const known = isAOActionName(action);
+	const labelKey = known ? ACTION_LABELS[action] : "chat.action.unknown";
+	const label = appI18n.t(labelKey);
+	const rawHref = safeActionHref(activity.detail?.href);
+	const sourceSessionId = text(activity.detail?.sourceSessionId);
+	const targetSessionId = text(activity.detail?.targetSessionId);
+	const pointsToSelf = Boolean(sourceSessionId) && sourceSessionId === targetSessionId;
+	const href = rawHref && !(pointsToSelf && isSessionLink(rawHref)) ? rawHref : undefined;
+	const state = displayState(activity.status);
+	const operationId = text(activity.detail?.operationId);
+	const ariaLabel = [label, statusLabel(state), text(activity.detail?.displayName)].filter(Boolean).join(", ");
+	return {
+		label,
+		labelKey,
+		state,
+		batchPolicy: "ordinary",
+		href,
+		linkLabelKey: href ? (isSessionLink(href) ? "chat.action.openSession" : "chat.action.openPullRequest") : undefined,
+		operationId,
+		ariaLabel,
+	};
+}
+
+/**
+ * Legacy turn-less session renames written before human UI renames stopped being
+ * recorded as chat actions. Pre-change rows always targeted their own session
+ * with a self-pointing `ao://sessions/...` link; new agent renames either omit
+ * `href` (self-rename) or carry `sourceSessionId !== targetSessionId` (spawn
+ * parent renaming its child), so turn-less agent renames remain visible.
+ */
+export function isStandaloneSessionRename(item: ConversationItem): boolean {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.turnId || aoActionName(item) !== "session.renamed") {
+		return false;
+	}
+	const sourceSessionId = text(item.detail?.sourceSessionId);
+	const targetSessionId = text(item.detail?.targetSessionId);
+	const href = safeActionHref(item.detail?.href);
+	return Boolean(sourceSessionId) && sourceSessionId === targetSessionId && Boolean(href && isSessionLink(href));
+}
+
+export function isOrdinaryActivity(item: ConversationItem): boolean {
+	return item.kind === "activity"
+		&& item.activityKind !== "approval"
+		&& item.activityKind !== "user_input"
+		&& item.activityKind !== "error"
+		&& item.activityKind !== "reasoning"
+		&& item.detail?.event === undefined;
+}
+
+export function actionDetailLines(activity: ConversationActivity): string[] {
+	const detail = activity.detail;
+	if (!detail) return [];
+	const lines: string[] = [];
+	const previousName = text(detail.previousDisplayName);
+	const name = text(detail.displayName);
+	if (previousName && name && previousName !== name) lines.push(`${previousName} -> ${name}`);
+	else if (name) lines.push(name);
+	const previousHarness = text(detail.previousHarness);
+	const harness = text(detail.harness);
+	if (previousHarness && harness && previousHarness !== harness) lines.push(`${previousHarness} -> ${harness}`);
+	else if (harness) lines.push(harness);
+	const title = text(detail.prTitle);
+	const number = typeof detail.prNumber === "number" && detail.prNumber > 0 ? `#${detail.prNumber}` : "";
+	if (title || number) lines.push([number, title].filter(Boolean).join(" "));
+	const descriptor = describeConversationActivity(activity);
+	if (descriptor) lines.push(statusLabel(descriptor.state));
+	const error = text(detail.error);
+	if (error && detail.action === "session.agent_switched") {
+		lines.push(appI18n.t("agentSwitch.switchFailed"));
+	} else if (error) lines.push(error);
+	return lines;
+}
+
+function displayState(status: ActivityStatus): ActivityDisplayState {
+	switch (status) {
+		case "running":
+			return "running";
+		case "completed":
+			return "success";
+		case "failed":
+			return "failed";
+		case "cancelled":
+			return "cancelled";
+		case "recovered":
+			return "recovered";
+		case "pending":
+		case "resolved":
+			return "pending";
+		default:
+			return "pending";
+	}
+}
+
+function statusLabel(state: ActivityDisplayState): string {
+	switch (state) {
+		case "running":
+			return appI18n.t("chat.action.status.running");
+		case "success":
+			return appI18n.t("chat.action.status.completed");
+		case "failed":
+			return appI18n.t("chat.action.status.failed");
+		case "cancelled":
+			return appI18n.t("chat.action.status.cancelled");
+		case "recovered":
+			return appI18n.t("chat.action.status.recovered");
+		case "pending":
+			return appI18n.t("chat.action.status.pending");
+		default:
+			return appI18n.t("chat.action.status.pending");
+	}
+}
+
+function safeActionHref(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const href = value.trim();
+	if (isSessionLink(href)) return href;
+	if (!isWebLink(href)) return undefined;
+	try {
+		const url = new URL(href);
+		if (url.protocol !== "https:" || url.username || url.password) return undefined;
+		return url.toString();
+	} catch {
+		return undefined;
+	}
+}
+
+function text(value: unknown): string {
+	return typeof value === "string" ? value.trim() : "";
+}
+
+function isFailedSpawnRecord(activity: ConversationActivity): boolean {
+	return activity.activityKind === "ao_action" && activity.status === "failed" && activity.detail?.action === "session.spawned";
+}
+
+function isFailedSpawnCommand(activity: ConversationActivity): boolean {
+	return activity.activityKind === "command" && activity.status === "failed" && runsAOSpawn(activity.detail?.command ?? activity.summary);
+}
+
+/** A failed `ao spawn` call that carries the daemon's reason, as {@link mergeFailedSpawns} leaves it. */
+export function isSpawnFailure(activity: ConversationActivity): boolean {
+	return isFailedSpawnCommand(activity) && Boolean(text(activity.detail?.error));
+}
+
+/**
+ * A failed spawn whose own step says why: the daemon's record of it, or the `ao spawn`
+ * call once it carries that record's reason. A failed call with no record beside it (an
+ * older daemon, or the record landed in another run) has only its exit code to show.
+ */
+export function isFailedSpawn(activity: ConversationActivity): boolean {
+	return isFailedSpawnRecord(activity) || isSpawnFailure(activity);
+}
+
+/**
+ * A spawn that failed reads as one step: its `ao spawn` call, carrying the reason
+ * the daemon gave. The daemon's failed spawn record would repeat it as a row of
+ * its own, and the call's exit code would count it again as "exited" beside the
+ * "failed" record. A call starts before the daemon records how it ended, so each
+ * failed record, in sequence order, joins the last failed call before it that no
+ * earlier record took, or the nearest one when none started before it. Two failed
+ * spawns in one run so keep their own reasons. A record with no call beside it keeps
+ * its own row.
+ */
+export function mergeFailedSpawns(activities: ConversationActivity[]): ConversationActivity[] {
+	const records = activities.filter(isFailedSpawnRecord).sort(bySequence);
+	if (records.length === 0) return activities;
+	const calls = activities.filter(isFailedSpawnCommand).sort(bySequence);
+	const reasons = new Map<string, string>();
+	const merged = new Set<string>();
+	for (const record of records) {
+		const open = calls.filter((call) => !reasons.has(call.id));
+		const call = open.findLast((candidate) => candidate.sequence < record.sequence)
+			?? open.reduce<ConversationActivity | undefined>((nearest, candidate) =>
+				!nearest || Math.abs(candidate.sequence - record.sequence) < Math.abs(nearest.sequence - record.sequence) ? candidate : nearest, undefined);
+		if (!call) continue;
+		reasons.set(call.id, text(record.detail?.error));
+		merged.add(record.id);
+	}
+	if (merged.size === 0) return activities;
+	return activities
+		.filter((activity) => !merged.has(activity.id))
+		.map((activity) => {
+			const reason = reasons.get(activity.id);
+			if (reason === undefined) return activity;
+			// The daemon's reason replaces the bare exit code, so the call reads and counts as failed.
+			// A record with no reason leaves the call's own error in place.
+			return { ...activity, detail: { ...activity.detail, exitCode: undefined, error: reason || text(activity.detail?.error) || undefined } };
+		});
+}
+
+const bySequence = (a: ConversationActivity, b: ConversationActivity) => a.sequence - b.sequence;
+
+/** A call its row reads as unfinished ("Terminating …"), as stepTense does. */
+const UNFINISHED: ReadonlySet<ActivityStatus> = new Set(["failed", "cancelled", "recovered"]);
+
+/**
+ * An `ao session kill` call already reads "Terminated <id>", so the daemon's record of
+ * the same termination would only repeat it. A failed record stays: it carries the reason.
+ * So does the record of a call that failed, was cancelled or was recovered, which reads
+ * as unfinished, and of a call whose row names another program (`Ran cleanup`), which
+ * shows no kill. `turn` holds every item of the turn when `items` is only part of it.
+ */
+export function dropRepeatedTerminations<T extends ConversationItem>(items: T[], turn: readonly ConversationItem[] = items): T[] {
+	if (!items.some((item) => terminatedTarget(item))) return items;
+	const killed = new Set(turn.flatMap((item) => {
+		if (item.kind !== "activity" || item.activityKind !== "command" || UNFINISHED.has(item.status)) return [];
+		const shown = aoKillShownBy(item);
+		return shown ? [shown] : [];
+	}));
+	if (killed.size === 0) return items;
+	const kept = items.filter((item) => {
+		const target = terminatedTarget(item);
+		return !target || !killed.has(target);
+	});
+	return kept.length === items.length ? items : kept;
+}
+
+function terminatedTarget(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed" || item.detail?.action !== "session.terminated") return undefined;
+	return text(item.detail.targetSessionId) || undefined;
+}

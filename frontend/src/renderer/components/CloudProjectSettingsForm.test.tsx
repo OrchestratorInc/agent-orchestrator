@@ -10,11 +10,11 @@ import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
-	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), ready: true,
+	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
 	templates: [] as Array<{ id: string; name: string; displayName: string }>,
 	orgCoderConfig: null as { baseUrl: string; templateId?: string } | null,
 }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: [] }),
@@ -27,7 +27,7 @@ vi.mock("../lib/api-client", () => ({ apiClient: { GET: mocks.localGet }, apiErr
 
 let project: CloudCpProject;
 
-function mount(section: "general" | "agents" = "agents", onSaveState = vi.fn()) {
+function mount(section: "general" | "agents" | "sandbox" = "agents", onSaveState = vi.fn()) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	return render(<QueryClientProvider client={client}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section={section} onSaveState={onSaveState} /></TooltipProvider></QueryClientProvider>);
 }
@@ -41,6 +41,16 @@ beforeEach(() => {
 	mocks.get.mockReset();
 	mocks.patch.mockReset();
 	mocks.localGet.mockReset();
+	// Cloud's list for the account names the same models these tests pick, so
+	// they exercise the field through the list a Cloud project's settings use.
+	mocks.models.mockReset();
+	mocks.models.mockImplementation(async (_orgId: string, agent: string) => {
+		const local = await mocks.localGet("/api/v1/agents/{agent}/models", { params: { path: { agent } } });
+		const models = (local?.data?.models ?? []) as Array<{ id: string; label: string; isDefault?: boolean; efforts?: string[]; defaultEffort?: string }>;
+		return { source: "release", cliVersion: "test", models: models.map((model) => ({
+			id: model.id, displayName: model.label, default: Boolean(model.isDefault), efforts: model.efforts, defaultEffort: model.defaultEffort,
+		})) };
+	});
 	mocks.connections.mockReset();
 	mocks.connections.mockResolvedValue({ providerConnections: [] });
 	mocks.templateParameters.mockReset();
@@ -89,7 +99,7 @@ describe("Cloud project settings", () => {
 		["worker", "Worker", "codex"], ["worker", "Worker", "claude-code"],
 		["orchestrator", "Orchestrator", "codex"], ["orchestrator", "Orchestrator", "claude-code"],
 		["reviewer", "Reviewer", "codex"], ["reviewer", "Reviewer", "claude-code"],
-	] as const)("keeps the %s agent fixed but edits model, effort and approval for %s with %s", async (role, label, agent) => {
+	] as const)("edits the %s agent's model, effort and approval for %s with %s", async (role, label, agent) => {
 		const agentConfig = { effort: "high" as const, permissions: "auto" as const };
 		if (role === "reviewer") project.config.reviewers = [{ harness: agent, agentConfig }];
 		else project.config[role] = { agent, agentConfig };
@@ -98,41 +108,177 @@ describe("Cloud project settings", () => {
 			{ id: "other-model", label: "Other model", efforts: ["low", "high", "max"] },
 		] } });
 		const view = mount();
-		expect(await screen.findByRole("button", { name: `${label} agent` })).toBeDisabled();
+		const approval = role === "orchestrator" ? "Orchestrator agent approval" : `${label} approval`;
+		const effort = role === "orchestrator" ? "Orchestrator agent Effort" : `${label} Effort`;
+		expect(await screen.findByRole("button", { name: `${label} agent` })).toBeEnabled();
 		const model = await screen.findByRole("button", { name: `${label} model` });
 		// An unset model names the agent's real default instead of a placeholder.
-		await waitFor(() => expect(model).toHaveTextContent("Local default · High"));
+		await waitFor(() => expect(model).toHaveTextContent("Local default"));
 		expect(model).not.toHaveTextContent("Agent default");
+		expect(model).not.toHaveTextContent("High");
+		expect(screen.getByRole("button", { name: effort })).toHaveTextContent("High");
 		expect(model).toBeEnabled();
-		expect(screen.getByRole("button", { name: `${label} approval` })).toBeEnabled();
+		expect(screen.getByRole("button", { name: approval })).toBeEnabled();
 		const expectedPatch = (config: { model: string; effort: string; permissions: string }) => {
 			const agentConfig = { ...config, mode: "" };
 			return { config: role === "reviewer" ? { reviewers: [{ harness: agent, agentConfig }] } : { [role]: { agent, agentConfig } } };
 		};
-		await choose(`${label} approval`, "Bypass permissions");
+		await choose(approval, "Bypass permissions");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", effort: "high", permissions: "bypass-permissions" })));
 		await choose(`${label} model`, "Other model");
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "high", permissions: "bypass-permissions" })));
+		await userEvent.click(screen.getByRole("button", { name: effort }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "other-model", effort: "low", permissions: "bypass-permissions" })));
 		view.unmount();
 		mount();
-		expect(await screen.findByRole("button", { name: `${label} model` })).toHaveTextContent("Other model · Low");
-		expect(screen.getByRole("button", { name: `${label} approval` })).toHaveTextContent("Bypass permissions");
-		expect(screen.getByRole("button", { name: `${label} agent` })).toBeDisabled();
+		await waitFor(() => expect(screen.getByRole("button", { name: `${label} model` })).toHaveTextContent("Other model"));
+		expect(screen.getByRole("button", { name: effort })).toHaveTextContent("Low");
+		expect(screen.getByRole("button", { name: approval })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
-	it("shows the agent each role runs with and never changes it", async () => {
+	it("edits an agy reviewer's model and approval, its effort riding in the model id", async () => {
+		project.config.reviewers = [{ harness: "agy", agentConfig: { permissions: "auto" } }];
+		// agy's list names each effort as its own model id and reports no separate levels.
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "gemini-3-pro-high", label: "Gemini 3 Pro (High)", isDefault: true },
+			{ id: "gemini-3-pro-low", label: "Gemini 3 Pro (Low)" },
+			{ id: "gemini-3-flash", label: "Gemini 3 Flash" },
+		] } });
+		const view = mount();
+		expect(await screen.findByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
+		const model = await screen.findByRole("button", { name: "Reviewer model" });
+		await waitFor(() => expect(model).toHaveTextContent("Gemini 3 Pro"));
+		const expectedPatch = (agentConfig: { model: string; permissions: string }) => ({ config: { reviewers: [{ harness: "agy", agentConfig: { ...agentConfig, effort: "", mode: "" } }] } });
+		await choose("Reviewer approval", "Bypass permissions");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "", permissions: "bypass-permissions" })));
+		await choose("Reviewer model", "Gemini 3 Flash");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", expectedPatch({ model: "gemini-3-flash", permissions: "bypass-permissions" })));
+		view.unmount();
+		mount();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Gemini 3 Flash"));
+		expect(screen.getByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Bypass permissions");
+		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("AGY");
+	});
+
+	it("shows the agent each role runs with and lets each change, as local projects do", async () => {
 		project.config = { worker: { agent: "opencode" }, orchestrator: { agent: "cursor" } };
 		mount();
 		expect(await screen.findByRole("button", { name: "Worker agent" })).toHaveTextContent("OpenCode");
 		expect(screen.getByRole("button", { name: "Orchestrator agent" })).toHaveTextContent("Cursor");
-		// Without a project reviewer, Cloud reviews with the session's (worker) agent.
-		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("OpenCode");
+		// Without a project reviewer, the worker agent's default reviewer runs:
+		// OpenCode's is not one Cloud runs, so Claude Code reviews.
+		expect(screen.getByRole("button", { name: "Reviewer agent" })).toHaveTextContent("Claude Code");
 		for (const role of ["Worker", "Orchestrator", "Reviewer"]) {
-			expect(screen.getByRole("button", { name: `${role} agent` })).toBeDisabled();
+			expect(screen.getByRole("button", { name: `${role} agent` })).toBeEnabled();
 		}
 		await screen.findByRole("button", { name: "Worker model" });
 		expect(screen.queryByText("Agent default")).not.toBeInTheDocument();
+		expect(mocks.patch).not.toHaveBeenCalled();
+		await choose("Worker agent", "Codex");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", {
+			config: { worker: { agent: "codex", agentConfig: { model: "", mode: "", effort: "", permissions: "" } } },
+		}));
+	});
+
+	it("offers Cloud's models for the account, never this computer's", async () => {
+		project.config = { worker: { agent: "claude-code" }, orchestrator: { agent: "claude-code" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "claude-opus-5-5", label: "Only On This Computer", isDefault: true },
+		] } });
+		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [
+			{ id: "opus", displayName: "Opus", default: true },
+			{ id: "claude-opus-5", displayName: "Claude Opus 5", default: false },
+		] });
+		mount();
+		const model = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(model).toBeEnabled());
+		await userEvent.click(model);
+		expect(await screen.findByRole("menuitem", { name: /^Opus 5/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /Only On This Computer/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Opus 5/ }));
+		// Effort has its own picker beside the model, so picking a model just closes the menu.
+		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", {
+			config: expect.objectContaining({ worker: { agent: "claude-code", agentConfig: expect.objectContaining({ model: "claude-opus-5" }) } }),
+		}));
+	});
+
+	it("says a saved model the account's own Cloud list lacks won't run", async () => {
+		project.config = { worker: { agent: "claude-code", agentConfig: { model: "claude-opus-5-5" } }, orchestrator: { agent: "claude-code" } };
+		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
+		mount();
+		// The worker's role, and the reviewer's, which runs the worker's model.
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account in the cloud, so tasks use the default. Pick another model.");
+		expect(warnings.length).toBeGreaterThan(0);
+		// It takes its own line under the agent and model pickers, which stay side by side.
+		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
+	});
+
+	it("lists nothing from this computer after a failed Cloud read", async () => {
+		project.config = { worker: { agent: "claude-code" }, orchestrator: { agent: "claude-code" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "claude-opus-5-5", label: "Only On This Computer", isDefault: true },
+		] } });
+		mocks.models.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
+		mount();
+		const model = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(mocks.models).toHaveBeenCalled());
+		expect(model).not.toHaveTextContent("Only On This Computer");
+		await userEvent.click(model);
+		expect(screen.queryByRole("menuitem", { name: /Only On This Computer/ })).not.toBeInTheDocument();
+	});
+
+	it("says when Cloud's model list could not be read, and reads it again on Retry", async () => {
+		project.config = { worker: { agent: "claude-code" }, orchestrator: { agent: "claude-code" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "claude-opus-5-5", label: "Only On This Computer", isDefault: true },
+		] } });
+		mocks.models.mockRejectedValue(new CloudCpError("Unavailable", { status: 503, code: "unavailable" }));
+		mount();
+		const warnings = await screen.findAllByText("Couldn't load Orchestrator Cloud's model list for Claude Code.");
+		expect(warnings.length).toBeGreaterThan(0);
+		// A model ID can still be entered by hand.
+		const model = screen.getByRole("button", { name: "Worker model" });
+		await userEvent.click(model);
+		await userEvent.type(screen.getByRole("searchbox"), "claude-typed-1");
+		expect(screen.getByRole("menuitem", { name: /claude-typed-1/ })).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		// Retry reads Cloud's list again, not this computer's.
+		const calls = mocks.models.mock.calls.length;
+		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
+		await userEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
+		await waitFor(() => expect(mocks.models.mock.calls.length).toBeGreaterThan(calls));
+		await waitFor(() => expect(screen.queryByText("Couldn't load Orchestrator Cloud's model list for Claude Code.")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		expect(await screen.findByRole("menuitem", { name: /^Opus/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: /Only On This Computer/ })).not.toBeInTheDocument();
+	});
+
+	it("says when Cloud has no model list for an agent, without falling back to this computer's", async () => {
+		project.config = { worker: { agent: "opencode" }, orchestrator: { agent: "claude-code" } };
+		mocks.localGet.mockResolvedValue({ data: { selectionMode: "catalog", allowCustom: true, models: [
+			{ id: "local-only", label: "Only On This Computer", isDefault: true },
+		] } });
+		mocks.models.mockImplementation(async (_orgId: string, agent: string) => {
+			if (agent === "opencode") throw new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" });
+			return { source: "release", cliVersion: "test", models: [{ id: "opus", displayName: "Opus", default: true }] };
+		});
+		mount();
+		expect(await screen.findByText("Orchestrator Cloud has no model list for OpenCode. Enter a model ID.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		expect(screen.queryByRole("menuitem", { name: /Only On This Computer/ })).not.toBeInTheDocument();
+	});
+
+	it("names Claude Code for a role without an agent and offers no empty choice for it", async () => {
+		project.config = {};
+		mount();
+		expect(await screen.findByRole("button", { name: "Worker agent" })).toHaveTextContent("Claude Code");
+		expect(screen.getByRole("button", { name: "Orchestrator agent" })).toHaveTextContent("Claude Code");
+		await userEvent.click(screen.getByRole("button", { name: "Worker agent" }));
+		expect(await screen.findByRole("menuitem", { name: "Codex" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Session selection" })).not.toBeInTheDocument();
 		expect(mocks.patch).not.toHaveBeenCalled();
 	});
 
@@ -141,8 +287,8 @@ describe("Cloud project settings", () => {
 		mount();
 		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
 		expect(reviewer).toHaveTextContent("Codex");
-		expect(reviewer).toBeDisabled();
-		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("worker-model · Max"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("worker-model"));
+		expect(screen.getByRole("button", { name: "Reviewer Effort" })).toHaveTextContent("Max");
 		await choose("Reviewer approval", "Bypass permissions");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", {
 			config: { reviewers: [{ harness: "codex", agentConfig: { model: "worker-model", mode: "", effort: "max", permissions: "bypass-permissions" } }] },
@@ -165,7 +311,7 @@ describe("Cloud project settings", () => {
 	});
 
 	it("normalizes legacy roles and saves only changed identity fields", async () => {
-		project.config = { workerAgent: "codex", orchestratorAgent: "claude-code", sessionPrefix: "legacy", trackerIntake: { enabled: true } };
+		project.config = { workerAgent: "codex", orchestratorAgent: "claude-code", sessionPrefix: "legacy", trackerIntake: { enabled: true, assignee: "octo" } };
 		const view = mount();
 		expect(await screen.findByRole("button", { name: "Worker agent" })).toHaveTextContent("Codex");
 		expect(screen.getByRole("button", { name: "Orchestrator agent" })).toHaveTextContent("Claude Code");
@@ -176,8 +322,32 @@ describe("Cloud project settings", () => {
 		await userEvent.clear(name);
 		await userEvent.type(name, "New name");
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "New name" }));
-		expect(screen.queryByText("Issue Intake")).not.toBeInTheDocument();
+		// The control plane runs issue intake, so its rule shows as on local projects.
+		expect(screen.getByRole("switch", { name: "Enable issue intake" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
 		expect(screen.getByText("legacy")).toBeInTheDocument();
+	});
+
+	it("says issue intake takes issues from the repository's owners, members and collaborators, and labelled ones agents opened", async () => {
+		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
+		mount("general");
+		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+		);
+		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
+	});
+
+	it("refreshes the shared project list after a rename so the sidebar and board show the new name", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const listKey = ["cloud-projects", "https://cloud.test", "org"];
+		client.setQueryData(listKey, [project]);
+		render(<QueryClientProvider client={client}><TooltipProvider><ProjectSettingsForm projectId="project" cloudOrgId="org" section="general" onSaveState={vi.fn()} /></TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit Project name" }));
+		const name = screen.getByRole("textbox", { name: "Project name" });
+		await userEvent.clear(name);
+		await userEvent.type(name, "Renamed");
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "Renamed" }));
+		await waitFor(() => expect(client.getQueryState(listKey)?.isInvalidated).toBe(true));
 	});
 
 	it("keeps auto review off until the project enables it, like local projects", async () => {
@@ -253,15 +423,98 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
-	it("keeps local cue settings out of Cloud project settings, including deep links", async () => {
-		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org", section: "cues" });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<QueryClientProvider client={client}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
-		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
-		expect(screen.getByText("https://github.com/owner/repo")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Cues" })).not.toBeInTheDocument();
-		expect(mocks.get).toHaveBeenCalledWith("org", "project", { signal: expect.any(AbortSignal) });
-		expect(mocks.localGet).not.toHaveBeenCalled();
+	it("turns on workers requesting review through the settings patch", async () => {
+		mount("general");
+		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+	});
+
+	it("turns off naming Orchestrator a commit co-author through the settings patch", async () => {
+		mount("general");
+		const toggle = await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
+		expect(toggle).toBeChecked();
+		// The page is read by admins too, for every session's commits: it promises nothing about who "you" are.
+		expect(screen.getByText("When enabled, commits the agents make in this project list the Orchestrator GitHub App as a co-author. The commit author does not change.")).toBeInTheDocument();
+		await userEvent.click(toggle);
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { coAuthorCommits: false } }));
+	});
+
+	it("puts the co-author switch back on when the control plane does not support it yet", async () => {
+		// A control plane from before the setting rejects it as unknown.
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null config.coAuthorCommits", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		const toggle = await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
+		await userEvent.click(toggle);
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support the co-author setting yet, so it stays on.", tone: "error",
+		}));
+		await waitFor(() => expect(toggle).toBeChecked());
+		// Nothing else changed, so nothing else is sent, and the next edit does not resend the setting.
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
+		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+	});
+
+	it("puts issue intake back when the control plane does not support the label yet", async () => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support an intake label yet, so issue intake stays as it was.", tone: "error",
+		}));
+		expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { label: "self-merge-candidate" } } });
+		expect(await screen.findByRole("button", { name: "Add label" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		expect(mocks.patch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["a control plane without the label", "self-merge-candidate", "unsupported or null trackerIntake.label"],
+		["a label the control plane refuses", "fix,me", "trackerIntake.label must be at most 200 characters without commas"],
+	])("turns issue intake off in the same save as a label edit on %s", async (_name, label, refusal) => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		const merge = mocks.patch.getMockImplementation()!;
+		mocks.patch.mockImplementation(async (orgId: string, projectId: string, patch: CloudCpProjectSettingsRequest) => {
+			if (patch.config?.trackerIntake?.label !== undefined) throw new CloudCpError(refusal, { status: 422, code: "validation_error" });
+			return merge(orgId, projectId, patch);
+		});
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), label);
+		await userEvent.keyboard("{Enter}");
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Enable issue intake" })).not.toBeChecked());
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
+	});
+
+	// Only an older control plane's exact rejection of the unknown setting puts
+	// the switch back; any other failure, even one naming the setting, is a
+	// failure to save.
+	it.each([
+		["an outage", new CloudCpError("Cloud is unavailable", { status: 503, code: "unavailable" })],
+		["an outage that names the setting", new CloudCpError("Failed to persist coAuthorCommits", { status: 503, code: "unavailable" })],
+		["another validation error on the setting", new CloudCpError("coAuthorCommits must be a boolean", { status: 422, code: "validation_error" })],
+		["the older rejection with another status", new CloudCpError("unsupported or null config.coAuthorCommits", { status: 400, code: "validation_error" })],
+		["the older rejection with another code", new CloudCpError("unsupported or null config.coAuthorCommits", { status: 422, code: "invalid_request" })],
+		["the older message without a control plane answer", new Error("unsupported or null config.coAuthorCommits")],
+	])("still reports %s when saving the co-author setting", async (_name, failure) => {
+		mocks.patch.mockRejectedValueOnce(failure);
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		const onSaveState = vi.fn();
+		mount("general", onSaveState);
+		const toggle = await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
+		await userEvent.click(toggle);
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: failure.message })));
+		expect(toggle).not.toBeChecked();
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 });
 
@@ -315,7 +568,7 @@ describe("Cloud project Coder template", () => {
 		project.config.coder = { templateId: "tpl-1" };
 		mount("general");
 		await userEvent.click(await screen.findByRole("button", { name: "Edit Workspace name prefix" }));
-		expect(screen.getByText("Applies to new sessions. Workspaces are named <prefix>-<id>; empty uses the project name.")).toBeInTheDocument();
+		expect(screen.getByText("Applies to new sessions. Workspaces are named <prefix>-o-<id> / <prefix>-w-<word>-<id>; empty uses the project name.")).toBeInTheDocument();
 		const prefix = screen.getByRole("textbox", { name: "Workspace name prefix" });
 		await userEvent.type(prefix, "acme");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { coder: { workspaceNamePrefix: "acme" } } }));
@@ -401,6 +654,71 @@ describe("Cloud project Coder template", () => {
 	});
 });
 
+describe("Cloud project orchestrator placement", () => {
+	// A B2B org that may run Coder as its own, on a control plane offering both.
+	const withOrchestratorChoice = () => mocks.me.mockResolvedValue({ organizations: [], offering: {
+		providers: ["coder", "freestyle"], defaultProvider: "coder", billingMode: "contract", kind: "both", features: ["orchestrator-on-coder"],
+	} });
+
+	it("is offered only when the org's offering lists orchestrator-on-coder", async () => {
+		mount("general");
+		expect(await screen.findByText("Coder template")).toBeInTheDocument();
+		await waitFor(() => expect(mocks.me).toHaveBeenCalled());
+		expect(screen.queryByRole("button", { name: "Orchestrator runs on" })).not.toBeInTheDocument();
+	});
+
+	it("defaults to the instant VM and keeps the orchestrator on Coder through the settings patch", async () => {
+		withOrchestratorChoice();
+		const view = mount("general");
+		const placement = await screen.findByRole("button", { name: "Orchestrator runs on" });
+		expect(placement).toHaveTextContent("Orchestrator VM (default)");
+		expect(screen.getByText("Workers run on Coder either way. Applies to the next orchestrator you start.")).toBeInTheDocument();
+		await choose("Orchestrator runs on", "Coder");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "coder" } }));
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Coder"));
+		expect(project.config.orchestratorSandboxProvider).toBe("coder");
+		// The project's other settings are left alone.
+		expect(project.config.coder).toEqual({ templateId: "preserve" });
+		view.unmount();
+		mount("general");
+		expect(await screen.findByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Coder");
+	});
+
+	it("moves a saved Coder orchestrator back to the instant VM, and sends nothing for the current choice", async () => {
+		withOrchestratorChoice();
+		project.config.orchestratorSandboxProvider = "coder";
+		mount("general");
+		expect(await screen.findByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Coder");
+		await choose("Orchestrator runs on", "Coder");
+		expect(mocks.patch).not.toHaveBeenCalled();
+		await choose("Orchestrator runs on", "Orchestrator VM (default)");
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "freestyle" } }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)"));
+	});
+
+	it("keeps the saved choice and says why when the control plane refuses it", async () => {
+		withOrchestratorChoice();
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("Your organization is not enabled to run orchestrators on Coder.", { status: 422, code: "provider_unavailable" }));
+		mount("general");
+		await screen.findByRole("button", { name: "Orchestrator runs on" });
+		await choose("Orchestrator runs on", "Coder");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Your organization is not enabled to run orchestrators on Coder.");
+		expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)");
+		expect(project.config.orchestratorSandboxProvider).toBeUndefined();
+	});
+
+	it("is not offered for a project whose sessions run on the instant VM", async () => {
+		withOrchestratorChoice();
+		project.config.sandboxProvider = "freestyle";
+		mount("general");
+		expect(await screen.findByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
+		await waitFor(() => expect(mocks.me).toHaveBeenCalled());
+		expect(screen.queryByText("Coder template")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Orchestrator runs on" })).not.toBeInTheDocument();
+	});
+});
+
 describe("Cloud project Coder template options", () => {
 	const templateParameters = [
 		{ name: "region", displayName: "Region", type: "string", mutable: true, required: false, defaultValue: "eu" },
@@ -456,5 +774,176 @@ describe("Cloud project Coder template options", () => {
 		await waitFor(() => expect(mocks.me).toHaveBeenCalled());
 		expect(mocks.templateParameters).not.toHaveBeenCalled();
 		expect(screen.queryByText("Template options")).not.toBeInTheDocument();
+	});
+});
+
+describe("Cloud project sandbox settings", () => {
+	// A control plane with sandbox settings says whether the user may edit them.
+	beforeEach(() => { project = { ...project, canEditSandbox: true }; });
+
+	it("does not claim a value when the control plane has no sandbox settings", async () => {
+		// A server from before them sends no canEditSandbox and no keys, and its
+		// agents can in fact use sudo: an off switch would say otherwise.
+		const { canEditSandbox: _absent, ...older } = project;
+		project = older;
+		mount("sandbox");
+		expect(await screen.findByText("Agents can use sudo")).toBeInTheDocument();
+		expect(await screen.findByText("Docker (Coder sandboxes)")).toBeInTheDocument();
+		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+		expect(screen.getAllByText("Not supported by this Orchestrator Cloud server yet.")).toHaveLength(2);
+		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
+		expect(mocks.patch).not.toHaveBeenCalled();
+	});
+
+	it("shows Docker on when the project has no sandboxDocker key, and sudo off", async () => {
+		mount("sandbox");
+		expect(await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeChecked();
+		expect(screen.getByRole("switch", { name: "Agents can use sudo" })).not.toBeChecked();
+		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
+		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
+		expect(screen.getByText(/Applies to sessions started after you change it/)).toBeInTheDocument();
+	});
+
+	it("shows Docker off when the project says false", async () => {
+		project.config.sandboxDocker = false;
+		mount("sandbox");
+		expect(await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" })).not.toBeChecked();
+	});
+
+	it("saves each switch with only its own key", async () => {
+		mount("sandbox");
+		await userEvent.click(await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { sandboxDocker: false } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).not.toBeChecked());
+		await userEvent.click(screen.getByRole("switch", { name: "Agents can use sudo" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { agentsCanUseSudo: true } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeChecked());
+		expect(mocks.patch).toHaveBeenCalledTimes(2);
+	});
+
+	it("says so when the control plane does not know the key yet", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null config.agentsCanUseSudo", { status: 422, code: "validation_error" }));
+		mount("sandbox");
+		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
+		await userEvent.click(sudo);
+		expect(await screen.findByText("Not supported by this Orchestrator Cloud server yet.")).toBeInTheDocument();
+		expect(sudo).not.toBeChecked();
+		expect(sudo).toBeDisabled();
+		expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeEnabled();
+	});
+
+	it("shows the server's error inline and puts the switch back", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("Only org admins can change sandbox settings", { status: 403, code: "forbidden" }));
+		mount("sandbox");
+		const docker = await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" });
+		await userEvent.click(docker);
+		const alert = await screen.findByRole("alert");
+		// The description stays; a translated line goes under it, the server's words in its tooltip.
+		expect(alert).toHaveTextContent("Save failed");
+		expect(alert).toHaveAttribute("title", "Only org admins can change sandbox settings");
+		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
+		expect(docker).toBeChecked();
+		expect(docker).toBeEnabled();
+	});
+
+	it("hides Docker but keeps sudo for a project that does not run on Coder", async () => {
+		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } });
+		mount("sandbox");
+		expect(await screen.findByRole("switch", { name: "Agents can use sudo" })).toBeInTheDocument();
+		await waitFor(() => expect(mocks.me).toHaveBeenCalled());
+		expect(screen.queryByRole("switch", { name: "Docker (Coder sandboxes)" })).not.toBeInTheDocument();
+	});
+
+	it("shows both switches read-only when the server says this user cannot edit them", async () => {
+		project = { ...project, canEditSandbox: false };
+		mount("sandbox");
+		const docker = await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" });
+		const sudo = screen.getByRole("switch", { name: "Agents can use sudo" });
+		expect(docker).toBeDisabled();
+		expect(sudo).toBeDisabled();
+		expect(screen.getAllByText("Only the project's creator or an org owner or admin can change this.")).toHaveLength(2);
+		// The read-only line adds to each description instead of replacing it.
+		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
+		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
+	});
+
+	it("shows another 403 inline and keeps the switch editable", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("Forbidden by policy", { status: 403, code: "forbidden" }));
+		mount("sandbox");
+		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
+		expect(sudo).toBeEnabled();
+		await userEvent.click(sudo);
+		const alert = await screen.findByRole("alert");
+		// The description stays; a translated line goes under it, the server's words in its tooltip.
+		expect(alert).toHaveTextContent("Save failed");
+		expect(alert).toHaveAttribute("title", "Forbidden by policy");
+		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
+		expect(sudo).not.toBeChecked();
+		expect(sudo).toBeEnabled();
+	});
+
+	it("goes read-only when a save is refused with sandbox_settings_forbidden", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("only the project's creator or an organization owner or admin can change Docker or sudo", { status: 403, code: "sandbox_settings_forbidden" }));
+		// The read after the refusal agrees: this user may not edit.
+		let reads = 0;
+		mocks.get.mockImplementation(async () => { reads += 1; return { project: reads > 1 ? { ...project, canEditSandbox: false } : project }; });
+		mount("sandbox");
+		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
+		await userEvent.click(sudo);
+		await waitFor(() => expect(sudo).toBeDisabled());
+		expect(sudo).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeDisabled();
+		expect(screen.getAllByText("Only the project's creator or an org owner or admin can change this.")).toHaveLength(2);
+		expect(screen.queryByText(/only the project's creator or an organization owner/)).not.toBeInTheDocument();
+	});
+
+	it("goes read-only when a save answers that this user can no longer edit", async () => {
+		mocks.patch.mockImplementationOnce(async (_org: string, _id: string, patch: CloudCpProjectSettingsRequest) => {
+			project = { ...project, config: { ...project.config, ...patch.config } as CloudCpProject["config"], canEditSandbox: false };
+			return { project };
+		});
+		mount("sandbox");
+		await userEvent.click(await screen.findByRole("switch", { name: "Agents can use sudo" }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeDisabled());
+		expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeChecked();
+	});
+
+	it("keeps both switches disabled while either one saves, so saves cannot overlap", async () => {
+		let finish: (() => void) | undefined;
+		mocks.patch.mockImplementationOnce((_org: string, _id: string, patch: CloudCpProjectSettingsRequest) => new Promise((resolve) => {
+			finish = () => { project = { ...project, config: { ...project.config, ...patch.config } as CloudCpProject["config"] }; resolve({ project }); };
+		}));
+		mount("sandbox");
+		await userEvent.click(await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeDisabled());
+		act(() => finish?.());
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeEnabled());
+		expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).not.toBeChecked();
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
+	});
+
+	it("turns editable again when a fresh read says the user can edit after a refused save", async () => {
+		project = { ...project, canEditSandbox: true };
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("only the project's creator or an organization owner or admin can change Docker or sudo", { status: 403, code: "sandbox_settings_forbidden" }));
+		// The read after the refusal answers that the role was restored.
+		let reads = 0;
+		mocks.get.mockImplementation(async () => { reads += 1; return { project: { ...project } }; });
+		mount("sandbox");
+		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
+		await userEvent.click(sudo);
+		await waitFor(() => expect(reads).toBeGreaterThan(1));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeEnabled());
+		expect(screen.queryByText("Only the project's creator or an org owner or admin can change this.")).not.toBeInTheDocument();
+	});
+
+	it("stays read-only when the fresh read after a refused save says the user still cannot edit", async () => {
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("only the project's creator or an organization owner or admin can change Docker or sudo", { status: 403, code: "sandbox_settings_forbidden" }));
+		let reads = 0;
+		mocks.get.mockImplementation(async () => { reads += 1; return { project: reads > 1 ? { ...project, canEditSandbox: false } : project }; });
+		mount("sandbox");
+		await userEvent.click(await screen.findByRole("switch", { name: "Agents can use sudo" }));
+		await waitFor(() => expect(reads).toBeGreaterThan(1));
+		await waitFor(() => expect(screen.getAllByText("Only the project's creator or an org owner or admin can change this.")).toHaveLength(2));
+		expect(screen.getByRole("switch", { name: "Agents can use sudo" })).toBeDisabled();
 	});
 });

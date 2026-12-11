@@ -45,7 +45,7 @@ surface (`npm run sqlc`, `npm run api`).
   message outbox preserve the one-controller invariant.
 - Codex and registered ACP Chat providers are
   owned by authenticated, detached
-  per-session hosts. Desktop close, full quit, and updater daemon replacement
+  per-session hosts. Desktop close and updater daemon replacement
   detach and reconnect without relaunching the provider or interrupting an
   in-flight turn; explicit session termination destroys the host. ACP reconnect
   restores the initialized session snapshot, JSON-RPC correlation, pending
@@ -64,7 +64,11 @@ surface (`npm run sqlc`, `npm run api`).
   archive/projection, controller-generation fencing, turns, messages,
   activities, approvals, structured input, usage, compaction, and rollback.
 - Chat drivers for the user's installed Codex (native app-server), Claude Code
-  (claude-agent-acp), Cursor, OpenCode 1 and 2, Droid, Kimchi, Kimi, Pi, OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
+  (claude-agent-acp), Auggie (native `auggie --acp`), Cline (native
+  `cline --acp`), Goose (native `goose acp`),
+  Kilo Code (native `kilocode acp`), Kiro (native `kiro-cli acp`), Vibe
+  (native `vibe-acp`), Cursor, OpenCode 1 and 2, Droid, Grok, Kimchi, Kimi, Pi,
+  OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
   the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit
@@ -83,6 +87,9 @@ surface (`npm run sqlc`, `npm run api`).
   probe and is never downloaded by AO. AO reuses each harness's existing
   binary/auth/environment resolution and does not bundle provider CLIs; Unreal
   Agent is the library-backed exception. Cursor has both Chat and TUI adapters; cross-interface history handoff is a separate capability and must not be inferred from Chat registration.
+  Per-binding launch shapes, permission mappings, standing-instruction handling,
+  and the TUI-only harness blocker matrix are in
+  [docs/harnesses/acp-bindings.md](harnesses/acp-bindings.md).
 - MiMo Code 0.1.14+ is available as a TUI worker/orchestrator harness with
   model selection, native-session restore, workspace activity hooks, and
   truthful configured-credential readiness. Chat and reviewer support are not
@@ -97,7 +104,7 @@ surface (`npm run sqlc`, `npm run api`).
   Grok, Kilo Code, Kimchi, Kiro, Kimi, Muse, OpenCode 1 and 2, and Pi.
   Worker, Chat, and reviewer registries are separate. Experimental reviewer
   selection must be explicit; native modes and prompts are not OS or network
-  isolation. See the [public catalog](../frontend/src/docs/content/plugins/agents/index.mdx)
+  isolation. See the [public catalog](https://docs.orchestrator.inc/plugins/agents/)
   and `internal/adapters/reviewer/registry.go` for the current set.
 - The provider-neutral interactive-reviewer capability gateway and neutral
   AO-owned working-directory contract are available. The experimental
@@ -135,23 +142,20 @@ surface (`npm run sqlc`, `npm run api`).
   installation/authentication observations, purpose-specific freshness,
   single-flight checks, bounded warm-up/retries, launch-time validation, and
   compatibility projections for older agent inventory/probe clients.
-- Codex account management under Settings → Agents. AO reconciles the current
-  device-global Codex identity, adds file-backed accounts through an inline
-  native login terminal, and shows structured authentication, capacity, usage,
-  and confirmed reset-credit facts without parsing credentials. A manual global
-  switch atomically changes the device credential while briefly fencing new
-  Codex mutations. Running AO Codex controllers and reviewers are never
-  interrupted or restarted by account switching; new controllers use the
-  selected account, and an existing session can be resumed manually when the
-  user wants it relaunched. Native history remains in the normal Codex home.
+- Claude Code and Codex subscription accounts on each harness's Settings →
+  Harness → Account tab. An account is a CLI config folder (`CLAUDE_CONFIG_DIR`
+  or `CODEX_HOME`) signed in by the CLI's own login; history stays shared, AO
+  never reads a token, and new tasks start on the provider's default account.
+  A session's Summary shows its account and moves the session to another one
+  (restart plus native resume, rolled back on failure).
+  The older device-global Codex switcher has no UI; its daemon API
+  (`/api/v1/agents/codex/accounts*`) remains.
   Users can sign accounts out and delete inactive signed-out accounts.
 - OpenAPI spec generated from Go DTOs; frontend TS types generated from it and
   drift-checked in CI.
 
 - Recurring automation CRUD/run history and daemon scheduler, with IANA
   timezone validation, restricted cron or RRULE input, and bounded catch-up.
-- Project Cues store reusable prompts or direct shell commands. The CLI exposes
-  create/list; desktop handles edit/delete/invoke. Direct commands require loopback.
 - Projectless standalone workers; controller exit/resume separate from session
   kill/restore; worker reports with attention state and artifact/PR outputs.
 - Project `autoReview` defaults copied into sessions, with per-session controls
@@ -197,7 +201,10 @@ surface (`npm run sqlc`, `npm run api`).
 - On macOS, window close and desktop Quit/Cmd+Q destroy the window while the
   Dock, menu-bar tray, app-owned daemon, and enabled mobile access remain alive.
   Reopening creates a fresh window; **Quit AO Completely** in the tray performs
-  a full exit. Desktop browser targets stop with the window. Updates and system
+  a full exit and stops agents owned by that desktop's daemon, keeping session
+  history and worktrees available for resume. Unexpected desktop exit also stops
+  those agents after the supervisor grace period. Planned updates and restarts
+  preserve them. Desktop browser targets stop with the window. Updates and system
   shutdown still exit the app; Windows/Linux quit behavior is unchanged.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector, project settings, pull-requests page,
@@ -251,7 +258,7 @@ surface (`npm run sqlc`, `npm run api`).
 - Pairing uses v2 endpoint offers and host identity verification, with optional
   managed cloudflared remote access and Tailscale secure pairing. The primary
   listener remains loopback-only. Direct LAN transport remains plaintext.
-- Paired-device push, mute/unpair controls, supported macOS keep-awake, and
+- Paired-device push, device removal, supported macOS keep-awake, and
   mobile review/reviewer screens.
 
 ## In flight / not yet a runtime feature
@@ -281,7 +288,8 @@ surface (`npm run sqlc`, `npm run api`).
   tool call or detached background process for adoption by another controller.
 
 - **Tracker mirroring**: GitHub/GitLab intake is wired and can spawn workers
-  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it.
+  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it;
+  an optional label rule narrows it further.
   It remains read-only toward issues: lifecycle-to-issue comments/transitions
   are not implemented.
 - **Full raw PR/tracker fact surfacing**: the SCM observer writes facts and the

@@ -11,24 +11,37 @@ import {
 	$getRoot,
 	$getSelection,
 	$isElementNode,
+	$isLineBreakNode,
 	$isRangeSelection,
 	$isTextNode,
+	$setSelection,
+	$createLineBreakNode,
 	$createParagraphNode,
 	$createTextNode,
 	CLEAR_HISTORY_COMMAND,
 	COMMAND_PRIORITY_HIGH,
+	COMMAND_PRIORITY_LOW,
 	DecoratorNode,
 	getDOMSelectionFromTarget,
+	HISTORY_MERGE_TAG,
 	HISTORY_PUSH_TAG,
+	KEY_ARROW_LEFT_COMMAND,
+	KEY_ARROW_RIGHT_COMMAND,
+	KEY_BACKSPACE_COMMAND,
 	KEY_ENTER_COMMAND,
 	KEY_ESCAPE_COMMAND,
 	KEY_TAB_COMMAND,
+	PASTE_COMMAND,
+	SKIP_DOM_SELECTION_TAG,
+	TextNode,
+	type BaseSelection,
 	type EditorConfig,
 	type LexicalEditor,
 	type LexicalNode,
 	type NodeKey,
 	type RangeSelection,
 	type SerializedLexicalNode,
+	type SerializedTextNode,
 	type Spread,
 } from "lexical";
 import {
@@ -46,12 +59,31 @@ import {
 	type JSX,
 	type KeyboardEvent,
 } from "react";
-import { Box, Image as ImageIcon } from "lucide-react";
+import { Box, Folder, Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { AgentAvatar } from "../AgentAvatar";
+import { AppLink } from "../AppLink";
+import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { MentionChip } from "./MentionChip";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import { composerFileIcon } from "./composerFileIcon";
-import { findActiveTrigger, type TriggerKind } from "./composerSuggest";
+import {
+	codeRangesInText,
+	continuesComposerUrl,
+	isCodeFenceLine,
+	isInsideInlineCode,
+	mayContainComposerUrl,
+	precedesComposerUrlInvalidly,
+	splitComposerLinks,
+} from "./composerLinks";
+import { ComposerFeatureIcon, FEATURE_CHIP_PREFIX, featureChipId, type ComposerFeature } from "./composerFeatures";
+import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
+import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
+import type { ComposerSentToken } from "./sentComposerTokens";
 
 export type ComposerTrigger = {
 	kind: TriggerKind;
@@ -66,6 +98,15 @@ export type ComposerEditorSnapshot = {
 	text: string;
 	hasText: boolean;
 	trigger?: ComposerTrigger;
+	/** The caret's offset into text; undefined without a selection in the editor. */
+	caret?: number;
+	/** The people and teams the draft's chips name, each once, in order. */
+	mentions?: ComposerMention[];
+	/**
+	 * Every chip, in document order, a person named twice twice: what restores
+	 * the draft's chips (setText) so two people who share a name stay distinct.
+	 */
+	mentionChips?: ComposerMention[];
 };
 
 export type ComposerPromptSuggestion = { id: string; text: string; onDismiss?: () => void };
@@ -73,13 +114,31 @@ export type ComposerPromptSuggestion = { id: string; text: string; onDismiss?: (
 export type ComposerEditorHandle = {
 	focus(): void;
 	clear(): void;
-	/** Replaces the text with the caret at its end, or at its start when asked. */
-	setText(text: string, caret?: "start" | "end"): void;
+	/** Replaces the text with the caret at its end (or start); `mentions` names its chips (else the draft's saved ones; [] for none). */
+	setText(
+		text: string,
+		caret?: "start" | "end",
+		mentions?: readonly ComposerMention[],
+		options?: { preserveFocus?: boolean },
+	): void;
 	/** Where a collapsed caret sits relative to the whole text; undefined for a range. */
 	caretBoundary(): { atStart: boolean; atEnd: boolean } | undefined;
-	insertToken(trigger: ComposerTrigger, value: string): void;
+	/** Replaces the trigger with a chip: a file, folder or skill by its value, a person or team, or a session or pull request. */
+	insertToken(trigger: ComposerTrigger, value: ComposerTokenValue): void;
+	appendText(text: string): void;
+	/** Removes the typed `/query` or `@query`, for a completion that runs instead of inserting. */
+	removeTrigger(trigger: ComposerTrigger): void;
+	/**
+	 * Shows a dictation transcript at the caret (or the end), replacing the one
+	 * shown before it, so the words appear as they are recognized.
+	 */
+	dictate(text: string): void;
+	/** Ends the dictated run: kept as ordinary text, or removed. */
+	endDictation(keep: boolean): void;
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
+	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
+	insertText(text: string): void;
 	/**
 	 * Hold the caret's place for images still being staged. Returns a reservation
 	 * for fillImages, so the chips land where the user pasted, not wherever the
@@ -96,6 +155,8 @@ export type ComposerEditorHandle = {
 	 */
 	pruneImages(attached: string[]): void;
 	getSnapshot(): ComposerEditorSnapshot;
+	/** The skill and file chips in the text, so the sent message can draw them again. */
+	getTokens(): ComposerSentToken[];
 };
 
 /** What an inline image chip shows for a staged path; the path itself is the wire text. */
@@ -116,7 +177,7 @@ function ComposerImageChip({ path }: { path: string }) {
 				contentEditable={false}
 				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong px-1.5 py-0.5 align-middle text-[0.9em] leading-none text-muted-foreground select-none"
 			>
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 				…
 			</span>
 		);
@@ -132,17 +193,61 @@ function ComposerImageChip({ path }: { path: string }) {
 			{image?.src ? (
 				<img src={image.src} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
 			) : (
-				<ImageIcon aria-hidden="true" className="size-3 shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
-			<span className="truncate">
+			<span className="-my-[0.15em] truncate py-[0.15em]">
 				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
 			</span>
 		</span>
 	);
 }
 
-type TokenKind = "skill" | "file" | "image";
+/**
+ * A pasted or typed web link drawn the same way a sent user message draws it:
+ * inline site favicon + clickable link with hover preview, or a PR state chip
+ * for bare GitHub pull request URLs.
+ */
+function ComposerLinkChip({ href }: { href: string }) {
+	const chatBrowserOpen = useChatBrowserOpen();
+	const pullRequest = parsePullRequestLink(href);
+	if (pullRequest) {
+		return (
+			<AppLink
+				href={href}
+				data-composer-token="link"
+				data-value={href}
+				contentEditable={false}
+				onBrowserOpen={chatBrowserOpen}
+				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
+				target="_blank"
+				rel="noreferrer noopener"
+				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle select-none")}
+			>
+				<PullRequestChipContent href={href} number={pullRequest.number} />
+			</AppLink>
+		);
+	}
+	return (
+		<AppLink
+			href={href}
+			data-composer-token="link"
+			data-value={href}
+			contentEditable={false}
+			onBrowserOpen={chatBrowserOpen}
+			target="_blank"
+			rel="noreferrer noopener"
+			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
+		>
+			<InlineLinkFavicon href={href} />
+			{href}
+		</AppLink>
+	);
+}
+
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+
+export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -156,6 +261,55 @@ type SerializedComposerTokenNode = Spread<
 	},
 	SerializedLexicalNode
 >;
+
+/** How long a dictated letter takes to fade in (the `stream-char` animation in styles.css). */
+const DICTATION_FADE_MS = 300;
+/** Letters that arrive together fade in this far apart, left to right. */
+const DICTATION_LETTER_STAGGER_MS = 14;
+
+/** The draft's text sits this far inside the composer's padding on both sides. */
+const COMPOSER_TEXT_INSET = "px-[7px]";
+/** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
+const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
+
+/**
+ * One letter of a dictation in progress. A letter fades in once, when it first
+ * appears (the streamed-prose `stream-char` fade), after a delay that staggers
+ * the letters of a word. Revisions change the letter in place, and copies
+ * Lexical makes later (clone, split) never fade, so nothing flashes. The run
+ * becomes plain text once the last fade has finished.
+ */
+class DictationLetterNode extends TextNode {
+	__fadeDelay: number | undefined;
+
+	static getType(): string {
+		return "dictation-letter";
+	}
+
+	static clone(node: DictationLetterNode): DictationLetterNode {
+		return new DictationLetterNode(node.__text, node.__key);
+	}
+
+	static importJSON(serialized: SerializedTextNode): DictationLetterNode {
+		return new DictationLetterNode(serialized.text).updateFromJSON(serialized);
+	}
+
+	constructor(text: string, key?: NodeKey, fadeDelay?: number) {
+		super(text, key);
+		this.__fadeDelay = fadeDelay;
+	}
+
+	createDOM(config: EditorConfig, editor?: LexicalEditor): HTMLElement {
+		const dom = super.createDOM(config, editor);
+		if (this.__fadeDelay !== undefined) {
+			dom.classList.add("stream-char");
+			// Hidden until its turn, then fades in like the rest.
+			dom.style.animationDelay = `${this.__fadeDelay}ms`;
+			dom.style.animationFillMode = "backwards";
+		}
+		return dom;
+	}
+}
 
 class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	__kind: TokenKind;
@@ -228,32 +382,136 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 
 	decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
-		const Icon = this.__kind === "skill" ? Box : composerFileIcon(this.__value);
+		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
+		if (this.__kind === "person" || this.__kind === "team") {
+			return (
+				<MentionChip
+					className="align-middle select-none"
+					contentEditable={false}
+					data-composer-token={this.__kind}
+					data-value={this.__value}
+					kind={this.__kind}
+					name={this.__display}
+				/>
+			);
+		}
+		const provider = this.__kind === "session" ? sessionChipProvider(this.__value) : undefined;
+		const feature = this.__kind === "skill" ? featureChipId(this.__value) : undefined;
+		const Icon = this.__kind === "skill"
+			? Box
+			: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
 		return (
 			<span
 				data-composer-token={this.__kind}
 				data-value={this.__value}
 				contentEditable={false}
 				className={cn(
-					"mx-0.5 inline-flex items-center gap-1 rounded-md border border-border-strong bg-interactive-hover px-1.5 py-0.5 align-middle text-[0.9em] leading-none select-none",
+					"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap select-none",
 					this.__kind === "skill"
-						? "text-logo-accent"
+						? "text-logo-accent-text"
 						: "text-foreground",
+					this.__kind === "session" && "max-w-64",
 				)}
 			>
-				<Icon aria-hidden="true" className="size-3 shrink-0" />
-				{this.__display}
+				{this.__kind === "session"
+					? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
+					: feature
+						? <ComposerFeatureIcon id={feature} className="size-icon-sm shrink-0 self-center" />
+						: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
+				<span className="min-w-0 overflow-clip text-ellipsis">{this.__display}</span>
 			</span>
 		);
 	}
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {
-	if (kind === "image") return new ComposerTokenNode(kind, value, value, value);
+	if (kind === "image" || kind === "link") return new ComposerTokenNode(kind, value, value, value);
 	const wire = kind === "skill" ? `/${value}` : /\s/.test(value) ? `"${value}"` : value;
-	const slash = value.lastIndexOf("/");
-	const display = kind === "skill" ? wire : slash >= 0 ? value.slice(slash + 1) : value;
+	// A folder ends in a slash and reads as its own name: `chat/`.
+	const slash = value.lastIndexOf("/", value.length - 2);
+	// A `skill:` command reads as `/name` like every other agent's; the wire still
+	// carries the command the agent runs.
+	const skillName = skillCommandName(value);
+	const display = kind === "skill" ? (skillName ? `/${skillName}` : wire) : slash >= 0 ? value.slice(slash + 1) : value;
 	return new ComposerTokenNode(kind, value, display, wire);
+}
+
+/** A person or team chip; its value carries the whole mention, so a restore or send reads it back. */
+function $createMentionNode(mention: ComposerMention): ComposerTokenNode {
+	return new ComposerTokenNode(mention.kind, JSON.stringify(mention), mention.name, mentionText(mention));
+}
+
+/**
+ * A session's chip reads as its title beside its agent's logo; the message
+ * carries a link the agent and the sent message both resolve.
+ */
+function $createSessionNode({ href, title, provider }: Extract<ComposerReference, { kind: "session" }>): ComposerTokenNode {
+	const label = title.replace(/\s+/g, " ").trim().replace(/[\\[\]`*_~<&]/g, "\\$&");
+	return new ComposerTokenNode("session", JSON.stringify({ href, provider }), title, label ? `[${label}](${href})` : href);
+}
+
+function sessionChipProvider(value: string): string | undefined {
+	try {
+		const provider = (JSON.parse(value) as { provider?: unknown }).provider;
+		return typeof provider === "string" && provider ? provider : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): ComposerTokenNode {
+	if (typeof value === "string") return $createComposerTokenNode(kind, value);
+	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
+	if (value.kind === "session") return $createSessionNode(value);
+	// Reads as the feature's name and sends the agent its instruction.
+	if (value.kind === "feature") return new ComposerTokenNode("skill", `${FEATURE_CHIP_PREFIX}${value.id}`, value.label, value.wire);
+	return $createMentionNode(value);
+}
+
+function readMention(node: ComposerTokenNode): ComposerMention | undefined {
+	if (node.__kind !== "person" && node.__kind !== "team") return undefined;
+	try {
+		const value = JSON.parse(node.__value) as Partial<ComposerMention>;
+		if (value.kind !== node.__kind || typeof value.id !== "string" || typeof value.name !== "string") return undefined;
+		return value as ComposerMention;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether a mention chip reads as its name where it stands, as a reader's copy
+ * draws mentions (splitByMentions): at the start or after a space, and not
+ * run on by a letter, digit or underscore.
+ */
+function $chipStandsAlone(node: ComposerTokenNode): boolean {
+	const before = node.getPreviousSibling()?.getTextContent() ?? "";
+	const after = node.getNextSibling()?.getTextContent() ?? "";
+	return (before === "" || /\s$/.test(before)) && !continuesMentionName(after, 0);
+}
+
+/** A mention chip as the plain text it reads as (its mention goes with it). */
+function $unchip(node: ComposerTokenNode): void {
+	node.replace($createTextNode(node.getTextContent()));
+}
+
+/**
+ * Every mention chip in the draft, in document order (a person named twice is
+ * there twice). A chip that does not read as its name where it stands (see
+ * $chipStandsAlone) is not one: what is sent mentions only what readers see.
+ */
+function $mentionChips(): ComposerMention[] {
+	const found: ComposerMention[] = [];
+	const visit = (node: LexicalNode) => {
+		if (node instanceof ComposerTokenNode) {
+			const mention = readMention(node);
+			if (mention && $chipStandsAlone(node)) found.push(mention);
+			return;
+		}
+		if ($isElementNode(node)) for (const child of node.getChildren()) visit(child);
+	};
+	visit($getRoot());
+	return found;
 }
 
 function $insertComposerReference(path: string, display: string, wire: string): void {
@@ -273,7 +531,45 @@ function $serializeComposer(): string {
 		.join("\n");
 }
 
-function $insertComposerToken(trigger: ComposerTrigger, value: string): boolean {
+function $composerTokens(): ComposerSentToken[] {
+	return $getRoot()
+		.getChildren()
+		.flatMap((paragraph) => ($isElementNode(paragraph) ? paragraph.getChildren() : []))
+		.flatMap<ComposerSentToken>((child) =>
+			// Mentions travel as their own tokens beside the text (see $mentionChips).
+			child instanceof ComposerTokenNode && (child.__kind === "skill" || child.__kind === "file")
+				? [{ kind: child.__kind, value: child.__value, display: child.__display, wire: child.__wire }]
+				: [],
+		);
+}
+
+/**
+ * What onComplete returns for a choice that runs at once rather than becoming a
+ * chip, such as AO's `/model`: the typed trigger is removed and nothing inserted.
+ */
+export const CONSUME_TRIGGER = Symbol("consume-trigger");
+
+/**
+ * What onComplete returns when the key acted inside the menu, such as opening a
+ * folder or going back a level: the typed trigger stays and nothing is inserted.
+ */
+export const KEEP_TRIGGER = Symbol("keep-trigger");
+
+function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
+	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
+	if (!$isTextNode(node)) return false;
+	const text = node.getTextContent();
+	const expected = `${trigger.kind === "skill" ? "/" : "@"}${trigger.query}`;
+	if (text.slice(trigger.start, trigger.end) !== expected) return false;
+	const before = text.slice(0, trigger.start);
+	// Drop the space after the trigger too, so no gap is left where it was.
+	const after = text.slice(trigger.end).replace(/^ /, "");
+	node.setTextContent(before + after);
+	node.select(before.length, before.length);
+	return true;
+}
+
+function $insertComposerToken(trigger: ComposerTrigger, value: ComposerTokenValue): boolean {
 	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
 	if (!$isTextNode(node)) return false;
 	const text = node.getTextContent();
@@ -282,7 +578,7 @@ function $insertComposerToken(trigger: ComposerTrigger, value: string): boolean 
 
 	const before = text.slice(0, trigger.start);
 	const after = text.slice(trigger.end);
-	const token = $createComposerTokenNode(trigger.kind, value);
+	const token = $createTokenNode(trigger.kind, value);
 	const tail = $createTextNode(/^\s/.test(after) ? after : ` ${after}`);
 	if (before) {
 		const head = $createTextNode(before);
@@ -296,21 +592,173 @@ function $insertComposerToken(trigger: ComposerTrigger, value: string): boolean 
 	return true;
 }
 
-function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end"): void {
+/** Whether `node` sits inside an open triple-backtick fenced code block. */
+function $isNodeInCodeFence(node: LexicalNode): boolean {
+	const top = node.getTopLevelElement();
+	if (!top) return false;
+	let inFence = false;
+	for (const block of $getRoot().getChildren()) {
+		if (block.is(top)) break;
+		for (const line of block.getTextContent().split("\n")) {
+			if (isCodeFenceLine(line)) inFence = !inFence;
+		}
+	}
+	if ($isElementNode(top)) {
+		let before = "";
+		for (const child of top.getChildren()) {
+			if (child.is(node)) break;
+			before += child.getTextContent();
+		}
+		const lines = before.split("\n");
+		// Only completed lines before `node`'s line can toggle a fence for it.
+		for (let i = 0; i < lines.length - 1; i++) {
+			if (isCodeFenceLine(lines[i]!)) inFence = !inFence;
+		}
+	}
+	return inFence;
+}
+
+/** Text on the current line preceding `node` (stopping at the previous newline). */
+function $textBeforeInLine(node: LexicalNode): string {
+	const parent = node.getParent();
+	if (!$isElementNode(parent)) return "";
+	let text = "";
+	for (const child of parent.getChildren()) {
+		if (child.is(node)) break;
+		const content = child.getTextContent();
+		const newline = content.lastIndexOf("\n");
+		text = newline >= 0 ? content.slice(newline + 1) : text + content;
+	}
+	return text;
+}
+
+/**
+ * Code ranges (fenced blocks, closed multi-line inline code spans, or an
+ * unclosed inline code span before `node`) expressed as offsets within `node`.
+ */
+function $codeRangesForNode(node: TextNode): Array<readonly [number, number]> {
+	const root = $getRoot();
+	let nodeStart = 0;
+	let found = false;
+	for (const paragraph of root.getChildren()) {
+		if (paragraph.is(node) || ($isElementNode(paragraph) && paragraph.isParentOf(node))) {
+			nodeStart += $textBefore(paragraph, node);
+			found = true;
+			break;
+		}
+		nodeStart += paragraph.getTextContent().length + 1;
+	}
+	if (!found) return [];
+
+	const doc = $serializeComposer();
+	const nodeLen = node.getTextContentSize();
+	const nodeEnd = nodeStart + nodeLen;
+	const ranges: Array<readonly [number, number]> = [];
+	for (const [from, to] of codeRangesInText(doc)) {
+		if (to <= nodeStart || from >= nodeEnd) continue;
+		ranges.push([Math.max(from - nodeStart, 0), Math.min(to - nodeStart, nodeLen)]);
+	}
+	// If the caret is typing inside an unclosed inline backtick span that opened
+	// earlier in the same paragraph (before a blank line), treat the node as code.
+	if (ranges.length === 0) {
+		const paraStart = doc.lastIndexOf("\n\n", Math.max(nodeStart - 1, 0));
+		const before = doc.slice(paraStart < 0 ? 0 : paraStart + 2, nodeStart);
+		if (isInsideInlineCode(before, before.length)) return [[0, nodeLen]];
+	}
+	return ranges;
+}
+
+/**
+ * The `[start, end]` character offsets of `selection` within `node` if the
+ * selection touches `node` (collapsed caret or intersecting range), else undefined.
+ */
+function $selectionRangeInTextNode(
+	selection: BaseSelection | null,
+	node: TextNode,
+): readonly [number, number] | undefined {
+	if (!$isRangeSelection(selection)) return undefined;
+	const startPoint = selection.isBackward() ? selection.focus : selection.anchor;
+	const endPoint = selection.isBackward() ? selection.anchor : selection.focus;
+	const startsInNode = startPoint.type === "text" && startPoint.getNode().is(node);
+	const endsInNode = endPoint.type === "text" && endPoint.getNode().is(node);
+	if (startsInNode && endsInNode) return [startPoint.offset, endPoint.offset];
+	if (!startsInNode && !endsInNode && !selection.getNodes().some((candidate) => candidate.is(node))) return undefined;
+	return [
+		startsInNode ? startPoint.offset : 0,
+		endsInNode ? endPoint.offset : node.getTextContentSize(),
+	];
+}
+
+/** Text on the current line before the start of `selection`, plus whether it is in a fenced code block. */
+function $selectionLineContext(selection: RangeSelection): { beforeInLine: string; inCodeFence: boolean } {
+	const start = selection.isBackward() ? selection.focus : selection.anchor;
+	const node = start.getNode();
+	let inCodeFence = $isNodeInCodeFence(node);
+	let beforeInLine = "";
+	if (start.type === "text" && $isTextNode(node)) {
+		beforeInLine = $textBeforeInLine(node) + node.getTextContent().slice(0, start.offset);
+	} else if ($isElementNode(node)) {
+		for (const child of node.getChildren().slice(0, start.offset)) {
+			const content = child.getTextContent();
+			const newline = content.lastIndexOf("\n");
+			beforeInLine = newline >= 0 ? content.slice(newline + 1) : beforeInLine + content;
+		}
+	}
+	const lines = beforeInLine.split("\n");
+	for (let i = 0; i < lines.length - 1; i++) {
+		if (isCodeFenceLine(lines[i]!)) inCodeFence = !inCodeFence;
+	}
+	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
+}
+
+function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
+	// The draft is saved as text, its chips beside it in order: each `@Name`
+	// becomes the chip that was there, across every line.
+	const split = mentionSplitter(mentions);
+	// Compute fenced and multi-line inline code ranges across the full draft so
+	// URLs inside a multi-line code span stay plain text on restore.
+	const allCodeRanges = codeRangesInText(text);
+	let lineOffset = 0;
 	for (const line of text.split("\n")) {
 		const paragraph = $createParagraphNode();
+		let cursor = lineOffset;
 		// A restored draft is plain text; paths of still-attached images become chips
-		// again. Any other path stays the text the user typed.
+		// again, and so do the mentions and web links it held. Any other path stays
+		// the text the user typed.
 		for (const segment of splitInlineImagePaths(line, (path) => attached.includes(path))) {
-			paragraph.append(
-				segment.path === undefined
-					? $createTextNode(segment.text)
-					: $createComposerTokenNode("image", segment.path),
-			);
+			if (segment.path !== undefined) {
+				paragraph.append($createComposerTokenNode("image", segment.path));
+				cursor += segment.path.length;
+				continue;
+			}
+			for (const part of split(segment.text)) {
+				if (typeof part !== "string") {
+					const mention = $createMentionNode(part);
+					paragraph.append(mention);
+					cursor += mention.getTextContent().length;
+					continue;
+				}
+				const partStart = cursor;
+				const partEnd = partStart + part.length;
+				const partCodeRanges: Array<readonly [number, number]> = [];
+				for (const [from, to] of allCodeRanges) {
+					if (to <= partStart || from >= partEnd) continue;
+					partCodeRanges.push([Math.max(from - partStart, 0), Math.min(to - partStart, part.length)]);
+				}
+				for (const linkSegment of splitComposerLinks(part, partCodeRanges)) {
+					paragraph.append(
+						linkSegment.href
+							? $createComposerTokenNode("link", linkSegment.href)
+							: $createTextNode(linkSegment.text),
+					);
+				}
+				cursor = partEnd;
+			}
 		}
 		root.append(paragraph);
+		lineOffset += line.length + 1;
 	}
 	if (caret === "start") root.selectStart();
 	else root.selectEnd();
@@ -408,24 +856,103 @@ function $removeImageTokens(remove: (path: string) => boolean): void {
 	}
 }
 
+// The text content of container's descendants before target, in document
+// order, counted as $serializeComposer counts it.
+function $textBefore(container: LexicalNode, target: LexicalNode): number {
+	if (!$isElementNode(container)) return 0;
+	let count = 0;
+	for (const child of container.getChildren()) {
+		if (child.is(target)) return count;
+		if ($isElementNode(child) && child.isParentOf(target)) return count + $textBefore(child, target);
+		count += child.getTextContent().length;
+	}
+	return count;
+}
+
+/** Where the selection's focus sits in $serializeComposer's text. */
+function $caretOffset(): number | undefined {
+	const selection = $getSelection();
+	if (!$isRangeSelection(selection)) return undefined;
+	const point = selection.focus;
+	const node = point.getNode();
+	let offset = 0;
+	for (const paragraph of $getRoot().getChildren()) {
+		if (paragraph.is(node) || ($isElementNode(paragraph) && paragraph.isParentOf(node))) {
+			const within = point.type === "element" && $isElementNode(node)
+				? node.getChildren().slice(0, point.offset).reduce((sum, child) => sum + child.getTextContent().length, 0)
+				: point.offset;
+			return offset + $textBefore(paragraph, node) + within;
+		}
+		offset += paragraph.getTextContent().length + 1;
+	}
+	return undefined;
+}
+
+/**
+ * The caret's line as $serializeComposer counts it, with the lines above it.
+ * Only for a collapsed caret in the plain text node the line starts with, since
+ * list keys rewrite the line's start; anything else keeps the default key.
+ */
+function $caretLine() {
+	const selection = $getSelection();
+	if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== "text") return undefined;
+	const node = selection.anchor.getNode();
+	if (!$isTextNode(node) || node.getType() !== "text") return undefined;
+	const caret = $caretOffset();
+	if (caret === undefined) return undefined;
+	const text = $serializeComposer();
+	const start = caret === 0 ? 0 : text.lastIndexOf("\n", caret - 1) + 1;
+	const column = caret - start;
+	if (selection.anchor.offset !== column) return undefined;
+	const end = text.indexOf("\n", caret);
+	return {
+		selection,
+		node,
+		column,
+		line: text.slice(start, end < 0 ? undefined : end),
+		previous: start === 0 ? [] : text.slice(0, start - 1).split("\n"),
+	};
+}
+
+/** Rewrites the start of the caret's line as one undo step, keeping the caret on the same text. */
+function $applyLinePrefixEdit(node: TextNode, column: number, edit: LinePrefixEdit): boolean {
+	if (node.getTextContentSize() < edit.remove) return false;
+	$addUpdateTag(HISTORY_PUSH_TAG);
+	const selection = node.select(0, edit.remove);
+	if (edit.insert) selection.insertText(edit.insert);
+	else selection.removeText();
+	const caret = Math.max(column - edit.remove, 0) + edit.insert.length;
+	if (caret === edit.insert.length) return true;
+	const after = $getSelection();
+	const anchor = $isRangeSelection(after) ? after.anchor.getNode() : undefined;
+	if ($isTextNode(anchor)) anchor.select(caret, caret);
+	return true;
+}
+
 function editorSnapshot(): ComposerEditorSnapshot {
 	const text = $serializeComposer();
+	const caret = $caretOffset();
+	const mentionChips = $mentionChips();
+	const mentions = uniqueMentions(mentionChips);
 	const selection = $getSelection();
 	if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
-		return { text, hasText: text.trim().length > 0 };
+		return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
 	}
 
 	const anchor = selection.anchor;
 	const node = anchor.getNode();
 	if (!$isTextNode(node) || anchor.type !== "text") {
-		return { text, hasText: text.trim().length > 0 };
+		return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
 	}
 
 	const active = findActiveTrigger(node.getTextContent(), anchor.offset);
-	if (!active) return { text, hasText: text.trim().length > 0 };
+	if (!active) return { text, hasText: text.trim().length > 0, caret, mentions, mentionChips };
 	return {
 		text,
 		hasText: text.trim().length > 0,
+		caret,
+		mentions,
+		mentionChips,
 		trigger: {
 			...active,
 			key: `${node.getKey()}:${active.start}`,
@@ -436,8 +963,17 @@ function editorSnapshot(): ComposerEditorSnapshot {
 }
 
 function focusEditor(editor: LexicalEditor): void {
-	editor.focus();
 	const root = editor.getRootElement();
+	const native = getDOMSelectionFromTarget(root);
+	// A native caret move can precede Lexical's queued selectionchange. Adopt it
+	// before focus restores the editor selection, including background clicks.
+	if (root && native?.anchorNode && native.focusNode && root.contains(native.anchorNode) && root.contains(native.focusNode)) {
+		editor.update(() => {
+			const selection = $createRangeSelectionFromDom(native, editor);
+			if (selection) $setSelection(selection);
+		}, { discrete: true });
+	}
+	editor.focus();
 	if (root && document.activeElement !== root) root.focus({ preventScroll: true });
 }
 
@@ -445,18 +981,298 @@ const EditorBridge = forwardRef<
 	ComposerEditorHandle,
 	{
 		disabled?: boolean;
+		enterSends: boolean;
 		promptSuggestion?: ComposerPromptSuggestion;
 		onDismissSuggestion: () => void;
+		onEmptyChange: (empty: boolean) => void;
 		/** Staged paths of the images attached right now. */
 		attachedImages: () => string[];
+		/** The mentions a restored draft held, made chips again where their text is. */
+		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => string | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
->(function EditorBridge({ disabled, promptSuggestion, onDismissSuggestion, attachedImages, onChange, onComplete, onEnter }, ref) {
+>(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
+	/** The dictated letters, after an empty anchor node, and when the last fade ends. */
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; settled: number } | null>(null);
+	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
+	const pendingLinkNodes = useRef(new Set<NodeKey>());
 
 	useEffect(() => editor.setEditable(!disabled), [disabled, editor]);
+
+	// Letters typed right against a mention chip (`@Alex` then `andra`) make
+	// text that no longer reads as that name, for the sender or anyone who
+	// reads the message: the chip turns into that plain text, and its mention goes.
+	// Likewise, typing URL characters directly onto a link chip unchips it so the
+	// user can keep editing the URL, and any completed web URL not touching the
+	// active caret turns into a clickable link chip matching the sent message.
+	useEffect(() => editor.registerNodeTransform(TextNode, (node) => {
+		for (const side of [node.getPreviousSibling(), node.getNextSibling()]) {
+			if (side instanceof ComposerTokenNode && readMention(side) && !$chipStandsAlone(side)) $unchip(side);
+		}
+		if (node.getType() !== "text") return;
+
+		const selection = $getSelection();
+		const selectionInNode = $selectionRangeInTextNode(selection, node);
+		const caretInNode =
+			selectionInNode && selectionInNode[0] === selectionInNode[1] ? selectionInNode[0] : undefined;
+
+		const prev = node.getPreviousSibling();
+		if (prev instanceof ComposerTokenNode && prev.__kind === "link" && continuesComposerUrl(node.getTextContent())) {
+			const merged = $createTextNode(prev.__wire + node.getTextContent());
+			prev.remove();
+			node.replace(merged);
+			if (caretInNode !== undefined) merged.select(prev.__wire.length + caretInNode, prev.__wire.length + caretInNode);
+			return;
+		}
+		const next = node.getNextSibling();
+		if (next instanceof ComposerTokenNode && next.__kind === "link" && precedesComposerUrlInvalidly(node.getTextContent())) {
+			const merged = $createTextNode(node.getTextContent() + next.__wire);
+			next.remove();
+			node.replace(merged);
+			if (caretInNode !== undefined) merged.select(caretInNode, caretInNode);
+			return;
+		}
+
+		const text = node.getTextContent();
+		if (!mayContainComposerUrl(text)) {
+			pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
+		const beforeInLine = $textBeforeInLine(node);
+		const codeRanges = $codeRangesForNode(node);
+
+		const segments = splitComposerLinks(text, codeRanges);
+		if (selectionInNode !== undefined && selectionInNode[0] !== selectionInNode[1]) {
+			const hasEligibleUrl = segments.some(
+				(segment) =>
+					segment.href && !(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)),
+			);
+			if (hasEligibleUrl) pendingLinkNodes.current.add(node.getKey());
+			else pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
+		let converted = false;
+		let deferredForSelection = false;
+		const pieces: Array<{ kind: "text"; text: string; start: number; end: number } | { kind: "link"; href: string }> = [];
+		for (const segment of segments) {
+			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
+			const selectionTouching =
+				caretInNode !== undefined && caretInNode >= segment.start && caretInNode <= segment.end;
+			if (segment.href && !invalidLead && !selectionTouching) {
+				pieces.push({ kind: "link", href: segment.href });
+				converted = true;
+			} else {
+				if (segment.href && !invalidLead && selectionTouching) deferredForSelection = true;
+				const last = pieces[pieces.length - 1];
+				if (last?.kind === "text") {
+					last.text += segment.text;
+					last.end = segment.end;
+				} else {
+					pieces.push({ kind: "text", text: segment.text, start: segment.start, end: segment.end });
+				}
+			}
+		}
+		if (!converted) {
+			if (deferredForSelection) pendingLinkNodes.current.add(node.getKey());
+			else pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
+
+		pendingLinkNodes.current.delete(node.getKey());
+		let caretTarget: { node: TextNode; offset: number } | undefined;
+		const replacement: LexicalNode[] = pieces.map((piece) => {
+			if (piece.kind === "link") return $createComposerTokenNode("link", piece.href);
+			const textNode = $createTextNode(piece.text);
+			if (caretInNode !== undefined && caretInNode >= piece.start && caretInNode <= piece.end) {
+				caretTarget = { node: textNode, offset: caretInNode - piece.start };
+				if (deferredForSelection) pendingLinkNodes.current.add(textNode.getKey());
+			}
+			return textNode;
+		});
+		const [first, ...rest] = replacement;
+		if (!first) return;
+		node.replace(first);
+		let cursorNode: LexicalNode = first;
+		for (const item of rest) {
+			cursorNode.insertAfter(item);
+			cursorNode = item;
+		}
+		if (caretTarget) caretTarget.node.select(caretTarget.offset, caretTarget.offset);
+	}), [editor]);
+
+	// Pasted web links become clickable link chips immediately (no trailing space needed),
+	// unless pasted inside a code block, inline code span, or markdown `[label](` target.
+	useEffect(() => editor.registerCommand(PASTE_COMMAND, (event) => {
+		const clipboard = "clipboardData" in event ? event.clipboardData : null;
+		if (!clipboard || (clipboard.files && clipboard.files.length > 0)) return false;
+		const raw = clipboard.getData("text/plain");
+		if (!raw || !mayContainComposerUrl(raw)) return false;
+
+		const selection = $getSelection();
+		if (!$isRangeSelection(selection)) return false;
+		const { beforeInLine, inCodeFence: startInFence } = $selectionLineContext(selection);
+		if (startInFence || isInsideInlineCode(beforeInLine, beforeInLine.length)) return false;
+
+		const normalized = raw.replace(/\r\n?/g, "\n");
+		let hasLink = false;
+		const nodes: LexicalNode[] = [];
+		for (const segment of splitComposerLinks(normalized)) {
+			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
+			if (segment.href && !invalidLead) {
+				nodes.push($createComposerTokenNode("link", segment.href));
+				hasLink = true;
+				continue;
+			}
+			const parts = segment.text.split("\n");
+			parts.forEach((part, index) => {
+				if (index > 0) nodes.push($createLineBreakNode());
+				if (part) nodes.push($createTextNode(part));
+			});
+		}
+		if (!hasLink) return false;
+
+		event.preventDefault();
+		$addUpdateTag(HISTORY_PUSH_TAG);
+		selection.insertNodes(nodes);
+		return true;
+	}, COMMAND_PRIORITY_LOW), [editor]);
+
+	// Stepping into a link chip with Left/Right Arrow opens it as editable text at
+	// the adjacent character instead of skipping the whole chip (which after a
+	// line break also caused Chromium to snap the caret up to the previous line).
+	// Moving the caret back out of the URL re-linkifies it via the TextNode transform.
+	useEffect(() => {
+		const isPlainArrow = (event: globalThis.KeyboardEvent | null): event is globalThis.KeyboardEvent =>
+			event !== null &&
+			!event.defaultPrevented &&
+			!event.shiftKey &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.isComposing &&
+			!editor.isComposing();
+
+		const removeLeft = editor.registerCommand(KEY_ARROW_LEFT_COMMAND, (event) => {
+			if (!isPlainArrow(event)) return false;
+			const selection = $getSelection();
+			if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+			const { anchor } = selection;
+			const anchorNode = anchor.getNode();
+			let prev: LexicalNode | null = null;
+			if (anchor.type === "text" && anchor.offset === 0) {
+				prev = anchorNode.getPreviousSibling();
+			} else if (anchor.type === "element" && $isElementNode(anchorNode) && anchor.offset > 0) {
+				prev = anchorNode.getChildAtIndex(anchor.offset - 1);
+			}
+			if (!(prev instanceof ComposerTokenNode) || prev.__kind !== "link") return false;
+			event.preventDefault();
+			const editable = $createTextNode(prev.__wire);
+			prev.replace(editable);
+			pendingLinkNodes.current.add(editable.getKey());
+			const offset = Math.max(prev.__wire.length - 1, 0);
+			editable.select(offset, offset);
+			return true;
+		}, COMMAND_PRIORITY_LOW);
+
+		const removeRight = editor.registerCommand(KEY_ARROW_RIGHT_COMMAND, (event) => {
+			if (!isPlainArrow(event)) return false;
+			const selection = $getSelection();
+			if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+			const { anchor } = selection;
+			const anchorNode = anchor.getNode();
+			let next: LexicalNode | null = null;
+			if (anchor.type === "text" && anchor.offset === anchorNode.getTextContentSize()) {
+				next = anchorNode.getNextSibling();
+			} else if (anchor.type === "element" && $isElementNode(anchorNode)) {
+				next = anchorNode.getChildAtIndex(anchor.offset);
+			}
+			// Stepping across a newline onto a line starting with a link chip lands
+			// at offset 0 of that link on the new line instead of snapping back up.
+			if ($isLineBreakNode(next)) {
+				const afterBreak = next.getNextSibling();
+				if (afterBreak instanceof ComposerTokenNode && afterBreak.__kind === "link") {
+					event.preventDefault();
+					const editable = $createTextNode(afterBreak.__wire);
+					afterBreak.replace(editable);
+					pendingLinkNodes.current.add(editable.getKey());
+					editable.select(0, 0);
+					return true;
+				}
+				return false;
+			}
+			if (!(next instanceof ComposerTokenNode) || next.__kind !== "link") return false;
+			event.preventDefault();
+			const editable = $createTextNode(next.__wire);
+			next.replace(editable);
+			pendingLinkNodes.current.add(editable.getKey());
+			const offset = Math.min(1, next.__wire.length);
+			editable.select(offset, offset);
+			return true;
+		}, COMMAND_PRIORITY_LOW);
+
+		// Selection-only moves (arrowing or clicking out of an editable URL) do not
+		// dirty the TextNode on their own; mark tracked nodes dirty once the caret
+		// leaves their URL so the TextNode transform restores the link chip.
+		const removeSelectionCheck = editor.registerUpdateListener(({ editorState }) => {
+			if (pendingLinkNodes.current.size === 0) return;
+			const dirtyKeys: NodeKey[] = [];
+			editorState.read(() => {
+				const selection = $getSelection();
+
+				for (const key of [...pendingLinkNodes.current]) {
+					const node = $getNodeByKey(key);
+					if (!$isTextNode(node) || !node.isAttached()) {
+						pendingLinkNodes.current.delete(key);
+						continue;
+					}
+					const text = node.getTextContent();
+					if (!mayContainComposerUrl(text)) {
+						pendingLinkNodes.current.delete(key);
+						continue;
+					}
+					const beforeInLine = $textBeforeInLine(node);
+					const codeRanges = $codeRangesForNode(node);
+					const inThisNode = $selectionRangeInTextNode(selection, node);
+					if (inThisNode !== undefined && inThisNode[0] !== inThisNode[1]) continue;
+					const caretInThisNode = inThisNode?.[0];
+					const hasDetachedUrl = splitComposerLinks(text, codeRanges).some(
+						(segment) =>
+							segment.href &&
+							!(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)) &&
+							(caretInThisNode === undefined || caretInThisNode < segment.start || caretInThisNode > segment.end),
+					);
+					if (hasDetachedUrl) dirtyKeys.push(key);
+				}
+			});
+			if (dirtyKeys.length === 0) return;
+			editor.update(() => {
+				for (const key of dirtyKeys) {
+					const node = $getNodeByKey(key);
+					if ($isTextNode(node) && node.isAttached()) node.markDirty();
+				}
+			}, { tag: HISTORY_MERGE_TAG });
+		});
+
+		return () => {
+			removeLeft();
+			removeRight();
+			removeSelectionCheck();
+		};
+	}, [editor]);
+
+	// Links typed or pasted here load their site icons before they are sent.
+	useEffect(() => {
+		const warmer = createDraftFaviconWarmer();
+		warmer.update(editor.getEditorState().read(() => $getRoot().getTextContent()));
+		const unregister = editor.registerTextContentListener((text) => warmer.update(text));
+		return () => {
+			unregister();
+			warmer.dispose();
+		};
+	}, [editor]);
 
 	useImperativeHandle(
 		ref,
@@ -471,9 +1287,10 @@ const EditorBridge = forwardRef<
 					tag: PROGRAMMATIC_TEXT_UPDATE_TAG,
 				});
 			},
-			setText: (text, caret) => {
+			setText: (text, caret, mentions, options) => {
 				editor.update(() => {
-					$replaceEditorText(text, attachedImages(), caret);
+					if (options?.preserveFocus) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
+					$replaceEditorText(text, attachedImages(), caret, mentions ?? savedMentions());
 					editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
 				}, {
 					discrete: true,
@@ -485,9 +1302,95 @@ const EditorBridge = forwardRef<
 					$insertComposerToken(trigger, value);
 				}, { discrete: true });
 			},
+			appendText: (text) => {
+				editor.update(() => {
+					$getRoot().selectEnd();
+					const selection = $getSelection();
+					if ($isRangeSelection(selection)) selection.insertRawText(text);
+				}, { discrete: true });
+			},
+			removeTrigger: (trigger) => {
+				editor.update(() => {
+					$removeComposerTrigger(trigger);
+				}, { discrete: true });
+			},
+			dictate: (text) => {
+				const continuing = dictation.current !== null;
+				editor.update(() => {
+					let run = dictation.current;
+					if (!run) {
+						if (!text) return;
+						let selection = $getSelection();
+						if (!$isRangeSelection(selection)) {
+							$getRoot().selectEnd();
+							selection = $getSelection();
+						}
+						if (!$isRangeSelection(selection)) return;
+						const { anchor } = selection;
+						const before = anchor.type === "text" ? anchor.getNode().getTextContent().slice(0, anchor.offset) : "";
+						// Holds the run's place; it stays empty.
+						const anchorNode = new DictationLetterNode("");
+						selection.insertNodes([anchorNode]);
+						run = { anchor: anchorNode.getKey(), keys: [], prefix: before && !/\s$/.test(before) ? " " : "", settled: 0 };
+						dictation.current = run;
+					}
+					const letters = Array.from(run.prefix + text);
+					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
+					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
+					if (!last) return;
+					const keys: NodeKey[] = [];
+					let arriving = 0;
+					letters.forEach((letter, index) => {
+						let node = nodes[index];
+						if (node) {
+							// A revised letter changes in place, so it does not flash.
+							if (node.getTextContent() !== letter) node.setTextContent(letter);
+						} else {
+							const delay = arriving++ * DICTATION_LETTER_STAGGER_MS;
+							node = new DictationLetterNode(letter, undefined, delay);
+							last!.insertAfter(node);
+							run!.settled = Math.max(run!.settled, performance.now() + delay + DICTATION_FADE_MS);
+						}
+						last = node;
+						keys.push(node.getKey());
+					});
+					for (const extra of nodes.slice(letters.length)) extra.remove();
+					run.keys = keys;
+					last.selectEnd();
+				}, continuing ? { discrete: true, tag: HISTORY_MERGE_TAG } : { discrete: true });
+			},
+			endDictation: (keep) => {
+				const run = dictation.current;
+				dictation.current = null;
+				if (!run) return;
+				const finish = () => editor.update(() => {
+					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
+					const anchor = $getNodeByKey(run.anchor);
+					const text = letters.map((letter) => letter.getTextContent()).join("");
+					if (keep && text && anchor) {
+						const plain = $createTextNode(text);
+						anchor.insertAfter(plain);
+						plain.selectEnd();
+					}
+					for (const node of [anchor, ...letters]) node?.remove();
+				}, { discrete: true, tag: HISTORY_MERGE_TAG });
+				// Kept letters become plain text after their fades, so none is cut short.
+				if (keep) window.setTimeout(finish, Math.max(run.settled - performance.now(), 0));
+				else finish();
+			},
 			insertReference: (path, display, wire) => {
 				editor.update(() => {
 					$insertComposerReference(path, display, wire);
+				}, { discrete: true });
+			},
+			insertText: (text) => {
+				editor.update(() => {
+					let selection = $getSelection();
+					if (!$isRangeSelection(selection)) {
+						$getRoot().selectEnd();
+						selection = $getSelection();
+					}
+					if ($isRangeSelection(selection)) selection.insertText(text);
 				}, { discrete: true });
 			},
 			reserveImages: () => {
@@ -507,22 +1410,22 @@ const EditorBridge = forwardRef<
 				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
 			},
 			getSnapshot: () => editor.getEditorState().read(editorSnapshot),
+			getTokens: () => editor.getEditorState().read($composerTokens),
 			caretBoundary: () => editor.read(() => $caretBoundary(editor)),
 		}),
-		[attachedImages, editor],
+		[attachedImages, editor, savedMentions],
 	);
 
 	useLayoutEffect(() => {
-		const dismissIfNotEmpty = () => {
-			if (promptSuggestion && $serializeComposer().length > 0) onDismissSuggestion();
-		};
-		editor.getEditorState().read(dismissIfNotEmpty);
+		// Draft edits and Tab acceptance only hide the hint; Escape dismisses it.
+		const updateEmpty = () => onEmptyChange($serializeComposer().length === 0);
+		editor.getEditorState().read(updateEmpty);
 		return editor.registerUpdateListener(({ editorState, tags }) => {
-			editorState.read(dismissIfNotEmpty);
+			editorState.read(updateEmpty);
 			if (tags.has(PROGRAMMATIC_TEXT_UPDATE_TAG)) return;
 			editorState.read(() => onChange(editorSnapshot()));
 		});
-	}, [editor, onChange, onDismissSuggestion, promptSuggestion]);
+	}, [editor, onChange, onEmptyChange]);
 
 	useEffect(() => {
 		const complete = (event: globalThis.KeyboardEvent | null, key: "Enter" | "Tab") => {
@@ -530,7 +1433,8 @@ const EditorBridge = forwardRef<
 			// bubble listener. A prevented event was already handled there and must not
 			// also insert a newline or a second completion token.
 			if (event?.defaultPrevented) return true;
-			if (event?.isComposing || event?.shiftKey || editor.isComposing()) return false;
+			if (event?.isComposing || event?.keyCode === 229 || event?.shiftKey || editor.isComposing()) return false;
+			if (key === "Enter" && !enterSends && !event?.metaKey && !event?.ctrlKey) return false;
 			const snapshot = editorSnapshot();
 			if (
 				key === "Tab" && promptSuggestion && !snapshot.text &&
@@ -543,7 +1447,6 @@ const EditorBridge = forwardRef<
 				// restore. Outgoing text is trimmed; ordinary prose stays unchanged.
 				const trailingTrigger = findActiveTrigger(promptSuggestion.text, promptSuggestion.text.length);
 				selection.insertText(promptSuggestion.text + (trailingTrigger ? " " : ""));
-				onDismissSuggestion();
 				if (event) {
 					completionHandledEvents.add(event);
 					event.preventDefault();
@@ -551,7 +1454,23 @@ const EditorBridge = forwardRef<
 				return true;
 			}
 			const value = onComplete(snapshot, key);
-			if (snapshot.trigger && value) {
+			if (snapshot.trigger && value === KEEP_TRIGGER) {
+				if (event) {
+					completionHandledEvents.add(event);
+					event.preventDefault();
+				}
+				return true;
+			}
+			if (snapshot.trigger && value === CONSUME_TRIGGER) {
+				if (!$removeComposerTrigger(snapshot.trigger)) return false;
+				if (event) {
+					completionHandledEvents.add(event);
+					event.preventDefault();
+				}
+				return true;
+			}
+			// A file or skill by its value, or a person, team, session or pull request.
+			if (snapshot.trigger && value && typeof value !== "symbol") {
 				if (!$insertComposerToken(snapshot.trigger, value)) return false;
 				if (event) {
 					completionHandledEvents.add(event);
@@ -569,7 +1488,10 @@ const EditorBridge = forwardRef<
 		const removeEnter = editor.registerCommand(
 			KEY_ENTER_COMMAND,
 			(event) => {
-				if (event?.isComposing || event?.shiftKey || editor.isComposing()) return false;
+				// Claim only the editor command: the browser must still confirm the IME
+				// candidate, without Lexical inserting a newline or selecting a suggestion.
+				if (event?.isComposing || event?.keyCode === 229) return true;
+				if (event?.shiftKey || editor.isComposing()) return false;
 				if (complete(event, "Enter")) return true;
 				return false;
 			},
@@ -593,7 +1515,57 @@ const EditorBridge = forwardRef<
 			removeTab();
 			removeEscape();
 		};
-	}, [editor, onComplete, onDismissSuggestion, onEnter, promptSuggestion]);
+	}, [editor, enterSends, onComplete, onDismissSuggestion, onEnter, promptSuggestion]);
+
+	// Markdown list keys. They run after send and completion above decline the
+	// key, so they only ever replace a plain newline, Tab focus move or Backspace.
+	useEffect(() => {
+		const plainKey = (event: globalThis.KeyboardEvent | null): event is globalThis.KeyboardEvent =>
+			event !== null && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
+			!editor.isComposing() && !event.metaKey && !event.ctrlKey && !event.altKey;
+		const handled = (event: globalThis.KeyboardEvent) => {
+			event.preventDefault();
+			return true;
+		};
+		const removeEnter = editor.registerCommand(KEY_ENTER_COMMAND, (event) => {
+			if (!plainKey(event)) return false;
+			const caret = $caretLine();
+			const action = caret && listEnter(caret.line, caret.column, caret.previous);
+			if (!caret || !action) {
+				// Shift+Enter inserts a plain newline (PlainTextPlugin has no default handler).
+				if (!event.shiftKey) return false;
+				const selection = $getSelection();
+				if (!$isRangeSelection(selection)) return false;
+				$addUpdateTag(HISTORY_PUSH_TAG);
+				selection.insertRawText("\n");
+				return handled(event);
+			}
+			if (action.kind === "exit") return $applyLinePrefixEdit(caret.node, caret.column, action.edit) && handled(event);
+			$addUpdateTag(HISTORY_PUSH_TAG);
+			caret.selection.insertRawText(action.text);
+			return handled(event);
+		}, COMMAND_PRIORITY_LOW);
+		const removeTab = editor.registerCommand(KEY_TAB_COMMAND, (event) => {
+			if (!plainKey(event)) return false;
+			const caret = $caretLine();
+			const edit = caret && listIndent(caret.line, caret.previous, event.shiftKey);
+			return Boolean(caret && edit && $applyLinePrefixEdit(caret.node, caret.column, edit)) && handled(event);
+		}, COMMAND_PRIORITY_LOW);
+		const removeBackspace = editor.registerCommand(KEY_BACKSPACE_COMMAND, (event) => {
+			if (!plainKey(event) || event.shiftKey) return false;
+			// A marker always ends in a space or tab; skip reading the draft on every other Backspace.
+			const selection = $getSelection();
+			if (!$isRangeSelection(selection) || !/[ \t]/.test(selection.anchor.getNode().getTextContent()[selection.anchor.offset - 1] ?? "")) return false;
+			const caret = $caretLine();
+			const edit = caret && listBackspace(caret.line, caret.column, caret.previous);
+			return Boolean(caret && edit && $applyLinePrefixEdit(caret.node, caret.column, edit)) && handled(event);
+		}, COMMAND_PRIORITY_LOW);
+		return () => {
+			removeEnter();
+			removeTab();
+			removeBackspace();
+		};
+	}, [editor]);
 
 	return null;
 });
@@ -626,8 +1598,13 @@ export const ComposerEditor = forwardRef<
 	ComposerEditorHandle,
 	{
 		disabled?: boolean;
+		/** Takes no input but looks exactly as usual: same text, no dimming. */
+		readOnly?: boolean;
+		enterSends: boolean;
 		/** Hides the text while a send is in flight; the draft is still held for recovery. */
 		concealed?: boolean;
+		/** While dictating, the words arrive on their own: no caret, placeholder or suggestion. */
+		dictating?: boolean;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -635,8 +1612,12 @@ export const ComposerEditor = forwardRef<
 		menuId: string;
 		activeIndex: number;
 		images?: ComposerImage[];
+		/** The mentions a restored draft held; read when text is set, not at render. */
+		savedMentions?: () => readonly ComposerMention[];
+		/** A short box (one line at rest), for a reply rather than a message to the agent. */
+		compact?: boolean;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => string | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 		onCompositionChange: (isComposing: boolean) => void;
 		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -645,7 +1626,10 @@ export const ComposerEditor = forwardRef<
 >(function ComposerEditor(
 	{
 		disabled,
+		readOnly = false,
+		enterSends,
 		concealed,
+		dictating,
 		label,
 		placeholder,
 		promptSuggestion,
@@ -653,6 +1637,8 @@ export const ComposerEditor = forwardRef<
 		menuId,
 		activeIndex,
 		images = [],
+		savedMentions,
+		compact = false,
 		onChange,
 		onComplete,
 		onEnter,
@@ -665,7 +1651,9 @@ export const ComposerEditor = forwardRef<
 	const { t } = useTranslation();
 	const suggestionDescriptionId = useId();
 	const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string>();
-	const suggestion = !disabled && !concealed && promptSuggestion?.id !== dismissedSuggestionId
+	const [empty, setEmpty] = useState(true);
+	const locked = Boolean(disabled) || readOnly;
+	const suggestion = empty && !locked && !concealed && !dictating && promptSuggestion?.id !== dismissedSuggestionId
 		? promptSuggestion
 		: undefined;
 	const dismissSuggestion = useCallback(() => {
@@ -676,8 +1664,8 @@ export const ComposerEditor = forwardRef<
 	}, [promptSuggestion]);
 	const initialConfig = {
 		namespace: "AOChatComposer",
-		nodes: [ComposerTokenNode],
-		editable: !disabled,
+		nodes: [ComposerTokenNode, DictationLetterNode],
+		editable: !locked,
 		theme: { paragraph: "m-0" },
 		onError(error: Error) {
 			throw error;
@@ -689,32 +1677,49 @@ export const ComposerEditor = forwardRef<
 	const imagesRef = useRef(images);
 	imagesRef.current = images;
 	const attachedImages = useCallback(() => imagesRef.current.map((image) => image.path), []);
+	const savedMentionsRef = useRef(savedMentions);
+	savedMentionsRef.current = savedMentions;
+	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 
 	const placeholderNode = useCallback(
 		() => (
-			<div className={cn(
-				"py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground",
+			<div aria-hidden="true" className={cn(
+				"py-1 leading-relaxed text-muted-foreground",
+				compact ? "text-sm!" : "text-base!",
+				COMPOSER_TEXT_INSET,
 				suggestion
 					? "min-h-[4.5rem] whitespace-pre-wrap break-words"
-					: "pointer-events-none absolute inset-x-0 top-0",
+					// Same gutter as the field below, so the first typed character lands where the placeholder began.
+					: cn("pointer-events-none absolute inset-x-0 top-0 overflow-hidden", COMPOSER_SCROLL_GUTTER),
 			)}>
-				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : <FadingPlaceholder text={placeholder} />}
+				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
+					// Both stay mounted in one grid cell, so turning dictation on or off crossfades them.
+					<span className="grid *:col-start-1 *:row-start-1 *:transition-[opacity,filter] *:duration-slow *:ease-out motion-reduce:*:transition-none">
+						<span aria-hidden={dictating} className={dictating ? "opacity-0 blur-[2px]" : "opacity-100 blur-0"}>
+							<FadingPlaceholder text={placeholder} />
+						</span>
+						<span aria-hidden={!dictating} className={dictating ? "opacity-100 blur-0" : "opacity-0 blur-[2px]"}>
+							{t("chat.dictation.placeholder")}
+						</span>
+					</span>
+				)}
 			</div>
 		),
-		[placeholder, suggestion],
+		[compact, dictating, placeholder, suggestion, t],
 	);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && "chat-composer-scrollbar max-h-40 overflow-y-auto overscroll-contain")}>
+			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
+					placeholder={placeholderNode}
 					contentEditable={
 						<ContentEditable
 							aria-label={label}
-							aria-placeholder={placeholder}
+							// Like aria-placeholder, the hint describes only an empty field.
+							aria-description={empty ? placeholder : undefined}
 							aria-describedby={suggestion ? suggestionDescriptionId : undefined}
-							placeholder={placeholderNode}
 							aria-disabled={disabled || undefined}
 							role="combobox"
 							aria-expanded={menuOpen}
@@ -733,8 +1738,12 @@ export const ComposerEditor = forwardRef<
 								if (event.defaultPrevented) event.stopPropagation();
 							}}
 							className={cn(
-								"chat-composer-scrollbar max-h-40 min-h-[4.5rem] w-full overflow-y-auto overscroll-contain bg-transparent py-1 pl-[7px] pr-0 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-background",
+								"max-h-40 w-full overflow-y-auto overscroll-contain bg-transparent py-1 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
+								compact ? "min-h-9 text-sm!" : "min-h-[4.5rem]",
+								COMPOSER_TEXT_INSET,
+								COMPOSER_SCROLL_GUTTER,
 								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
+								dictating && "caret-transparent",
 								concealed ? "invisible" : disabled && "opacity-50",
 							)}
 						/>
@@ -744,16 +1753,19 @@ export const ComposerEditor = forwardRef<
 				{concealed ? <div aria-hidden="true">{placeholderNode()}</div> : null}
 				{suggestion ? (
 					<span id={suggestionDescriptionId} className="sr-only">
-						{t("chat.promptSuggestion.description", { prompt: suggestion.text })}
+						{placeholder} {t("chat.promptSuggestion.description", { prompt: suggestion.text })}
 					</span>
 				) : null}
 				<HistoryPlugin />
 				<EditorBridge
 					ref={ref}
-					disabled={disabled}
+					disabled={locked}
+					enterSends={enterSends}
 					promptSuggestion={suggestion}
 					onDismissSuggestion={dismissSuggestion}
+					onEmptyChange={setEmpty}
 					attachedImages={attachedImages}
+					savedMentions={readSavedMentions}
 					onChange={onChange}
 					onComplete={onComplete}
 					onEnter={onEnter}

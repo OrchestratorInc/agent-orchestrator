@@ -1,8 +1,10 @@
+import { apiErrorException } from "./api-error-exception";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { aoBridge } from "./bridge";
-import { apiClient, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
+import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { captureRendererEvent } from "./telemetry";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
 export type NotificationsPage = components["schemas"]["ListNotificationsResponse"];
@@ -82,7 +84,7 @@ export async function fetchNotificationsPage(
 			},
 		},
 	});
-	if (error) throw new Error(apiErrorMessage(error, "Could not load notifications"));
+	if (error) throw apiErrorException(error, "Could not load notifications");
 	const notifications = sortNotifications(data?.notifications ?? []);
 	return {
 		notifications,
@@ -103,13 +105,13 @@ export async function markAllNotificationsRead(ids: string[]): Promise<number> {
 	const { data, error } = await apiClient.POST("/api/v1/notifications/read-all", {
 		body: ids.length === 0 ? {} : { ids },
 	});
-	if (error) throw new Error(apiErrorMessage(error, "Could not mark notifications read"));
+	if (error) throw apiErrorException(error, "Could not mark notifications read");
 	return data?.updatedCount ?? 0;
 }
 
 export async function clearAllNotifications(): Promise<ClearNotificationsResult> {
 	const { data, error } = await apiClient.DELETE("/api/v1/notifications");
-	if (error || !data) throw new Error(apiErrorMessage(error, "Could not clear notifications"));
+	if (error || !data) throw apiErrorException(error, "Could not clear notifications");
 	return data;
 }
 
@@ -121,7 +123,7 @@ export async function deleteNotification(notification: NotificationDTO): Promise
 	// this one. The requested end state already holds, so confirm the optimistic
 	// removal instead of rolling it back and showing an error.
 	if (response.status === 404) return notification;
-	if (error || !data) throw new Error(apiErrorMessage(error, "Could not clear notification"));
+	if (error || !data) throw apiErrorException(error, "Could not clear notification");
 	return data.notification;
 }
 
@@ -546,13 +548,20 @@ export function createNotificationsTransport(
 				const inserted = mergeUnreadNotification(queryClient, event.notification);
 				mergeRecentNotification(queryClient, event.notification);
 				if (inserted) {
+					const { id, type } = event.notification;
 					void aoBridge.notifications.show({
-						id: event.notification.id,
+						id,
 						title: event.notification.title,
 						body: event.notification.body || undefined,
-						type: event.notification.type,
+						type,
 						watched: event.watched,
-					});
+					}).then((shown) => {
+						// The daemon sends the in_app and mobile_push events; the OS
+						// toast is only known here.
+						if (shown?.toasted || shown?.heldOut) {
+							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
+						}
+					}, () => undefined);
 				}
 			};
 
@@ -647,7 +656,7 @@ export function createNotificationsTransport(
 				source = undefined;
 				sourceBaseUrl = baseUrl;
 				try {
-					source = new EventSource(`${baseUrl.replace(/\/+$/, "")}/api/v1/notifications/stream`);
+					source = new EventSource(`${eventStreamBaseUrl(baseUrl)}/api/v1/notifications/stream`);
 					source.onopen = () => {
 						retries = 0;
 						invalidateNotifications();
@@ -680,6 +689,11 @@ export function createNotificationsTransport(
 					source.addEventListener("notification_cleared", (event) => {
 						const clear = parseNotificationClearEvent(event);
 						if (clear) receiveLiveNotificationEvent({ kind: "cleared", clear });
+					});
+					// API acknowledgements can come from another client. Reload the
+					// authoritative counts and history without replaying OS alerts.
+					source.addEventListener("notification_read_changed", () => {
+						void invalidateNotifications();
 					});
 				} catch {
 					source = undefined;

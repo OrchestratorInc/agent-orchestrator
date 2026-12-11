@@ -3,8 +3,6 @@ package controllers
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -16,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
@@ -161,7 +160,7 @@ func (c *ConversationsController) checkRender(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RENDER_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrRenderCheckUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "RENDER_CHECK_UNAVAILABLE",
-			"render check needs the AO desktop app; open it, or publish without a check", nil)
+			"render check needs the Orchestrator desktop app; open it, or publish without a check", nil)
 	case errors.As(err, &desktopErr):
 		// The desktop app reached the page but could not check it (it did not
 		// load in time, say). The agent needs the reason, not an opaque 500.
@@ -198,7 +197,7 @@ func (c *ConversationsController) renderFile(w http.ResponseWriter, r *http.Requ
 	stored, err := io.ReadAll(io.LimitReader(file, attachmentstore.MaxFileBytes))
 	_ = file.Close()
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("read render: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("read render: %w", err))
 		return
 	}
 	serveSandboxedPage(w, r, csp, stored, renderpage.Version+"-"+renderID)

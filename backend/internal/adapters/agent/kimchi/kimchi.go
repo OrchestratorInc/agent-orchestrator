@@ -7,8 +7,9 @@
 // in-command as a trailing positional argument.
 //
 // System prompts are appended to Kimchi's default prompt via
-// `--append-system-prompt <text>`. The flag takes inline text only; a
-// system-prompt file is read from disk and inlined.
+// `--append-system-prompt <text>`. Kimchi also reads a value naming a file
+// that exists (resolvePromptInput); the terminal adapter inlines a
+// system-prompt file, and the chat driver passes its file's path.
 //
 // Permissions: Kimchi accepts `--plan`, `--auto`, and `--yolo` flags for
 // permission modes. AO maps its own modes onto these flags.
@@ -42,7 +43,6 @@ package kimchi
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -51,6 +51,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -74,10 +75,10 @@ func readBoundedSystemPrompt(ctx context.Context, path string) (string, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("kimchi: read system prompt file: %w", err)
+		return "", errors.Errorf("kimchi: read system prompt file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("kimchi: system prompt file %s is not a regular file (mode %s)", path, info.Mode())
+		return "", errors.Errorf("kimchi: system prompt file %s is not a regular file (mode %s)", path, info.Mode())
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -85,26 +86,26 @@ func readBoundedSystemPrompt(ctx context.Context, path string) (string, error) {
 
 	f, err := os.Open(path) //nolint:gosec // path is AO-owned config
 	if err != nil {
-		return "", fmt.Errorf("kimchi: read system prompt file: %w", err)
+		return "", errors.Errorf("kimchi: read system prompt file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	openedInfo, err := f.Stat()
 	if err != nil {
-		return "", fmt.Errorf("kimchi: inspect system prompt file: %w", err)
+		return "", errors.Errorf("kimchi: inspect system prompt file: %w", err)
 	}
 	if !openedInfo.Mode().IsRegular() {
-		return "", fmt.Errorf("kimchi: system prompt file %s is not a regular file (mode %s)", path, openedInfo.Mode())
+		return "", errors.Errorf("kimchi: system prompt file %s is not a regular file (mode %s)", path, openedInfo.Mode())
 	}
 
 	data, err := io.ReadAll(io.LimitReader(contextReader{ctx: ctx, reader: f}, systemPromptMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("kimchi: read system prompt file: %w", err)
+		return "", errors.Errorf("kimchi: read system prompt file: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	if len(data) > systemPromptMaxBytes {
-		return "", fmt.Errorf("kimchi: system prompt file %s exceeds %d byte limit", path, systemPromptMaxBytes)
+		return "", errors.Errorf("kimchi: system prompt file %s exceeds %d byte limit", path, systemPromptMaxBytes)
 	}
 	return string(data), nil
 }
@@ -274,6 +275,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	cmd = []string{binary}
+	agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
+	if effort := strings.TrimSpace(cfg.Config.Effort); effort != "" {
+		cmd = append(cmd, "--thinking", effort)
+	}
 	appendPermissionFlags(&cmd, cfg.Permissions)
 	if err := appendToolFlags(&cmd, cfg.AllowedTools, cfg.DisallowedTools); err != nil {
 		return nil, false, err
@@ -322,12 +327,12 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 func appendToolFlags(cmd *[]string, allowed, disallowed []string) error {
 	for _, rule := range allowed {
 		if strings.Contains(rule, ",") {
-			return fmt.Errorf("kimchi: allowed tool rule %q contains a comma; tool rules are comma-joined into a single flag value so a literal comma would silently split the rule", rule)
+			return errors.Errorf("kimchi: allowed tool rule %q contains a comma; tool rules are comma-joined into a single flag value so a literal comma would silently split the rule", rule)
 		}
 	}
 	for _, rule := range disallowed {
 		if strings.Contains(rule, ",") {
-			return fmt.Errorf("kimchi: disallowed tool rule %q contains a comma; tool rules are comma-joined into a single flag value so a literal comma would silently split the rule", rule)
+			return errors.Errorf("kimchi: disallowed tool rule %q contains a comma; tool rules are comma-joined into a single flag value so a literal comma would silently split the rule", rule)
 		}
 	}
 	if len(allowed) > 0 {
@@ -416,4 +421,12 @@ func (p *Plugin) kimchiBinary(ctx context.Context) (string, error) {
 	}
 	p.resolvedBinary = binary
 	return binary, nil
+}
+
+// InvalidateBinaryResolution forgets the cached executable path, so the next
+// launch resolves it again: after AO installs a managed copy, for example.
+func (p *Plugin) InvalidateBinaryResolution() {
+	p.binaryMu.Lock()
+	p.resolvedBinary = ""
+	p.binaryMu.Unlock()
 }

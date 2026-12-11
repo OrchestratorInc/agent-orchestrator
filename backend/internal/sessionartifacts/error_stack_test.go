@@ -1,0 +1,16 @@
+package sessionartifacts
+
+import (
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+)
+
+func TestErrorCarriesOriginStack(t *testing.T) {
+	err := WriteTurnArtifacts(t.TempDir(), "../turn", nil, time.Time{})
+	errorstest.RequireOriginStack(t, err, "sessionartifacts")
+	for _, sentinel := range []error{ErrOutsideDir, ErrNotFound, ErrNotRegistrable} {
+		errorstest.RequireStackless(t, sentinel)
+	}
+}

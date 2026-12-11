@@ -1,3 +1,12 @@
+// The controller notice is a band that slides out behind the chat box; skip the
+// exit animation, which fake timers never let finish, so it unmounts at once.
+vi.mock("motion/react", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("motion/react")>();
+	return {
+		...actual,
+		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+	};
+});
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,6 +62,9 @@ function LiveConversation() {
 		</TooltipProvider>
 	) : null;
 }
+
+// The chat also reads projects, sessions and settings; only its conversation fetches count here.
+const conversationFetches = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/conversation").length;
 
 let queryClient: QueryClient;
 let disconnect: (() => void) | undefined;
@@ -125,7 +137,7 @@ describe("conversation readiness updates", () => {
 	it.each(["ancillary", "provisioned"] as const)("clears connecting after ready is followed by the %s session update", async (kind) => {
 		await openWhileConnecting();
 		await publishReadySession(kind);
-		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(conversationFetches()).toBe(2);
 		expect(postMock).not.toHaveBeenCalled();
 		expect(screen.queryByText("Connecting to the agent…")).not.toBeInTheDocument();
 	});
@@ -133,7 +145,7 @@ describe("conversation readiness updates", () => {
 	it("clears connecting if the readiness event also identifies its conversation", async () => {
 		await openWhileConnecting();
 		await publishReadySession("ancillary", true);
-		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(conversationFetches()).toBe(2);
 		expect(screen.queryByText("Connecting to the agent…")).not.toBeInTheDocument();
 	});
 
@@ -143,7 +155,7 @@ describe("conversation readiness updates", () => {
 		render(<QueryClientProvider client={queryClient}><LiveConversation /></QueryClientProvider>);
 		await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 		expect(screen.getByRole("combobox", { name: "Message the agent" })).toBeInTheDocument();
-		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(conversationFetches()).toBe(1);
 		expect(screen.queryByText("Connecting to the agent…")).not.toBeInTheDocument();
 	});
 });

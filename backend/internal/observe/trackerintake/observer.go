@@ -11,9 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const (
@@ -60,12 +64,12 @@ type SingleTrackerResolver struct {
 // when the resolver was constructed without a provider pin.
 func (s SingleTrackerResolver) Resolve(provider domain.TrackerProvider) (ports.Tracker, error) {
 	if s.Adapter == nil {
-		return nil, fmt.Errorf("tracker intake: no adapter for provider %q", provider)
+		return nil, errors.Errorf("tracker intake: no adapter for provider %q", provider)
 	}
 	if s.Provider == "" || provider == "" || provider == s.Provider {
 		return s.Adapter, nil
 	}
-	return nil, fmt.Errorf("tracker intake: no adapter for provider %q", provider)
+	return nil, errors.Errorf("tracker intake: no adapter for provider %q", provider)
 }
 
 // Config holds optional observer knobs. Zero values use production defaults.
@@ -180,10 +184,11 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 		o.logger.Warn("tracker intake: no adapter for provider", "project", project.ID, "provider", cfg.Provider, "err", err)
 		return true
 	}
-	issues, err := tracker.List(ctx, repo, domain.ListFilter{
-		State:    domain.ListOpen,
-		Assignee: cfg.Assignee,
-	})
+	filter := domain.ListFilter{State: domain.ListOpen, Assignee: cfg.Assignee}
+	if cfg.Label != "" {
+		filter.Labels = []string{cfg.Label}
+	}
+	issues, err := tracker.List(ctx, repo, filter)
 	if err != nil {
 		o.logger.Error("tracker intake: list issues failed", "project", project.ID, "repo", repo.Native, "err", err)
 		return true
@@ -208,8 +213,14 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 			IssueID:   issueID,
 			Kind:      domain.KindWorker,
 			Prompt:    BuildIssuePrompt(issue),
+			CreatedBy: domain.SessionCreatedByAutomation,
 		}); err != nil {
 			o.logger.Error("tracker intake: spawn issue session failed", "project", project.ID, "issue", issueID, "err", err)
+			// An automated spawn has no HTTP request, so the request logger never
+			// sees it. Bad input (an invalid issue or project) stays out.
+			if kind, code := telemetrymeta.ErrorKindAndCode(err); kind == "internal" || sentryobs.IsFaultCode(code) {
+				sentryobs.CaptureBackground(ctx, err, "trackerintake", "tracker_spawn", nil)
+			}
 			spawnFailed = true
 			continue
 		}
@@ -219,6 +230,9 @@ func (o *Observer) pollProject(ctx context.Context, project domain.ProjectRecord
 }
 
 func issueMatchesConfig(issue domain.Issue, cfg domain.TrackerIntakeConfig) bool {
+	if label := strings.TrimSpace(cfg.Label); label != "" && !containsFold(issue.Labels, label) {
+		return false
+	}
 	assignee := strings.TrimSpace(cfg.Assignee)
 	switch {
 	case assignee == "":
@@ -244,7 +258,8 @@ func containsFold(values []string, needle string) bool {
 func seenIssueIDs(sessions []domain.SessionRecord) map[domain.IssueID]bool {
 	seen := make(map[domain.IssueID]bool, len(sessions))
 	for _, sess := range sessions {
-		if sess.IssueID != "" && !sess.IsTerminated {
+		// A moved session still owns its issue; it runs in AO Cloud.
+		if sess.IssueID != "" && (!sess.IsTerminated || sess.MovedTo != nil) {
 			seen[sess.IssueID] = true
 		}
 	}
