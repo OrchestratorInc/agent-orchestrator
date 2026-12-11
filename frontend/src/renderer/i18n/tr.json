@@ -1862,7 +1862,7 @@
 	"newTask.startingManyInBackground_one": "{{count}} oturum arka planda başlatılıyor…",
 	"newTask.startingManyInBackground_other": "{{count}} oturum arka planda başlatılıyor…",
 	"newTask.backgroundStartFailed": "“{{name}}” başlatılamadı",
-	"newTask.backgroundStartMaybe": "“{{name}}” başlatıldığı doğrulanamadı",
+	"newTask.backgroundStartMaybe": "“{{name}}” adlı oturumun başlatıldığı doğrulanamadı",
 	"newTask.backgroundStartUncertain": "Yeniden göndermeden önce kenar çubuğunu kontrol edin.",
 	"newTask.backgroundFilesNotRestored": "Dosyalarını yeniden ekleyin.",
 	"newTask.restoreBrief": "Mesajı geri yükle",

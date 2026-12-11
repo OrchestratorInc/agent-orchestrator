@@ -398,6 +398,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			projectId: targetRef.current.projectId,
 			report: Boolean(report),
 			hadFiles: Boolean(attachments?.length),
+			retry: false,
 			inFlight: false,
 			resetRequested: false,
 			detached: false,
@@ -409,7 +410,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		});
 	};
 	const detach = (live: LiveSend) => {
-		if (live.detached) return;
+		// A retry of a send whose answer was lost keeps its request id on this page, so it cannot start twice.
+		if (live.detached || live.retry) return;
 		live.detached = true;
 		live.followUp = composerRef.current?.takeDraft();
 		useUiStore.setState((state) => ({ newChatBackgroundStarts: [...state.newChatBackgroundStarts, { id: live.id, hostKey, name: live.name }] }));
@@ -421,6 +423,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
+		live.retry = Boolean(saved);
 		const opening = openingAttachments(text, attachments);
 		const brief = { clientMessageId, text: opening.text, createdAt: new Date().toISOString() };
 		setEcho(brief);
@@ -796,6 +799,7 @@ type LiveSend = {
 	projectId: string;
 	report: boolean;
 	hadFiles: boolean;
+	retry: boolean;
 	inFlight: boolean;
 	resetRequested: boolean;
 	detached: boolean;
@@ -815,7 +819,7 @@ function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: stri
 	const restore = () => {
 		const { composer } = readChatSessionDraft(scope);
 		// The action closes its toast, so a box that is not free yet brings it back with the reason.
-		if (composer.text.trim() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
+		if (composer.text.trim() || composer.attachments.length > 0 || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
 			reportBackgroundStartFailure(t, live, hostId, text, error, true);
 			return;
 		}

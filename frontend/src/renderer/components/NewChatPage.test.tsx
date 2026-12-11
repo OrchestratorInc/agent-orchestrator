@@ -706,6 +706,27 @@ describe("NewChatPage", () => {
 		unsubscribe();
 	});
 
+	it("keeps a retry of a send whose answer was lost on its page through a New Task request", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
+		window.localStorage.setItem("ao.newTask.pendingLaunch.v1", JSON.stringify({ local: { clientMessageId: "cid-1", projectId: "proj-1", replay: h.replay, settings: {} } }));
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValue(new Promise<string>((_, fail) => { refuse = fail; }));
+		renderPage();
+		let outcome!: Promise<unknown>;
+		act(() => { outcome = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch((error: unknown) => error); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		expect(useUiStore.getState().newChatBackgroundStarts).toEqual([]);
+
+		await act(async () => {
+			refuse(Object.assign(new Error("Agent is not installed"), { name: "TaskCreateError", code: "AGENT_NOT_INSTALLED" }));
+			await outcome;
+		});
+		expect(await outcome).toMatchObject({ code: "AGENT_NOT_INSTALLED" });
+		expect(useUiStore.getState().globalToast).toBeNull();
+	});
+
 	it("lets go of a send asked to before its launch began, once it begins", async () => {
 		useUiStore.setState({ newChatBackgroundStarts: [] });
 		h.canSubmit = false;
