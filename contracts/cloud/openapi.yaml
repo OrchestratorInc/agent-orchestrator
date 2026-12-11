@@ -791,7 +791,9 @@ paths:
         cancel); finish it with completeArtifactShareFileUpload. 400
         invalid_request for a path that is absolute, has an empty, "." or
         ".." segment, a backslash or a control character, or is reserved
-        (raw, or under _ao/ or a first segment starting with ~); 429
+        (raw, or under _ao/ or a first segment starting with ~, but for a
+        CDN copy's ~lib/<host>/... path with its sourceUrl, on a control plane
+        that says pageLibraries); 429
         artifact_share_rate_limited past the hourly allowance. A control
         plane that predates included files answers 404. 415
         artifact_share_type_unsupported for a video the control plane does

@@ -278,12 +278,15 @@ const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|new|delete
 const REGEX_AFTER_OF = /(?:[\w$]\s+|[\])}]\s*)of$/;
 /** A "(" after one of these holds a condition: a "/" after its ")" starts a regular expression, as in if (x) /a/.test(s). */
 const CONDITION_BEFORE = /(?:^|[^\w$.])(?:if|while|for|with|for\s+await)$/;
+/** A postfix "++" or "--", after a name, "]" or ")": a "/" after it divides, as in n++ / 2. */
+const POSTFIX_UPDATE = /[\w$)\]]\s*(?:\+\+|--)$/;
 /** How deep template literals nest in each other's ${} before the rest of a script is taken as one's text. */
 const MAX_TEMPLATE_DEPTH = 256;
 
 /** Whether a "/" at index in a script's code, read from from on, starts a regular expression: last is the code's last character that is not a space. */
 function startsRegex(text: string, index: number, from: number, last: string): boolean {
 	const before = (length: number) => text.slice(Math.max(from, index - length), index).trimEnd();
+	if ((last === "+" || last === "-") && POSTFIX_UPDATE.test(before(40)) && !REGEX_AFTER_WORD.test(before(40).slice(0, -2).trimEnd())) return false;
 	return last === "" || REGEX_AFTER.has(last) || REGEX_AFTER_WORD.test(before(12)) || REGEX_AFTER_OF.test(before(40));
 }
 
@@ -671,8 +674,9 @@ export function importMapFiles(json: string): string[] {
 	const files: string[] = [];
 	const seen = new Set<string>();
 	for (const table of [map.imports, ...Object.values(map.scopes)]) {
-		for (const value of Object.values(table)) {
-			if (typeof value !== "string") continue;
+		for (const [key, value] of Object.entries(table)) {
+			// A prefix's value names a folder, or blocks it when it names a file.
+			if (typeof value !== "string" || key.endsWith("/")) continue;
 			const trimmed = value.trim();
 			if (!LOCAL_PATH.test(trimmed) || trimmed.endsWith("/") || seen.has(trimmed)) continue;
 			seen.add(trimmed);
@@ -810,29 +814,48 @@ function importMapText(html: string): string | undefined {
 	return undefined;
 }
 
+/** An import map entry as a browser takes it: a null value blocks the specifier or prefix. */
+type ImportMapEntry = { key: string; value: string | null };
+
 /** A page's import map: its imports, and each scope's, by the scope's key as written. */
 interface ImportMapTables {
-	imports: PageImportMapEntry[];
-	scopes: Array<{ key: string; entries: PageImportMapEntry[] }>;
-}
-
-function stringEntries(table: ImportMapTable): PageImportMapEntry[] {
-	return Object.entries(table)
-		.filter((entry): entry is [string, string] => typeof entry[1] === "string")
-		.map(([key, value]) => ({ key, value }));
+	imports: ImportMapEntry[];
+	scopes: Array<{ key: string; entries: ImportMapEntry[] }>;
 }
 
 /**
- * Every entry of the page's import map whose value is a string, as written,
- * on another site or the page's own, in its imports and its scopes: what its
- * bare module imports resolve through. Undefined when it has none, or a
- * browser ignores it (parseImportMap).
+ * A table's entries, an empty key dropped; a value a browser cannot take (not
+ * a string, not a path or URL, or no folder for a prefix) is null, as it blocks too.
+ */
+function mapEntries(table: ImportMapTable): ImportMapEntry[] {
+	return Object.entries(table)
+		.filter(([key]) => key !== "")
+		.map(([key, value]) => ({ key, value: typeof value === "string" && validMapValue(key, value) ? value : null }));
+}
+
+function validMapValue(key: string, value: string): boolean {
+	const trimmed = value.trim();
+	if (key.endsWith("/") && !trimmed.endsWith("/")) return false;
+	if (/^(\.{1,2})?\//.test(trimmed)) return true;
+	try {
+		new URL(trimmed);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Every entry of the page's import map, as written, on another site or the
+ * page's own, in its imports and its scopes: what its bare module imports
+ * resolve through. Undefined when it has none, or a browser ignores it
+ * (parseImportMap).
  */
 function importMapTables(html: string): ImportMapTables | undefined {
 	const json = importMapText(html);
 	const map = json === undefined ? undefined : parseImportMap(json);
 	if (!map) return undefined;
-	return { imports: stringEntries(map.imports), scopes: Object.entries(map.scopes).map(([key, table]) => ({ key, entries: stringEntries(table) })) };
+	return { imports: mapEntries(map.imports), scopes: Object.entries(map.scopes).map(([key, table]) => ({ key, entries: mapEntries(table) })) };
 }
 
 /** A base for the session's artifacts, to resolve URLs between their files. */
@@ -843,11 +866,18 @@ function encodedPath(relative: string): string {
 	return relative.split("/").map(encodeURIComponent).join("/");
 }
 
-/** A bare import by module through document's map: the longest scope holding module that maps it to the page's own path, else the map's imports. */
-function resolveScopedImport(map: ImportMapTables, document: string, module: string, specifier: string): ReturnType<typeof resolveImport> {
+/** What a bare import loads through an import map: a scope's entry is marked scoped. */
+type ImportMatch = { url: string; value: string; prefix?: true; scoped?: true };
+
+/**
+ * A bare import by module through document's map, as a browser resolves it:
+ * through the longest scope holding module that has an entry for it, else the
+ * map's imports. Null for one an entry blocks, which falls back to no other.
+ */
+function resolveScopedImport(map: ImportMapTables, document: string, module: string, specifier: string): ImportMatch | null | undefined {
 	const page = new URL(encodedPath(document), ARTIFACTS_BASE);
 	const at = new URL(encodedPath(module), ARTIFACTS_BASE).href;
-	const scopes: Array<{ url: string; entries: PageImportMapEntry[] }> = [];
+	const scopes: Array<{ url: string; entries: ImportMapEntry[] }> = [];
 	for (const { key, entries } of map.scopes) {
 		const trimmed = key.trim();
 		if (SCHEME.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) continue;
@@ -860,15 +890,16 @@ function resolveScopedImport(map: ImportMapTables, document: string, module: str
 		if (at === url || (url.endsWith("/") && at.startsWith(url))) scopes.push({ url, entries });
 	}
 	for (const scope of scopes.sort((a, b) => b.url.length - a.url.length)) {
-		const got = resolveImport(scope.entries, specifier);
-		if (got) return externalURL(got.value) === undefined ? got : resolveImport(map.imports, specifier);
+		const got = matchImport(scope.entries, specifier);
+		if (got) return { ...got, scoped: true };
+		if (got === null) return null;
 	}
-	return resolveImport(map.imports, specifier);
+	return matchImport(map.imports, specifier);
 }
 
 /** The entries whose values are URLs on another site; undefined for none. */
-function externalEntries(entries: PageImportMapEntry[] | undefined): PageImportMapEntry[] | undefined {
-	const external = entries?.filter((entry) => externalURL(entry.value) !== undefined);
+function externalEntries(entries: ImportMapEntry[] | undefined): PageImportMapEntry[] | undefined {
+	const external = entries?.filter((entry): entry is PageImportMapEntry => entry.value !== null && externalURL(entry.value) !== undefined);
 	return external && external.length > 0 ? external : undefined;
 }
 
@@ -890,22 +921,28 @@ export function pageImportMap(html: string): PageImportMapEntry[] | undefined {
  * prefix maps to ("utils/../x.js").
  */
 export function resolveImport(map: PageImportMapEntry[], specifier: string): { url: string; value: string; prefix?: true } | undefined {
-	const exact = map.find((entry) => entry.key === specifier && !entry.key.endsWith("/"));
-	if (exact) return { url: externalURL(exact.value) ?? exact.value, value: exact.value };
-	let best: PageImportMapEntry | undefined;
+	return matchImport(map, specifier) ?? undefined;
+}
+
+/** resolveImport, with null for a specifier the entry it matches blocks: a null value, a prefix's value no folder, or a climb out of it. */
+function matchImport(map: ImportMapEntry[], specifier: string): ImportMatch | null | undefined {
+	const exact = map.find((entry) => entry.key === specifier);
+	if (exact) return exact.value === null ? null : { url: externalURL(exact.value) ?? exact.value, value: exact.value };
+	let best: ImportMapEntry | undefined;
 	for (const entry of map) {
-		if (entry.key.endsWith("/") && entry.value.endsWith("/") && specifier.startsWith(entry.key) && entry.key.length > (best?.key.length ?? 0)) best = entry;
+		if (entry.key.endsWith("/") && specifier.startsWith(entry.key) && entry.key.length > (best?.key.length ?? 0)) best = entry;
 	}
 	if (!best) return undefined;
+	if (best.value === null || !best.value.endsWith("/")) return null;
 	const rest = specifier.slice(best.key.length);
 	const folder = new URL("https://import.invalid/folder/");
 	let within: URL;
 	try {
 		within = new URL(rest, folder);
 	} catch {
-		return undefined;
+		return null;
 	}
-	if (!within.href.startsWith(folder.href)) return undefined;
+	if (!within.href.startsWith(folder.href)) return null;
 	return { url: (externalURL(best.value) ?? best.value) + rest, value: best.value, prefix: true };
 }
 
@@ -1215,7 +1252,8 @@ export interface PageFileText {
  * the SHA-256 of its bytes as scannedSha256 when read gives one: a copy
  * published at another version may use files that were not looked for.
  * A file named only by files left out is left out too, unreported: the
- * shared page never asks for it.
+ * shared page never asks for it. So is one only a script names that no page
+ * included runs, though a page fetches the script as text.
  */
 export async function findPageFiles<T extends { relativePath: string; size?: number }>(
 	pageRelativePath: string,
@@ -1225,15 +1263,17 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	options: PageFilesOptions = {},
 ): Promise<PageFilesFound<T>> {
 	const folder = path.posix.dirname(pageRelativePath);
-	/** The file served at parent names it; one it resolves from document (a fetch(), the page's import map) loads only where both go. */
-	type Namer = { parent: string; document?: string };
-	/** One way a file is named: by its namer, as reference, climbing to climbed (climbedFolder). */
-	type Writing = Namer & { reference: string; climbed: string };
+	/** The file served at parent names it; a script's, only where a page the shared page loads runs it (runIn). */
+	type Namer = { parent: string; runIn?: string };
+	/** One way a file is named: by its namer, as reference, climbing to climbed (climbedFolder); runsIn: the page it runs the file in, a script, if it does. */
+	type Writing = Namer & { reference: string; climbed: string; runsIn?: string };
 	/** documentServed: the page the file was found from, which a script it is would run in; runs: some reference runs it, not only fetches it. */
 	type Lookup = { reference: string; served: string; relative: string; documentServed: string; writings: Writing[]; runs: boolean };
 	/** What is skipped as written, and the files that name it. */
 	type Skipped = { skip: PageFileSkip; namers: Map<string, Namer> };
-	const namerKey = (namer: Namer) => `${namer.parent}\0${namer.document ?? ""}`;
+	// A script running in a page, by both: served paths hold no "\0".
+	const runKey = (script: string, document: string) => `${script}\0${document}`;
+	const namerKey = (namer: Namer) => (namer.runIn === undefined ? namer.parent : runKey(namer.parent, namer.runIn));
 	// In the order found: what is skipped as written, and what is looked up; each once, by what it is.
 	const found: Array<Skipped | Lookup> = [];
 	const byKey = new Map<string, Skipped | Lookup>();
@@ -1286,6 +1326,16 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const take = (scanned: ScannedFile): Lookup[] => {
 		const lookups: Lookup[] = [];
 		const parent = scanned.served;
+		// What a script names loads only where a page runs it, a fetch() and the page's import map included.
+		const namer: Namer = scanned.kind === "js" ? { parent, runIn: scanned.documentServed } : { parent };
+		const skip = (key: string, reference: string, reason: PageFileSkipReason) => {
+			const earlier = byKey.get(key);
+			if (earlier && "skip" in earlier) earlier.namers.set(namerKey(namer), namer);
+			if (earlier) return;
+			const entry: Skipped = { skip: { reference, reason }, namers: new Map([[namerKey(namer), namer]]) };
+			byKey.set(key, entry);
+			found.push(entry);
+		};
 		for (const { url, svgUse, from, integrity, bare, fromDocument } of referencesIn(scanned)) {
 			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			// A bare import loads a file only through the import map of the page it runs in: the entry
@@ -1293,9 +1343,13 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			const map = bare ? importEntries.get(scanned.documentServed) : undefined;
 			const mapped = map ? resolveScopedImport(map, scanned.documentServed, parent, url) : undefined;
 			if (bare && !mapped) continue;
-			const namer: Namer = { parent, ...((mapped || fromDocument) && scanned.documentServed !== parent ? { document: scanned.documentServed } : {}) };
 			// Another site's file: copied into the link, if it can be.
 			const target = externalURL(mapped ? mapped.url : url);
+			// Not copied: a copy its folder misses gets an entry in the map's imports, which the scope's prefix outranks.
+			if (target && mapped?.scoped && mapped.prefix) {
+				skip(`scope:${named}`, named, "library_host");
+				continue;
+			}
 			// Where the file is, and the file its path resolves from.
 			let path = url;
 			let base = from;
@@ -1307,8 +1361,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			}
 			if (target) {
 				const written = mapped ? mapped.value : url;
-				// Each integrity a tag asks for is its own use: each is checked against the copy.
-				const key = `${scanned.served}\0${scanned.documentServed}\0${written}\0${target}\0${integrity ?? ""}`;
+				// Each integrity a tag asks for is its own use, checked against the copy; a fetch() and an import of one URL are two.
+				const key = `${scanned.served}\0${scanned.documentServed}\0${written}\0${target}\0${integrity ?? ""}\0${!mapped && from !== scanned.served ? "d" : ""}`;
 				if (!externalSeen.has(key)) {
 					externalSeen.add(key);
 					external.push({
@@ -1332,10 +1386,11 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			if (result === null) continue;
 			// A fetch() reads a file as data: what it names is not loaded, unless a reference also runs it.
 			const runs = !svgUse && !fromDocument;
-			if ("path" in result && runs && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
+			const runsScript = "path" in result && runs && scannedKind(result.path) === "js";
+			if (runsScript) scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
 			const reference = named;
-			const writing: Writing = { ...namer, reference, climbed: climbedFolder(path, base) };
+			const writing: Writing = { ...namer, reference, climbed: climbedFolder(path, base), ...(runsScript && scanned.kind !== "css" ? { runsIn: scanned.documentServed } : {}) };
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			const earlier = byKey.get(key);
 			// Every way a file is written counts: the link's root must hold the highest folder each climbs to.
@@ -1351,27 +1406,22 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				}
 				continue;
 			}
-			const skip = (reason: PageFileSkipReason) => {
-				const entry: Skipped = { skip: { reference, reason }, namers: new Map([[namerKey(namer), namer]]) };
-				byKey.set(key, entry);
-				found.push(entry);
-			};
 			if ("skip" in result) {
-				skip(result.skip);
+				skip(key, reference, result.skip);
 				continue;
 			}
 			if (svgUse) {
-				skip("svg_use");
+				skip(key, reference, "svg_use");
 				continue;
 			}
 			const served = result.path;
 			// A playable video goes to the control plane, which may still refuse it.
 			if (isUnplayableShareVideo(served)) {
-				skip("video_format");
+				skip(key, reference, "video_format");
 				continue;
 			}
 			if (isStreamingPlaylist(served)) {
-				skip("video_stream");
+				skip(key, reference, "video_stream");
 				continue;
 			}
 			// The page itself is not uploaded again; a link back to it that climbs above its folder still sets the link's root.
@@ -1580,29 +1630,39 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		return { at, file };
 	};
 	const verdicts = new Map<Lookup, ReturnType<typeof verdict>>();
-	const namedBy = new Map<string, Array<Skipped | Lookup>>();
+	// Each writing of a file that can go, by its namer (namerKey): each is looked at once, when its namer goes live.
+	const namedBy = new Map<string, Array<{ entry: Lookup; writing: Writing }>>();
 	for (const entry of found) {
-		for (const namer of "skip" in entry ? entry.namers.values() : entry.writings) {
-			for (const by of namer.document === undefined ? [namer.parent] : [namer.parent, namer.document]) {
-				const named = namedBy.get(by);
-				if (named) named.push(entry);
-				else namedBy.set(by, [entry]);
-			}
+		if ("skip" in entry) continue;
+		const result = verdict(entry, entry.reference);
+		verdicts.set(entry, result);
+		if ("skip" in result) continue;
+		for (const writing of entry.writings) {
+			const by = namerKey(writing);
+			const named = namedBy.get(by);
+			if (named) named.push({ entry, writing });
+			else namedBy.set(by, [{ entry, writing }]);
 		}
-		if (!("skip" in entry)) verdicts.set(entry, verdict(entry, entry.reference));
 	}
 	// What the shared page asks for: the page, and what each file it gets names by a path that works.
 	const loaded = new Set<string>([pageRelativePath]);
-	// A namer whose file the shared page asks for, and, for one resolved from a page, that page too.
-	const live = (namer: Namer) => loaded.has(namer.parent) && (namer.document === undefined || loaded.has(namer.document));
+	// Each script that runs in a page the shared page asks for, by runKey.
+	const running = new Set<string>();
+	// A namer whose file the shared page asks for, and, for a script's, runs in its page.
+	const live = (namer: Namer) => (namer.runIn === undefined ? loaded.has(namer.parent) : running.has(runKey(namer.parent, namer.runIn)));
 	const queue = [pageRelativePath];
-	for (let parent = queue.pop(); parent !== undefined; parent = queue.pop()) {
-		for (const entry of namedBy.get(parent) ?? []) {
-			if ("skip" in entry || loaded.has(entry.served)) continue;
-			const result = verdicts.get(entry);
-			if (!result || "skip" in result || !entry.writings.some((writing) => (writing.parent === parent || writing.document === parent) && live(writing) && !broken(writing))) continue;
-			loaded.add(entry.served);
-			queue.push(entry.served);
+	for (let by = queue.pop(); by !== undefined; by = queue.pop()) {
+		for (const { entry, writing } of namedBy.get(by) ?? []) {
+			if (broken(writing)) continue;
+			if (!loaded.has(entry.served)) {
+				loaded.add(entry.served);
+				queue.push(entry.served);
+			}
+			const run = writing.runsIn === undefined ? undefined : runKey(entry.served, writing.runsIn);
+			if (run !== undefined && !running.has(run)) {
+				running.add(run);
+				queue.push(run);
+			}
 		}
 	}
 

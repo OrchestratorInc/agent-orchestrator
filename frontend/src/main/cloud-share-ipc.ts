@@ -234,8 +234,8 @@ async function copyPageLibraries(
 	options: { snapshotDir: string; fetcher?: LibraryFetch; signal?: AbortSignal; made: ShareSnapshot[] },
 ): Promise<{ page: ShareSnapshot; bytes: number }> {
 	const included = new Set([page.relativePath, ...pageFiles.referenced.values()]);
-	// By the file that names it: a bare import's in is the page whose import map it goes through.
-	const external = page.external.filter((used) => included.has(used.namedBy ?? used.in));
+	// Both the file that names it and the one its text is in: a bare import's in is the page whose import map it goes through.
+	const external = page.external.filter((used) => included.has(used.in) && included.has(used.namedBy ?? used.in));
 	if (external.length === 0) return { page: page.snapshot, bytes: 0 };
 	const importMap = pageImportMap(page.html);
 	// One list takes at most MAX_PAGE_FILES, the page's own files first; batches take any number.

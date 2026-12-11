@@ -279,11 +279,12 @@ function rewriteStrings(json: string, replacements: Map<string, string>): string
 	return out;
 }
 
-/** In a script: a URL where it is loaded (scriptLoads), as written or as it reads once unescaped. Any other string, and a comment, is left. */
-function rewriteScript(js: string, replacements: Map<string, string>): string {
+/** In a script: a URL where it is loaded (scriptLoads), as written or as it reads once unescaped; a fetch() from fetched. Any other string, and a comment, is left. */
+function rewriteScript(js: string, replacements: Map<string, string>, fetched = replacements): string {
 	let out = js;
-	for (const { start, end, url } of scriptLoads(js).reverse()) {
-		const to = replacements.get(js.slice(start, end)) ?? replacements.get(url);
+	for (const { start, end, url, how } of scriptLoads(js).reverse()) {
+		const from = how === "fetch" ? fetched : replacements;
+		const to = from.get(js.slice(start, end)) ?? from.get(url);
 		if (to !== undefined) out = out.slice(0, start) + to + out.slice(end);
 	}
 	return out;
@@ -806,21 +807,29 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 	// The relative URLs container loads a use's copy by: a script's fetch() resolves from each page it runs in.
 	const urlsOf = (used: LibraryUse, container: LibraryContainer, copy: Copy) =>
 		(used.fromDocument ? servedAt.get(used.document ?? "") ?? [] : [container.served]).map((from) => linkRelativeURL(from, copy.path) + fragmentOf(used.written));
-	// A URL a file writes that would need two relative URLs (a fetch() in pages at two depths) is left loading the original.
+	const usesIn = new Map<string, LibraryUse[]>();
+	for (const used of all) {
+		let uses = usesIn.get(used.in);
+		if (!uses) usesIn.set(used.in, (uses = []));
+		uses.push(used);
+	}
+	// Each URL a file writes, by how it loads it: a script's fetch() and its import of one URL resolve from two bases.
+	const loadKey = (used: LibraryUse) => `${used.in}\0${used.written}\0${used.fromDocument ? "fetch" : ""}`;
+	// One that would need two relative URLs (a fetch() in pages at two depths) is left loading the original.
 	const unwritable = new Set<string>();
 	for (const container of containers) {
 		const urls = new Map<string, Set<string>>();
-		for (const used of all) {
-			const url = used.in === container.relativePath && !used.importPrefix ? libraryURL(used.url) : undefined;
+		for (const used of usesIn.get(container.relativePath) ?? []) {
+			const url = used.importPrefix ? undefined : libraryURL(used.url);
 			const copy = url instanceof URL ? copies.get(url.href) : undefined;
 			if (!copy) continue;
-			let each = urls.get(used.written);
-			if (!each) urls.set(used.written, (each = new Set()));
+			let each = urls.get(loadKey(used));
+			if (!each) urls.set(loadKey(used), (each = new Set()));
 			for (const relative of urlsOf(used, container, copy)) each.add(relative);
 		}
-		for (const [written, each] of urls) if (each.size !== 1) unwritable.add(`${container.relativePath}\0${written}`);
+		for (const [key, each] of urls) if (each.size !== 1) unwritable.add(key);
 	}
-	const rewritable = (used: LibraryUse) => !unwritable.has(`${used.in}\0${used.written}`);
+	const rewritable = (used: LibraryUse) => !unwritable.has(loadKey(used));
 	const usable = new Set<Copy>();
 	const reachable: Copy[] = [];
 	const reach = (copy: Copy | undefined) => {
@@ -879,22 +888,30 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 	// By container: one file served at two paths names the copies by two relative URLs.
 	const rewrites = new Map<LibraryContainer, Buffer>();
 	for (const container of containers) {
-		const uses = all.filter((used) => used.in === container.relativePath);
+		const uses = usesIn.get(container.relativePath) ?? [];
 		const kind = container === input.page ? "html" : scannedKindOf(container.served);
 		if (uses.length === 0 || !kind) continue;
 		const replacements = new Map<string, string>();
+		const fetched = new Map<string, string>();
 		const dropIntegrity = new Set<string>();
 		const verify = new Map<string, Buffer>();
 		const importEntries = new Map<string, string>();
-		for (const used of uses) {
+		const usableCopy = (used: LibraryUse) => {
 			const url = libraryURL(used.url);
-			if (!(url instanceof URL)) continue;
+			if (!(url instanceof URL)) return undefined;
 			const copy = copies.get(url.href);
-			if (!copy || !usable.has(copy)) continue;
+			return copy && usable.has(copy) ? { url, copy } : undefined;
+		};
+		// A prefix whose imports were not all copied keeps loading the CDN; the copies get their own entries.
+		const partial = new Set(uses.filter((used) => used.importPrefix && !usableCopy(used)).map((used) => used.written));
+		for (const used of uses) {
+			const found = usableCopy(used);
+			if (!found) continue;
+			const { url, copy } = found;
 			if (used.importPrefix) {
 				// A prefix entry of the import map names a folder: its copies mirror it.
 				const prefix = libraryURL(used.written);
-				const folder = prefix instanceof URL ? libraryFolder(prefix) : null;
+				const folder = prefix instanceof URL && !partial.has(used.written) ? libraryFolder(prefix) : null;
 				if (folder) replacements.set(used.written, linkRelativeURL(container.served, folder));
 				// One the folder does not hold where the import names it (a query, no extension, a redirect) gets its own entry, which wins over the folder's.
 				if (!(prefix instanceof URL) || !folder || copy.path !== mirroredPath(folder, prefix, url)) {
@@ -903,13 +920,13 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 				continue;
 			}
 			if (!rewritable(used)) continue;
-			replacements.set(used.written, urlsOf(used, container, copy)[0]);
+			(used.fromDocument && kind === "js" ? fetched : replacements).set(used.written, urlsOf(used, container, copy)[0]);
 			verify.set(used.written, copy.bytes);
 			if (copy.changed) dropIntegrity.add(used.written);
 		}
-		if (replacements.size === 0 && importEntries.size === 0) continue;
+		if (replacements.size === 0 && fetched.size === 0 && importEntries.size === 0) continue;
 		const original = await fs.readFile(container.snapshot.path, "utf8");
-		const text = rewriteReferences(original, kind, replacements, dropIntegrity, verify, importEntries);
+		const text = kind === "js" ? rewriteScript(original, replacements, fetched) : rewriteReferences(original, kind, replacements, dropIntegrity, verify, importEntries);
 		if (text !== original) rewrites.set(container, Buffer.from(text, "utf8"));
 	}
 

@@ -613,6 +613,37 @@ describe("includePageLibraries", () => {
 		expect(result.files.map((file) => file.sourceUrl).filter(Boolean)).toEqual([d3]);
 	});
 
+	it("rewrites a script's import and fetch() of one URL each from its own base", async () => {
+		const { result, textOf } = await publishTree(`<script type="module" src="js/main.js"></script>`, {
+			"site/js/main.js": `import d3 from "${d3}"; fetch("${d3}");`,
+		}, atlasServed);
+		expect(await textOf("js/main.js")).toBe(`import d3 from "../~lib/unpkg.com/d3@7/dist/d3.js"; fetch("./~lib/unpkg.com/d3@7/dist/d3.js");`);
+		expect(result.skipped).toEqual([]);
+	});
+
+	it("still rewrites a script's import of a URL whose fetch() is left for running in pages at two depths", async () => {
+		const { result, textOf } = await publishTree(`<script type="module" src="js/main.js"></script><iframe src="embed/chart.html"></iframe>`, {
+			"site/js/main.js": `import d3 from "${d3}"; fetch("${d3}");`,
+			"site/embed/chart.html": `<script type="module" src="../js/main.js"></script>`,
+		}, atlasServed);
+		expect(await textOf("js/main.js")).toBe(`import d3 from "../~lib/unpkg.com/d3@7/dist/d3.js"; fetch("${d3}");`);
+		expect(result.skipped).toEqual([
+			{ reference: d3, reason: "library_unreachable" },
+			{ reference: `embed/chart.html → ${d3}`, reason: "library_unreachable" },
+		]);
+		expect(result.files.map((file) => file.sourceUrl).filter(Boolean)).toEqual([d3]);
+	});
+
+	it("keeps an import map prefix on the CDN when one of its imports was not copied, naming those that were", async () => {
+		const html = `<script type="importmap">{"imports":{"lib/":"https://esm.sh/lib@1/"}}</script>
+<script type="module">import "lib/a.js"; import "lib/b.js";</script>`;
+		const { result, text } = await publish(html, {
+			"https://esm.sh/lib@1/a.js": { type: "application/javascript", body: "1" },
+		});
+		expect(importsOf(text)).toEqual({ "lib/a.js": "./~lib/esm.sh/lib@1/a.js", "lib/": "https://esm.sh/lib@1/" });
+		expect(result.skipped).toEqual([{ reference: "lib/b.js", reason: "library_unreachable" }]);
+	});
+
 	it("keeps no downloaded body a copy is refused for good", async () => {
 		// The global gc, reached without --expose-gc on the command line.
 		v8.setFlagsFromString("--expose-gc");

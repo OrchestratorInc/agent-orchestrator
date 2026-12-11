@@ -874,6 +874,28 @@ describe("cloudShare IPC", () => {
 			}
 		});
 
+		it("copies no bare import whose import map's page is gone before it was copied, though the script that names it stays", async () => {
+			const THREE = "https://esm.sh/three@1";
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			await fs.writeFile(path.join(docs, "shared.js"), `import "three";`);
+			await fs.writeFile(path.join(docs, "frame.html"), `<script type="importmap">{"imports":{"three":"${THREE}"}}</script><script type="module" src="shared.js"></script>`);
+			await fs.writeFile(path.join(docs, "report.html"), `<script type="module" src="shared.js"></script><iframe src="frame.html"></iframe>`);
+			// frame.html is read for its import map, then removed before it is copied.
+			const open = fs.open.bind(fs);
+			let opened = 0;
+			const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+				if (String(args[0]).endsWith("frame.html") && ++opened === 2) await fs.rm(path.join(docs, "frame.html"));
+				return open(...args);
+			});
+			const { publish, libraryRequests } = setup({ files: true, pageLibraries: true, libraries: { [THREE]: { type: "text/javascript", body: "export default 3;" } } });
+			try {
+				await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: { included: 1 } });
+			} finally {
+				spy.mockRestore();
+			}
+			expect(libraryRequests).toEqual([]);
+		});
+
 		it("publishes the page without what cannot be downloaded, and says so", async () => {
 			await writePage();
 			const { publish } = setup({ files: true, pageLibraries: true, libraries: { [CHART]: libraries[CHART] } });

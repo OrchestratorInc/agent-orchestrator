@@ -905,6 +905,14 @@ window.fetch("w.json"); self . fetch("s.json"); globalThis.fetch("g.json"); fetc
 		expect(urls("const t = `${a / b}${'}'}`; fetch(\"div.json\"); const u = `${c / d / e}`;")).toEqual(["div.json"]);
 	});
 
+	it("reads a \"/\" after a postfix increment or decrement as a division", () => {
+		expect(urls("const s = `${n++ / 2}`; fetch(\"data.json\");")).toEqual(["data.json"]);
+		expect(urls("const t = `${a[i]-- / 2}`; fetch(\"b.json\");")).toEqual(["b.json"]);
+		expect(urls(`const u = x++ / 2; fetch("c.json"); const v = u / 2;`)).toEqual(["c.json"]);
+		// A prefix one still starts a regular expression.
+		expect(urls(`n = ++/fetch("d.json")/.lastIndex;`)).toEqual([]);
+	});
+
 	it("reads templates nested past any real script's depth without running out of stack", () => {
 		const deep = "`${".repeat(10000) + "x" + "}`".repeat(10000);
 		const started = performance.now();
@@ -992,21 +1000,42 @@ describe("findPageFiles leaving out what the shared page never asks for", () => 
 
 	it("resolves a module's bare import through the import map scope that holds it", async () => {
 		const { resolve, read } = fromTree({
-			"site/js/app.js": `import "ui/button.js"; import "lib/x.js"; import "other";`,
+			"site/js/app.js": `import "ui/button.js"; import "lib/x.js"; import "other"; import "cdn/a.js";`,
 			"site/js/ui/button.js": "export {}",
 			"site/top/x.js": "export {}",
 			"site/scoped/x.js": "export {}",
 		});
-		const page = `<script type="importmap">{"imports":{"lib/":"./top/","other":"https://esm.sh/other@1"},
-"scopes":{"./js/":{"ui/":"./js/ui/","other":"https://esm.sh/other@2"},"./js/app.js":{"lib/":"./scoped/"},"./elsewhere/":{"ui/":"./nowhere/"}}}</script>
-<script type="module" src="js/app.js"></script><script type="module">import "ui/button.js"; import "lib/x.js";</script>`;
+		const page = `<script type="importmap">{"imports":{"lib/":"./top/","other":"https://esm.sh/other@1","cdn/":"https://esm.sh/cdn@1/"},
+"scopes":{"./js/":{"ui/":"./js/ui/","other":"https://esm.sh/other@2","cdn/":"https://esm.sh/cdn@2/"},"./js/app.js":{"lib/":"./scoped/"},"./elsewhere/":{"ui/":"./nowhere/"}}}</script>
+<script type="module" src="js/app.js"></script><script type="module">import "ui/button.js"; import "lib/x.js"; import "other";</script>`;
 		const found = await findPageFiles("site/index.html", page, resolve, read);
 		// The page's own module is in no scope: its "ui/" import goes through no entry, and its "lib/" through the imports.
 		// app.js's most specific scope maps "lib/", and the next one "ui/".
 		expect(found.files.map((file) => file.path)).toEqual(["js/app.js", "top/x.js", "js/ui/button.js", "scoped/x.js"]);
-		// A scope's entry on another site is left to the map's imports, as before scopes were read.
-		expect(found.external.map((used) => used.url)).toEqual(["https://esm.sh/other@1"]);
+		// The scope's own entry on another site, as the browser loads it, written where the page's map has it.
+		expect(found.external.map(({ written, url, in: inFile, namedBy }) => ({ written, url, in: inFile, namedBy }))).toEqual([
+			{ written: "https://esm.sh/other@1", url: "https://esm.sh/other@1", in: "site/index.html", namedBy: "site/index.html" },
+			{ written: "https://esm.sh/other@2", url: "https://esm.sh/other@2", in: "site/index.html", namedBy: "site/js/app.js" },
+		]);
+		// A scope's prefix on another site is not copied: the copy's folder would not hold every file it maps.
+		expect(found.skipped).toEqual([{ reference: "js/app.js → cdn/a.js", reason: "library_host" }]);
+	});
+
+	it("stops a bare import at an import map entry that blocks it, falling back only when nothing matches", async () => {
+		const { resolve, read } = fromTree({
+			"site/js/app.js": `import "lib/x.js"; import "lib/y.js"; import "lib/z/q.js"; import "lib/w.js"; import "u/../v.js";`,
+			"site/vendor/x.js": "export {}",
+			"site/vendor/y.js": "export {}",
+			"site/vendor/z/q.js": "export {}",
+			"site/vendor/w.js": "export {}",
+		});
+		const page = `<script type="importmap">{"imports":{"lib/":"./vendor/","u/../v.js":"https://esm.sh/v@1"},
+"scopes":{"./js/":{"lib/x.js":null,"lib/y.js":5,"lib/z/":"./notfolder","u/":"./u/"}}}</script><script type="module" src="js/app.js"></script>`;
+		const found = await findPageFiles("site/index.html", page, resolve, read);
+		expect(found.files.map((file) => file.path)).toEqual(["js/app.js", "vendor/w.js"]);
 		expect(found.skipped).toEqual([]);
+		// A climb out of the scope's prefix is blocked too, not left to the imports' own entry for it.
+		expect(found.external).toEqual([]);
 	});
 
 	it("includes what a shared script fetches for a page left out only with that page", async () => {
@@ -1034,6 +1063,30 @@ describe("findPageFiles leaving out what the shared page never asks for", () => 
 		const both = { ...tree, "site/frame.html": `<script type="module" src="example.js"></script>` };
 		const run = await findPageFiles("site/index.html", `<script>fetch("example.js")</script><iframe src="frame.html"></iframe>`, fromTree(both).resolve, fromTree(both).read);
 		expect(run.files.map((file) => file.path)).toEqual(["example.js", "frame.html", "demo.js"]);
+	});
+
+	it("leaves out what a script loads when only a page left out runs it, though the page fetches it", async () => {
+		const { resolve, read } = fromTree({
+			"site/app.js": `import "./demo.js"; import "https://esm.sh/lib@1"; fetch("data.json");`,
+			"site/demo.js": "export {}",
+			"site/sub/doc.html": `<script type="module" src="../app.js"></script>`,
+			"site/sub/data.json": "{}",
+		});
+		const outside = vi.fn(async () => false);
+		const found = await findPageFiles("site/index.html", `<script>fetch("app.js").then((r) => r.text())</script><a href="../site/sub/doc.html">Doc</a>`, resolve, read, { outside });
+		expect(found.files.map((file) => file.path)).toEqual(["app.js"]);
+		expect(found.skipped).toEqual([{ reference: "../site/sub/doc.html", reason: "cloud_outdated" }]);
+		expect(found.external).toEqual([]);
+	});
+
+	it("looks at a file the page names thousands of times once for each time", async () => {
+		const outside = vi.fn(async () => false);
+		const html = `<img src="../site/a.png">`.repeat(16000);
+		const started = performance.now();
+		const found = await findPageFiles("site/index.html", html, anything, undefined, { outside });
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(found.files).toEqual([]);
+		expect(found.skipped).toEqual([{ reference: "../site/a.png", reason: "cloud_outdated" }]);
 	});
 
 	it("serves the page from a wider root when a linked page links back to it by climbing above its folder", async () => {
