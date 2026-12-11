@@ -53,6 +53,9 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if check {
+				if width < 240 || width > 1600 {
+					return usageError{fmt.Errorf("--width must be from 240 to 1600, got %d", width)}
+				}
 				return ctx.checkRender(cmd, args[0], width, out)
 			}
 			if strings.TrimSpace(title) == "" {
