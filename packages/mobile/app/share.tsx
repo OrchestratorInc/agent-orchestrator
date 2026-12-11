@@ -8,7 +8,7 @@ import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
-import { carryShare, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
+import { carryShare, forgetSharedFiles, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
 import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
 import { ShareSheet, shareContextLoader, targetProjectId, targetSessionId, type ShareTarget } from "../lib/share/ShareSheet";
@@ -152,14 +152,15 @@ export default function ShareScreen() {
 		if (tried && !share) leave();
 	}, [tried, share, leave]);
 
-	// A send whose answer was lost is retried as the same message: same id and,
-	// for files, the same staged paths or uploads. Any change makes a new message.
-	const pending = useRef<{ draft: string; id: string; memo: ShareSendMemo } | null>(null);
-	const onSend = useCallback(async (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImages: boolean) => {
+	// A send whose answer was lost is retried as the same message: same id, the
+	// same inline images and, for files, the same staged paths or uploads. A change
+	// to the draft makes a new message; the target's context loading late does not.
+	const pending = useRef<{ draft: string; id: string; memo: ShareSendMemo; takesImages: boolean } | null>(null);
+	const onSend = useCallback(async (target: ShareTarget, text: string, files: readonly PickedSpawnAttachment[], takesImagesNow: boolean) => {
 		const sessionId = targetSessionId(target);
-		const draft = JSON.stringify([target.hostId, sessionId, text, takesImages, files.map((file) => [file.name, file.bytes, file.previewUri ?? ""])]);
-		if (pending.current?.draft !== draft) pending.current = { draft, id: clientMessageId(), memo: {} };
-		const { id, memo } = pending.current;
+		const draft = JSON.stringify([target.hostId, sessionId, text, files.map((file) => [file.name, file.bytes, file.previewUri ?? ""])]);
+		if (pending.current?.draft !== draft) pending.current = { draft, id: clientMessageId(), memo: {}, takesImages: takesImagesNow };
+		const { id, memo, takesImages } = pending.current;
 		if (isCloudHost(target.hostId)) {
 			if (!cloudOrg) throw new Error("Sign in to Orchestrator Cloud again to share into this session.");
 			const maxBytes = sessionAttachmentLimit({ shared: false, orgId: cloudOrg.id, activeOrg: cloudOrg, organizations: cloud.me?.organizations });
@@ -176,6 +177,8 @@ export default function ShareScreen() {
 			// Shared after the sheet's last look: not in this message, so a new sheet shows it.
 			const now = shareRef.current;
 			const late = now && now !== seen ? shareTail(seen, now) : null;
+			// Sent: the copies of what the sheet held are done with.
+			forgetSharedFiles(seen.files);
 			leave(() => router.replace({ pathname: "/session/[id]", params: { id: targetSessionId(target), projectId: targetProjectId(target), hostId: target.hostId } }));
 			if (late && (late.text || late.files.length)) reopenWith({ text: late.text, files: [...late.files] });
 		};
@@ -197,7 +200,11 @@ export default function ShareScreen() {
 			onSend={onSend}
 			onSent={onSent}
 			onNewTask={toNewTask}
-			onClosed={() => leave()}
+			onClosed={() => {
+				// Dropped: its copies go with it.
+				forgetSharedFiles(shareRef.current?.files ?? []);
+				leave();
+			}}
 		/>
 	);
 }

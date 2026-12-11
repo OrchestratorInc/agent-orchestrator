@@ -1,8 +1,9 @@
 import type { DashboardSession } from "../api";
 import { isArchived } from "../agentsView";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_BYTES_TOTAL, SUPPORTED_IMAGE_TYPES } from "../chat/composerImages";
 import type { ChatImage, ConversationItem } from "../chat/types";
 import type { HostedProjectRow } from "../hostedRows";
-import { MAX_SPAWN_ATTACHMENTS, type PickedSpawnAttachment } from "../spawn-attachments";
+import { appendSpawnAttachments, type PickedSpawnAttachment } from "../spawn-attachments";
 
 /**
  * A chat worker the share can go to: one the phone can message the way its chat
@@ -48,23 +49,54 @@ export function lastReplyMarkdown(items: readonly ConversationItem[]): string {
 	return "";
 }
 
-/** Images the harness can see itself; every file is also staged in the workspace. */
+function base64Bytes(data: string): number {
+	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+	return Math.floor((data.length * 3) / 4) - padding;
+}
+
+/**
+ * Images the harness can see itself, within the composer's limits: the types
+ * agents take, under 10 MB each and 25 MB together. Every file, these and the
+ * rest (a HEIC photo, a large screenshot), is also staged in the workspace.
+ */
 export function inlineImages(files: readonly ChatImage[], harnessTakesImages: boolean): ChatImage[] | undefined {
 	if (!harnessTakesImages) return undefined;
-	const images = files.filter((file) => file.mimeType.startsWith("image/"));
+	const images: ChatImage[] = [];
+	let total = 0;
+	for (const file of files) {
+		if (!SUPPORTED_IMAGE_TYPES.has(file.mimeType.trim().toLowerCase())) continue;
+		const bytes = base64Bytes(file.data);
+		if (bytes > MAX_IMAGE_BYTES || total + bytes > MAX_IMAGE_BYTES_TOTAL) continue;
+		images.push(file);
+		total += bytes;
+	}
 	return images.length ? images : undefined;
 }
 
 export type Draft = { text: string; files: readonly PickedSpawnAttachment[] };
 
-/** Adds to a draft without dropping what it holds; `left` counts files there was no room for. */
-export function addToDraft(held: Draft, added: Draft): Draft & { left: number } {
-	const room = Math.max(0, MAX_SPAWN_ATTACHMENTS - held.files.length);
-	return {
-		text: [held.text, added.text].filter(Boolean).join("\n\n"),
-		files: [...held.files, ...added.files.slice(0, room)],
-		left: Math.max(0, added.files.length - room),
-	};
+/**
+ * Adds to a draft without dropping what it holds. The new files meet New
+ * task's rules (8 files, no SVG, 50 MB each, 100 MB together, none empty);
+ * `error` says why any were left out.
+ */
+export function addToDraft(held: Draft, added: Draft): Draft & { error?: string } {
+	const files = [...held.files];
+	let error: string | undefined;
+	for (const file of added.files) {
+		if (file.bytes === 0) {
+			error ??= `${file.name} is empty.`;
+			continue;
+		}
+		const sized = (item: PickedSpawnAttachment) => ({ name: item.name, mimeType: item.mimeType, bytes: item.bytes ?? 0, data: "" });
+		const next = appendSpawnAttachments(files.map(sized), [sized(file)]);
+		if (next.error) {
+			error ??= next.error;
+			continue;
+		}
+		files.push(file);
+	}
+	return { text: [held.text, added.text].filter(Boolean).join("\n\n"), files, ...(error ? { error } : {}) };
 }
 
 /** What a later share adds to an earlier one: the route folds each new share into the last, so only the tail is new. */

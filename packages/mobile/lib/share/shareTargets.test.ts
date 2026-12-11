@@ -61,20 +61,52 @@ describe("lastReplyMarkdown", () => {
 	});
 });
 
-describe("addToDraft", () => {
-	const files = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => ({ name: `${prefix}${index}.png`, mimeType: "image/png", readData: async () => "" }));
+describe("inlineImages", () => {
+	const png = (bytes: number) => ({ mimeType: "image/png", data: "A".repeat(Math.ceil((bytes * 4) / 3)) });
 
-	it("keeps every file already held and counts the new ones with no room", () => {
+	it("inlines nothing for a harness that can't see images", () => {
+		expect(inlineImages([png(10)], false)).toBeUndefined();
+	});
+
+	it("leaves a HEIC photo and other files to the staged copy", () => {
+		const heic = { mimeType: "image/heic", data: Buffer.from("\0\0\0\x18ftypheic").toString("base64") };
+		const text = { mimeType: "text/plain", data: "aGk=" };
+		expect(inlineImages([heic, text], true)).toBeUndefined();
+		expect(inlineImages([heic, png(10)], true)).toEqual([png(10)]);
+	});
+
+	it("keeps each image under 10 MB and all of them under 25 MB", () => {
+		const big = png(12 * 1024 * 1024);
+		expect(inlineImages([big], true)).toBeUndefined();
+		const nine = png(9 * 1024 * 1024);
+		expect(inlineImages([nine, nine, nine, png(10)], true)).toEqual([nine, nine, png(10)]);
+	});
+});
+
+describe("addToDraft", () => {
+	const file = (name: string, bytes = 1, mimeType = "image/png") => ({ name, mimeType, bytes, readData: async () => "" });
+	const files = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => file(`${prefix}${index}.png`));
+
+	it("keeps every file already held and says why new ones were left out", () => {
 		const next = addToDraft({ text: "first", files: files(9, "held") }, { text: "second", files: files(1, "new") });
-		expect(next.files.map((file) => file.name)).toEqual(files(9, "held").map((file) => file.name));
-		expect(next.left).toBe(1);
+		expect(next.files.map((item) => item.name)).toEqual(files(9, "held").map((item) => item.name));
+		expect(next.error).toBe("You can attach up to 8 files.");
 		expect(next.text).toBe("first\n\nsecond");
 	});
 
 	it("adds what fits", () => {
 		const next = addToDraft({ text: "", files: files(6, "held") }, { text: "", files: files(3, "new") });
 		expect(next.files).toHaveLength(8);
-		expect(next.left).toBe(1);
+		expect(next.error).toBe("You can attach up to 8 files.");
+	});
+
+	it("holds shared files to New task's rules", () => {
+		const shared = [file("logo.svg", 10, "image/svg+xml"), file("empty.txt", 0, "text/plain"), file("video.mov", 60 * 1024 * 1024, "video/quicktime"), file("ok.png")];
+		const next = addToDraft({ text: "", files: [] }, { text: "", files: shared });
+		expect(next.files.map((item) => item.name)).toEqual(["ok.png"]);
+		expect(next.error).toBe("logo.svg is not a supported attachment type.");
+		expect(addToDraft({ text: "", files: [] }, { text: "", files: [shared[2]] }).error).toBe("video.mov must be under 50 MB.");
+		expect(addToDraft({ text: "", files: [] }, { text: "", files: [shared[1]] }).error).toBe("empty.txt is empty.");
 	});
 });
 

@@ -27,4 +27,13 @@ describe("sendShare", () => {
 		await sendShare({} as never, { sessionId: "s1", text: "", files: [{ name: "a.png", mimeType: "image/png", readData: async () => jpeg }], takesImages: false, clientMessageId: "m2" });
 		expect(api.stage).toHaveBeenCalledWith({}, "s1", [{ mimeType: "image/jpeg", data: jpeg }]);
 	});
+
+	it("stages a HEIC photo for an image-reading worker without sending it inline", async () => {
+		api.stage.mockClear();
+		api.send.mockClear();
+		const heic = Buffer.from("\0\0\0\x18ftypheic").toString("base64");
+		await sendShare({} as never, { sessionId: "s1", text: "see", files: [{ name: "IMG_1.heic", mimeType: "image/heic", readData: async () => heic }], takesImages: true, clientMessageId: "m3" });
+		expect(api.stage).toHaveBeenCalledWith({}, "s1", [{ mimeType: "image/heic", data: heic }]);
+		expect(api.send.mock.calls[0]?.[2]).not.toHaveProperty("attachments");
+	});
 });

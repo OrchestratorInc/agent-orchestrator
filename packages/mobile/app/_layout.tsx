@@ -16,6 +16,7 @@ import { KeyboardResumeResync } from "../lib/KeyboardResumeResync";
 import { OnboardingGate } from "../lib/OnboardingGate";
 import { RouteRestorer } from "../lib/RouteRestorer";
 import { startReviewPersistence } from "../lib/files/reviewPersistence";
+import { sweepSharedFiles } from "../lib/incomingShare";
 import { TelemetryManager } from "../lib/TelemetryManager";
 import { rootTouchStart } from "../lib/touchOutside";
 import { PushManager } from "../lib/PushManager";
@@ -169,6 +170,11 @@ export default function RootLayout() {
 function Shell() {
 	// Unsent review comments survive the phone closing the app (see reviewPersistence).
 	useEffect(() => { void startReviewPersistence(); }, []);
+	// Copies of shared files an earlier run never sent, cleared once launch has settled.
+	useEffect(() => {
+		const timer = setTimeout(sweepSharedFiles, 3000);
+		return () => clearTimeout(timer);
+	}, []);
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const navigationTheme = useMemo(

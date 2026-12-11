@@ -83,7 +83,6 @@ const REPLY_FROST_TAIL = BAR_SEAM;
  */
 const REPLY_FROST_STOPS: readonly FrostStop[] = [[0, 0.96], [0.3, 0.7], [0.6, 0.3], [0.85, 0.08], [1, 0]];
 const THUMB = 64;
-const TOO_MANY = `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`;
 
 /**
  * Share to: the Workers board in a sheet. Orchestrators sit in the strip with
@@ -108,11 +107,16 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 	const [query, setQuery] = useState("");
 	const [picked, setPicked] = useState<ShareTarget | null>(null);
 	const [composing, setComposing] = useState(false);
-	const [text, setText] = useState(share.text);
-	const [files, setFiles] = useState<readonly PickedSpawnAttachment[]>(share.files);
+	// What was shared, held to New task's attachment rules.
+	const [opening] = useState(() => addToDraft({ text: "", files: [] }, share));
+	const [text, setText] = useState(opening.text);
+	const [files, setFiles] = useState<readonly PickedSpawnAttachment[]>(opening.files);
+	// The draft's files now, for a pick that returns after a share joined them.
+	const filesNow = useRef(files);
+	filesNow.current = files;
 	const [context, setContext] = useState<{ key: string; lastReply: string; takesImages: boolean } | null>(null);
 	const [sending, setSending] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(opening.error ?? null);
 	// The header's own height: the reply, preview and composer start under it.
 	const [headerH, setHeaderH] = useState(64);
 	const inputRef = useRef<TextInput>(null);
@@ -148,7 +152,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		const next = addToDraft({ text, files }, added);
 		setText(next.text);
 		setFiles(next.files);
-		if (next.left) setError(TOO_MANY);
+		if (next.error) setError(next.error);
 	}, [share, text, files]);
 
 	useEffect(() => {
@@ -241,7 +245,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			const next = addToDraft({ text, files }, waiting);
 			setText(next.text);
 			setFiles(next.files);
-			setError(next.left ? TOO_MANY : null);
+			setError(next.error ?? null);
 		}
 		returnToList();
 	}, [sending, releaseArrived, text, files, returnToList]);
@@ -279,9 +283,10 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 			return;
 		}
 		// Sent, and something else was shared meanwhile: it is the new draft, back on the list.
-		setText(waiting.text);
-		setFiles(waiting.files.slice(0, MAX_SPAWN_ATTACHMENTS));
-		setError(waiting.files.length > MAX_SPAWN_ATTACHMENTS ? TOO_MANY : null);
+		const next = addToDraft({ text: "", files: [] }, waiting);
+		setText(next.text);
+		setFiles(next.files);
+		setError(next.error ?? null);
 		setSending(false);
 		returnToList();
 	}, [picked, sending, text, files, context, onSend, onSent, releaseArrived, returnToList]);
@@ -301,8 +306,10 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 				preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
 			});
 			if (result.canceled) return;
-			const added = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, new File(asset.uri)));
-			setFiles((held) => [...held, ...added].slice(0, MAX_SPAWN_ATTACHMENTS));
+			const photos = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, new File(asset.uri)));
+			const next = addToDraft({ text: "", files: filesNow.current }, { text: "", files: photos });
+			setFiles(next.files);
+			if (next.error) setError(next.error);
 		} catch (cause) {
 			setError(userFacingError(cause, "Couldn't open your photo library."));
 		}

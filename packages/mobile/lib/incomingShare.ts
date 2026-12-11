@@ -1,4 +1,6 @@
+import * as Application from "expo-application";
 import { Directory, File, Paths } from "expo-file-system";
+import { Platform } from "react-native";
 import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload, type SharePayload } from "expo-sharing";
 import { shareWaiting } from "./shareLink";
 import { MAX_FILE_BYTES, type PickedSpawnAttachment } from "./spawn-attachments";
@@ -48,8 +50,12 @@ export function sharedTask(payloads: readonly ResolvedSharePayload[], keep: (pay
 	return { text: text.join("\n\n"), files };
 }
 
+const KEPT_FOLDER = "shared-into-task";
+// Copies made by this run of the app are newer than this; older ones are left over.
+const startedAt = Date.now();
+
 function keptFolder(): Directory {
-	const folder = new Directory(Paths.cache, "shared-into-task");
+	const folder = new Directory(Paths.cache, KEPT_FOLDER);
 	folder.create({ intermediates: true, idempotent: true });
 	const now = Date.now();
 	for (const entry of folder.list()) {
@@ -70,8 +76,8 @@ function keepSharedFile(folder: () => Directory) {
 	return (payload: ResolvedSharePayload, name: string, mimeType: string): SharedFile => {
 		try {
 			const source = new File(payload.contentUri ?? payload.value);
-			// A provider with no size reports 0: the copy the share made says how big it is.
-			const bytes = payload.contentSize || source.size;
+			// A provider can report no size or the wrong one: the copy the share made says how big it is.
+			const bytes = Math.max(payload.contentSize ?? 0, source.size ?? 0);
 			if (bytes > MAX_FILE_BYTES || bytes === 0) return { name, mimeType, bytes };
 			const kept = new File(folder(), `${Date.now()}-${keptCount++}-${name.replace(/[^\w.-]+/g, "_")}`);
 			source.copySync(kept);
@@ -101,6 +107,80 @@ export function unresolvedPayloads(payloads: readonly SharePayload[]): ResolvedS
 			contentMimeType: payload.mimeType,
 		} as ResolvedSharePayload];
 	});
+}
+
+/**
+ * Deletes the copies of these shared files, once they are sent or the share is
+ * dropped. Files from elsewhere (a photo picked in the sheet) are left alone.
+ */
+export function forgetSharedFiles(files: readonly { previewUri?: string }[]): void {
+	const folder = new Directory(Paths.cache, KEPT_FOLDER).uri.replace(/\/?$/, "/");
+	for (const file of files) {
+		if (!file.previewUri?.startsWith(folder)) continue;
+		try {
+			const kept = new File(file.previewUri);
+			if (kept.exists) kept.delete();
+		} catch {
+			// Already gone.
+		}
+	}
+}
+
+/** At launch: deletes the copies an earlier run left, from a share it never sent or dropped. */
+export function sweepSharedFiles(): void {
+	try {
+		const folder = new Directory(Paths.cache, KEPT_FOLDER);
+		if (!folder.exists) return;
+		for (const entry of folder.list()) {
+			if (entry instanceof File && keptAt(entry) < startedAt) entry.delete();
+		}
+	} catch {
+		// The next share sweeps again.
+	}
+}
+
+function normalPath(path: string): string {
+	const parts: string[] = [];
+	for (const part of path.split("/")) {
+		if (!part || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	return `/${parts.join("/")}`;
+}
+
+/**
+ * Whether a shared Android URI points back into the app itself: any file
+ * outside shared storage (our private data dir, /proc/self tricks), or a
+ * content URI served by one of our own providers. Another app can send these
+ * to make us copy our private files into a draft.
+ */
+export function reachesIntoApp(value: string, appId: string | null): boolean {
+	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1]?.toLowerCase();
+	if (scheme === "file") {
+		let path: string;
+		try {
+			path = decodeURIComponent(value.replace(/^file:(?:\/\/[^/]*)?/i, "").split(/[?#]/)[0]);
+		} catch {
+			return true;
+		}
+		return !/^\/(?:storage|sdcard|mnt\/sdcard)\//.test(normalPath(path));
+	}
+	if (scheme === "content") {
+		const authority = /^content:\/\/(?:\d+@)?([^/?#]*)/i.exec(value)?.[1]?.toLowerCase() ?? "";
+		const own = appId?.toLowerCase();
+		return Boolean(own && (authority === own || authority.startsWith(`${own}.`)));
+	}
+	return false;
+}
+
+function allowedPayload(payload: { value: string }): boolean {
+	return Platform.OS !== "android" || !reachesIntoApp(payload.value, Application.applicationId);
+}
+
+/** Whether a share holds anything but text and links, which need no reading. */
+function holdsFiles(payloads: readonly SharePayload[]): boolean {
+	return payloads.some((payload) => (payload.shareType !== "text" && payload.shareType !== "url") || /^(?:content|file):/i.test(payload.value));
 }
 
 let taking = false;
@@ -161,10 +241,16 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	taking = true;
 	const read = JSON.stringify(raw);
 	try {
-		// A link that can't be fetched fails the whole read; its text still goes in.
-		const payloads = await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(raw));
+		const allowed = raw.filter(allowedPayload);
+		// Text and links go in as written: resolving fetches every link, which can
+		// spend a one-time link and shows the phone's address. A link that can't
+		// be fetched beside a file fails the whole read; its text still goes in.
+		const payloads = holdsFiles(allowed)
+			? (await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(allowed))).filter(allowedPayload)
+			: unresolvedPayloads(allowed);
 		let folder: Directory | undefined;
-		return sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
+		const share = sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
+		return share.text || share.files.length ? share : null;
 	} finally {
 		// Clearing empties whatever is shared now, so a share that arrived during
 		// this read is kept for the next one instead.

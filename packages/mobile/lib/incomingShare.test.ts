@@ -12,25 +12,33 @@ vi.mock("expo-sharing", () => ({
 	getResolvedSharedPayloadsAsync: sharing.resolve,
 	clearSharedPayloads: sharing.clear,
 }));
+const files = vi.hoisted(() => ({ stored: [] as string[], deleted: [] as string[] }));
+const platform = vi.hoisted(() => ({ OS: "ios" }));
+vi.mock("react-native", () => ({ Platform: platform }));
+vi.mock("expo-application", () => ({ applicationId: "com.example.ao" }));
 vi.mock("expo-file-system", () => {
-	class Directory {
-		uri = "file:///cache/shared-into-task";
-		create() {}
-		list() { return []; }
-	}
 	class File {
 		uri: string;
 		constructor(...parts: Array<string | { uri: string }>) {
 			this.uri = parts.map((part) => typeof part === "string" ? part : part.uri).join("/");
 		}
+		get name() { return this.uri.split("/").pop() ?? ""; }
 		get size() { return 3; }
+		get exists() { return !files.deleted.includes(this.uri); }
+		delete() { files.deleted.push(this.uri); }
 		copySync() {}
 		base64() { return Promise.resolve("AAAA"); }
+	}
+	class Directory {
+		uri = "file:///cache/shared-into-task";
+		exists = true;
+		create() {}
+		list() { return files.stored.map((name) => new File(this, name)); }
 	}
 	return { Directory, File, Paths: { cache: { uri: "file:///cache" } } };
 });
 
-import { carryShare, keptAt, sharedTask, takeCarriedShare, takeIncomingShare, type SharedFile } from "./incomingShare";
+import { carryShare, forgetSharedFiles, keptAt, reachesIntoApp, sharedTask, sweepSharedFiles, takeCarriedShare, takeIncomingShare, type SharedFile } from "./incomingShare";
 import { isShareLink, onShareWaiting } from "./shareLink";
 
 const image = (name: string | null, uri = `file:///share/${name}`): ResolvedSharePayload => ({
@@ -90,10 +98,13 @@ describe("takeIncomingShare", () => {
 		expect(sharing.clear).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a shared link's text when the link can't be fetched, and clears the share", async () => {
-		sharing.payloads = [{ value: "https://example.com/down", shareType: "url", mimeType: "text/plain" } as ResolvedSharePayload];
-		sharing.resolve.mockRejectedValue(new Error("Failed to resolve shared data"));
-		await expect(takeIncomingShare()).resolves.toEqual({ text: "https://example.com/down", files: [] });
+	it("takes shared text and links as written, without fetching the links", async () => {
+		sharing.payloads = [
+			{ value: "https://example.com/magic?token=1", shareType: "url", mimeType: "text/plain" } as ResolvedSharePayload,
+			{ value: "sign in with this", shareType: "text", mimeType: "text/plain" } as ResolvedSharePayload,
+		];
+		await expect(takeIncomingShare()).resolves.toEqual({ text: "https://example.com/magic?token=1\n\nsign in with this", files: [] });
+		expect(sharing.resolve).not.toHaveBeenCalled();
 		expect(sharing.clear).toHaveBeenCalledTimes(1);
 	});
 
@@ -107,6 +118,25 @@ describe("takeIncomingShare", () => {
 		expect(share?.text).toBe("https://example.com/down");
 		expect(share?.files.map((file) => file.mimeType)).toEqual(["image/png"]);
 		await expect(share?.files[0]?.readData()).resolves.toBe("AAAA");
+	});
+
+	it("drops what points back into the app on Android, and reads nothing if that was all", async () => {
+		platform.OS = "android";
+		try {
+			const own = { value: "file:///data/user/0/com.example.ao/files/secrets.json", shareType: "file", mimeType: "application/json" } as ResolvedSharePayload;
+			const photo = { ...image("Photo.png", "content://media/external/images/1"), contentUri: "file:///cache/share/Photo.png" };
+			sharing.payloads = [own, photo];
+			sharing.resolve.mockResolvedValue([{ ...own, contentUri: "file:///cache/share/secrets.json", originalName: "secrets.json" }, photo]);
+			const share = await takeIncomingShare();
+			expect(share?.files.map((file) => file.name)).toEqual(["Photo.png"]);
+
+			sharing.payloads = [own];
+			sharing.resolve.mockClear();
+			await expect(takeIncomingShare()).resolves.toBeNull();
+			expect(sharing.resolve).not.toHaveBeenCalled();
+		} finally {
+			platform.OS = "ios";
+		}
 	});
 
 	it("leaves a share that arrived during the read for the next one, and says one is waiting", async () => {
@@ -182,5 +212,49 @@ describe("share claims", () => {
 		expect(shareSheetOpen()).toBe(true);
 		releaseSheet();
 		expect(shareSheetOpen()).toBe(false);
+	});
+});
+
+describe("reachesIntoApp", () => {
+	const app = "com.example.ao";
+	it("refuses our own files and providers", () => {
+		for (const uri of [
+			"file:///data/user/0/com.example.ao/shared_prefs/auth.xml",
+			"file:///data/data/com.example.ao/databases/ao.db",
+			"file:///storage/emulated/0/../../../data/user/0/com.example.ao/files/x",
+			"file:///proc/self/root/data/user/0/com.example.ao/files/x",
+			"file:///storage%2F..%2F..%2Fdata/user/0/com.example.ao/files/x",
+			"content://com.example.ao.SharingFileProvider/files/x",
+			"content://10@com.example.ao.FileSystemFileProvider/cache/x",
+			"CONTENT://COM.EXAMPLE.AO/x",
+		]) expect(reachesIntoApp(uri, app), uri).toBe(true);
+	});
+	it("takes shared storage and other apps' providers", () => {
+		for (const uri of [
+			"file:///storage/emulated/0/Download/report.pdf",
+			"file:///sdcard/DCIM/photo.jpg",
+			"content://media/external/images/media/12",
+			"content://10@media/external/images/media/12",
+			"content://com.example.aothers.provider/x",
+			"https://example.com/a",
+			"plain text",
+		]) expect(reachesIntoApp(uri, app), uri).toBe(false);
+	});
+});
+
+describe("kept copies", () => {
+	beforeEach(() => {
+		files.stored = [];
+		files.deleted = [];
+	});
+	it("deletes the copies of a sent or dropped share, and leaves other files alone", () => {
+		forgetSharedFiles([{ previewUri: "file:///cache/shared-into-task/1-0-a.png" }, { previewUri: "file:///cache/ImagePicker/b.jpg" }, {}]);
+		expect(files.deleted).toEqual(["file:///cache/shared-into-task/1-0-a.png"]);
+	});
+	it("sweeps the copies an earlier run left, not this run's", () => {
+		const now = Date.now();
+		files.stored = ["1000-0-old.png", `${now + 1000}-1-new.png`];
+		sweepSharedFiles();
+		expect(files.deleted).toEqual(["file:///cache/shared-into-task/1000-0-old.png"]);
 	});
 });
