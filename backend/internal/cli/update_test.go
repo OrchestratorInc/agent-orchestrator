@@ -35,19 +35,36 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 	}
 	hostAO := filepath.Join(current, "resources", "daemon", "ao")
 
+	service := filepath.Join(home, ".config", "systemd", "user", "ao-self-hosted.service")
+	if runtime.GOOS == "darwin" {
+		service = filepath.Join(home, "Library", "LaunchAgents", "dev.aoagents.self-hosted.plist")
+	}
+
 	for _, tc := range []struct {
 		name, exe, version string
+		selfHosted         bool
 		want               []string
 		wantErr            string
 	}{
-		{"stable", hostAO, "0.15.20", []string{"-c", updateScript, "ao-update", installScriptURL}, ""},
-		{"nightly", hostAO, "0.15.20-nightly.202612110641", []string{"-c", updateScript, "ao-update", installScriptURL, "--nightly"}, ""},
-		{"app", appAO, "0.15.20", nil, "update the app"},
+		{"stable", hostAO, "0.15.20", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh"}, ""},
+		{"nightly", hostAO, "0.15.20-nightly.202612110641", false, []string{"-c", updateScript, "ao-update", installScriptURL, "sh", "--nightly"}, ""},
+		{"app", appAO, "0.15.20", false, nil, "update the app"},
+		{"self-hosted", hostAO, "0.15.20", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade"}, ""},
+		{"self-hosted nightly", hostAO, "0.15.20-nightly.202612110641", true, []string{"-c", updateScript, "ao-update", selfHostedScriptURL, "bash", "--upgrade", "--nightly"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := Version
 			Version = tc.version
 			t.Cleanup(func() { Version = old })
+			if tc.selfHosted {
+				if err := os.MkdirAll(filepath.Dir(service), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(service, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(service) })
+			}
 			var got []string
 			err := executeWithDeps(Deps{
 				Out:        io.Discard,

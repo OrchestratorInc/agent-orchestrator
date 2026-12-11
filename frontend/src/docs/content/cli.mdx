@@ -152,7 +152,7 @@ Updates an `ao` that was installed without the desktop app, on macOS or Linux:
 ao update
 ```
 
-It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. The previous release stays in `~/.ao/host/releases`. A running daemon keeps its version until you restart it; the installer prints how. An `ao` that comes with the desktop app updates with the app, so there `ao update` changes nothing and tells you to update the app.
+It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. The previous release stays in `~/.ao/host/releases`. A running daemon keeps its version until you restart it; the installer prints how. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` changes nothing and tells you to update the app.
 
 ### `ao setup`
 
