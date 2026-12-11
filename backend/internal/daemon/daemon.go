@@ -1686,23 +1686,6 @@ func Run(buildVersion string) (retErr error) {
 		defer sentryobs.RecoverBackground()
 		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
 	}()
-	go func() {
-		defer sentryobs.RecoverBackground()
-		for {
-			err := adoptHostInstall(ctx, buildVersion, cfg.DataDir)
-			if !errors.Is(err, datadirlock.ErrLocked) {
-				if err != nil {
-					log.Warn("make the app's ao the ao command", "err", err)
-				}
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(30 * time.Second):
-			}
-		}
-	}()
 
 	if usagePipeline != nil {
 		usageDone = usagePipeline.Start(ctx)

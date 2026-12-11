@@ -30,6 +30,7 @@ ao
 ├── status                        Show daemon health
 ├── serve                         Run the daemon without the desktop app
 ├── service                       install, status, uninstall (keep serve running)
+├── update                        Update a CLI-only install to the newest release
 ├── setup                         Set up the daemon, agent, GitHub and project in one command
 ├── doctor                        Check the local Orchestrator environment
 ├── agent ls                      List built-in agent adapters and readiness
@@ -143,17 +144,15 @@ The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN
 
 `install` accepts `--port`, `--no-wait`, `--timeout`, and `--json`; `status` and `uninstall` accept `--json`. On Linux, a user service starts when you log in and stops when you log out unless lingering is on; `install` and `status` report it (`"linger"` in `--json`) with the command to turn it on, `loginctl enable-linger <user>`. On a headless server, turn it on so the service runs from boot. `journalctl --user -u agent-orchestrator-serve` shows early `ao serve` failures for the default service; for a custom `AO_DATA_DIR` or `AO_RUN_FILE`, use the name `ao service status` prints.
 
-### `ao self-install`
+### `ao update`
 
-Installs a downloaded headless package (`ao-host-<os>-<arch>.tar.gz`) on macOS or Linux, with no `sudo`:
+Updates an `ao` that was installed without the desktop app, on macOS or Linux:
 
 ```bash
-ao self-install ao-host-linux-x64.tar.gz --sha256 <hex>
+ao update
 ```
 
-It refuses a package whose SHA-256 differs from `--sha256`, that holds anything outside `resources/` or a link that points out of it, whose `ao`, `ao-mcp`, `ao-chat-host`, Node, or tmux does not run on this machine, or that is older than the installed one (pass `--allow-downgrade` to install it anyway). It also refuses to run while another install holds `~/.ao/host/.install.lock`. It then unpacks the package as a new release in `~/.ao/host/releases`, switches `~/.ao/host/current` to it, and writes `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), a small script that runs `~/.ao/host/current/resources/daemon/ao`. An `ao` there that an Orchestrator installer did not write is left unchanged. If writing it fails, `current` goes back to the previous release. Older releases are removed, except the previous one, any a running program (the daemon, a chat host, Node, tmux) still uses, and any that an `ao service` or self-hosted service names. When it cannot list the running programs, it keeps them all. A running daemon keeps its version until you restart it.
-
-One install owns the `ao` command, recorded in `~/.ao/install.json`. When the Orchestrator app owns it, `ao self-install` installs nothing and points an `ao` script an Orchestrator installer wrote at the app's `ao`, which follows the app's version; any other `ao` there is left unchanged. When the package is newer than the installed app, it says so and tells you to update the app. On macOS, `ao self-install` finds an installed app by itself. On Linux, the app owns `ao` once it has started. When a released macOS or Linux app that uses the default data directory (`~/.ao/data`) starts after a headless package was installed, it takes over: it points the scripts an Orchestrator installer wrote at its own `ao` and removes the headless releases that no running program, service, or recorded launcher uses, or none when it cannot list the running programs. A link of yours at `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`) that points into one specific headless release is left unchanged and keeps that release; a link to `~/.ao/host/current/resources/daemon/ao` counts as the installer's and is pointed at the app. An AppImage, a development build, and an app run from a disk image or a translocated copy do not take over; the headless package keeps the `ao` command.
+It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. The previous release stays in `~/.ao/host/releases`. A running daemon keeps its version until you restart it; the installer prints how. An `ao` that comes with the desktop app updates with the app, so there `ao update` changes nothing and tells you to update the app.
 
 ### `ao setup`
 

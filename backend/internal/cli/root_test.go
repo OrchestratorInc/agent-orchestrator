@@ -219,7 +219,6 @@ func TestTelemetryMetaClassifiesRegisteredCommandPaths(t *testing.T) {
 		"ao help":                    {},
 		"ao mcp":                     {},
 		"ao pty-host":                {},
-		"ao self-install":            {},
 		"ao start":                   {},
 		"ao unreal-provider":         {},
 	}
