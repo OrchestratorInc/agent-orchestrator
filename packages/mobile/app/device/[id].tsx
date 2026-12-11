@@ -589,7 +589,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	restingMascot: { width: SCREEN_MASCOT, height: SCREEN_MASCOT * MASCOT_ASPECT },
 	startRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 },
 	startInfo: { padding: space.xs },
-	phoneProblem: { ...type.footnote, color: t.textSecondary, textAlign: "center", paddingHorizontal: space.xl },
+	// On the black cover in either theme, as text over video is (ArtifactMedia).
+	phoneProblem: { ...type.footnote, color: "rgba(255,255,255,0.85)", textAlign: "center", paddingHorizontal: space.xl },
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.md, paddingHorizontal: space.xxxl, backgroundColor: t.bgBase },
 	dimmed: { opacity: 0.5 },
