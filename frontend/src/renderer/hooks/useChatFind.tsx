@@ -339,7 +339,8 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 		const surface = root.current?.closest("[data-chat-find-scope]") ?? root.current;
 		if (!surface) return;
 		const escape = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && !event.isComposing && !composing && !isFindModalOpen()) { event.preventDefault(); event.stopPropagation(); close(); }
+			if (event.key !== "Escape" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+			if (!event.isComposing && !composing && !isFindModalOpen()) { event.preventDefault(); event.stopPropagation(); close(); }
 		};
 		surface.addEventListener("keydown", escape as EventListener, true);
 		return () => surface.removeEventListener("keydown", escape as EventListener, true);
