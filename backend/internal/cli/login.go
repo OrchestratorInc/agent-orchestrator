@@ -67,8 +67,8 @@ type cliLogin struct {
 }
 
 var (
-	errNotSignedIn   = errors.New("not signed in; run `ao login`")
-	errSignInExpired = errors.New("your sign-in expired; run `ao login`")
+	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
+	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
 )
 
 // errTunnelNotReady means the wait ran out before the daemon reported an

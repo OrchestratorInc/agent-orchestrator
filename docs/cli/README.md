@@ -289,6 +289,14 @@ this grant is read, and session.send needs operate
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
 
+A failed command prints its error on stderr. When the error is a mistyped
+command, subcommand or flag, `Did you mean this?` follows with the closest
+names, and when the next step is known a last `hint:` line names the command to
+run: `ao start` when the daemon is down, `ao login` when not signed in,
+`ao session ls` or `ao project ls` for an unknown id, `ao whoami` for a refused
+grant. A mistyped subcommand (`ao session lst`) is wrong usage and exits `2`,
+as `ao task strat` does, instead of printing help.
+
 `ao task start`, `status` and `wait` print a refused call or a bad token as a
 failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
 `SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
