@@ -19,6 +19,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	type CSSProperties,
 	type ReactNode,
 	type RefObject,
@@ -39,7 +40,7 @@ import { useSplitPanesEnabled } from "../lib/split-panes";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
 import { SessionPane } from "./SessionPane";
-import { registerSessionPaneTarget } from "../lib/session-pane-target";
+import { notifySessionPaneFocus, registerSessionPaneTarget } from "../lib/session-pane-target";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { PANE_HEADER_PX, SplitDivider, SplitGroupTab, SplitJunction, SplitPaneHeader, SplitPaneTerminal, findJunctions, type SplitGroupMember } from "./SplitView";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
@@ -101,7 +102,7 @@ import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import type { WorkspaceSession } from "../types/workspace";
-import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
+import { parseChatDraftBoundaryKinds, type ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
@@ -155,7 +156,7 @@ import { SESSION_WORKSPACE_ID } from "../hooks/useHeldSession";
 import { canResumeAgent, resumeAgentOnOpen, resumeMayRecover, resumeOpenElsewhere } from "../hooks/useCanResumeAgent";
 import { trackImportFirstOpen, useImportedAgentBlock } from "../lib/session-import";
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
-import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
+import { conversationQueryKey } from "../hooks/useConversation";
 import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -187,6 +188,7 @@ import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
+import { useChatViewLease } from "../hooks/useChatViewLease";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
@@ -200,6 +202,8 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	getChatDraftBoundaries,
+	subscribeChatDraftBoundaries,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -507,8 +511,6 @@ function cloudStartupStage(observedState: string | undefined, workerConnected: b
 
 /** How often the startup screen reads the session's events while their stream is down or still opening. */
 const STARTUP_EVENTS_POLL_MS = 2_000;
-
-const CHAT_VIEW_LEASE_MS = 30_000;
 
 /**
  * The furthest startup step a session's events confirm, with when it was
@@ -827,24 +829,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
-	useBlocker({
-		disabled: chatDraftBoundaries.length === 0,
-		enableBeforeUnload: chatDraftBoundaries.length > 0,
-		shouldBlockFn: async () => {
-			const decision = await confirmUnsafeDraftLeave();
-			if (decision.kind === "cancelled") {
-				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
-				return true;
-			}
-			if (decision.kind === "confirmed") {
-				// Route navigation is the boundary itself, so confirmed in-flight file
-				// work can be invalidated now. Interface switches defer this until the
-				// exact durable transition reports completed.
-				discardCapturedPendingFileAttachments(decision.pendingAttachments);
-			}
-			return false;
-		},
-	});
 	useEffect(
 		() => () => aoBridge.app.setChatDraftRisk?.([]),
 		[sessionId],
@@ -1469,6 +1453,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => new Set(groupedKeysSignature ? groupedKeysSignature.split("\n") : []),
 		[groupedKeysSignature],
 	);
+	// Other sessions' chats mounted in this view's splits keep their own draft
+	// risks; quitting asks about them as it does about this session's.
+	const paneDraftSignature = useSyncExternalStore(subscribeChatDraftBoundaries, () =>
+		[...groupedKeySet].flatMap((key) => {
+			const id = sessionPaneId(key);
+			return id ? getChatDraftBoundaries(id) : [];
+		}).join(","),
+	);
+	const quitDraftBoundaries = useMemo<readonly ChatDraftBoundaryKind[]>(
+		() => (paneDraftSignature
+			? (parseChatDraftBoundaryKinds([...chatDraftBoundaries, ...paneDraftSignature.split(",")]) ?? chatDraftBoundaries)
+			: chatDraftBoundaries),
+		[chatDraftBoundaries, paneDraftSignature],
+	);
 	// The tab the selection points at. A grouped tab shows its whole group,
 	// with its own pane focused.
 	const selectedTabKey = activePRUrl
@@ -1836,12 +1834,32 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Quitting, closing the window or reloading goes through the main process,
 	// which asks before it lets a renderer with unsafe state go.
 	const draftRisks = useMemo<readonly ChatDraftBoundaryKind[]>(
-		() => (cloudDirtyPaths.length > 0 ? [...chatDraftBoundaries, "unsaved-files"] : chatDraftBoundaries),
-		[chatDraftBoundaries, cloudDirtyPaths.length],
+		() => (cloudDirtyPaths.length > 0 ? [...quitDraftBoundaries, "unsaved-files"] : quitDraftBoundaries),
+		[quitDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
 		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
 	}, [draftRisks, t]);
+	// Leaving this session for another page asks about its own draft, as
+	// before; a reload or quit asks about every chat mounted here.
+	useBlocker({
+		disabled: quitDraftBoundaries.length === 0,
+		enableBeforeUnload: quitDraftBoundaries.length > 0,
+		shouldBlockFn: async () => {
+			const decision = await confirmUnsafeDraftLeave();
+			if (decision.kind === "cancelled") {
+				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
+				return true;
+			}
+			if (decision.kind === "confirmed") {
+				// Route navigation is the boundary itself, so confirmed in-flight file
+				// work can be invalidated now. Interface switches defer this until the
+				// exact durable transition reports completed.
+				discardCapturedPendingFileAttachments(decision.pendingAttachments);
+			}
+			return false;
+		},
+	});
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
 	const askAboutDirtyFiles = useCallback((intent: "leave" | "quit") => new Promise<boolean>((resolve) => {
@@ -2394,11 +2412,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			paneFocusRequestRef.current = null;
 		};
 	}, []);
-	// Puts the caret in a pane's composer or terminal once it is on screen.
+	// Puts the caret in a pane's composer or terminal once it is on screen. A
+	// pane still loading its conversation shows only a loader, so the request
+	// waits for the input until a press elsewhere replaces it (or a minute passes).
 	const focusPaneInput = useCallback((key: string) => {
 		const request = { key };
 		paneFocusRequestRef.current = request;
-		let frames = 0;
+		const deadline = performance.now() + 60_000;
 		const attempt = () => {
 			if (paneFocusRequestRef.current !== request) return;
 			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
@@ -2406,7 +2426,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (input) {
 				paneFocusRequestRef.current = null;
 				input.focus({ preventScroll: true });
-			} else if (++frames < 60) requestAnimationFrame(attempt);
+			} else if (performance.now() < deadline) requestAnimationFrame(attempt);
+			else paneFocusRequestRef.current = null;
 		};
 		requestAnimationFrame(attempt);
 	}, []);
@@ -2605,6 +2626,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	};
 	const focusedPaneKeyRef = useRef(focusedPaneKey);
 	focusedPaneKeyRef.current = focusedPaneKey;
+	// Menu items that stand down while another session's pane has focus follow it.
+	useEffect(() => notifySessionPaneFocus(), [focusedPaneKey]);
 	const closePane = useCallback((key: string) => void closePaneRef.current(key).catch(() => undefined), []);
 	const closeFocusedPane = useCallback(() => void closePaneRef.current(focusedPaneKeyRef.current).catch(() => undefined), []);
 
@@ -3043,63 +3066,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => (groupWorkspaceTabs.length ? [...workspaceTabs, ...groupWorkspaceTabs] : workspaceTabs),
 		[groupWorkspaceTabs, workspaceTabs],
 	);
-	useEffect(() => {
-		if (!chatViewActive) return;
-		const viewId = crypto.randomUUID();
-		let left = false;
-		let refreshed = false;
-		let renewedAt = Date.now();
-		let pending = Promise.resolve();
-		const setViewActive = async (active: boolean) => {
-			try {
-				const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/chat-view", {
-					params: { path: { sessionId } },
-					body: { viewId, active },
-				});
-				if (error) throw error;
-				if (active) renewedAt = Date.now();
-				// Remote conversations already refresh every two seconds. A ready or
-				// working chat hears every change through events, so only a chat still
-				// waking or stopped is refreshed here; refreshing a settled one reloaded
-				// every page it had on each return.
-				if (active && !left && !refreshed && !hostId) {
-					refreshed = true;
-					if (!conversationSettled(queryClient, sessionId)) {
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-					}
-				}
-			} finally {
-				// Release a late registration too; leaving must not wait on wake.
-				if (active && left) void setViewActive(false).catch(() => {});
-			}
-		};
-		const renewView = () => {
-			pending = pending.catch(() => {}).then(() => {
-				return left ? undefined : setViewActive(true);
-			});
-			return pending;
-		};
-		const refreshAfterWakeError = () => {
-			if (left || hostId) return;
-			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-		};
-		const leaseLapsed = () => Date.now() - renewedAt > CHAT_VIEW_LEASE_MS;
-		void renewView().catch(refreshAfterWakeError);
-		const renewal = window.setInterval(() => {
-			if (document.hidden && leaseLapsed()) return;
-			void renewView().catch(refreshAfterWakeError);
-		}, 10_000);
-		const renewOnReturn = () => {
-			if (!document.hidden && leaseLapsed()) void renewView().catch(refreshAfterWakeError);
-		};
-		document.addEventListener("visibilitychange", renewOnReturn);
-		return () => {
-			left = true;
-			window.clearInterval(renewal);
-			document.removeEventListener("visibilitychange", renewOnReturn);
-			void setViewActive(false).catch(() => {});
-		};
-	}, [chatViewActive, hostId, queryClient, sessionId]);
+	useChatViewLease(sessionId, hostId, chatViewActive);
 	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
 	// terminal's where its control plane can switch the session's agent.
 	const agentWorking = chatDraftBoundaries.length > 0 || session?.isTerminated === true ||
@@ -4615,7 +4582,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					for (const path of request.paths) setCenterFileDirty(path, false);
 					// The main process must not ask again about files the person chose to drop.
 					cloudDirtyPathsRef.current = [];
-					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(quitDraftBoundaries, chatDraftDialogCopy(quitDraftBoundaries));
 					request.resolve(true);
 				}}
 				onSave={async () => {
@@ -4635,7 +4602,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						finishCloseCenterFile(request.path);
 					} else {
 						cloudDirtyPathsRef.current = [];
-						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(quitDraftBoundaries, chatDraftDialogCopy(quitDraftBoundaries));
 						request.resolve(true);
 					}
 					return true;

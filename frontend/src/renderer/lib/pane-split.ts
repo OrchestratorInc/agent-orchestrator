@@ -182,8 +182,24 @@ function removeLeafEvenly(root: SplitNode, key: string): SplitNode | null {
 	};
 	const next = removeLeaf(root, key);
 	if (!next || !find(root) || !parent) return next;
+	const dir = parent.dir;
+	// The neighbour keeps its identity and takes the parent's place, so the run
+	// the pane left is the neighbour's unbroken line of `dir` ancestors.
 	const neighbour = parent.a.type === "leaf" && parent.a.key === key ? parent.b : parent.a;
-	return evenOutAround(next, leafKeys(neighbour)[0] ?? "", parent.dir);
+	const path: Extract<SplitNode, { type: "split" }>[] = [];
+	const reach = (node: SplitNode): boolean => {
+		if (node === neighbour) return true;
+		if (node.type === "leaf") return false;
+		path.push(node);
+		if (reach(node.a) || reach(node.b)) return true;
+		path.pop();
+		return false;
+	};
+	if (!reach(next)) return next;
+	let top = path.length;
+	while (top > 0 && path[top - 1].dir === dir) top--;
+	const run = top < path.length ? path[top] : neighbour;
+	return run.type === "split" && run.dir === dir ? evenRun(next, run) : next;
 }
 
 /** Rebuilds one group's layout, taking the tab out of wherever it was before. */
@@ -238,7 +254,12 @@ export function evenOutAround(root: SplitNode, key: string, dir?: "row" | "colum
 	while (top >= 0 && path[top].dir !== runDir) top--;
 	if (top < 0) return root;
 	while (top > 0 && path[top - 1].dir === runDir) top--;
-	const run = path[top];
+	return evenRun(root, path[top]);
+}
+
+/** Gives every pane in the run of same-direction splits under `run` an equal share. */
+function evenRun(root: SplitNode, run: Extract<SplitNode, { type: "split" }>): SplitNode {
+	const runDir = run.dir;
 	const count = (node: SplitNode): number => (node.type === "split" && node.dir === runDir ? count(node.a) + count(node.b) : 1);
 	const even = (node: SplitNode): SplitNode => {
 		if (node.type === "leaf" || node.dir !== runDir) return node;

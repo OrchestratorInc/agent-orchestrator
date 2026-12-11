@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { SplitSide } from "./pane-split";
 
 /**
@@ -19,13 +20,26 @@ export type SessionPaneTarget = {
 };
 
 let current: SessionPaneTarget | null = null;
+const listeners = new Set<() => void>();
+
+function notify() {
+	for (const listener of listeners) listener();
+}
 
 /** The view on screen registers while it takes sessions; returns the undo. */
 export function registerSessionPaneTarget(target: SessionPaneTarget): () => void {
 	current = target;
+	notify();
 	return () => {
-		if (current === target) current = null;
+		if (current !== target) return;
+		current = null;
+		notify();
 	};
+}
+
+/** The view on screen calls this when a different pane takes focus. */
+export function notifySessionPaneFocus(): void {
+	notify();
 }
 
 /**
@@ -35,6 +49,16 @@ export function registerSessionPaneTarget(target: SessionPaneTarget): () => void
  */
 export function focusedPaneSessionId(sessionId: string): string | undefined {
 	return current?.sessionId === sessionId ? current.focusedPaneSessionId() : undefined;
+}
+
+function subscribe(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
+/** `focusedPaneSessionId`, kept current for things that render from it, such as menu availability. */
+export function useFocusedPaneSessionId(sessionId: string): string | undefined {
+	return useSyncExternalStore(subscribe, () => focusedPaneSessionId(sessionId));
 }
 
 /** The target that can show `sessionId` in a pane right now, if any. */
