@@ -1418,6 +1418,7 @@
 	"device.guideSdkAt": "Android SDK の場所: {{path}}",
 	"device.noIosDevices": "iOS シミュレーターが見つかりません。Xcode → Window → Devices and Simulators で追加してください。",
 	"device.noAndroidDevices": "Android エミュレーターが見つかりません。Android Studio → Device Manager で作成してください。",
+	"device.noPhones": "接続されたスマートフォンがありません。USB デバッグをオンにして接続してください。",
 	"device.pickHint": "このセッション用にデバイスを開くか、エージェントに開くよう頼みます。",
 	"device.inUse": "{{session}} が使用中",
 	"device.running": "実行中",

@@ -181,6 +181,7 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 	const shown = (picked?.newestKey === newestKey ? leases.find((l) => l.device.platform === picked.platform) : undefined) ?? newest;
 	// The other platform's picker, opened from the live device's menu.
 	const [adding, setAdding] = useState<DevicePlatform>();
+	const [addingGuide, setAddingGuide] = useState(false);
 	// Where the user is in the tab: choosing a platform, its devices, or its setup guide.
 	const [view, setView] = useState<DeviceView>({ kind: "choose" });
 	// Nothing can run yet, so there are no tools to install: Set up (or Retry
@@ -273,12 +274,20 @@ function DevicePanelViews({ isActive, onPair, sessionId }: { isActive: boolean; 
 	const supportOff = status.data !== undefined && (!status.data.enabled || status.data.state === "off");
 	// Adding the other platform's device: its picker, with Back to the live one.
 	if (adding && shown && status.data?.state === "ready") {
+		const platform = status.data.platforms.find((p) => p.platform === adding);
+		if (addingGuide && platform && !platform.available) {
+			return <PlatformGuide checking={checking} onBack={() => setAddingGuide(false)} onCheck={check} platform={platform} />;
+		}
 		return (
 			<DevicePicker
 				error={open.error?.message}
-				onBack={() => setAdding(undefined)}
+				onBack={() => {
+					setAdding(undefined);
+					setAddingGuide(false);
+				}}
 				onOpen={(device) => open.mutate(device)}
 				onPair={onPair}
+				onSetup={platform?.available === false ? () => setAddingGuide(true) : undefined}
 				opening={open.isPending ? open.variables?.id : undefined}
 				platform={adding}
 				sessionId={sessionId}
@@ -592,6 +601,7 @@ function DevicePicker({
 	const phones = devices.filter((device) => device.physical);
 	const virtual = devices.filter((device) => !device.physical);
 	const { name } = platformMeta[platform];
+	const phonesOnly = status.platforms.find((p) => p.platform === platform)?.available === false;
 	const rows = (list: DeviceSummary[]) => (
 		<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
 			{list.map((device) => {
@@ -630,7 +640,7 @@ function DevicePicker({
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
-					status.error ? null : <PanelMessage compact>{t(platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+					status.error ? null : <PanelMessage compact>{t(phonesOnly ? "device.noPhones" : platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
 				) : phones.length === 0 ? (
 					rows(devices)
 				) : (
@@ -656,7 +666,6 @@ function DevicePicker({
 	);
 }
 
-/** A labelled group of the picker's devices. */
 function DeviceGroup({ children, label }: { children: ReactNode; label: string }) {
 	const id = useId();
 	return (
@@ -669,7 +678,6 @@ function DeviceGroup({ children, label }: { children: ReactNode; label: string }
 	);
 }
 
-/** What to do so a connected phone can be used, when it cannot be yet. */
 export function phoneProblemKey(problem: DeviceSummary["problem"]) {
 	switch (problem) {
 		case "unauthorized":

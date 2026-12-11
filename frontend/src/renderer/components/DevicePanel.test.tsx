@@ -414,6 +414,49 @@ describe("DevicePanel", () => {
 		expect(await screen.findByText(/missing platform-tools or the emulator|Android Emulator/)).toBeInTheDocument();
 	});
 
+	it("asks for a phone when only adb is installed and none is plugged in", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: false, reason: "iOS Simulators need macOS with Xcode." },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: /^Android,/ }));
+		expect(screen.getByText("No phones connected. Plug one in with USB debugging on.")).toBeInTheDocument();
+		expect(screen.queryByText(/No Android emulators found/)).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Set up emulators" })).toBeInTheDocument();
+	});
+
+	it("reaches the emulator setup from the added-device picker without letting the held device go", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [
+					{ platform: "ios", available: true },
+					{ platform: "android", available: false, phones: true, reason: "The Android SDK at /home/me/Android/Sdk is missing platform-tools or the emulator." },
+				],
+				devices: [{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: true, physical: true }],
+				leases: [iosLease],
+			}),
+			lease: iosLease,
+			leases: [iosLease],
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add Android device" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Set up emulators" }));
+		expect(await screen.findByText(/missing platform-tools or the emulator|Android Emulator/)).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(await screen.findByText("Google Pixel 10a")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", expect.anything());
+	});
+
 	it("connects to a held phone the daemon has no word on yet instead of calling it unplugged", async () => {
 		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true } } });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

@@ -7277,6 +7277,7 @@
 	"device.guideSdkAt": "Android SDK найден: {{path}}.",
 	"device.noIosDevices": "Симуляторы iOS не найдены. Добавьте его в Xcode → Window → Devices and Simulators.",
 	"device.noAndroidDevices": "Эмуляторы Android не найдены. Создайте его в Android Studio → Device Manager.",
+	"device.noPhones": "Телефоны не подключены. Подключите телефон с включённой отладкой по USB.",
 	"device.pickHint": "Откройте устройство для этой сессии или попросите агента открыть его.",
 	"device.inUse": "Используется сессией {{session}}",
 	"device.running": "Запущено",
