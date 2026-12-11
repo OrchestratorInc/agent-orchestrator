@@ -118,7 +118,7 @@ it does not go to the session.
 	f.StringVar(&opts.session, "session", "", "Session to start it for (default: this session)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait for its result and print it")
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "With --wait, give up after this long and exit 4")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
@@ -227,7 +227,7 @@ func newSubagentListCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(f, &project, "Filter by project ID")
 	f.BoolVar(&includeTerminated, "include-terminated", false, "Include subagents that have ended")
 	f.BoolVarP(&quiet, "quiet", "q", false, "Print only ids, one per line")
-	f.BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -383,7 +383,7 @@ It returns early when one waits for an answer.
 	}
 	f := cmd.Flags()
 	f.DurationVar(&timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
-	f.BoolVar(&jsonOutput, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 

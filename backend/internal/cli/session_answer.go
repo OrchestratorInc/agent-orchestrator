@@ -108,7 +108,7 @@ so that the answer goes to the one you read.`,
 	}
 	cmd.Flags().StringVar(&request, "request", "", "Request id to answer, when it is an approval or several wait")
 	cmd.Flags().BoolVar(&decline, "decline", false, "Decline to answer the question")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
