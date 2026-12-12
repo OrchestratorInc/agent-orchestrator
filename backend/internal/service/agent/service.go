@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -744,7 +745,7 @@ func (s *Service) customEndpointEnv(agentID string) (map[string]string, error) {
 	}
 	env, err := harnessendpoint.ForDataDir(s.dataDir).Env(agentID)
 	if err != nil {
-		return nil, fmt.Errorf("load custom endpoint for %s: %w", agentID, err)
+		return nil, errors.Errorf("load custom endpoint for %s: %w", agentID, err)
 	}
 	return env, nil
 }
@@ -775,10 +776,10 @@ func (s *Service) globalModelDiscoveryRequest(request ports.AgentModelDiscoveryR
 		return request, nil
 	}
 	if !filepath.IsAbs(s.modelDiscoveryDir) {
-		return ports.AgentModelDiscoveryRequest{}, fmt.Errorf("model discovery directory must be absolute: %s", s.modelDiscoveryDir)
+		return ports.AgentModelDiscoveryRequest{}, errors.Errorf("model discovery directory must be absolute: %s", s.modelDiscoveryDir)
 	}
 	if err := os.MkdirAll(s.modelDiscoveryDir, 0o700); err != nil {
-		return ports.AgentModelDiscoveryRequest{}, fmt.Errorf("create model discovery directory: %w", err)
+		return ports.AgentModelDiscoveryRequest{}, errors.Errorf("create model discovery directory: %w", err)
 	}
 	request.WorkingDir = s.modelDiscoveryDir
 	return request, nil
@@ -1228,7 +1229,7 @@ func (s *Service) cachedCatalog(ctx context.Context, agentID, projectID string) 
 	}
 	var catalog ports.AgentModelCatalog
 	if err := json.Unmarshal([]byte(record.CatalogJSON), &catalog); err != nil {
-		return decodedCatalog{}, false, fmt.Errorf("decode cached model catalog for %s: %w", agentID, err)
+		return decodedCatalog{}, false, errors.Errorf("decode cached model catalog for %s: %w", agentID, err)
 	}
 	if catalog.Models == nil {
 		catalog.Models = []ports.AgentModelInfo{}
@@ -1261,7 +1262,7 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 	}
 	data, err := json.Marshal(catalog)
 	if err != nil {
-		return fmt.Errorf("encode model catalog for %s: %w", catalog.AgentID, err)
+		return errors.Errorf("encode model catalog for %s: %w", catalog.AgentID, err)
 	}
 	metadata, _ := json.Marshal(catalog.Metadata)
 	record := ports.CachedAgentModelCatalog{
@@ -1410,7 +1411,7 @@ func (s *Service) ResolveAgentBinary(ctx context.Context, agentID string) (strin
 	}
 	resolver, ok := item.Agent.(ports.AgentBinaryResolver)
 	if !ok {
-		return "", fmt.Errorf("agent %s: %w", agentID, ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("agent %s: %w", agentID, ports.ErrAgentBinaryNotFound)
 	}
 	lock := s.resolverMu[agentID]
 	lock.Lock()

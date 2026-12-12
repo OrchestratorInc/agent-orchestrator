@@ -47,11 +47,67 @@ func TestACPRelayRetainsAvailableCommandsForReconnect(t *testing.T) {
 		t.Fatalf("retained catalog = %s", got)
 	}
 
-	// A catalog for a session the host no longer owns must not be handed to the
-	// controller that reattaches to the live one.
+	// A catalog for a session the host does not own, such as a loaded subagent
+	// session, must not be handed to the controller that reattaches to the live
+	// one, nor replace the live one's.
 	update("other", "stale")
-	if got := relay.snapshot().AvailableCommands; len(got) != 0 {
-		t.Fatalf("foreign catalog leaked into snapshot: %s", got)
+	if got := string(relay.snapshot().AvailableCommands); got != `[{"name":"compact","description":"d"}]` {
+		t.Fatalf("foreign catalog replaced the live one: %s", got)
+	}
+}
+
+func TestACPRelayKeepsItsSessionAcrossAChildSessionLoad(t *testing.T) {
+	relay := newTestACPRelay(t)
+	provider := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live"}}`+"\n"), 1, true)
+	sessionResult := string(relay.snapshot().SessionResult)
+
+	load := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"child","cwd":"/tmp","mcpServers":[],"_meta":{"`+ACPChildSessionMetaKey+`":true}}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, load)+`,"result":{"sessionId":"child"}}`+"\n"), 1, true)
+	if state := relay.snapshot(); state.SessionID != "live" || string(state.SessionResult) != sessionResult {
+		t.Fatalf("a child session load took the host's session: %+v", state)
+	}
+
+	// An unmarked load is the conversation's own, as before.
+	reload := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":3,"method":"session/load","params":{"sessionId":"other","cwd":"/tmp","mcpServers":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, reload)+`,"result":{}}`+"\n"), 1, true)
+	if state := relay.snapshot(); state.SessionID != "other" {
+		t.Fatalf("session/load = %q, want other", state.SessionID)
+	}
+}
+
+// A controller's state for the live session, such as the subagents Grok
+// announced, is kept for the controller that reattaches after a daemon
+// restart, and never reaches the agent.
+func TestACPRelayKeepsClientStateForReconnect(t *testing.T) {
+	relay := newTestACPRelay(t)
+	provider := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live"}}`+"\n"), 1, true)
+	if state := relay.snapshot(); !state.KeepsClientState || len(state.ClientState) != 0 {
+		t.Fatalf("fresh snapshot = keeps %v, state %s; want it kept and empty", state.KeepsClientState, state.ClientState)
+	}
+
+	keep := func(session, state string) {
+		t.Helper()
+		frame := `{"jsonrpc":"2.0","method":"` + ACPClientStateMethod + `","params":{"sessionId":"` + session + `","state":` + state + `}}` + "\n"
+		relayed, err := relay.clientFrame(context.Background(), []byte(frame), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(relayed.provider) != 0 || len(relayed.client) != 0 {
+			t.Fatalf("client state was answered or forwarded: provider=%q client=%q", relayed.provider, relayed.client)
+		}
+	}
+	keep("live", `{"announcedSubagents":[{"session":"child-1"}]}`)
+	keep("live", `{"announcedSubagents":[{"session":"child-2"}]}`)
+	if got := string(relay.snapshot().ClientState); got != `{"announcedSubagents":[{"session":"child-2"}]}` {
+		t.Fatalf("kept state = %s; want the latest", got)
+	}
+
+	// A state for a session the host no longer owns is not handed back.
+	keep("other", `{"announcedSubagents":[]}`)
+	if got := relay.snapshot().ClientState; len(got) != 0 {
+		t.Fatalf("foreign state leaked into snapshot: %s", got)
 	}
 }
 

@@ -6,7 +6,6 @@ package binaryutil
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -142,7 +142,7 @@ func ResolveBinary(ctx context.Context, spec BinarySpec) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("%s: %w", spec.Label, ports.ErrAgentBinaryNotFound)
 }
 
 // resolveBinaryCandidates returns every binary location in the resolver's
@@ -584,4 +584,29 @@ func normalizeNodeVersion(version string) string {
 	version = strings.TrimSpace(version)
 	version = strings.TrimPrefix(version, "v")
 	return version
+}
+
+// SiblingBinary returns spec's executable if it sits next to reference.
+// Adapters shipped as a second executable (an ACP server beside its CLI) are
+// installed by the same package manager into the same directory, so the sibling
+// of an already-resolved binary is a better answer than a fresh PATH search: it
+// cannot pick up a different installation of the same tool. It returns "" when
+// no executable candidate is present, leaving the caller to fall back to
+// ResolveBinary. A reference without an absolute directory (a bare name, or a
+// path resolved through a relative PATH entry) has no trustworthy neighbour,
+// since its directory would be the daemon's working directory.
+func SiblingBinary(reference string, spec BinarySpec) string {
+	if !filepath.IsAbs(reference) {
+		return ""
+	}
+	dir := filepath.Dir(reference)
+	for _, name := range namesForPlatform(spec) {
+		path := filepath.Join(dir, name)
+		// IsExecutableFile rejects only directories, so a FIFO or other special
+		// file with an execute bit would otherwise shadow the fallback.
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && hookutil.IsExecutableFile(path) {
+			return path
+		}
+	}
+	return ""
 }

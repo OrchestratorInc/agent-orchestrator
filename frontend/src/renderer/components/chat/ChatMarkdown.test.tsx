@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appLinks from "../AppLink";
 import { captureExcerptSnapshot } from "../../lib/chat-excerpt-snapshot";
@@ -20,7 +20,8 @@ function render(ui: ReactElement, options?: RenderOptions) {
 		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
 	});
 }
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatLinkSessionScope, ChatMarkdown, UserMarkdown } from "./ChatMarkdown";
+import { ChatPathMenuContext } from "../ChatPathMenu";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
@@ -34,7 +35,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, ready: true, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; url?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -44,7 +45,7 @@ vi.mock("../../lib/use-session-link-navigation", async () => {
 			useQueryClient();
 			linkSource.reads += 1;
 			// A real source with no data answers a fresh [] on every render.
-			return { ready: true, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
+			return { ready: linkSource.ready, isLoading: false, isError: false, workspaces: linkSource.workspaces.length > 0 ? linkSource.workspaces : [] };
 		},
 	};
 });
@@ -60,6 +61,7 @@ beforeEach(() => {
 	vi.mocked(renderMermaidDiagram).mockClear();
 	linkSource.workspaces = [];
 	linkSource.reads = 0;
+	linkSource.ready = true;
 });
 
 /** Render inside a query client, which a chat's link workspaces are read through. */
@@ -89,6 +91,35 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
+	it("draws a markdown link to a workspace file as that file's chip, and opens it in Files", async () => {
+		const onFileOpen = vi.fn();
+		renderWithLinkHandler("See [src/app.ts](src/app.ts) and [the app](src/app.ts).", vi.fn(), ["src/app.ts"], onFileOpen);
+		for (const name of ["src/app.ts", "the app"]) {
+			const link = screen.getByRole("link", { name });
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link.querySelector("[data-file-icon]")).not.toBeNull();
+		}
+		await userEvent.click(screen.getByRole("link", { name: "the app" }));
+		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
+	});
+
+	it("draws inline code in a file chip on the chip's own surface", () => {
+		renderWithLinkHandler("See [`cart.ts`](src/cart.ts).", vi.fn(), ["src/cart.ts"], vi.fn());
+		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;
+		expect(code).toHaveTextContent("cart.ts");
+		expect(code.className).not.toMatch(/bg-surface|text-markdown-code/);
+		// A long unbroken name still wraps inside the chip.
+		expect(code).toHaveClass("[overflow-wrap:anywhere]");
+	});
+
+	it("keeps a linked image in a file chip to one action", () => {
+		const { container } = renderWithLinkHandler("[**![preview](https://example.com/preview.png)**](src/app.ts)", vi.fn(), ["src/app.ts"], vi.fn());
+		const link = container.querySelector("a[data-chat-chip]");
+		expect(link).not.toBeNull();
+		// The image is not a second button inside the file's link.
+		expect(link!.querySelector("button")).toBeNull();
+	});
+
 	for (const streaming of [false, true]) {
 		it.each(["hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
 			const { container } = render(<ChatMarkdown text={source} streaming={streaming} />);
@@ -135,6 +166,29 @@ describe("ChatMarkdown", () => {
 		await userEvent.click(screen.getByRole("link", { name: "Worker" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+	});
+
+	it("draws a session a person named as the composer's session chip, and leaves an agent's a link", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", title: "Fix login redirect", provider: "codex" }] }];
+		const text = "compare with [Fix login](ao://sessions/project/session) and ao://sessions/project/session";
+		const { container, unmount } = renderWithQueries(
+			<ChatLinkProvider onSessionLinkOpen={vi.fn()}><UserMarkdown text={text} /></ChatLinkProvider>,
+		);
+		expect(container.querySelectorAll('[data-message-token="session"]')).toHaveLength(2);
+		const named = screen.getByRole("link", { name: "Fix login" });
+		expect(named).toHaveAttribute("data-message-token", "session");
+		expect(named).toHaveClass("bg-interactive-active", "text-foreground");
+		expect(named).toHaveAttribute("href", "ao://sessions/project/session");
+		// A bare link shows the session's title, as the composer's chip did, and keeps
+		// the link it is in the message for find, excerpts and copy.
+		const bare = screen.getByRole("link", { name: "ao://sessions/project/session" });
+		expect(bare).toHaveAttribute("data-message-token", "session");
+		expect(bare.querySelector("[data-chip-label]")).toHaveTextContent(/^Fix login redirect$/);
+		unmount();
+
+		const agent = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={vi.fn()}><ChatMarkdown text={text} /></ChatLinkProvider>);
+		expect(agent.container.querySelector("[data-message-token]")).toBeNull();
+		expect(screen.getByRole("link", { name: "Fix login" })).not.toHaveClass("bg-interactive-active");
 	});
 
 	it("renders headings as headings rather than literal hashes", () => {
@@ -206,22 +260,22 @@ describe("ChatMarkdown", () => {
 		expect(code).toHaveClass("text-markdown-code");
 	});
 
-	it("uses the AO logo colour for file paths and inline notation", () => {
+	it("gives a folder path its icon and keeps inline notation in the code colour", () => {
 		render(
 			<ChatMarkdown
 				text={"See `backend/internal/adapters/agent/` and then pass `--resume` to `ao`."}
 			/>,
 		);
 
-		expect(screen.getByText("backend/internal/adapters/agent/")).toHaveClass("text-markdown-code");
+		expect(screen.getByText("backend/internal/adapters/agent/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
 		expect(screen.getByText("--resume")).toHaveClass("text-markdown-code");
 		expect(screen.getByText("ao")).toHaveClass("text-markdown-code");
 	});
 
 	it("recognizes standalone filenames and paths with line locations", () => {
 		render(<ChatMarkdown text={"Compare `README.md` with `backend/service.go:42`."} />);
-		expect(screen.getByText("README.md")).toHaveClass("text-markdown-code");
-		expect(screen.getByText("backend/service.go:42")).toHaveClass("text-markdown-code");
+		expect(screen.getByText("README.md").closest("[data-named-path]")?.querySelector("[data-file-icon]")).toHaveAttribute("data-file-icon", "markdown");
+		expect(screen.getByText("backend/service.go:42").closest("[data-named-path]")?.querySelector("[data-file-icon]")).toHaveAttribute("data-file-icon", "go");
 	});
 
 	it("opens a known inline-code file path in Files", async () => {
@@ -265,6 +319,25 @@ describe("ChatMarkdown", () => {
 		expect(button.querySelector("code")).toHaveClass("text-chat-file-foreground");
 		expect(button.querySelector("svg")).toHaveAttribute("data-file-icon", "go");
 		expect(screen.getByText("--resume")).toHaveClass("text-markdown-code");
+	});
+
+	it("gives a file or folder name its icon even when it opens nothing", () => {
+		renderWithLinkHandler(
+			"`client.ts` opens; `middleware.ts` is two files, `error.tsx` is missing, `photo-1416…jpg` is cut short, `src/lib/supabase/` and `public/catalog` are folders, `process.env` is code.",
+			vi.fn(),
+			["src/lib/supabase/client.ts", "src/middleware.ts", "src/lib/supabase/middleware.ts", "public/catalog/a.jpg"],
+			vi.fn(),
+		);
+		expect(screen.getByRole("button", { name: "Open src/lib/supabase/client.ts in Files" })).toBeInTheDocument();
+		for (const name of ["middleware.ts", "error.tsx", "photo-1416…jpg"]) {
+			const chip = screen.getByText(name).closest("[data-named-path]");
+			expect(chip).toHaveAttribute("data-named-path", "file");
+			expect(chip?.querySelector("[data-file-icon]")).not.toBeNull();
+			expect(screen.getByText(name).closest("button")).toBeNull();
+		}
+		expect(screen.getByText("src/lib/supabase/").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
+		expect(screen.getByText("public/catalog").closest("[data-named-path]")).toHaveAttribute("data-named-path", "dir");
+		expect(screen.getByText("process.env").closest("[data-named-path]")).toBeNull();
 	});
 
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {
@@ -552,6 +625,79 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
+	it("opens a web link to a session this chat lists in the app and leaves another host's as a web link", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		const otherHost = "https://orchestrator.inc/open/session/project/session?host=h_2";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(`${url} and ${otherHost}`, onSessionLinkOpen);
+		const [own, other] = screen.getAllByRole("link");
+		expect(own).toHaveAttribute("href", url);
+		sessionPreview.mockClear();
+		fireEvent.pointerOver(own, { pointerType: "mouse" });
+		await waitFor(() => expect(sessionPreview).toHaveBeenCalledWith(expect.objectContaining({ href: "ao://sessions/project/session" })));
+		await userEvent.setup().click(own);
+		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		fireEvent.click(own, { metaKey: true });
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(url));
+		await userEvent.setup().click(other);
+		expect(openExternal).toHaveBeenCalledWith(otherHost);
+		expect(onSessionLinkOpen).toHaveBeenCalledOnce();
+		openExternal.mockRestore();
+	});
+
+	it("keeps a listed session's web link a web link while its source is not ready", async () => {
+		const url = "https://orchestrator.inc/open/session/project/session?host=h_1";
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "session", url }] }];
+		linkSource.ready = false;
+		const onSessionLinkOpen = vi.fn();
+		renderWithSessionLinkHandler(url, onSessionLinkOpen);
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		await userEvent.setup().click(screen.getByRole("link"));
+		expect(openExternal).toHaveBeenCalledWith(url);
+		expect(onSessionLinkOpen).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
+	describe("a pull request link", () => {
+		const prUrl = "https://github.com/org/repo/pull/7";
+		const renderPRLink = (onPullRequestOpen: (url: string) => boolean, onLinkOpen = vi.fn()) => {
+			renderWithQueries(
+				<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}>
+					<ChatMarkdown text={`[the PR](${prUrl})`} />
+				</ChatLinkProvider>,
+			);
+			return { link: screen.getByRole("link"), onLinkOpen };
+		};
+
+		it("opens in the PR view of the session that owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).not.toHaveBeenCalled();
+		});
+
+		it("opens in the Browser when no session owns it", async () => {
+			const onPullRequestOpen = vi.fn(() => false);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			await userEvent.setup().click(link);
+			expect(onPullRequestOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+			expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(prUrl);
+		});
+
+		it("leaves a modified click to the system browser", () => {
+			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			const onPullRequestOpen = vi.fn(() => true);
+			const { link, onLinkOpen } = renderPRLink(onPullRequestOpen);
+			fireEvent.click(link, { metaKey: true });
+			expect(onPullRequestOpen).not.toHaveBeenCalled();
+			expect(onLinkOpen).not.toHaveBeenCalled();
+			expect(openExternal).toHaveBeenCalledWith(prUrl);
+		});
+	});
+
 	it("shows the worker name and hover card for an inline session ID", async () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing" }] }];
 		const open = vi.fn();
@@ -624,6 +770,17 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler("`worker-1`", vi.fn());
 		expect(screen.queryByRole("link")).toBeNull();
 		expect(screen.getByText("worker-1").tagName).toBe("CODE");
+	});
+
+	it("keeps a web link clickable without fetching its icon or preview when link previews are off", () => {
+		const { container } = renderWithQueries(<><ChatMarkdown linkPreviews={false} text="[details](https://example.com/run)" /><ChatMarkdown text="[site](https://example.com/)" /></>);
+		const link = screen.getByRole("link", { name: "details" });
+		expect(link).toHaveAttribute("href", "https://example.com/run");
+		expect(link.querySelector("[data-link-favicon]")).toBeNull();
+		// No hover preview either, so nothing is preloaded or fetched on hover or focus.
+		expect(link).not.toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("data-slot", "hover-card-trigger");
+		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
 	it("opens links while streaming, as once settled", async () => {
@@ -888,6 +1045,27 @@ describe("ChatMarkdown", () => {
 			"/workspace/.ao/worker/artifacts/s1/guide.md",
 			"/workspace/.ao/worker/artifacts/s1/issue #42?.md",
 		]);
+	});
+
+	it("skips markdown hover preview for a link pointing to the session's own artifact", () => {
+		const onFileOpen = vi.fn();
+		renderWithQueries(
+			<ChatLinkProvider
+				sessionId="s1"
+				markdownFileSource={{ kind: "workspace", sessionId: "s1" }}
+				onFileOpen={onFileOpen}
+				workspacePaths={["notes/doc.md"]}
+			>
+				<ChatMarkdown text="[own plan](/workspace/.ao/worker/artifacts/s1/plan.md) and [workspace doc](notes/doc.md)" />
+			</ChatLinkProvider>,
+		);
+		const ownLink = screen.getByRole("link", { name: "own plan" });
+		const docLink = screen.getByRole("link", { name: "workspace doc" });
+
+		// An ordinary workspace markdown link configures hover preview (wrapped in HoverCard with hover-card-trigger slot)
+		expect(docLink).toHaveAttribute("data-slot", "hover-card-trigger");
+		// The session's own artifact link skips markdown hover preview (no hover-card-trigger slot)
+		expect(ownLink).not.toHaveAttribute("data-slot", "hover-card-trigger");
 	});
 
 	it("leaves inline code naming an unlisted artifact as plain code", () => {
@@ -1522,5 +1700,22 @@ describe("ChatMarkdown math", () => {
 		await waitFor(() => expect(container.querySelector('[data-math="inline"] .katex')).not.toBeNull());
 		expect(container.querySelectorAll('[data-math="inline"] .katex')).toHaveLength(1);
 		expect(container).toHaveTextContent("$\\notacommand{x}$");
+	});
+});
+
+describe("ChatLinkSessionScope", () => {
+	it("points the path menu at the child session and keeps the parent's remote flag", () => {
+		function Probe() {
+			const scope = useContext(ChatPathMenuContext);
+			return <span>{`${scope?.sessionId}:${scope?.remote}`}</span>;
+		}
+		rtlRender(
+			<ChatLinkProvider sessionId="parent-1" sessionLinkHostId="h_b">
+				<ChatLinkSessionScope sessionId="kid">
+					<Probe />
+				</ChatLinkSessionScope>
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("kid:true")).toBeInTheDocument();
 	});
 });

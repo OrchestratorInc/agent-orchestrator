@@ -41,7 +41,7 @@ func TestBotWorkerOnABrokenRepoGetsAClearError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(f.st.sessions)
 			tc.breakRepo(t)
-			_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}})
+			_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID})
 			if !errors.Is(err, ErrBotRepoBroken) || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "side panel") {
 				t.Fatalf("err = %v", err)
 			}
@@ -51,5 +51,5 @@ func TestBotWorkerOnABrokenRepoGetsAClearError(t *testing.T) {
 		})
 	}
 	// Fixed again: the worker starts.
-	f.spawnWorker(t, home, "web")
+	f.spawnWorker(t, home)
 }

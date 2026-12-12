@@ -152,10 +152,22 @@ export function useCreateBot() {
 	});
 }
 
-/** Changes a bot's name, colour, objective or settings. Omitted fields stay. */
+/** Changes a bot's name, colour or settings. Omitted fields stay. */
 export function useUpdateBot() {
 	return useBotMutation(async ({ botId, ...body }: UpdateBotInput & { botId: string }) => {
 		const { data, error } = await apiClient.PATCH("/api/v1/bots/{botId}", { params: { path: { botId } }, body });
+		if (error) throw error;
+		return data.bot;
+	});
+}
+
+/**
+ * Sets a bot's objective alone ("" goes back to the default), so saving it can
+ * never write back other settings this client read earlier.
+ */
+export function useSetBotObjective() {
+	return useBotMutation(async ({ botId, objective }: { botId: string; objective: string }) => {
+		const { data, error } = await apiClient.PUT("/api/v1/bots/{botId}/objective", { params: { path: { botId } }, body: { objective } });
 		if (error) throw error;
 		return data.bot;
 	});

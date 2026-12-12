@@ -2,11 +2,12 @@ package agent
 
 import (
 	"crypto/sha256"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (

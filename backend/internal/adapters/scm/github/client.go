@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -60,6 +59,22 @@ func (e *RateLimitError) Error() string {
 
 // Is lets errors.Is match a *RateLimitError against ErrRateLimited.
 func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+
+// GetRetryAfter returns the Retry-After hint for observer cooldowns.
+func (e *RateLimitError) GetRetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.RetryAfter
+}
+
+// GetResetAt returns the rate-limit reset time for observer cooldowns.
+func (e *RateLimitError) GetResetAt() time.Time {
+	if e == nil {
+		return time.Time{}
+	}
+	return e.ResetAt
+}
 
 // ClientOptions configures a Client. Production code sets Token alone;
 // tests inject HTTPClient and the URL fields to point at an httptest fake.
@@ -130,22 +145,23 @@ func NewClient(opts ClientOptions) *Client {
 type RESTResponse struct {
 	StatusCode  int
 	NotModified bool
+	HasNextPage bool
 	ETag        string
 	Body        []byte
 }
 
-// doRESTWithETag performs one REST GET with an explicit caller-owned ETag.
+// doRESTWithETag performs one REST GET or HEAD with an explicit caller-owned ETag.
 // Unlike doREST, it does not replay cached bodies or mutate the client's
 // internal compatibility cache; it exists for the provider-neutral SCM observer,
 // whose ETag cache belongs to the observer orchestration layer.
-func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, etag string) (RESTResponse, error) {
+func (c *Client) doRESTWithETag(ctx context.Context, method, path string, q url.Values, etag string) (RESTResponse, error) {
 	u, err := c.restURL(path, q)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build %s URL: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: build %s URL: %w", path, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, method, u, http.NoBody)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build GET %s request: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -158,7 +174,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: GET %s: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotModified {
@@ -166,10 +182,15 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	}
 	b, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: read %s body: %w", path, readErr)
+		return RESTResponse{}, errors.Errorf("github scm: read %s body: %w", path, readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return RESTResponse{StatusCode: resp.StatusCode, ETag: resp.Header.Get("ETag"), Body: b}, nil
+		hasNext := strings.Contains(resp.Header.Get("Link"), `rel="next"`)
+		return RESTResponse{StatusCode: resp.StatusCode, HasNextPage: hasNext, ETag: resp.Header.Get("ETag"), Body: b}, nil
+	}
+	if method == http.MethodHead {
+		// Only the error body tells a secondary rate limit from an auth failure.
+		return c.doRESTWithETag(ctx, http.MethodGet, path, q, etag)
 	}
 	err = classifyError(resp, b)
 	if errors.Is(err, ErrAuthFailed) {
@@ -199,18 +220,18 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return RESTResponse{}, fmt.Errorf("github scm: encode %s %s body: %w", method, path, err)
+			return RESTResponse{}, errors.Errorf("github scm: encode %s %s body: %w", method, path, err)
 		}
 		rdr = bytes.NewReader(b)
 	}
 
 	u, err := c.restURL(path, q)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build %s URL: %w", path, err)
+		return RESTResponse{}, errors.Errorf("github scm: build %s URL: %w", path, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build %s %s request: %w", method, path, err)
+		return RESTResponse{}, errors.Errorf("github scm: build %s %s request: %w", method, path, err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -227,7 +248,7 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: %s %s: %w", method, path, err)
+		return RESTResponse{}, errors.Errorf("github scm: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -245,7 +266,7 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 
 	b, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: read %s body: %w", path, readErr)
+		return RESTResponse{}, errors.Errorf("github scm: read %s body: %w", path, readErr)
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -272,6 +293,29 @@ type graphQLError struct {
 	Path    []any  `json:"path"`
 }
 
+// notFoundError is a GraphQL response whose every error is NOT_FOUND at a
+// path, so the data outside those paths is still valid.
+type notFoundError struct {
+	paths [][]any
+	err   error
+}
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// notFoundPaths returns the path of each error, or false when any error is
+// not NOT_FOUND or has no path.
+func notFoundPaths(errs []graphQLError) ([][]any, bool) {
+	paths := make([][]any, 0, len(errs))
+	for _, e := range errs {
+		if e.Type != "NOT_FOUND" || len(e.Path) == 0 {
+			return nil, false
+		}
+		paths = append(paths, e.Path)
+	}
+	return paths, true
+}
+
 // doGraphQL posts one GraphQL request and returns the decoded data map
 // (the "data" field). Top-level GraphQL errors are surfaced as Go errors
 // classified by the same sentinels as REST.
@@ -282,11 +326,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("github scm: encode graphql body: %w", err)
+		return nil, errors.Errorf("github scm: encode graphql body: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.graphqlURL, bytes.NewReader(b))
 	if err != nil {
-		return nil, fmt.Errorf("github scm: build graphql request: %w", err)
+		return nil, errors.Errorf("github scm: build graphql request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -297,12 +341,12 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("github scm: POST graphql: %w", err)
+		return nil, errors.Errorf("github scm: POST graphql: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, fmt.Errorf("github scm: read graphql body: %w", readErr)
+		return nil, errors.Errorf("github scm: read graphql body: %w", readErr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		err := classifyError(resp, respBody)
@@ -316,14 +360,16 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		Errors []graphQLError `json:"errors"`
 	}
 	if err := json.Unmarshal(respBody, &decoded); err != nil {
-		return nil, fmt.Errorf("github scm: decode graphql response: %w", err)
+		return nil, errors.Errorf("github scm: decode graphql response: %w", err)
 	}
 	// A token without Actions read access gets an error on every
 	// checkSuite.workflowRun it touches, with that field nulled and the rest of
 	// the data intact. The field only lets latestCheckRuns match reruns, which
-	// keeps runs without it, so it must not fail the whole fetch.
+	// keeps runs without it, so it must not fail the whole fetch. A fork the
+	// token may not read must not fail it either.
 	decoded.Errors = slices.DeleteFunc(decoded.Errors, func(e graphQLError) bool {
-		return slices.Contains(e.Path, any("workflowRun"))
+		return slices.Contains(e.Path, any("workflowRun")) ||
+			(e.Type == "FORBIDDEN" && slices.Contains(e.Path, any("headRepository")))
 	})
 	if len(decoded.Errors) > 0 {
 		msg := decoded.Errors[0].Message
@@ -333,11 +379,15 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			return decoded.Data, &RateLimitError{Message: msg}
 		case strings.Contains(low, "bad credentials") || strings.Contains(low, "credentials"):
 			c.invalidateToken()
-			return decoded.Data, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+			return decoded.Data, errors.Errorf("%w: %s", ErrAuthFailed, msg)
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
-			return decoded.Data, fmt.Errorf("%w: %s", ErrNotFound, msg)
+			err := errors.Errorf("%w: %s", ErrNotFound, msg)
+			if paths, ok := notFoundPaths(decoded.Errors); ok {
+				return decoded.Data, &notFoundError{paths: paths, err: err}
+			}
+			return decoded.Data, err
 		default:
-			return decoded.Data, fmt.Errorf("%w: %s", errGraphQL, msg)
+			return decoded.Data, errors.Errorf("%w: %s", errGraphQL, msg)
 		}
 	}
 	return decoded.Data, nil
@@ -350,11 +400,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 func (c *Client) fetchPlainText(ctx context.Context, path string) ([]byte, error) {
 	u, err := c.restURL(path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("github scm: build %s URL: %w", path, err)
+		return nil, errors.Errorf("github scm: build %s URL: %w", path, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("github scm: build %s request: %w", path, err)
+		return nil, errors.Errorf("github scm: build %s request: %w", path, err)
 	}
 	// The /actions/jobs/{id}/logs endpoint validates the Accept header
 	// before issuing its 302 to the log blob; sending text/plain here
@@ -368,12 +418,12 @@ func (c *Client) fetchPlainText(ctx context.Context, path string) ([]byte, error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("github scm: GET %s: %w", path, err)
+		return nil, errors.Errorf("github scm: GET %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, fmt.Errorf("github scm: read %s body: %w", path, readErr)
+		return nil, errors.Errorf("github scm: read %s body: %w", path, readErr)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return body, nil
@@ -407,7 +457,7 @@ func (c *Client) authorize(ctx context.Context, req *http.Request) error {
 	}
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
+		return errors.Errorf("%w: %w", ErrAuthFailed, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return nil
@@ -438,11 +488,11 @@ func classifyError(resp *http.Response, body []byte) error {
 	msg := githubMessage(body)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+		return errors.Errorf("%w: %s", ErrNotFound, msg)
 	case http.StatusTooManyRequests:
 		return rateLimited(resp, msg)
 	case http.StatusUnauthorized:
-		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
 	case http.StatusForbidden:
 		// GitHub returns 403 for primary rate-limit exhaustion, for
 		// secondary/abuse limits, and for genuine auth/permission failures.
@@ -453,9 +503,9 @@ func classifyError(resp *http.Response, body []byte) error {
 		if isRateLimited(resp, msg) {
 			return rateLimited(resp, msg)
 		}
-		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return errors.Errorf("%w: %s", ErrAuthFailed, msg)
 	}
-	return fmt.Errorf("github scm: %d %s", resp.StatusCode, msg)
+	return errors.Errorf("github scm: %d %s", resp.StatusCode, msg)
 }
 
 func isRateLimited(resp *http.Response, msg string) bool {

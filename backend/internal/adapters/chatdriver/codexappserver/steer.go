@@ -3,11 +3,10 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -103,7 +102,7 @@ func (c *conversation) Steer(
 		if refusal := steerRefusal(err); refusal != nil {
 			return ports.ChatTurnRef{}, refusal
 		}
-		return ports.ChatTurnRef{}, fmt.Errorf("%s: %w", codexproto.MethodTurnSteer, err)
+		return ports.ChatTurnRef{}, errors.Errorf("%s: %w", codexproto.MethodTurnSteer, err)
 	}
 
 	turn := resp.TurnID
@@ -132,12 +131,12 @@ func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 		switch item.Type {
 		case "image":
 			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
-				return nil, fmt.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
+				return nil, errors.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
 			}
 			url := "data:" + item.MIMEType + ";base64," + item.Data
 			input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
 		default:
-			return nil, fmt.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, item.Type)
+			return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, item.Type)
 		}
 	}
 	if len(input) == 0 {
@@ -180,7 +179,7 @@ func steerRefusal(err error) error {
 				// The kind is carried through because it is what makes the refusal
 				// actionable: "wait for the compaction to finish" is advice, "this
 				// turn cannot be steered" is not.
-				return fmt.Errorf("%w: the provider is running a %s turn",
+				return errors.Errorf("%w: the provider is running a %s turn",
 					ports.ErrChatTurnNotSteerable, kind.TurnKind)
 			}
 		}

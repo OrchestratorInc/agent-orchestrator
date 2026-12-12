@@ -25,6 +25,7 @@ export function SpawnComposerControls({
 	onSelectApprovalMode,
 	onChoosePhoto,
 	onChooseFile,
+	attachDisabled,
 	prompt,
 	onChangePrompt,
 	placeholder,
@@ -60,16 +61,18 @@ export function SpawnComposerControls({
 			<View style={styles.rail}>
 				{/* The universal Button takes no accessibility label, so each glyph
 				    carries its button's name. */}
-				<Host style={styles.iconHost} colorScheme={scheme}>
-					<Button variant="text" onPress={onChoosePhoto} style={styles.iconButton}>
-						<AppSymbol name="photo" accessibilityLabel="Choose photo" />
-					</Button>
-				</Host>
-				<Host style={styles.iconHost} colorScheme={scheme}>
-					<Button variant="text" onPress={onChooseFile} style={styles.iconButton}>
-						<AppSymbol name="attach" accessibilityLabel="Choose file" />
-					</Button>
-				</Host>
+				{attachDisabled ? null : <>
+					<Host style={styles.iconHost} colorScheme={scheme}>
+						<Button variant="text" onPress={onChoosePhoto} style={styles.iconButton}>
+							<AppSymbol name="photo" accessibilityLabel="Choose photo" />
+						</Button>
+					</Host>
+					<Host style={styles.iconHost} colorScheme={scheme}>
+						<Button variant="text" onPress={onChooseFile} style={styles.iconButton}>
+							<AppSymbol name="attach" accessibilityLabel="Choose file" />
+						</Button>
+					</Host>
+				</>}
 				<Host style={styles.menuHost} colorScheme={scheme}>
 					<Picker selectedValue={harness} onValueChange={onSelectHarness} appearance="menu">
 						{agents.map((agent) => <Picker.Item key={agent.id} label={agent.label} value={agent.id} />)}

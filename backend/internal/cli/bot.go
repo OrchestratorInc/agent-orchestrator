@@ -24,9 +24,10 @@ type botSettingsDTO struct {
 	Worker            botRoleDTO `json:"worker,omitempty"`
 	Orchestrator      botRoleDTO `json:"orchestrator,omitempty"`
 	AutoReview        bool       `json:"autoReview,omitempty"`
-	Rules             string     `json:"rules,omitempty"`
 	AskBeforeSessions int        `json:"askBeforeSessions,omitempty"`
 	Role              string     `json:"role,omitempty"`
+	Objective         string     `json:"objective,omitempty"`
+	ObjectiveEditable bool       `json:"objectiveEditable,omitempty"`
 }
 
 type botRepoDTO struct {
@@ -42,8 +43,8 @@ type botDTO struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
 	Color         string         `json:"color"`
-	Objective     string         `json:"objective,omitempty"`
 	Settings      botSettingsDTO `json:"settings"`
+	Objective     string         `json:"objective"`
 	Runtime       string         `json:"runtime"`
 	HomeSessionID string         `json:"homeSessionId,omitempty"`
 	Repos         []botRepoDTO   `json:"repos"`
@@ -63,12 +64,15 @@ type botRepoRequestDTO struct {
 	Path string `json:"path"`
 }
 
+type botObjectiveDTO struct {
+	Objective string `json:"objective"`
+}
+
 type botCreateDTO struct {
-	Name      string              `json:"name"`
-	Color     string              `json:"color,omitempty"`
-	Objective string              `json:"objective,omitempty"`
-	Settings  *botSettingsDTO     `json:"settings,omitempty"`
-	Repos     []botRepoRequestDTO `json:"repos,omitempty"`
+	Name     string              `json:"name"`
+	Color    string              `json:"color,omitempty"`
+	Settings *botSettingsDTO     `json:"settings,omitempty"`
+	Repos    []botRepoRequestDTO `json:"repos,omitempty"`
 }
 
 func newBotCommand(ctx *commandContext) *cobra.Command {
@@ -79,7 +83,7 @@ func newBotCommand(ctx *commandContext) *cobra.Command {
 		Long: "A bot is a standing assistant with its own repos and a home chat session.\n" +
 			"Bots have no project. Deleting a bot stops its sessions and removes its folder, keeping any session folder with uncommitted changes; bots are never archived.",
 	}
-	cmd.AddCommand(newBotListCommand(ctx), newBotCreateCommand(ctx), newBotShowCommand(ctx), newBotDeleteCommand(ctx))
+	cmd.AddCommand(newBotListCommand(ctx), newBotCreateCommand(ctx), newBotShowCommand(ctx), newBotObjectiveCommand(ctx), newBotDeleteCommand(ctx))
 	// TODO(bots): a command that asks a bot to do something (it calls the bot
 	// service's Invoke) belongs here with the external and @-tag invocation
 	// work. Until then the bot's own chat is its only caller.
@@ -113,19 +117,19 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 			return writer.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
 func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	var repos []string
-	var objective, color, agent, workerAgent string
+	var color, agent, workerAgent string
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a bot and start its home session",
 		Long: "Create a bot with its repos and start its home chat session.\n\n" +
-			"--repo takes the path of a local git repository and can be repeated. Workers name a repo by its folder name with `ao spawn --repo`.\n" +
+			"--repo takes the path of a local git repository and can be repeated. Each worker the bot starts gets a worktree, on its own branch, in every one of its repos.\n" +
 			"--agent is the agent for the home session and for workers; --worker-agent overrides it for workers. One of them is required.\n" +
 			"Every bot works as an orchestrator: it plans the work, starts a worker session per task across its repos and follows them to done.",
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -145,7 +149,7 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 			if home == "" && worker == "" {
 				return usageError{errors.New("--agent or --worker-agent is required: a bot needs an agent to start its home session")}
 			}
-			body := botCreateDTO{Name: name, Color: strings.TrimSpace(color), Objective: objective}
+			body := botCreateDTO{Name: name, Color: strings.TrimSpace(color)}
 			settings := botSettingsDTO{Orchestrator: botRoleDTO{Agent: home}, Worker: botRoleDTO{Agent: home}}
 			if worker != "" {
 				settings.Worker.Agent = worker
@@ -176,11 +180,10 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringArrayVar(&repos, "repo", nil, "Path of a local git repository the bot works on (repeatable)")
-	f.StringVar(&objective, "objective", "", "What the bot is for")
 	f.StringVar(&color, "color", "", "Color token, for example violet (default: blue)")
 	f.StringVar(&agent, "agent", "", "Agent for the home session and workers, for example claude-code")
 	f.StringVar(&workerAgent, "worker-agent", "", "Agent for workers when it differs from --agent")
-	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -201,7 +204,56 @@ func newBotShowCommand(ctx *commandContext) *cobra.Command {
 			return writeBot(cmd, bot)
 		},
 	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
+	return cmd
+}
+
+func newBotObjectiveCommand(ctx *commandContext) *cobra.Command {
+	var (
+		set        string
+		useDefault bool
+		jsonOutput bool
+	)
+	cmd := &cobra.Command{
+		Use:   "objective <bot>",
+		Short: "Show or change a bot's objective (by id or name)",
+		Long: "A bot's objective is what it works toward across every conversation. Its home session reads it from OBJECTIVE.md, " +
+			"which Orchestrator rewrites as soon as it changes. With no flag, print it. --set replaces it with the whole new text; " +
+			"--default goes back to the default objective. A bot's own sessions may change it only when the user lets the bot change its objective.",
+		Args: usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			setting := cmd.Flags().Changed("set")
+			if setting && useDefault {
+				return usageError{errors.New("use --set or --default, not both")}
+			}
+			if setting && strings.TrimSpace(set) == "" {
+				return usageError{errors.New("--set needs the new objective; use --default to go back to the default")}
+			}
+			bot, err := ctx.resolveBot(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if setting || useDefault {
+				var res botEnvelopeDTO
+				body := botObjectiveDTO{Objective: set}
+				if useDefault {
+					body.Objective = ""
+				}
+				if err := ctx.doJSONPath(cmd.Context(), http.MethodPut, "/api/v1/bots/"+url.PathEscape(bot.ID)+"/objective", body, &res); err != nil {
+					return err
+				}
+				bot = res.Bot
+			}
+			if jsonOutput {
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"botId": bot.ID, "objective": bot.Objective, "default": bot.Settings.Objective == "", "editableByBot": bot.Settings.ObjectiveEditable})
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), bot.Objective)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&set, "set", "", "Replace the objective with this text")
+	cmd.Flags().BoolVar(&useDefault, "default", false, "Go back to the default objective")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -217,6 +269,9 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			"The bot disappears at once; stopping its sessions and removing its folder finish in the background.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.json && !yes {
+				return usageError{errors.New("usage: --json needs --yes")}
+			}
 			bot, err := ctx.resolveBot(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -236,12 +291,11 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSONPathWithHeadersAndTimeout(cmd.Context(), http.MethodDelete, "/api/v1/bots/"+url.PathEscape(bot.ID), nil, nil, nil, 0); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "deleted bot %s %q; its sessions are stopping in the background (session folders with uncommitted changes, if any, are kept)\n", bot.ID, bot.Name)
-			return err
+			return ctx.printResult(out, map[string]any{"id": bot.ID, "name": bot.Name, "deleted": true}, fmt.Sprintf("deleted bot %s %q; its sessions are stopping in the background (session folders with uncommitted changes, if any, are kept)", bot.ID, bot.Name))
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Delete without asking")
-	return cmd
+	return markJSON(cmd)
 }
 
 // resolveBot finds a bot by id, or else by its exact name.

@@ -1,3 +1,4 @@
+import { parsePatchFiles } from "@pierre/diffs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as codeSelection from "./useCodeSelection";
 import { subscribeChatComposerReferences } from "../../lib/chat-context-bus";
@@ -22,6 +23,7 @@ const { getMock, postMock, scrollToMock } = vi.hoisted(() => ({ getMock: vi.fn()
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
+	apiErrorCode: (error: unknown) => (error as { code?: string } | undefined)?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => error instanceof Error ? error.message : fallback,
 	getApiBaseUrl: () => "",
 }));
@@ -36,7 +38,7 @@ vi.mock("../../lib/host-clients", async (importOriginal) => ({
 // keeps three lines of trailing context (the file may continue).
 vi.mock("@pierre/diffs", () => ({
 	hydratePartialDiff: (_mode: string, fileDiff: object) => ({ ...fileDiff, isPartial: false }),
-	parsePatchFiles: (patch: string) => patch ? [{ files: [{
+	parsePatchFiles: vi.fn((patch: string) => patch ? [{ files: [{
 		name: patch.includes("package-lock.json") ? "package-lock.json" : patch.includes("README.md") ? "README.md" : "src/App.tsx",
 		type: "change",
 		isPartial: true,
@@ -53,7 +55,7 @@ vi.mock("@pierre/diffs", () => ({
 				? [{ type: "context", lines: 3 }, { type: "change", additions: 1, deletions: 0 }]
 				: [{ type: "change", additions: 1, deletions: 0 }, { type: "context", lines: 3 }],
 		}],
-	}] }] : [],
+	}] }] : []),
 }));
 
 vi.mock("@pierre/diffs/react", () => ({
@@ -386,6 +388,50 @@ describe("WorkspaceReviewPane", () => {
 		if (mixed) expect(screen.getByTestId("code-view").querySelector("[data-collapsed]")).toHaveAttribute("data-collapsed", "false");
 	});
 
+	it("keeps the shown diff while an agent edit's new workspace version loads, and its feedback names that revision", async () => {
+		const file = { path: "src/App.tsx", status: "modified" as const, additions: 1, deletions: 1, size: 20, binary: false };
+		const data = workspace([{ ...file, fileFingerprint: "file-1" }]);
+		const edited = { ...workspace([{ ...file, fileFingerprint: "file-2" }]), workspaceVersion: "workspace-2" };
+		const model = annotation();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		// The file ends at its change, so the pane reads its contents for full context.
+		const response = (version: string, change: string) => ({ data: { sessionId: "sess-1", workspaceVersion: version, groups: [{ repository: "", patch: `diff --git a/src/App.tsx b/src/App.tsx\n+${change} ends-at-eof\n`, truncated: false, includedPaths: ["src/App.tsx"], deferred: [] }] } });
+		getMock.mockImplementation(async (_url: string, init: { params: { query: { side: string } } }) => ({ data: { binary: false, content: "a\n", revision: `rev-${init.params.query.side}`, truncated: false } }));
+		const contentReads = () => getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions/{sessionId}/workspace/file/revision").length;
+		const shownPartial = () => screen.getByTestId("code-view").querySelector("[data-partial]")?.getAttribute("data-partial");
+		let finish: (value: unknown) => void = () => {};
+		postMock
+			.mockResolvedValueOnce(response("workspace-1", "first"))
+			.mockResolvedValueOnce({ error: { code: "WORKSPACE_SNAPSHOT_STALE", message: "Workspace changed while the diff was loading" }, response: { status: 409 } })
+			.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		const pane = (target: ReviewTarget) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={model} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const lineFeedback = () => screen.getAllByRole("button", { name: "Add feedback" })[1];
+		const view = render(pane(reviewTarget(data)));
+		expect(await screen.findByTestId("review-patch")).toHaveTextContent("first");
+		await waitFor(() => expect(shownPartial()).toBe("false"));
+		const readsBeforeEdit = contentReads();
+
+		// The file watcher refetches the shown read after the edit; the daemon refuses its old version.
+		await act(() => client.invalidateQueries({ queryKey: ["session-workspace-diffs", "sess-1"] }));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+		view.rerender(pane(reviewTarget(edited)));
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(3));
+		expect(screen.getByTestId("review-patch")).toHaveTextContent("first");
+		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
+		// The kept diff keeps its own contents; reading now would return the new version's lines.
+		expect(shownPartial()).toBe("false");
+		expect(contentReads()).toBe(readsBeforeEdit);
+		await userEvent.click(lineFeedback());
+		expect(model.begin).toHaveBeenLastCalledWith(expect.objectContaining({ line: 7, workspaceVersion: "workspace-1", fileFingerprint: "file-1" }));
+
+		await act(async () => finish(response("workspace-2", "second")));
+		await waitFor(() => expect(screen.getByTestId("review-patch")).toHaveTextContent("second"));
+		await userEvent.click(lineFeedback());
+		expect(model.begin).toHaveBeenLastCalledWith(expect.objectContaining({ line: 7, workspaceVersion: "workspace-2", fileFingerprint: "file-2" }));
+	});
+
 	it("does not reuse parsed metadata when an equal-length patch changes", async () => {
 		const firstPatch = "diff --git a/src/App.tsx b/src/App.tsx\n-old\n+one\n";
 		const secondPatch = "diff --git a/src/App.tsx b/src/App.tsx\n-old\n+two\n";
@@ -525,6 +571,30 @@ describe("WorkspaceReviewPane", () => {
 		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("checkbox", { name: "Mark src/App.tsx as viewed" })).toBeInTheDocument());
 		expect(postMock).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps an oversized multi-repository page parsed across renders", async () => {
+		const groups = Array.from({ length: 5 }, (_, i) => ({
+			repository: `repo-${i}`,
+			patch: `diff --git a/src/App.tsx b/src/App.tsx\n${"x".repeat(1_700_000)}`,
+			truncated: false,
+			includedPaths: ["src/App.tsx"],
+			deferred: [],
+		}));
+		const data = workspace(groups.map(({ repository }) => ({ path: `${repository}/src/App.tsx`, status: "modified", additions: 1, deletions: 1, size: 20, binary: false })));
+		postMock.mockResolvedValue({ data: { sessionId: "sess-1", workspaceVersion: "large-page", groups } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (split: boolean) => (
+			<QueryClientProvider client={client}><TooltipProvider>
+				<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={split} />
+			</TooltipProvider></QueryClientProvider>
+		);
+		const view = render(pane(false));
+		await waitFor(() => expect(screen.getAllByTestId("review-patch")).toHaveLength(5));
+		vi.mocked(parsePatchFiles).mockClear();
+		view.rerender(pane(true));
+		expect(screen.getAllByTestId("review-patch")).toHaveLength(5);
+		expect(parsePatchFiles).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])("renders a same-sized edit with an unchanged version (pane already open: %s)", async (alreadyOpen) => {

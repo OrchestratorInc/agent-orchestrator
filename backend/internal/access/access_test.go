@@ -129,6 +129,7 @@ func TestGrantCheck(t *testing.T) {
 		"limited grant may not add a project":      {grant: operateAPI, action: "project.add", want: ReasonProject},
 		"limited grant may not make an automation": {grant: operateAPI, action: "automation.create", want: ReasonProject},
 		"limited grant may not edit an automation": {grant: operateAPI, action: "automation.update", want: ReasonProject},
+		"operate may run an automation now":        {grant: operate, action: "automation.run"},
 		"operate may start a worker":               {grant: operateAPI, action: "orchestrator.delegate", project: "api", known: true},
 		"worker in another project":                {grant: operateAPI, action: "orchestrator.delegate", project: "web", known: true, want: ReasonProject},
 		"read may not start a worker":              {grant: read, action: "orchestrator.delegate", project: "api", known: true, want: ReasonLevel},

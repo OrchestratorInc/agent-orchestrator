@@ -7,21 +7,20 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // Store is the bot persistence boundary.
@@ -54,6 +53,9 @@ type Folders interface {
 	// SyncBotHome gives a running home session a read-only copy of each of
 	// the bot's repos at its default branch, and drops copies of removed ones.
 	SyncBotHome(ctx context.Context, home domain.SessionID) error
+	// WriteBotHomeFiles rewrites the home session's REPOS.md and
+	// OBJECTIVE.md from the bot as it is now, leaving its repo copies alone.
+	WriteBotHomeFiles(ctx context.Context, home domain.SessionID) error
 	// RemoveBotFolders removes a bot's folder, keeping any session folder
 	// with uncommitted changes.
 	RemoveBotFolders(ctx context.Context, id domain.BotID) error
@@ -97,6 +99,10 @@ type Service struct {
 	logger   *slog.Logger
 	clock    func() time.Time
 	newID    func() string
+	// edits serializes every read, check and write of a bot's definition, so
+	// a save never replaces settings someone else saved after it read them:
+	// an agent's write cannot restore a permission the user just took away.
+	edits sync.Mutex
 }
 
 // New builds a Service.
@@ -129,8 +135,8 @@ func New(deps Deps) *Service {
 	return s
 }
 
-// RepoInput adds one existing local repo to a bot. Name is what
-// `ao spawn --repo` uses; empty derives it from the folder name.
+// RepoInput adds one existing local repo to a bot. Name is its folder in
+// each of the bot's sessions; empty derives it from the folder name.
 type RepoInput struct {
 	Name  string
 	Path  string
@@ -139,19 +145,22 @@ type RepoInput struct {
 
 // CreateInput is a new bot. Repos may be empty.
 type CreateInput struct {
-	Name      string
-	Color     string
-	Objective string
-	Settings  domain.BotSettings
-	Repos     []RepoInput
+	Name     string
+	Color    string
+	Settings domain.BotSettings
+	Repos    []RepoInput
 }
 
 // UpdateInput changes a bot's definition. Nil fields are left as they are.
 type UpdateInput struct {
-	Name      *string
-	Color     *string
-	Objective *string
-	Settings  *domain.BotSettings
+	Name     *string
+	Color    *string
+	Settings *domain.BotSettings
+	// ByAgent marks a change an agent asked for (a session, or an agent
+	// token) rather than the user. An agent may never change whether the bot
+	// may edit its objective, and may change the objective only when the
+	// user has allowed it.
+	ByAgent bool
 }
 
 // ErrHomeSession wraps a failure to start a new bot's home session. The bot
@@ -176,7 +185,8 @@ func (e *IncompleteBotError) Error() string {
 func (e *IncompleteBotError) Unwrap() []error { return []error{ErrHomeSession, e.Cause, e.Cleanup} }
 
 // Create adds a bot with its repos and starts its home session in the bot's
-// own folder. Any failure after the bot row exists deletes it again.
+// own folder, where the session manager writes its REPOS.md. Any failure
+// after the bot row exists deletes it again.
 func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error) {
 	now := s.clock()
 	bot := domain.Bot{
@@ -184,7 +194,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 		OwnerID:   domain.LocalBotOwnerID,
 		Name:      strings.TrimSpace(in.Name),
 		Color:     botColorOrDefault(in.Color),
-		Objective: strings.TrimSpace(in.Objective),
 		Settings:  in.Settings.Normalize(),
 		Runtime:   domain.BotRuntimeLocal,
 		CreatedAt: now,
@@ -234,7 +243,7 @@ func (s *Service) abandon(ctx context.Context, id domain.BotID, cause error) err
 		s.logger.Warn("bot create: delete after failure", "bot", id, "error", err)
 		return &IncompleteBotError{BotID: id, Cause: cause, Cleanup: err}
 	}
-	return fmt.Errorf("%w: %w", ErrHomeSession, cause)
+	return errors.Errorf("%w: %w", ErrHomeSession, cause)
 }
 
 // Get returns one bot.
@@ -265,29 +274,70 @@ func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 	return s.store.ListBotRepos(ctx, id)
 }
 
-// Update changes a bot's definition. When its objective or settings change,
-// the home session hears it with the user's next message; nothing is sent
-// to it now and it is not restarted.
+// Update changes a bot's definition. A running home session is not told and
+// not restarted: settings apply from its next start. That includes its agent
+// choices and AskBeforeSessions, which its prompt's Session Limit is built
+// from, so a running home keeps the limit it started with until it restarts.
+// Its repos and objective are different: they reach it live through REPOS.md
+// and OBJECTIVE.md.
 func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
+	s.edits.Lock()
+	defer s.edits.Unlock()
 	bot, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Bot{}, err
 	}
-	before := bot
+	before := bot.Settings
 	if in.Name != nil {
 		bot.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Color != nil {
 		bot.Color = strings.TrimSpace(*in.Color)
 	}
-	if in.Objective != nil {
-		bot.Objective = strings.TrimSpace(*in.Objective)
-	}
 	if in.Settings != nil {
 		bot.Settings = in.Settings.Normalize()
 	} else {
 		bot.Settings = bot.Settings.WithoutRetired()
 	}
+	if in.ByAgent {
+		if err := checkAgentObjectiveChange(before, bot.Settings); err != nil {
+			return domain.Bot{}, err
+		}
+	}
+	// Any settings save rewrites the home files, not only one that changes
+	// what they show: a retry after a failed rewrite repairs them.
+	return s.save(ctx, bot, in.Settings != nil || objectiveChanged(before, bot.Settings))
+}
+
+// SetObjective replaces the bot's objective; empty goes back to the default.
+// Its home session learns of it through OBJECTIVE.md. An agent may set it
+// only when the user has allowed the bot to change its objective.
+func (s *Service) SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	s.edits.Lock()
+	defer s.edits.Unlock()
+	bot, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	before := bot.Settings
+	bot.Settings = bot.Settings.WithoutRetired()
+	bot.Settings.Objective = objective
+	bot.Settings = bot.Settings.Normalize()
+	if byAgent {
+		if err := checkAgentObjectiveChange(before, bot.Settings); err != nil {
+			return domain.Bot{}, err
+		}
+	}
+	// Always rewritten, even when unchanged: a retry after a failed rewrite
+	// repairs the home's files.
+	return s.save(ctx, bot, true)
+}
+
+// save validates and stores bot. With rewriteHome, the home session's
+// OBJECTIVE.md (and REPOS.md) is rewritten; the bot is already saved by then,
+// and its home writes them again when it next starts, so a failure there is
+// only logged, and saving the same settings again retries it.
+func (s *Service) save(ctx context.Context, bot domain.Bot, rewriteHome bool) (domain.Bot, error) {
 	if err := bot.Validate(); err != nil {
 		return domain.Bot{}, err
 	}
@@ -299,14 +349,37 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	if !found {
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
-	if contextChanged(before, bot) {
-		s.markContext(bot)
+	if rewriteHome {
+		if err := s.writeHomeFiles(ctx, bot); err != nil {
+			s.logger.Warn("bot home: sync objective", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+		}
 	}
 	return bot, nil
 }
 
+// checkAgentObjectiveChange refuses what an agent may not do to the
+// objective: change whether the bot may edit it, or change it while the user
+// has not allowed that.
+func checkAgentObjectiveChange(before, after domain.BotSettings) error {
+	if before.ObjectiveEditable != after.ObjectiveEditable {
+		return errors.Errorf("%w: only the user can allow or forbid it", domain.ErrBotObjectiveLocked)
+	}
+	if before.Objective != after.Objective && !before.ObjectiveEditable {
+		return domain.ErrBotObjectiveLocked
+	}
+	return nil
+}
+
+// objectiveChanged reports a change OBJECTIVE.md shows: the objective, or
+// whether the bot may change it.
+func objectiveChanged(before, after domain.BotSettings) bool {
+	return before.Objective != after.Objective || before.ObjectiveEditable != after.ObjectiveEditable
+}
+
 // ReplaceRepos makes repos the bot's whole repo list. A repo the bot keeps
-// (same name) keeps its id, so sessions working in it stay linked.
+// (same name) keeps its id, so sessions working in it stay linked. The home
+// session's REPOS.md is rewritten, which is how its agent learns of the
+// change.
 func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoInput) ([]domain.BotRepo, error) {
 	bot, err := s.Get(ctx, id)
 	if err != nil {
@@ -330,7 +403,6 @@ func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoIn
 	if err := s.syncHome(ctx, bot); err != nil {
 		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
 	}
-	s.markContext(bot)
 	return stored, nil
 }
 
@@ -356,21 +428,32 @@ func (s *Service) remove(ctx context.Context, id domain.BotID) error {
 	}
 	if s.folders != nil {
 		if err := s.folders.RemoveBotFolders(ctx, id); err != nil {
-			return fmt.Errorf("remove folder of bot %s: %w", id, err)
+			return errors.Errorf("remove folder of bot %s: %w", id, err)
 		}
 	}
 	_, err := s.store.DeleteBot(ctx, id)
 	return err
 }
 
-// syncHome brings a running home session's repo copies in line with the
-// bot's repos.
+// writeHomeFiles rewrites the home session's REPOS.md and OBJECTIVE.md.
+func (s *Service) writeHomeFiles(ctx context.Context, bot domain.Bot) error {
+	if s.folders == nil || bot.HomeSessionID == "" {
+		return nil
+	}
+	if err := s.folders.WriteBotHomeFiles(ctx, bot.HomeSessionID); err != nil {
+		return errors.Errorf("write the home files of bot %s: %w", bot.ID, err)
+	}
+	return nil
+}
+
+// syncHome brings the home session's REPOS.md and, while it runs, its repo
+// copies in line with the bot's repos.
 func (s *Service) syncHome(ctx context.Context, bot domain.Bot) error {
 	if s.folders == nil || bot.HomeSessionID == "" {
 		return nil
 	}
 	if err := s.folders.SyncBotHome(ctx, bot.HomeSessionID); err != nil {
-		return fmt.Errorf("sync the repo copies of bot %s: %w", bot.ID, err)
+		return errors.Errorf("sync the repo copies of bot %s: %w", bot.ID, err)
 	}
 	return nil
 }
@@ -403,7 +486,7 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 				defer wg.Done()
 				if _, err := s.sessions.Kill(ctx, sid); err != nil {
 					mu.Lock()
-					errs = append(errs, fmt.Errorf("kill session %s of bot %s: %w", sid, id, err))
+					errs = append(errs, errors.Errorf("kill session %s of bot %s: %w", sid, id, err))
 					mu.Unlock()
 				}
 			}(rec.ID)
@@ -414,71 +497,6 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 		}
 	}
 	return nil
-}
-
-// contextMarks is the session manager's record of a bot's settings changes
-// its home session has not heard yet. Folders provides it when wired with the
-// session manager.
-type contextMarks interface {
-	MarkBotContextPending(bot domain.BotID) error
-	PendingBotContext(bot domain.BotID) (string, error)
-	ClearBotContextPending(bot domain.BotID, token string) error
-}
-
-func (s *Service) marks() contextMarks {
-	marks, _ := s.folders.(contextMarks)
-	return marks
-}
-
-// markContext records that the bot's settings changed. The home session is
-// never sent a message for it: the change rides on the user's next message
-// (see PrepareTurnContext), and a home session that starts again reads it from
-// its system prompt.
-func (s *Service) markContext(bot domain.Bot) {
-	marks := s.marks()
-	if marks == nil || bot.HomeSessionID == "" {
-		return
-	}
-	if err := marks.MarkBotContextPending(bot.ID); err != nil {
-		s.logger.Warn("bot context: record pending update", "bot", bot.ID, "error", err)
-	}
-}
-
-// PrepareTurnContext gives a bot's home session its pending settings change,
-// to ride on the user's next message as hidden context. It is rendered from
-// the bot as it is now, so several changes arrive as one. accept settles it
-// once the message is recorded. Any other session has nothing to add.
-func (s *Service) PrepareTurnContext(ctx context.Context, id domain.SessionID) (string, func(context.Context) error, error) {
-	marks := s.marks()
-	if marks == nil {
-		return "", nil, nil
-	}
-	rec, found, err := s.store.GetSession(ctx, id)
-	if err != nil || !found || rec.Kind != domain.KindBot || rec.BotID == "" {
-		return "", nil, err
-	}
-	bot, found, err := s.store.GetBot(ctx, rec.BotID)
-	if err != nil || !found || bot.HomeSessionID != id {
-		return "", nil, err
-	}
-	token, err := marks.PendingBotContext(bot.ID)
-	if err != nil || token == "" {
-		return "", nil, err
-	}
-	repos, err := s.store.ListBotRepos(ctx, bot.ID)
-	if err != nil {
-		return "", nil, err
-	}
-	accept := func(context.Context) error { return marks.ClearBotContextPending(bot.ID, token) }
-	return sessionmanager.BotContextUpdate(bot, repos), accept, nil
-}
-
-// contextChanged reports whether any of the bot's settings changed (rules,
-// role, agents and anything settings gain later), so the home session hears
-// it with the user's next message. Name and color are only the bot's look,
-// and the objective is no longer in the prompt (the role is).
-func contextChanged(before, after domain.Bot) bool {
-	return !reflect.DeepEqual(before.Settings, after.Settings)
 }
 
 // authorize is the one access check every bot read and write goes through.
@@ -512,14 +530,14 @@ func (s *Service) resolveRepos(ctx context.Context, botID domain.BotID, existing
 		}
 		facts, err := s.repos.InspectRepo(ctx, input.Path)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
+			return nil, errors.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
 		}
 		name := strings.TrimSpace(input.Name)
 		if name == "" {
 			name = uniqueRepoName(repoNameFromPath(facts.Path), taken)
 		}
 		if taken[name] {
-			return nil, fmt.Errorf("%w: %q", domain.ErrBotRepoNameExists, name)
+			return nil, errors.Errorf("%w: %q", domain.ErrBotRepoNameExists, name)
 		}
 		taken[name] = true
 		repo := domain.BotRepo{
@@ -560,7 +578,7 @@ func (s *Service) checkReady(ctx context.Context, path string, held map[string]b
 	}
 	gaps, err := readiness.RepoGaps(ctx, path)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, path, err)
+		return errors.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, path, err)
 	}
 	if len(gaps) > 0 {
 		return &RepoNotReadyError{Path: filepath.Clean(strings.TrimSpace(path)), Gaps: gaps}

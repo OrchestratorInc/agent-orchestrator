@@ -3,7 +3,6 @@ package controllers
 import (
 	"cmp"
 	"context"
-	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -345,8 +345,9 @@ func (c *ConnectorsController) update(w http.ResponseWriter, r *http.Request) {
 				in.Args = current.Args
 			}
 		}
-		if req.ProjectID == nil {
+		if req.ProjectID == nil && req.ProjectIDs == nil && req.ExcludedProjectIDs == nil {
 			in.ProjectID = current.ProjectID
+			in.ProjectIDs, in.ExcludedProjectIDs = current.ProjectIDs, current.ExcludedProjectIDs
 		}
 		if strings.TrimSpace(req.Name) == "" {
 			in.Name = current.Name
@@ -550,6 +551,7 @@ func connectorInput(req *ConnectorRequest) connectors.Input {
 		Key: req.Key, Name: req.Name, PresetID: req.PresetID,
 		Transport: connectors.Transport(req.Transport), URL: req.URL, Command: req.Command, Args: req.Args,
 		Env: req.Env, Headers: req.Headers, Auth: connectors.Auth(req.Auth), Enabled: req.Enabled,
+		ProjectIDs: req.ProjectIDs, ExcludedProjectIDs: req.ExcludedProjectIDs,
 	}
 	if req.ProjectID != nil {
 		in.ProjectID = *req.ProjectID
@@ -562,6 +564,7 @@ func connectorResponse(c *connectors.Connector) ConnectorResponse {
 		ID: c.ID, Key: c.Key, Name: c.Name, PresetID: c.PresetID, Transport: string(c.Transport),
 		URL: connectors.MaskedURL(c.URL), Command: c.Command, Args: nonNil(c.Args), EnvKeys: nonNil(c.EnvKeys), HeaderKeys: nonNil(c.HeaderKeys),
 		Auth: string(c.Auth), SignedIn: c.SignedIn,
+		ProjectIDs: c.ProjectIDs, ExcludedProjectIDs: c.ExcludedProjectIDs,
 		Enabled: c.Enabled, Status: string(c.Status), Tools: nonNil(c.Tools),
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}

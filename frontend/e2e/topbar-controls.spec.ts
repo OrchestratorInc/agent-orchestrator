@@ -27,11 +27,10 @@ for (const mode of ["light", "dark"]) {
 			});
 			await expect(button).toHaveCSS("color", foreground);
 		}
-		await expect(button).toHaveCSS("transition-property", /gap/);
-		await expect(button).toHaveCSS("transition-property", /padding-inline/);
+		await expect(button).not.toHaveCSS("transition-property", /gap/);
+		await expect(button).not.toHaveCSS("transition-property", /padding-inline/);
 		await expect(actions.getByRole("button", { name: "Run a cue", exact: true })).toHaveCount(0);
 		await button.hover();
-		const hoverFill = await button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
 		const expectedHover = await button.evaluate((element) => {
 			const reference = document.createElement("span");
 			reference.style.backgroundColor = "var(--color-interactive-hover)";
@@ -40,7 +39,11 @@ for (const mode of ["light", "dark"]) {
 			reference.remove();
 			return color;
 		});
-		expect(hoverFill).toBe(expectedHover);
+		// The theme was switched just above and the fill can lag that switch, so a
+		// slow runner can still read the old theme's tint on the first look.
+		await expect
+			.poll(() => button.evaluate((element) => getComputedStyle(element, "::before").backgroundColor))
+			.toBe(expectedHover);
 		await expect(actions.getByRole("button", { name: "Open in Cursor", exact: true })).toHaveCount(0);
 		await button.evaluate((element) => {
 			const clone = element.cloneNode(true) as HTMLButtonElement;
@@ -49,7 +52,7 @@ for (const mode of ["light", "dark"]) {
 			element.parentElement!.append(clone);
 		});
 		const disabled = page.getByTestId("disabled-topbar-fixture");
-		await expect(disabled).toHaveCSS("cursor", "not-allowed");
+		await expect(disabled).toHaveCSS("cursor", "default");
 		await expect(disabled).toHaveCSS("pointer-events", "auto");
 		await expect(disabled).toHaveCSS("opacity", "0.35");
 		await disabled.hover();

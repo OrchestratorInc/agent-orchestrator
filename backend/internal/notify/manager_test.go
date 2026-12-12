@@ -3,10 +3,13 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeStore struct {
@@ -113,6 +116,39 @@ func TestManagerNotifyDuplicateDoesNotPublish(t *testing.T) {
 	select {
 	case got := <-ch:
 		t.Fatalf("duplicate published %+v", got)
+	default:
+	}
+}
+
+func TestManagerNotifyTellsOnlyOfARepeatedQuestion(t *testing.T) {
+	st := &fakeStore{}
+	hub := NewHub()
+	ch, unsub := hub.Subscribe("")
+	defer unsub()
+	n := 0
+	mgr := New(Deps{Store: st, Publisher: hub, NewID: func() string { n++; return fmt.Sprintf("ntf_%d", n) }})
+	var repeated []string
+	mgr.OnRepeatedQuestion(func(rec domain.NotificationRecord) { repeated = append(repeated, rec.ID+" "+string(rec.Type)) })
+	question := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer"}
+	merged := Intent{Type: domain.NotificationPRMerged, SessionID: "mer-1", ProjectID: "mer", PRURL: "https://github.com/o/r/pull/1"}
+	for _, intent := range []Intent{question, merged} {
+		if err := mgr.Notify(context.Background(), intent); err != nil {
+			t.Fatal(err)
+		}
+		<-ch
+	}
+	st.duplicate = true
+	for _, intent := range []Intent{question, merged} {
+		if err := mgr.Notify(context.Background(), intent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(repeated) != "[ntf_3 needs_input]" {
+		t.Fatalf("repeated = %v", repeated)
+	}
+	select {
+	case event := <-ch:
+		t.Fatalf("published %+v", event)
 	default:
 	}
 }
@@ -410,5 +446,31 @@ func TestManagerResolveBySourceKey(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected published resolution")
+	}
+}
+
+type sentSink struct{ events []ports.TelemetryEvent }
+
+func (s *sentSink) Emit(_ context.Context, ev ports.TelemetryEvent) { s.events = append(s.events, ev) }
+func (s *sentSink) Close(context.Context) error                     { return nil }
+
+func TestManagerNotifyEmitsInAppSentOnInsertOnly(t *testing.T) {
+	sink := &sentSink{}
+	st := &fakeStore{}
+	mgr := New(Deps{Store: st, Telemetry: notifytelemetry.New(sink, 3, true), NewID: func() string { return "ntf_1" }})
+	intent := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer"}
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	st.duplicate = true
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify duplicate: %v", err)
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 (duplicates are not sent)", len(sink.events))
+	}
+	p := sink.events[0].Payload
+	if sink.events[0].Name != notifytelemetry.Event || p["channel"] != "in_app" || p["held_out"] != false || p["notification_id_hash"] != notifytelemetry.HashID("ntf_1") {
+		t.Fatalf("event = %+v", sink.events[0])
 	}
 }

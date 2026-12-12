@@ -1,11 +1,12 @@
-import { focusManager, queryOptions, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { focusManager, queryOptions, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
 import { cloudModelLabel } from "../lib/agent-model-choices";
-import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, CLOUD_CATALOG_HARNESSES } from "../lib/cloud-agents";
 import type { CloudCpAgentProvider, CloudCpClient, CloudCpProviderConnection } from "../lib/cloud-cp";
 import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 
 /** Every Cloud model list query starts with this. */
@@ -25,6 +26,13 @@ export function cloudModelCatalogQueryPrefix(baseUrl: string, userId: string, or
  */
 export const UNVERIFIED_CATALOG_REFRESH_MS = 15_000;
 export const MAX_UNVERIFIED_CATALOG_REFRESH_MS = 5 * 60_000;
+
+/**
+ * When a harness page that asks Cloud to list the account's models again on
+ * opening (agy) reads the list once more: the listing runs on a session's
+ * VM, so its answer lands some seconds after the page's first read.
+ */
+export const REFRESHED_CATALOG_READS_AFTER_OPEN_MS = [10_000, 30_000] as const;
 
 // The window regaining focus starts the reads of a release list again from
 // UNVERIFIED_CATALOG_REFRESH_MS (someone is looking at it now).
@@ -131,6 +139,35 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
 	}, [baseUrl, client, connections.data, orgId, userId]);
 }
 
+/**
+ * Loads the model list of every Cloud harness the signed-in person has logged
+ * in to, into the one query each picker reads, and keeps it there: right after
+ * a harness login (the new credential changes its query key) and when the app
+ * starts signed in. The Harness page's Models tab, New Task and the agent
+ * switch then list models at once. It only holds the lists: their refresh on
+ * focus and while still the release list stays with the pickers showing them.
+ */
+export function useWarmCloudModelCatalogs(enabled = true): void {
+	const { client, baseUrl, userId, ready } = useCloudCp(enabled);
+	const { org } = useCloudOrg(enabled);
+	const connections = useProviderConnections(enabled);
+	const orgId = org?.id;
+	useQueries({
+		queries: CLOUD_AGENT_PROVIDERS.map((agent) => {
+			const connection = agentConnection(connections.data, agent);
+			return {
+				...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection }),
+				// Only harnesses Cloud keeps a list for: asking for OpenCode's always fails.
+				enabled: enabled && ready && Boolean(orgId) && connection !== undefined && CLOUD_CATALOG_HARNESSES.has(agent),
+				refetchOnWindowFocus: false,
+				refetchInterval: false as const,
+				// Nothing renders the lists here, so their arrival re-renders nothing.
+				notifyOnChangeProps: [],
+			};
+		}),
+	});
+}
+
 export interface CloudModelCatalogState {
 	/** The list, once read. */
 	catalog: CloudModelCatalog | undefined;
@@ -152,20 +189,30 @@ export interface CloudModelCatalogState {
  * while it is still the release list, so the account's own list shows up soon
  * after Cloud has it without polling forever for an account that has none.
  */
-export function useCloudModelCatalog({ orgId, agent, enabled }: {
+export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }: {
 	orgId: string | undefined;
 	agent: string;
 	enabled: boolean;
+	/** Reads the list again this long after it is first asked, once per entry. */
+	readAgainAfterMs?: readonly number[];
 }): CloudModelCatalogState {
 	const { client, baseUrl, userId } = useCloudCp();
 	const connections = useProviderConnections();
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
+	const queryEnabled = active && (connections.data !== undefined || connections.isError);
 	const query = useQuery({
 		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection: agentConnection(connections.data, agent) }),
 		// Asked once the connections are known, so their arrival does not ask twice.
-		enabled: active && (connections.data !== undefined || connections.isError),
+		enabled: queryEnabled,
 	});
+	const { refetch } = query;
+	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
+	useEffect(() => {
+		if (!queryEnabled || !readAgainKey) return;
+		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch(); }, Number(delay)));
+		return () => { for (const timer of timers) clearTimeout(timer); };
+	}, [queryEnabled, readAgainKey, refetch, orgId, agent]);
 	const catalog = active ? query.data : undefined;
 	return {
 		catalog,

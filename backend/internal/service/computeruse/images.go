@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -54,13 +55,13 @@ func (s imageStore) scope(sessionID string) (string, error) {
 	}
 	dir := filepath.Join(s.root, name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("computeruse: create image folder: %w", err)
+		return "", errors.Errorf("computeruse: create image folder: %w", err)
 	}
 	// The driver refuses an output path with a symlinked ancestor (macOS's
 	// /tmp is one), so hand it the resolved folder.
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("computeruse: resolve image folder: %w", err)
+		return "", errors.Errorf("computeruse: resolve image folder: %w", err)
 	}
 	return resolved, nil
 }

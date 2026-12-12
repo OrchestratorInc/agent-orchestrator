@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { AUTOMATION_TEMPLATES } from "./automation-templates";
 import { buildRRuleFromSchedule, scheduleFieldsFromRRule } from "./automation-schedule";

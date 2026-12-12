@@ -15,6 +15,7 @@ type sessionForkRequest struct {
 
 type sessionForkResponse struct {
 	SessionID   string `json:"sessionId"`
+	URL         string `json:"url,omitempty"`
 	DisplayName string `json:"displayName"`
 }
 
@@ -49,7 +50,7 @@ func newSessionForkCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "Only report whether the session can be forked")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
