@@ -464,7 +464,7 @@ type WorkspaceTransfer interface {
 	// ReleaseTransferBranch records the commit a moved session's branch is at
 	// and detaches HEAD in its worktree, if still there, so the branch can be
 	// checked out again. Files and index are kept.
-	ReleaseTransferBranch(ctx context.Context, info WorkspaceInfo) error
+	ReleaseTransferBranch(ctx context.Context, info WorkspaceInfo, departure string) error
 	// RestoreTransferIndex puts the index back as it was on the source after
 	// ApplyPreserved, which leaves everything staged.
 	RestoreTransferIndex(ctx context.Context, info WorkspaceInfo, remotePreservedRef string) error

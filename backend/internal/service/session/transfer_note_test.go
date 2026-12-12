@@ -120,6 +120,6 @@ func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
 
 func (*receivingCommander) CancelReceive(context.Context, string) error { return nil }
 
-func (*receivingCommander) ConfirmClaudeResume(context.Context, domain.SessionRecord, string) bool {
-	return true
+func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (bool, bool, error) {
+	return t.Native != nil && t.Native.NativeID == rec.Metadata.AgentSessionID, true, nil
 }

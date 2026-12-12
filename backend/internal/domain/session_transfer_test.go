@@ -9,6 +9,8 @@ func TestTransferRepoKey(t *testing.T) {
 		{"ssh://git@git.example:2222/team/repo.git", "ssh://git@git.example:2222/team/repo.git"},
 		{"https://github.com/acme/web", "github.com/acme/web"},
 		{"https://github.com/acme/web/", "github.com/acme/web"},
+		{"https://git.example:443/team/repo.git", "git.example/team/repo"},
+		{"https://git.example/team/repo@v2.git", "git.example/team/repo@v2"},
 		{"https://gitlab.example.com/Group/Sub/Web.git", "gitlab.example.com/Group/Sub/Web"},
 		{"https://me:ghp_secret@github.com/acme/web.git?token=ghp_secret#x", "github.com/acme/web"},
 		{"https://me:ghp_secret@host/one-part?token=ghp_secret", "https://host/one-part"},

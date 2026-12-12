@@ -36061,6 +36061,8 @@ components:
           type: string
         effort:
           type: string
+        effortPinned:
+          type: boolean
         handoffNote:
           type: string
         harness:

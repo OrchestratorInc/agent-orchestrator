@@ -3038,9 +3038,8 @@ func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.Ses
 			m.cleanupAgentWorkspace(cleanupCtx, rec, ws.Path)
 			cancel()
 		}
-		if published {
-			m.clearProvisionedWorkspace(ctx, rec.ID, ws.Path)
-		} else {
+		m.clearProvisionedWorkspace(ctx, rec.ID, ws.Path)
+		if !published {
 			m.rollbackSpawnSeedRowAfterFailure(ctx, rec.ID)
 			m.cleanupArtifactDir(rec.ID)
 		}
@@ -4164,6 +4163,15 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn b
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrTerminated)
+	}
+	if !stopTurn && rec.Activity.State != domain.ActivityExited && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		lastInput, release := m.beginTerminalInputDrain(rec)
+		if release != nil {
+			defer release()
+		}
+		if !lastInput.IsZero() && !tuiIdleAfterInput(rec, lastInput) {
+			return domain.SessionRecord{}, ErrTransferAgentBusy
+		}
 	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionRecord{}, ErrTransferAgentBusy

@@ -65,12 +65,12 @@ func (w *Workspace) RevParse(ctx context.Context, repoPath, ref string) (string,
 }
 
 // ReleaseTransferBranch delegates to the Git adapter.
-func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.WorkspaceInfo) error {
+func (w *Workspace) ReleaseTransferBranch(ctx context.Context, info ports.WorkspaceInfo, departure string) error {
 	t, err := w.gitTransfer()
 	if err != nil {
 		return err
 	}
-	return t.ReleaseTransferBranch(ctx, info)
+	return t.ReleaseTransferBranch(ctx, info, departure)
 }
 
 // RestoreTransferIndex delegates to the Git adapter.

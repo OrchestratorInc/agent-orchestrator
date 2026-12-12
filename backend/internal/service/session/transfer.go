@@ -18,7 +18,7 @@ import (
 // transferCommander moves sessions between machines. Production delegates to
 // Session Manager; focused fakes need not implement it.
 type transferCommander interface {
-	ConfirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool
+	ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (resumed, first bool, err error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
@@ -167,19 +167,21 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
 	}
-	resumed = t.Native != nil && rec.Metadata.AgentSessionID == t.Native.NativeID
-	if resumed && rec.Harness == domain.HarnessClaudeCode && !tc.ConfirmClaudeResume(ctx, rec, prompt) {
-		return domain.Session{}, false, nil, transferError(sessionmanager.ErrTransferUnconfirmed)
+	resumed, first, err := tc.ConfirmReceive(ctx, t, rec)
+	if err != nil {
+		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
 	}
 	// A carried conversation resumes in the terminal; a session that was in Chat goes back to Chat.
-	if t.Mode == domain.SessionModeChat && t.Native != nil {
+	if first && t.Mode == domain.SessionModeChat && t.Native != nil {
 		if err := s.switchMovedSessionToChat(ctx, rec.ID); err != nil {
 			warnings = append(warnings, movedChatInTerminal)
 		}
 	}
-	for _, pr := range t.PullRequests {
-		if _, err := s.ClaimPR(ctx, rec.ID, pr, ClaimPROptions{AllowTakeover: true}); err != nil {
-			warnings = append(warnings, fmt.Sprintf("Could not claim %s here: %v", pr, err))
+	if first {
+		for _, pr := range t.PullRequests {
+			if _, err := s.ClaimPR(ctx, rec.ID, pr, ClaimPROptions{AllowTakeover: true}); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Could not claim %s here: %v", pr, err))
+			}
 		}
 	}
 	sess, err = s.Get(ctx, rec.ID)
