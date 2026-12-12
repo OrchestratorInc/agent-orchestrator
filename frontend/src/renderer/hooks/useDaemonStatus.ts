@@ -9,6 +9,10 @@ import {
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
+	ensureChangedAgentReadiness,
+	focusChangeCheckIds,
+	focusReadinessIds,
+	loadAgentReadinessSnapshot,
 } from "./useAgentReadinessQuery";
 import { systemRequirementsQueryKey } from "./useSystemRequirementsGate";
 
@@ -99,13 +103,25 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 		};
 
 		void refreshStatus();
+		// A return to the app re-checks the agents a user may have just changed
+		// (focusReadinessIds), not every agent on the machine; the daemon's
+		// display TTL decides which checks actually run.
 		const refreshOnFocus = () => {
-			void refreshStatus().then((nextStatus) => {
-				if (nextStatus?.state !== "ready") return;
-				void ensureAgentReadiness([], "display")
-					.then((next) => cacheAgentReadiness(queryClient, next))
-					.catch(() => undefined);
-			});
+			void refreshStatus()
+				.then(async (nextStatus) => {
+					if (nextStatus?.state !== "ready") return;
+					const agents = (await loadAgentReadinessSnapshot(queryClient)).agents;
+					const ids = focusReadinessIds(agents);
+					const changeIds = focusChangeCheckIds(agents, ids);
+					// An empty list would mean "every agent" to the daemon.
+					await Promise.all([
+						ids.length > 0 ? ensureAgentReadiness(ids, "display").then((next) => cacheAgentReadiness(queryClient, next)) : undefined,
+						changeIds.length > 0
+							? ensureChangedAgentReadiness(changeIds, "display").then((next) => cacheAgentReadiness(queryClient, next))
+							: undefined,
+					]);
+				})
+				.catch(() => undefined);
 		};
 		const refreshOnVisibility = () => {
 			if (document.visibilityState === "visible") refreshOnFocus();

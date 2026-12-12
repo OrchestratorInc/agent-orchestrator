@@ -30590,6 +30590,8 @@ components:
           items:
             type: string
           type: array
+        onlyIfChanged:
+          type: boolean
         purpose:
           enum:
           - display

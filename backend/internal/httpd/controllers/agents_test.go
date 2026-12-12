@@ -18,26 +18,27 @@ import (
 )
 
 type fakeAgentCatalog struct {
-	inventory       agentsvc.Inventory
-	refreshed       agentsvc.Inventory
-	probed          agentsvc.ProbeResult
-	err             error
-	listCalls       int
-	refreshCalls    int
-	probeCalls      int
-	probeAgent      string
-	models          ports.AgentModelCatalog
-	modelCalls      int
-	catalogCalls    int
-	modelAgent      string
-	modelProject    string
-	modelRefresh    bool
-	revalidateCalls int
-	readiness       agentsvc.Readiness
-	readinessCalls  int
-	ensureCalls     int
-	ensureAgentIDs  []string
-	ensurePurpose   domain.AgentReadinessPurpose
+	inventory          agentsvc.Inventory
+	refreshed          agentsvc.Inventory
+	probed             agentsvc.ProbeResult
+	err                error
+	listCalls          int
+	refreshCalls       int
+	probeCalls         int
+	probeAgent         string
+	models             ports.AgentModelCatalog
+	modelCalls         int
+	catalogCalls       int
+	modelAgent         string
+	modelProject       string
+	modelRefresh       bool
+	revalidateCalls    int
+	readiness          agentsvc.Readiness
+	readinessCalls     int
+	ensureCalls        int
+	ensureChangedCalls int
+	ensureAgentIDs     []string
+	ensurePurpose      domain.AgentReadinessPurpose
 }
 
 func (f *fakeAgentCatalog) CachedReadiness(context.Context) (agentsvc.Readiness, error) {
@@ -47,6 +48,13 @@ func (f *fakeAgentCatalog) CachedReadiness(context.Context) (agentsvc.Readiness,
 
 func (f *fakeAgentCatalog) EnsureReadiness(_ context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (agentsvc.Readiness, error) {
 	f.ensureCalls++
+	f.ensureAgentIDs = append([]string(nil), agentIDs...)
+	f.ensurePurpose = purpose
+	return f.readiness, f.err
+}
+
+func (f *fakeAgentCatalog) EnsureChangedReadiness(_ context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (agentsvc.Readiness, error) {
+	f.ensureChangedCalls++
 	f.ensureAgentIDs = append([]string(nil), agentIDs...)
 	f.ensurePurpose = purpose
 	return f.readiness, f.err
@@ -170,6 +178,27 @@ func TestEnsureAgentReadinessDecodesBatchAndPurpose(t *testing.T) {
 	}
 	if catalog.ensureCalls != 1 || catalog.ensurePurpose != domain.AgentReadinessPurposeLaunch || len(catalog.ensureAgentIDs) != 2 {
 		t.Fatalf("ensure call = count %d ids %#v purpose %q", catalog.ensureCalls, catalog.ensureAgentIDs, catalog.ensurePurpose)
+	}
+}
+
+func TestEnsureAgentReadinessOnlyIfChangedNeedsAgentIDs(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	catalog := &fakeAgentCatalog{readiness: agentsvc.Readiness{Agents: []domain.AgentReadinessSnapshot{}}}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: catalog}, httpd.ControlDeps{}))
+	defer srv.Close()
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/readiness/ensure", `{"agentIds":["codex"],"purpose":"display","onlyIfChanged":true}`)
+	if status != http.StatusOK || catalog.ensureChangedCalls != 1 || catalog.ensureCalls != 0 || len(catalog.ensureAgentIDs) != 1 {
+		t.Fatalf("onlyIfChanged = %d (changed %d, ensure %d, ids %#v), body=%s", status, catalog.ensureChangedCalls, catalog.ensureCalls, catalog.ensureAgentIDs, body)
+	}
+
+	// An empty list means every agent elsewhere; here it is refused.
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/agents/readiness/ensure", `{"purpose":"display","onlyIfChanged":true}`)
+	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"AGENT_IDS_REQUIRED"`) {
+		t.Fatalf("onlyIfChanged without ids = %d, body=%s", status, body)
+	}
+	if catalog.ensureChangedCalls != 1 || catalog.ensureCalls != 0 {
+		t.Fatalf("refused request reached the catalog: changed %d, ensure %d", catalog.ensureChangedCalls, catalog.ensureCalls)
 	}
 }
 

@@ -81,6 +81,10 @@ type readinessEntry struct {
 	failures        int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// binaryStamp and credentialStamp are what the last check saw of the
+	// agent's binary and of the credential file its sign-in relied on, so
+	// EnsureIfChanged can tell a change outside AO without running the CLI.
+	binaryStamp, credentialStamp *readinessFileStamp
 }
 
 type readinessCall struct {
@@ -201,6 +205,10 @@ func (c *readinessCoordinator) Snapshot() []domain.AgentReadinessSnapshot {
 }
 
 func (c *readinessCoordinator) Ensure(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) ([]domain.AgentReadinessSnapshot, error) {
+	// A binary or sign-in file changed outside AO makes a cached result stale.
+	if ids, err := c.normalizeIDs(agentIDs); err == nil && purpose.Valid() {
+		c.invalidateChanged(ids)
+	}
 	return c.ensure(ctx, agentIDs, purpose, readinessInvalidateAll)
 }
 
@@ -471,6 +479,21 @@ func readinessFailureCategory(snapshot domain.AgentReadinessSnapshot) string {
 	return ""
 }
 
+// retryAutomatically reports whether a failed check earns a background retry.
+// An inconclusive auth result is the adapter saying it cannot tell; asking
+// again on a timer returns the same answer and costs a CLI run each time, so it
+// waits for the next request instead. Timeouts and failed checks get one pass
+// through the retry delays, then stop: before this they retried at the last
+// delay for as long as the daemon ran. Either way the hold is unchanged: a
+// display request after it re-checks at once, as soon as a background retry
+// would have run.
+func retryAutomatically(failureCode string, failures, delays int) bool {
+	if failureCode == domain.AgentReadinessReasonAuthCheckInconclusive {
+		return false
+	}
+	return failures >= 1 && failures <= delays
+}
+
 func isReadinessFailureCode(code string) bool {
 	switch code {
 	case domain.AgentReadinessReasonInstallCheckTimeout,
@@ -490,6 +513,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
+	installPath := ""
 	previousInstallState := domain.AgentInstallationUnknown
 	if needed&readinessInvalidateInstallation != 0 {
 		c.mu.Lock()
@@ -502,7 +526,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		installFailed = true
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
-			install, installFailed = c.checkInstallation(item, presenceOnly)
+			install, installFailed = c.checkInstallation(item, presenceOnly, &installPath)
 			if includeAuthentication && !presenceOnly && !installFailed && install.State == domain.AgentInstallationInstalled && previousInstallState != domain.AgentInstallationInstalled {
 				needed |= readinessInvalidateAuthentication
 			}
@@ -527,9 +551,12 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		}
 	}
 
+	stamps := readinessStampsFor(needed&readinessInvalidateInstallation != 0 && !presenceOnly && !installFailed, install, installPath,
+		!authFailed && auth.ReasonCode != "", auth)
 	recovered := false
 	c.mu.Lock()
 	entry := c.entries[id]
+	stamps.apply(entry)
 	if needed&readinessInvalidateInstallation != 0 {
 		if installFailed {
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
@@ -562,13 +589,18 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		delay := c.retryDelays[min(entry.failures-1, len(c.retryDelays)-1)]
 		entry.nextRetryAt = c.now().Add(delay)
 		entry.retryGeneration++
-		generation := entry.retryGeneration
 		if installFailed {
 			failureCode = entry.snapshot.Installation.ReasonCode
 		} else {
 			failureCode = entry.snapshot.Authentication.ReasonCode
 		}
-		go c.scheduleRetry(id, generation, delay)
+		// The hold answers display requests from the cache (retry_delayed)
+		// until delay passes, as before; a launch, a forced re-check or an
+		// invalidation still checks at once. Only the background retry is
+		// limited.
+		if retryAutomatically(failureCode, entry.failures, len(c.retryDelays)) {
+			go c.scheduleRetry(id, entry.retryGeneration, delay)
+		}
 	} else {
 		entry.failures = 0
 		entry.nextRetryAt = time.Time{}
@@ -586,7 +618,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 }
 
-func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool) (domain.AgentInstallationObservation, bool) {
+func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool, resolvedPath *string) (domain.AgentInstallationObservation, bool) {
 	attempted := c.now()
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
@@ -614,6 +646,7 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false
 	}
 	if err == nil && path != "" {
+		*resolvedPath = path
 		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false
 	}
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) {
@@ -748,6 +781,10 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}
 	entry.nextRetryAt = time.Time{}
+	// A login, install or forced re-check starts a fresh retry budget, so a
+	// failure after it still gets its background retries even when earlier
+	// failures, such as timeouts in the launch burst, spent them.
+	entry.failures = 0
 }
 
 func (c *readinessCoordinator) Warm() <-chan struct{} {
@@ -766,6 +803,57 @@ func (c *readinessCoordinator) Warm() <-chan struct{} {
 		_, _ = c.ensureMode(c.ctx, nil, domain.AgentReadinessPurposeDisplay, readinessInvalidateAuthentication, false)
 	}()
 	return done
+}
+
+// WarmUsed is Warm with the launch-time authentication pass limited to
+// authIDs: the harnesses this install has sessions for. Installation is still
+// warmed for every harness through the process-free presence check, and done
+// closes after these two passes, so model catalog updates wait only for them.
+// The other installed harnesses are then checked one at a time, so every
+// picker knows their sign-in state shortly after launch without that work
+// competing with the launch or piling up as one burst of agent CLIs. Unknown
+// ids are ignored.
+func (c *readinessCoordinator) WarmUsed(authIDs []string) <-chan struct{} {
+	c.mu.Lock()
+	known := make([]string, 0, len(authIDs))
+	for _, id := range authIDs {
+		if c.entries[id] != nil && !slices.Contains(known, id) {
+			known = append(known, id)
+		}
+	}
+	c.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		func() {
+			defer close(done)
+			_, _ = c.ensureMode(c.ctx, nil, domain.AgentReadinessPurposeDisplay, readinessInvalidateInstallation, true)
+			if len(known) > 0 {
+				_, _ = c.ensureMode(c.ctx, known, domain.AgentReadinessPurposeDisplay, readinessInvalidateAuthentication, false)
+			}
+		}()
+		for _, id := range c.installedExcept(known) {
+			if c.ctx.Err() != nil {
+				return
+			}
+			_, _ = c.ensureMode(c.ctx, []string{id}, domain.AgentReadinessPurposeDisplay, readinessInvalidateAuthentication, false)
+		}
+	}()
+	return done
+}
+
+// installedExcept lists, in id order, the harnesses whose installation is
+// confirmed and that are not in skip.
+func (c *readinessCoordinator) installedExcept(skip []string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var ids []string
+	for id, entry := range c.entries {
+		if entry.snapshot.Installation.State == domain.AgentInstallationInstalled && !slices.Contains(skip, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func (c *readinessCoordinator) normalizeIDs(ids []string) ([]string, error) {

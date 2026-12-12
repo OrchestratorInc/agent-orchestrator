@@ -2239,6 +2239,9 @@ type AgentReadinessResponse = agentsvc.Readiness
 type EnsureAgentReadinessRequest struct {
 	AgentIDs []string                     `json:"agentIds,omitempty"`
 	Purpose  domain.AgentReadinessPurpose `json:"purpose" enum:"display,launch"`
+	// OnlyIfChanged re-checks only the agents whose binary or sign-in file
+	// changed since their last check; it needs agentIds.
+	OnlyIfChanged bool `json:"onlyIfChanged,omitempty"`
 }
 
 // CodexAccountsResponse is the controller-owned, redacted cached account view.
