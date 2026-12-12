@@ -3,9 +3,13 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -289,5 +293,82 @@ func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
 	}
 	if targets[0].ClientMessageID != "client-2" {
 		t.Fatalf("target = %+v, want the second turn's opening message", targets[0])
+	}
+}
+
+// A resume after every turn was rolled back is the agent's first prompt again,
+// so the standing instructions must lead it; one that kept a turn is not.
+func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		rollBack  string
+		wantPrior bool
+	}{
+		{"every turn rolled back", "turn-1", false},
+		{"first turn kept", "turn-2", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+				Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newService := func(resumed *ports.ChatResumeConfig) *chatsvc.Service {
+				conv := newFakeConversation()
+				conv.providerConversationID = "agy-cascade"
+				return chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+					Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: resumed}},
+					Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+				})
+			}
+			cfg := chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Harness: domain.HarnessAgy,
+				WorkspacePath: t.TempDir(),
+			}
+			svc := newService(nil)
+			if _, err := svc.Start(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Stop(ctx, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, _, err := st.GetSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"1", "2"} {
+				if _, err := st.AppendUserMessage(ctx, conversation.ID, created.ID, session.Metadata.ControllerGeneration,
+					domain.ConversationMessage{ID: "message-" + n, Origin: domain.MessageOriginHuman, Text: "prompt " + n},
+					"turn-"+n, time.Now()); err != nil {
+					t.Fatalf("AppendUserMessage %s: %v", n, err)
+				}
+				if err := st.BindTurnToProvider(ctx, "turn-"+n, "provider-turn-"+n, time.Now()); err != nil {
+					t.Fatalf("BindTurnToProvider %s: %v", n, err)
+				}
+			}
+			if _, err := st.RollbackTurns(ctx, conversation.ID, tc.rollBack, time.Now()); err != nil {
+				t.Fatalf("RollbackTurns: %v", err)
+			}
+
+			var resumed ports.ChatResumeConfig
+			svc = newService(&resumed)
+			cfg.ProviderConversationID = "agy-cascade"
+			if _, err := svc.Start(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.Stop(ctx, created.ID) })
+			if resumed.HasPriorTurns != tc.wantPrior {
+				t.Fatalf("HasPriorTurns = %v, want %v", resumed.HasPriorTurns, tc.wantPrior)
+			}
+		})
 	}
 }
