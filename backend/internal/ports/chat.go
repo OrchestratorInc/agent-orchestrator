@@ -829,6 +829,13 @@ type ChatRollbackTarget struct {
 	// AO's ids nor its own per turn finds the turn by lining this up with the
 	// end of its history. Empty when the turn has no user message.
 	UserMessages []string
+	// MaybeUndelivered marks, index for index with UserMessages, a message whose
+	// turn failed: the provider may never have recorded it (a prompt sent to a
+	// session the provider had lost) or may have (a reply that failed partway).
+	// A provider lining messages up must allow for either and refuse when that
+	// leaves more than one place the turn could start. Nil when every message
+	// was delivered.
+	MaybeUndelivered []bool
 }
 
 // SupportsRollback reports whether conv can discard history. A ChatRollbacker

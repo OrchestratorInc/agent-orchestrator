@@ -320,3 +320,79 @@ func TestRollbackIsSupportedFromTheVerifiedRelease(t *testing.T) {
 		t.Error("a server with no agent info supports rollback")
 	}
 }
+
+func TestRollbackNeverTakesAnEarlierTurnForAFailedPrompt(t *testing.T) {
+	// "a continue", "continue", then a "continue" that failed when agy had lost
+	// the session. Lining all three up with agy's last inputs would take the
+	// first turn too; "a continue" contains "continue", so it is refused.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("a continue"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 0 || len(server.steps) != 4 {
+		t.Fatalf("rollback reverted %v", server.reverts)
+	}
+}
+
+func TestRollbackLeavesOutAFailedPromptAgyNeverRecorded(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("start"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(1) || len(server.steps) != 2 {
+		t.Fatalf("revert = %v leaving %d steps, want step 1 leaving the first turn", server.reverts[0], len(server.steps))
+	}
+}
+
+func TestRollbackKeepsAFailedPromptAgyDidRecord(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server,
+		"Remember the word BANANA. Reply with just OK.", "Remember the word CHERRY. Reply with just OK.")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(1) {
+		t.Fatalf("revert = %v, want step 1", server.reverts[0])
+	}
+}
+
+func TestRollbackRefusesWhenAFailedPromptLeavesTwoPlacesToStart(t *testing.T) {
+	// Whether the failed "continue" reached agy decides which turn goes.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("continue"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 0 || len(server.steps) != 4 {
+		t.Fatalf("an ambiguous rollback reverted %v", server.reverts)
+	}
+}
+
+func TestRollbackOfFailedPromptsAgyNeverRecordedRevertsNothing(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{userStep("first"), agentStep()}}
+	req := startRollback(t, server, "second")
+	req.Target.MaybeUndelivered = []bool{true}
+
+	result, err := newRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if result.Emptied || len(server.reverts) != 0 || len(server.steps) != 2 {
+		t.Fatalf("result = %#v, reverts = %v; want agy left untouched", result, server.reverts)
+	}
+}

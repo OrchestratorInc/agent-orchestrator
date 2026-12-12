@@ -182,3 +182,48 @@ func TestReplyReusingARolledBackItemIDShowsInTheTimeline(t *testing.T) {
 	})
 	requireMessageTexts(t, snapshot.Messages, []string{"APPLE", "OK apple", "which words?", "APPLE"})
 }
+
+func TestMessageAnchoredRollbackMarksAFailedTurnsMessageAsMaybeUndelivered(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	// The second prompt fails because agy had lost the session: it keeps its
+	// provider turn id though agy never recorded it.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "continue", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
+		ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateFailed,
+			Err: ports.ErrChatProviderSessionLost,
+		},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-2" && turn.State == domain.TurnStateFailed {
+				return true
+			}
+		}
+		return false
+	})
+
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"first", "continue"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	if want := []bool{false, true}; !reflect.DeepEqual(targets[0].MaybeUndelivered, want) {
+		t.Fatalf("maybe undelivered = %v, want %v", targets[0].MaybeUndelivered, want)
+	}
+}
