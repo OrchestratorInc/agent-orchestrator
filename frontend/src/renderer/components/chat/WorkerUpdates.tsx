@@ -990,7 +990,8 @@ const SPAWN_LINK_CLASS = "group flex min-w-0 items-center gap-1.5 rounded-sm foc
  * it is now, named on the card and to screen readers. Hovering underlines the name;
  * the arrow stays as it is, since it only shows where the worker came from.
  */
-function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
+export function SpawnedAgentRow({ spawn, step = false }: { spawn: SpawnedWorker; /** A step in Worked for: the thread it hangs from is its arrow. */ step?: boolean }) {
+	const Row = step ? "div" : "li";
 	const { sessionId } = spawn;
 	const session = useWorkerSession(sessionId);
 	const state = waitingState(session);
@@ -1016,8 +1017,8 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 		</>
 	);
 	return (
-		<li data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-control font-medium text-foreground">
-			<CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+		<Row data-testid="spawned-agent" className="flex h-[26px] min-w-0 max-w-full items-center gap-2 text-control font-medium text-foreground">
+			{step ? null : <CornerDownRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 			{href ? (
 				<SessionLabelLink
 					href={href}
@@ -1031,6 +1032,6 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 			) : (
 				<span className={SPAWN_LINK_CLASS}>{content}</span>
 			)}
-		</li>
+		</Row>
 	);
 }
