@@ -80,7 +80,7 @@ func newTriageCommand(c *commandContext) *cobra.Command {
 			selected := ""
 			if !noLaunch {
 				selected, err = c.selectTriageAgent(cmd, agent)
-				if errors.Is(err, io.EOF) {
+				if errors.Is(err, errTriageCanceled) {
 					return nil
 				}
 				if err != nil {
@@ -151,6 +151,8 @@ func newTriageCommand(c *commandContext) *cobra.Command {
 	return cmd
 }
 
+var errTriageCanceled = errors.New("triage canceled")
+
 func (c *commandContext) selectTriageAgent(cmd *cobra.Command, requested string) (string, error) {
 	if requested != "" {
 		if _, err := c.deps.LookPath(requested); err != nil {
@@ -178,6 +180,9 @@ func (c *commandContext) selectTriageAgent(cmd *cobra.Command, requested string)
 		return "", err
 	}
 	choice, err := bufio.NewReader(in).ReadString('\n')
+	if choice == "" && errors.Is(err, io.EOF) {
+		return "", errTriageCanceled
+	}
 	if err != nil {
 		return "", err
 	}
