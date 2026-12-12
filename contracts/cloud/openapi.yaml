@@ -4225,7 +4225,9 @@ paths:
             Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart):
             the session takes no messages, its worker claims no queued turn,
             its terminal agent is not started again and its interface does
-            not switch.
+            not switch. CONTINUATION_UNAVAILABLE: continuation was asked for
+            but the session has no stopped turn to continue; send a new
+            instruction instead.
           content:
             application/json:
               schema:
@@ -9989,7 +9991,8 @@ components:
             (customCoder), session.branch and session.transcriptImport for
             sessions moving here from another machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
-            from its prompt, and mentions when this
+            from its prompt, turn-continue when a message can continue the
+            turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
             control plane offers @mentions of people and teams and comment
             threads (asides) in shared sessions, with the Threads view and its
             read state, "Also send to agent", the personal inbox across
@@ -13600,6 +13603,21 @@ components:
             message with mentions starts an aside (asideId on its event).
           items:
             $ref: "#/components/schemas/MentionToken"
+        continuation:
+          type: boolean
+          description: >-
+            Continue the session's latest turn after a person's Stop, as a new
+            turn in the same conversation, not an exact execution checkpoint.
+            `text` is the prompt the transcript shows ("Continue from where
+            you stopped."). The control plane adds, for the agent only, the
+            interrupted task's original request and the tail of the agent's
+            partial reply, and records the message with continuation true. Refused with
+            409 CONTINUATION_UNAVAILABLE, appending nothing, unless the
+            session is in Chat and its latest turn that ran was interrupted
+            and nothing came after it (withdrawn and never-started messages
+            do not count). A retry with the same Idempotency-Key returns the
+            message. It carries no attachments or mentions. Send it only
+            when offering.features lists turn-continue.
     MessageAttachment:
       type: object
       additionalProperties: false
@@ -17787,6 +17805,18 @@ components:
                 for the agent: an automation message without its relay
                 prefix, or a person's message without the quotes and file
                 captures inlined into text.
+            continuation:
+              type: boolean
+              description: >-
+                The message continues the turn a Stop interrupted
+                (ChatMessageInput.continuation). A client shows it as a
+                Continued marker rather than as the person's words.
+            continuationContext:
+              type: string
+              description: >-
+                With continuation, what the agent received after text: the
+                interrupted task's original request and the tail of its
+                partial reply. A client does not show it.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
         createdAt:
