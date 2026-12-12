@@ -2,6 +2,8 @@ package attachmentstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"strings"
@@ -14,20 +16,25 @@ import (
 // asked to read.
 const AgentTextLimit = 4000
 
-// OverflowName is the attachment name FitAgentText writes for id, a
-// caller-chosen token of letters, digits, '-' or '_'.
-func OverflowName(id string) string { return "attachment-pr-updates-" + id + ".md" }
+// OverflowName is the attachment FitAgentText writes text to: named for its
+// content, so a re-render of the same text reuses the file and any change to
+// the text gets a file of its own.
+func OverflowName(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "attachment-pr-updates-" + hex.EncodeToString(sum[:8]) + ".md"
+}
 
 // FitAgentText returns text unchanged when it fits AgentTextLimit. Otherwise it
-// writes text to the session's attachment name and returns a short message
+// writes text to the session's OverflowName attachment and returns a short message
 // pointing the agent at that file, with the first line of each item so the
 // agent knows what is there before opening it.
-func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspacePath, name, text string, items []string) (string, error) {
+func (s *Store) FitAgentText(ctx context.Context, id domain.SessionID, workspacePath, text string, items []string) (string, error) {
 	if len(text) <= AgentTextLimit {
 		return text, nil
 	}
-	// The name is per batch, so an existing file already holds this text: a
-	// batch is rendered once to validate it and again to send it.
+	// The name is the text's digest, so an existing file already holds this
+	// exact text: a batch is rendered once to validate it and again to send it.
+	name := OverflowName(text)
 	if exists, err := s.Exists(ctx, id, name); err != nil {
 		return "", err
 	} else if !exists {

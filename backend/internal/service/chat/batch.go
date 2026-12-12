@@ -52,14 +52,8 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		combined.Origin = batch[0].Origin
 	}
 	clientIDs := make([]string, 0, len(batch))
-	// The overflow file is named for the first PR feedback item: AO's items keep
-	// their order however the batch is drawn, so both renders name one file.
-	var firstFeedback string
 	for _, queued := range batch {
 		clientIDs = append(clientIDs, queued.ClientMessageID)
-		if firstFeedback == "" && domain.PRFeedbackClientID(queued.ClientMessageID) {
-			firstFeedback = queued.TurnID
-		}
 		msg := ports.ChatUserMessage{
 			Text: queued.Text, Origin: queued.Origin, ClientMessageID: queued.ClientMessageID,
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
@@ -102,9 +96,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			return msg, nil
 		}
 	}
-	if firstFeedback != "" {
-		items = c.fitPRFeedback(ctx, items, clientIDs, overflowToken(firstFeedback))
-	}
+	items = c.fitPRFeedback(ctx, items, clientIDs)
 	if steer != nil {
 		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
 		combined.ClientMessageID = rendered.ClientMessageID
@@ -124,17 +116,6 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	}
 	combined.Text = "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + string(encoded)
 	return combined, nil
-}
-
-// overflowToken keeps the letters, digits, '-' and '_' of a turn id, the
-// characters an attachment name allows.
-func overflowToken(turnID string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			return r
-		}
-		return -1
-	}, turnID)
 }
 
 func queuedBatchIDs(batch []domain.QueuedTurn) []string {
@@ -164,7 +145,7 @@ func drainRun(queue []domain.QueuedTurn) int {
 // when their text together exceeds attachmentstore.AgentTextLimit, writing the
 // full text to a file in the session's attachments. A batch without a worktree
 // (a review) or a failed write keeps the items inline: nothing is lost.
-func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, clientIDs []string, name string) []batchInputItem {
+func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, clientIDs []string) []batchInputItem {
 	var texts []string
 	first := -1
 	for i, item := range items {
@@ -179,8 +160,7 @@ func (c *Controller) fitPRFeedback(ctx context.Context, items []batchInputItem, 
 	if len(texts) < 2 || len(joined) <= attachmentstore.AgentTextLimit || c.workspaceDir == "" || c.dataDir == "" {
 		return items
 	}
-	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir,
-		attachmentstore.OverflowName(name), joined, texts)
+	pointer, err := attachmentstore.New(c.dataDir).FitAgentText(ctx, c.sessionID, c.workspaceDir, joined, texts)
 	if err != nil {
 		c.log.Warn("chat: PR feedback stays inline; overflow file write failed", "session", c.sessionID, "err", err)
 		return items
