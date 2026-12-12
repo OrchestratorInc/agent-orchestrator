@@ -18,7 +18,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
-import { useUpdateArchiveOnMerge } from "../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge } from "../hooks/useSettings";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
@@ -485,6 +485,7 @@ export function ArchiveOnMergeNotice() {
 	const markSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	const setNoticeOpen = useUiStore((state) => state.setArchiveOnMergeNoticeOpen);
 	const keepOpen = useUpdateArchiveOnMerge("notice_modal");
+	const { settings } = useSettings();
 
 	const [firstRunPrompt, setFirstRunPrompt] = useState<"loading" | "pending" | "seen">(() =>
 		seen || usesPreviewWorkspaceData ? "seen" : "loading",
@@ -530,10 +531,13 @@ export function ArchiveOnMergeNotice() {
 		return () => setNoticeOpen(false);
 	}, [open, setNoticeOpen]);
 
-	// Saves nothing (the setting is already on), so the choice is reported here.
+	// Saves nothing, so it is reported here, and only while the setting is on: a
+	// notice shown again over an earlier "keep open" leaves the setting off.
 	const handleConfirm = () => {
 		markSeen();
-		void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
+		if (settings?.archiveOnMerge === true) {
+			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
+		}
 	};
 
 	// Seen only once the daemon saved the choice, so a failed save can be retried here.

@@ -308,11 +308,22 @@ describe("ArchiveOnMergeNotice", () => {
 		expect(useUiStore.getState().archiveOnMergeNoticeSeen).toBe(false);
 	});
 
+	// The daemon's setting as the notice reads it.
+	const mockArchiveOnMerge = (archiveOnMerge: boolean) =>
+		vi.spyOn(apiClient, "GET").mockImplementation(async (path) =>
+			(path === "/api/v1/settings" ? { data: { archiveOnMerge } } : { data: undefined }) as never,
+		);
+
 	it("marks seen and never shows again after confirming", async () => {
 		const user = userEvent.setup();
+		mockArchiveOnMerge(true);
 		const first = renderArchiveNotice();
 
 		await screen.findByRole("dialog", { name: "Worker sessions now archive on merge" });
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/settings", expect.anything()));
+		await act(async () => {
+			await Promise.resolve();
+		});
 		await user.click(screen.getByRole("button", { name: "Got it" }));
 		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", { enabled: true, source: "notice_modal" });
 
@@ -381,6 +392,24 @@ describe("ArchiveOnMergeNotice", () => {
 		await user.click(screen.getByRole("button", { name: "Got it" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
+	});
+
+	it("leaves the setting off and reports nothing when Got it follows an earlier keep-open", async () => {
+		const user = userEvent.setup();
+		mockArchiveOnMerge(false);
+		const patch = vi.spyOn(apiClient, "PATCH");
+		renderArchiveNotice();
+
+		await screen.findByRole("dialog", { name: "Worker sessions now archive on merge" });
+		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/settings", expect.anything()));
+		await act(async () => {
+			await Promise.resolve();
+		});
+		await user.click(screen.getByRole("button", { name: "Got it" }));
+
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(patch).not.toHaveBeenCalled();
+		expect(captureRendererEventMock).not.toHaveBeenCalledWith("ao.sessions.archive_on_merge_changed", expect.anything());
 	});
 
 	it("keeps sessions open: saves the setting off before closing", async () => {
