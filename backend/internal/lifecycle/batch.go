@@ -356,8 +356,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	text := header + "\n\n" + strings.TrimLeft(body.String(), "\n")
 	if m.dataDir != "" && rec.Metadata.WorkspacePath != "" {
-		fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, id, rec.Metadata.WorkspacePath,
-			attachmentstore.OverflowName(strconv.FormatInt(m.clock().UnixNano(), 10)), text, texts)
+		fitted, err := attachmentstore.New(m.dataDir).FitAgentText(ctx, id, rec.Metadata.WorkspacePath, text, texts)
 		if err != nil {
 			slog.Default().WarnContext(ctx, "lifecycle: PR feedback stays inline; overflow file write failed", "session", id, "err", err)
 		} else {
