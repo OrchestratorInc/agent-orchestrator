@@ -328,20 +328,47 @@ func (r *rewinder) call(ctx context.Context, base, method string, body, out any)
 	return nil
 }
 
-// languageServerPort reads the last HTTP port agy logged at path.
+// languageServerPort reads the last HTTP port agy logged at path. agy logs the
+// port when its language server starts, near the top of a log AO clears at each
+// launch, so a long session can push it far from the end: the log's start and
+// its end are read, each bounded, and a port at the end, logged by a restarted
+// server, wins.
 func languageServerPort(path string) (int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = file.Close() }()
-	if info, err := file.Stat(); err == nil && info.Size() > maxLogScan {
-		if _, err := file.Seek(info.Size()-maxLogScan, io.SeekStart); err != nil {
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	port, err := lastLoggedPort(io.LimitReader(file, maxLogScan))
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() > maxLogScan {
+		if _, err := file.Seek(max(info.Size()-maxLogScan, maxLogScan), io.SeekStart); err != nil {
 			return 0, err
 		}
+		later, err := lastLoggedPort(file)
+		if err != nil {
+			return 0, err
+		}
+		if later != 0 {
+			port = later
+		}
 	}
+	if port == 0 {
+		return 0, errors.New("agy has not reported its port yet")
+	}
+	return port, nil
+}
+
+// lastLoggedPort is the last language server HTTP port in r, or 0.
+func lastLoggedPort(r io.Reader) (int, error) {
 	port := 0
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -356,9 +383,6 @@ func languageServerPort(path string) (int, error) {
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
 		return 0, err
-	}
-	if port == 0 {
-		return 0, errors.New("agy has not reported its port yet")
 	}
 	return port, nil
 }

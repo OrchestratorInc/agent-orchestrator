@@ -396,3 +396,31 @@ func TestRollbackOfFailedPromptsAgyNeverRecordedRevertsNothing(t *testing.T) {
 		t.Fatalf("result = %#v, reverts = %v; want agy left untouched", result, server.reverts)
 	}
 }
+
+func TestLanguageServerPortSurvivesALongLog(t *testing.T) {
+	filler := strings.Repeat("I1207 16:52:13.000000 66 planner.go:1] working on the turn\n", maxLogScan/40)
+	listening := func(port string) string {
+		return "I1207 16:52:12.492323 66 server.go:1415] Language server listening on random port at " + port + " for HTTP\n"
+	}
+	for _, tc := range []struct {
+		name, log string
+		want      int
+	}{
+		{"startup line far from the end", listening("46649") + filler, 46649},
+		{"restarted server logged near the end", listening("46649") + filler + listening("51234") + "tail\n", 51234},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), rollbackLogName)
+			if err := os.WriteFile(path, []byte(tc.log), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.log) <= maxLogScan {
+				t.Fatalf("log of %d bytes does not exceed the %d-byte scan bound", len(tc.log), maxLogScan)
+			}
+			port, err := languageServerPort(path)
+			if err != nil || port != tc.want {
+				t.Fatalf("port = %d, %v; want %d", port, err, tc.want)
+			}
+		})
+	}
+}
