@@ -3543,6 +3543,9 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 // pointing at it.
 func (m *Manager) stopSessionController(ctx context.Context, rec domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if strings.HasPrefix(rec.ClientRequestID, "transfer-") {
+			return m.stopReceivedChat(ctx, rec.ID)
+		}
 		m.stopChatBestEffort(ctx, rec.ID)
 		return nil
 	}
