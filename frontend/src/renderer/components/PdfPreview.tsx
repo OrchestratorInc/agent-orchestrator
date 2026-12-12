@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
@@ -45,6 +46,7 @@ class PdfTooLargeError extends Error {
  */
 export function anchoredPdfScrollTop(scrollTop: number, anchorY: number, before: readonly number[], after: readonly number[], gap = PAGE_GAP, padding = PADDING): number {
 	const y = scrollTop + anchorY - padding;
+	if (y < 0) return scrollTop;
 	let top = 0;
 	let nextTop = 0;
 	let page = 0;
@@ -101,28 +103,34 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	const loadRef = useRef(load);
 	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
-	const zoomRef = useRef(zoom);
+	const layoutRef = useRef({ width, zoom });
+	const scrollTopBeforeResize = useRef(0);
 	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
-	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
 	useLayoutEffect(() => {
-		const previous = zoomRef.current;
-		zoomRef.current = zoom;
+		const previous = layoutRef.current;
+		layoutRef.current = { width, zoom };
 		const element = scrollRef.current;
-		const anchor = zoomController?.takeAnchor();
-		if (!element || previous === zoom) return;
-		const rect = element.getBoundingClientRect();
-		const ax = anchor ? anchor.clientX - rect.left : element.clientWidth / 2;
-		const ay = anchor ? anchor.clientY - rect.top : element.clientHeight / 2;
-		const ratio = zoom / previous;
-		element.scrollLeft = (element.scrollLeft + ax - PADDING) * ratio + PADDING - ax;
-		// Matches the page heights PdfPage lays out, at the old and new zoom.
-		const heights = (level: number) => loaded && width > 0 ? loaded.sizes.map((size) => Math.floor(size.height * (Math.min(width / size.width, MAX_SCALE) * level))) : [];
-		const before = heights(previous);
-		element.scrollTop = before.length > 0
-			? anchoredPdfScrollTop(element.scrollTop, ay, before, heights(zoom))
-			: (element.scrollTop + ay - PADDING) * ratio + PADDING - ay;
-	}, [loaded, width, zoom, zoomController]);
+		const resized = !cover && !firstPageOnly && previous.width > 0 && width > 0 && previous.width !== width;
+		const zoomed = previous.zoom !== zoom;
+		if (!element || (!resized && !zoomed)) return;
+		const ratio = zoom / previous.zoom;
+		let ay = 0;
+		if (zoomed) {
+			const anchor = zoomController?.takeAnchor();
+			const rect = element.getBoundingClientRect();
+			const ax = anchor ? anchor.clientX - rect.left : element.clientWidth / 2;
+			ay = anchor ? anchor.clientY - rect.top : element.clientHeight / 2;
+			element.scrollLeft = (element.scrollLeft + ax - PADDING) * ratio + PADDING - ax;
+		}
+		if (loaded?.sizes.length && width > 0) {
+			const heights = (paneWidth: number, level: number) => loaded.sizes.map((size) => Math.floor(size.height * (Math.min(paneWidth / size.width, MAX_SCALE) * level)));
+			const scrollTop = resized ? scrollTopBeforeResize.current : element.scrollTop;
+			element.scrollTop = anchoredPdfScrollTop(scrollTop, ay, heights(resized ? previous.width : width, previous.zoom), heights(width, zoom));
+		} else if (zoomed) {
+			element.scrollTop = (element.scrollTop + ay - PADDING) * ratio + PADDING - ay;
+		}
+	}, [cover, firstPageOnly, loaded, width, zoom, zoomController]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -161,8 +169,15 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			if (timer !== null) window.clearTimeout(timer);
 			// A drag-resize settles before the pages redraw at the new width.
 			timer = window.setTimeout(() => {
-				setWidth(Math.floor(entry.contentRect.width));
+				const nextWidth = Math.floor(entry.contentRect.width);
 				setHeight(Math.floor(entry.contentRect.height));
+				const previousWidth = layoutRef.current.width;
+				if (!cover && !firstPageOnly && previousWidth > 0 && nextWidth > 0 && previousWidth !== nextWidth) {
+					scrollTopBeforeResize.current = element.scrollTop;
+					flushSync(() => setWidth(nextWidth));
+				} else {
+					setWidth(nextWidth);
+				}
 			}, measured ? 120 : 0);
 			measured = true;
 		});
@@ -171,7 +186,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			if (timer !== null) window.clearTimeout(timer);
 			observer.disconnect();
 		};
-	}, []);
+	}, [cover, firstPageOnly]);
 
 	if (cover) {
 		if (tooLarge !== null) return null;
