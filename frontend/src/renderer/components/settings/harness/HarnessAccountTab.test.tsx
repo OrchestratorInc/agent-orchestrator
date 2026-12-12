@@ -53,8 +53,8 @@ describe("HarnessAccountTab sign-in row", () => {
 });
 
 describe("HarnessAccountTab diagnostics", () => {
-	function withDiagnostics() {
-		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed" } as unknown as InstallJob;
+	function withDiagnostics(output?: string) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: "install failed", output } as unknown as InstallJob;
 		return { ...details(), hasDiagnostics: true, job };
 	}
 
@@ -70,5 +70,19 @@ describe("HarnessAccountTab diagnostics", () => {
 		expect(button).toHaveAccessibleName("Copied");
 		expect(button?.querySelector(".icon-check")).not.toBeNull();
 		expect(button?.querySelector(".icon-copy")).toBeNull();
+	});
+
+	it("shows captured output as plain text and copies the raw capture", () => {
+		const raw = "\x1b[1m\x1b[32mgoose 1.2.3\x1b[0m\nfetching 10%\rfetching 100%";
+		const onCopyDiagnostics = vi.fn();
+		const view = renderTab({ details: withDiagnostics(raw), diagnosticsExpanded: true, onCopyDiagnostics });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")?.textContent).toBe("goose 1.2.3\nfetching 100%");
+		(view.container.querySelector("[data-harness-copy-diagnostics]") as HTMLButtonElement).click();
+		expect(onCopyDiagnostics).toHaveBeenCalledWith(expect.objectContaining({ output: raw }));
+	});
+
+	it("omits the output block when the capture is only control sequences and a newline", () => {
+		const view = renderTab({ details: withDiagnostics("\x1b[?25l\x1b[0m\n"), diagnosticsExpanded: true });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")).toBeNull();
 	});
 });

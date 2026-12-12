@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CloudHarnessDetails } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
+import { stripAnsi } from "../../../lib/ansi";
 import { cn } from "../../../lib/utils";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
@@ -43,6 +44,7 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 	const detailsId = useId();
 	const { details, pending, error } = state;
 	const job = details?.entry.job;
+	const jobOutput = job?.output ? stripAnsi(job.output).trim() : "";
 	const failed = !pending && Boolean(details?.editable && (details.failed || error));
 	return <div data-harness-cloud-line="" className="flex min-w-0 basis-full flex-col gap-2">
 		{/* One line, the same height loading or loaded, so nothing below it moves when the versions arrive. */}
@@ -75,7 +77,7 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 			{job?.status === "failed" ? <>
 				<p className="text-error">{t("settings.harness.cloud.installFailed", { tested: versionLabel(details.defaultVersion) })}</p>
 				{job.error ? <p className="whitespace-pre-wrap break-words text-error">{job.error}</p> : null}
-				{job.output ? <pre className="settings-thin-scrollbar max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono">{job.output}</pre> : null}
+				{jobOutput ? <pre className="settings-thin-scrollbar max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono">{jobOutput}</pre> : null}
 			</> : null}
 			{!details.editable ? <p>{t("settings.harness.cloud.readOnly")}</p> : null}
 			{details.editable && !details.onDefault ? <div>
