@@ -178,7 +178,10 @@ func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
 func (c *Coordinator) run(ctx context.Context) {
 	for {
 		delay, err := c.RunDue(ctx)
-		if err != nil {
+		// Preserve a positive durable deadline from RunDue; only fall back when
+		// the cycle did not compute one (keeps deferred available_at accurate).
+		// Borrowed from #6584.
+		if err != nil && delay <= 0 {
 			delay = c.retryDelay
 		}
 		if delay < 0 {
@@ -371,6 +374,8 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 }
 
 func (c *Coordinator) awaitRecipient(ctx context.Context, lane domain.ReportLane, batch PreparedBatch) error {
+	// No live recipient exists, so the claimed batch waits for one to appear:
+	// a done report is kept pending past expiry until an orchestrator starts.
 	_, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(c.backoffDelay(batch)), fmt.Sprintf("project %s has no active orchestrator", lane.ProjectID))
 	return err
 }
@@ -385,12 +390,12 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		for _, worker := range batch.stuckWorkers() {
 			acquired, next, acquireErr := c.store.AcquireReportInterrupt(ctx, worker, c.now().UTC(), ReportInterruptWindow)
 			if acquireErr != nil {
-				return c.release(ctx, batch, acquireErr)
+				return c.backOffBatch(ctx, batch, acquireErr)
 			}
 			if acquired {
 				interrupted = true
 				if interruptErr := c.delivery.Interrupt(ctx, target.ID); interruptErr != nil {
-					return c.release(ctx, batch, interruptErr)
+					return c.backOffBatch(ctx, batch, interruptErr)
 				}
 			} else if nextInterrupt.IsZero() || next.Before(nextInterrupt) {
 				nextInterrupt = next
@@ -437,6 +442,33 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	}
 	// Accepted, so a separate pending batch need not wait out the hold.
 	delete(c.earlyHold, lane)
+	return nil
+}
+
+// backOffBatch returns a claimed batch to pending with exponential backoff so
+// the schedule advances past it instead of leaving it at the head (#6119).
+// An expired batch terminates through fail, the same backstop release and
+// retryLater enforce. It reports success once deferred; an empty batch or a
+// defer that lost its claim token keeps the cause so the anomaly is visible
+// to the caller instead of silently stranding a claimed batch.
+func (c *Coordinator) backOffBatch(ctx context.Context, batch PreparedBatch, cause error) error {
+	if len(batch.Reports) == 0 {
+		return cause
+	}
+	if c.isExpired(batch) {
+		return c.fail(ctx, batch, cause)
+	}
+	deferAt := c.now().UTC().Add(c.backoffDelay(batch))
+	deferred, err := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, deferAt, cause.Error())
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	if deferred == 0 {
+		return errors.Join(cause, errors.New("report delivery defer matched no claimed batch"))
+	}
+	if deferAt.After(c.earlyHold[batch.lane()]) && batch.hasState(domain.ReportDone) {
+		c.earlyHold[batch.lane()] = deferAt
+	}
 	return nil
 }
 

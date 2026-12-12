@@ -227,8 +227,13 @@ func TestCoordinatorEarlyFlushWithoutOrchestratorKeepsDeadline(t *testing.T) {
 		t.Fatalf("state = %s, want pending", h.store.reports[0].DeliveryState)
 	}
 	h.now = start.Add(domain.ReportSettlementWindow)
+	// Due without an orchestrator, the batch is claimed so the attempt counts,
+	// then backed off instead of surfacing an error every cycle (#6119).
 	if delay, err := h.c.RunDue(context.Background()); err != nil || delay != time.Second {
-		t.Fatalf("due without orchestrator delay = %v, err = %v; want today's retry", delay, err)
+		t.Fatalf("due without orchestrator delay = %v, err = %v; want the backed-off deadline", delay, err)
+	}
+	if rec := h.store.reports[0]; rec.DeliveryState != domain.ReportPending || rec.DeliveryAttempts != 1 || !rec.AvailableAt.Equal(h.now.Add(time.Second)) {
+		t.Fatalf("backed-off report = %#v, want pending with one attempt and backoff", rec)
 	}
 }
 
