@@ -31,6 +31,9 @@ func TestFitAgentText(t *testing.T) {
 	if got != want {
 		t.Fatalf("pointer = %q", got)
 	}
+	if again, err := s.FitAgentText(ctx, "s1", workspace, OverflowName("t2"), long, items); err != nil || again != got {
+		t.Fatalf("second render of the same batch = %q, %v", again, err)
+	}
 	data, err := os.ReadFile(filepath.Join(workspace, WorkspaceDir, OverflowName("t2")))
 	if err != nil || string(data) != long {
 		t.Fatalf("worktree copy = %d bytes, %v", len(data), err)

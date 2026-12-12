@@ -450,8 +450,9 @@ func TestInterfaceHandoffDrainsPastANewUsageLimit(t *testing.T) {
 		state domain.TurnState
 		err   error
 	}{
-		{"note 1", domain.TurnStateFailed, errors.New(timedUsageLimit)},
-		{"note 2", domain.TurnStateCompleted, nil},
+		// The limit on "finish this task" holds the queue; the handoff drains
+		// past it, and both notes go as one turn led by "note 1".
+		{"note 1", domain.TurnStateCompleted, nil},
 	} {
 		var running string
 		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
@@ -470,7 +471,8 @@ func TestInterfaceHandoffDrainsPastANewUsageLimit(t *testing.T) {
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		states := turnStateByText(t, s)
-		return states["note 1"] == domain.TurnStateFailed && states["note 2"] == domain.TurnStateCompleted
+		// "note 2" went in the same turn as "note 1", so it has no turn of its own left queued.
+		return states["note 1"] == domain.TurnStateCompleted && states["note 2"] != domain.TurnStateQueued
 	})
 	if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), h.now()); err != nil || held {
 		t.Fatalf("queue held = %v, %v after a terminal switch drained it", held, err)

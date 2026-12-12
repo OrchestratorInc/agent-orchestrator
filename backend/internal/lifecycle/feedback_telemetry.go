@@ -151,7 +151,7 @@ func (t *feedbackTelemetry) takePickup(clientID string) (feedbackPickup, bool) {
 // write or a re-armed merge conflict must not look like a duplicate. Terminal
 // sessions ignore it.
 func scmFeedbackClientID() string {
-	return "scm-feedback:" + uuid.NewString()
+	return domain.SCMFeedbackClientIDPrefix + uuid.NewString()
 }
 
 // holdReason maps a suppressed send to hold_reason.
