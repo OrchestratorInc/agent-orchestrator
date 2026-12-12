@@ -373,8 +373,10 @@ func (r *rewinder) rewind(ctx context.Context, req acpdriver.RollbackRequest) (a
 	}
 	if target == len(steps) {
 		// Every message from the turn on failed before agy recorded it, so agy
-		// holds nothing to drop.
-		return acpdriver.RollbackResult{}, nil
+		// holds nothing to drop. With no input of its own left either, the
+		// next prompt is its first and must carry the standing instructions,
+		// which the failed first prompt spent.
+		return acpdriver.RollbackResult{Emptied: countInputs(steps) == 0}, nil
 	}
 	return r.revert(ctx, base, journal, steps, target, req)
 }

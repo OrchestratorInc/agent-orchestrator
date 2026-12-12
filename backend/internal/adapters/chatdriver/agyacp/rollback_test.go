@@ -780,3 +780,20 @@ func TestPrepareRollbackLogMarksALogItCannotClear(t *testing.T) {
 		t.Fatal("a cleared log is still marked stale")
 	}
 }
+
+// A first prompt that failed before agy recorded it spent the standing
+// instructions; rolling it back reverts nothing but leaves agy with no input,
+// so the next prompt must carry them again.
+func TestRollbackOfAFailedFirstPromptAgyNeverRecordedEmptiesTheConversation(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1"}
+	req := startRollback(t, server, "first")
+	req.Target.MaybeUndelivered = []bool{true}
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if !result.Emptied || len(server.reverts) != 0 {
+		t.Fatalf("result = %#v, reverts = %v; want an emptied conversation and no revert", result, server.reverts)
+	}
+}
