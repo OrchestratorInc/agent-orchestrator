@@ -2994,14 +2994,16 @@ func withHandoffNote(systemPrompt, note string) string {
 }
 
 // everyTurnRolledBack reports a conversation that had turns and has none left
-// on its active branch: each was rolled back, so the agent holds no history
-// either, and the next prompt is its first and must carry the standing
-// instructions again. The sequence only grows, so it cannot tell this apart
-// from a conversation that still has turns. False when it cannot be read.
+// on its active branch that reached the agent: each was rolled back, so the
+// agent holds no history either, and the next prompt is its first and must
+// carry the standing instructions again. A prompt queued since, such as one
+// sent while the session slept, has not reached the agent and does not count.
+// The sequence only grows, so it cannot tell this apart from a conversation
+// that still has turns. False when it cannot be read.
 func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string) bool {
 	reader, ok := s.store.(interface {
 		HasConversationTurns(ctx context.Context, conversationID string) (bool, error)
-		LatestConversationTurn(ctx context.Context, conversationID string) (domain.ConversationTurn, error)
+		HasDispatchedConversationTurn(ctx context.Context, conversationID string) (bool, error)
 	})
 	if !ok {
 		return false
@@ -3009,8 +3011,8 @@ func (s *Service) everyTurnRolledBack(ctx context.Context, conversationID string
 	if had, err := reader.HasConversationTurns(ctx, conversationID); err != nil || !had {
 		return false
 	}
-	_, err := reader.LatestConversationTurn(ctx, conversationID)
-	return errors.Is(err, domain.ErrNoConversationTurn)
+	kept, err := reader.HasDispatchedConversationTurn(ctx, conversationID)
+	return err == nil && !kept
 }
 
 // branchUnanswered reports a branch whose agent never had a turn, so its

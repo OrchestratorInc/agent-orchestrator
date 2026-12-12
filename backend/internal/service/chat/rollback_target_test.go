@@ -325,15 +325,19 @@ func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
 }
 
 // A resume after every turn was rolled back is the agent's first prompt again,
-// so the standing instructions must lead it; one that kept a turn is not.
+// so the standing instructions must lead it; one that kept a turn is not. A
+// prompt queued while the session slept has not reached the agent yet.
 func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		rollBack  string
-		wantPrior bool
+		name        string
+		rollBack    string
+		queueBefore bool
+		wantPrior   bool
 	}{
-		{"every turn rolled back", "turn-1", false},
-		{"first turn kept", "turn-2", true},
+		{"every turn rolled back", "turn-1", false, false},
+		{"first turn kept", "turn-2", false, true},
+		{"every turn rolled back, a prompt queued before resume", "turn-1", true, false},
+		{"first turn kept, a prompt queued before resume", "turn-2", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -385,6 +389,23 @@ func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
 			}
 			if _, err := st.RollbackTurns(ctx, conversation.ID, tc.rollBack, time.Now()); err != nil {
 				t.Fatalf("RollbackTurns: %v", err)
+			}
+			if tc.queueBefore {
+				// A prompt sent while the session sleeps is queued before it resumes.
+				record, _, err := st.GetSession(ctx, created.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now()
+				if changed, err := st.SetSessionHibernated(ctx, created.ID, record.Revision, &now); err != nil || !changed {
+					t.Fatalf("hibernate session: %v, changed=%v", err, changed)
+				}
+				queued, err := svc.QueueUserMessage(ctx, created.ID, ports.ChatUserMessage{
+					Text: "queued prompt", Origin: domain.MessageOriginHuman, ClientMessageID: "queued-1",
+				})
+				if err != nil || queued.State != domain.TurnStateQueued {
+					t.Fatalf("queue a prompt: turn=%+v err=%v", queued, err)
+				}
 			}
 
 			var resumed ports.ChatResumeConfig
