@@ -218,7 +218,9 @@ describe("ChatConnectorsMenu", () => {
 		expect(screen.queryByRole("button", { name: "Sign in to tracker" })).not.toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "From Codex's own settings" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["trackerNeeds sign-in", "notesFailed"]);
 		await user.click(screen.getByRole("menuitem", { name: "Connectors" }));
-		expect(screen.getByRole("menuitem", { name: /2 connectors in this chat/ }).querySelector("svg")).not.toHaveClass("text-warning");
+		const failed = screen.getByRole("menuitem", { name: /2 connectors in this chat/ });
+		expect(failed.querySelector("svg")).toHaveClass("text-warning");
+		expect(failed).toHaveTextContent("Failed · 2 connectors in this chat");
 		await user.keyboard("{Escape}");
 		view.rerender(menu("needs-auth", true));
 		const row = await connectorsRow(user, "2 connectors in this chat");

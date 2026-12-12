@@ -772,6 +772,8 @@ export const ChatComposer = memo(function ChatComposer({
 	const [addMenuOpen, setAddMenuOpen] = useState(false);
 	// The + menu shows its own rows, or the artifact or connector list in their place.
 	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts" | "connectors">("root");
+	// Back from the connector list focuses its row again, as the list it left had focus.
+	const [backFromConnectors, setBackFromConnectors] = useState(false);
 	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
 	// Artifacts being read before they attach, and why the last one could not be.
 	const [artifactReads, setArtifactReads] = useState(0);
@@ -3617,7 +3619,10 @@ export const ChatComposer = memo(function ChatComposer({
 										onOpenChange={(open) => {
 											setAddMenuOpen(open);
 											if (open && artifactPicker) void loadArtifactPicker();
-											if (!open) setAddMenuView("root");
+											if (!open) {
+												setAddMenuView("root");
+												setBackFromConnectors(false);
+											}
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
 											const box = button?.closest("form")?.getBoundingClientRect();
@@ -3653,10 +3658,14 @@ export const ChatComposer = memo(function ChatComposer({
 											{connectors && addMenuView === "connectors" ? (
 												<ConnectorsMenuPanel
 													connectors={connectors}
-													onBack={() => setAddMenuView("root")}
+													onBack={() => {
+														setBackFromConnectors(true);
+														setAddMenuView("root");
+													}}
 													onClose={() => {
 														setAddMenuOpen(false);
 														setAddMenuView("root");
+														setBackFromConnectors(false);
 													}}
 												/>
 											) : artifactPicker && addMenuView === "artifacts" ? (
@@ -3688,7 +3697,10 @@ export const ChatComposer = memo(function ChatComposer({
 													{artifactPicker ? (
 														<ArtifactMenuEntry
 															disabled={queuedEditRecovery || attachBlocked}
-															onOpen={() => setAddMenuView("artifacts")}
+															onOpen={() => {
+																setBackFromConnectors(false);
+																setAddMenuView("artifacts");
+															}}
 														/>
 													) : null}
 													{filePaths.length > 0 || references || mentionSource ? (
@@ -3702,7 +3714,7 @@ export const ChatComposer = memo(function ChatComposer({
 															}}
 														/>
 													) : null}
-													{connectors ? <ConnectorsMenuEntry connectors={connectors} onOpen={() => setAddMenuView("connectors")} /> : null}
+													{connectors ? <ConnectorsMenuEntry connectors={connectors} focused={backFromConnectors} onOpen={() => setAddMenuView("connectors")} /> : null}
 													{addMenuItems}
 												</>
 											)}

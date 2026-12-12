@@ -1018,10 +1018,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
+			<>
 			<Centered>
 				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 				<span className="text-xs text-muted-foreground">Loading conversation…</span>
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
@@ -1031,6 +1034,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// cannot change the answer.
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
+			<>
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
@@ -1042,11 +1046,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				</p>
 				{interfaceSwitch?.control}
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
 		return (
+			<>
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1055,17 +1062,20 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}
 			</Centered>
+			{chatConnectors.dialog}
+			</>
 		);
 	}
 
 	return (
 		<>
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
+		{/* Beside every state of the surface, not inside one: an open sign-in would start over if a load error remounted it. */}
+		{chatConnectors.dialog}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
 			{sideChatContainer ? createPortal(sideChats.panel, sideChatContainer) : null}
 			{accountSwitch.dialog}
-			{chatConnectors.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<ChatWorkspace
 				showSetupStep={showSetupStep}

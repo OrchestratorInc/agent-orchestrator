@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
@@ -25,7 +25,7 @@ function connectors(overrides: Partial<ChatConnectors> = {}): ChatConnectors {
 afterEach(() => vi.restoreAllMocks());
 
 describe("ChatComposer connectors", () => {
-	it("lists the chat's connectors in the add menu and opens them in place", async () => {
+	it("lists the chat's connectors in the add menu, opens them in place, and keeps the keys in the menu", async () => {
 		const user = userEvent.setup();
 		const value = connectors();
 		render(<ChatComposer onSend={vi.fn()} holdAttachments connectors={value} />, { wrapper: TooltipProvider });
@@ -37,8 +37,10 @@ describe("ChatComposer connectors", () => {
 		expect(value.watch).toHaveBeenCalledWith(true);
 		expect(screen.getByRole("list", { name: "From Orchestrator" })).toHaveTextContent("Linear");
 		expect(screen.getByRole("list", { name: "From Claude Code's own settings" })).toHaveTextContent("github");
-		await user.click(screen.getByRole("menuitem", { name: "Connectors" }));
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: "Connectors" })).toHaveFocus());
+		await user.keyboard("{Enter}");
 		expect(await screen.findByRole("menuitem", { name: /Files/ })).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole("menuitem", { name: /Connectors\s*2 connectors in this chat/ })).toHaveFocus());
 		expect(value.watch).toHaveBeenLastCalledWith(false);
 	});
 

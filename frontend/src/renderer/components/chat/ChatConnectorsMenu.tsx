@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Plug, Settings2 } from "@/components/app-icons";
 import { cn } from "@/lib/utils";
@@ -59,6 +59,21 @@ function RowStateLabel({ state, error }: { state: RowState; error?: string }) {
 }
 
 type SignInTarget = { key: string; name: string; own?: boolean };
+
+/**
+ * Moves focus to a menu row once it is shown. Switching the + menu's view
+ * unmounts the focused row, and without this the keys stop moving through the
+ * menu.
+ */
+function useFocusOnMount(on = true) {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!on) return;
+		const frame = requestAnimationFrame(() => ref.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, [on]);
+	return ref;
+}
 type ConnectorRow = { connector: SessionConnector; report?: McpServer; state: RowState };
 
 /**
@@ -88,7 +103,8 @@ export type ChatConnectors = {
 /**
  * Reads the chat's connectors. `connectors` is undefined until they are known,
  * and for a chat without any. `dialog` is the sign-in dialog: it is rendered
- * outside the + menu, which closes when a sign-in starts.
+ * outside the + menu, which closes when a sign-in starts. It is keyed, so a
+ * parent that renders it beside each of its states keeps one dialog open.
  */
 export function useChatConnectors({ enabled = true, sessionId, hostId, agentName, servers, ownSignIn = false, ownToggle = false, onSignedIn }: {
 	enabled?: boolean;
@@ -139,7 +155,9 @@ export function useChatConnectors({ enabled = true, sessionId, hostId, agentName
 			label: t("chat.connectors.chip", { count: total }),
 			attention: rows.some((row) => row.state === "needsSignIn") || (ownSignIn && own.some(canSignInOwn))
 				? t(stateKeys.needsSignIn)
-				: rows.some((row) => row.state === "failed") ? t(stateKeys.failed) : undefined,
+				: rows.some((row) => row.state === "failed") || own.some((server) => server.status === "failed" || server.status === "cancelled")
+					? t(stateKeys.failed)
+					: undefined,
 			rows,
 			own,
 			fromOrchestrator: t("chat.connectors.fromOrchestrator"),
@@ -159,6 +177,7 @@ export function useChatConnectors({ enabled = true, sessionId, hostId, agentName
 	};
 	const dialog = signingIn ? (
 		<ConnectorSignInDialog
+			key="connector-sign-in"
 			connector={{ id: signingIn.key, name: signingIn.name, signedIn: false }}
 			hostId={hostId}
 			own={signingIn.own ? { sessionId, ready: reported.get(signingIn.key)?.status === "ready", refused: ownRefusal(signingIn.key) } : undefined}
@@ -177,10 +196,17 @@ export function useChatConnectors({ enabled = true, sessionId, hostId, agentName
  * turns it into the connector list (ConnectorsMenuPanel), in place, as the
  * Artifacts row does.
  */
-export function ConnectorsMenuEntry({ connectors, onOpen }: { connectors: ChatConnectors; onOpen: () => void }) {
+export function ConnectorsMenuEntry({ connectors, onOpen, focused = false }: {
+	connectors: ChatConnectors;
+	onOpen: () => void;
+	/** Takes focus when shown, as it does on the way back from the list. */
+	focused?: boolean;
+}) {
 	const { t } = useTranslation();
+	const ref = useFocusOnMount(focused);
 	return (
 		<OptionMenuItem
+			ref={ref}
 			className="gap-2"
 			data-telemetry-id="composer.connectors"
 			onSelect={(event) => {
@@ -209,6 +235,7 @@ export function ConnectorsMenuPanel({ connectors, onBack, onClose }: {
 }) {
 	const { t } = useTranslation();
 	const { rows, own, fromOrchestrator, fromAgent, watch } = connectors;
+	const back = useFocusOnMount();
 	useEffect(() => {
 		watch(true);
 		return () => watch(false);
@@ -220,6 +247,7 @@ export function ConnectorsMenuPanel({ connectors, onBack, onClose }: {
 	return (
 		<>
 			<OptionMenuItem
+				ref={back}
 				className="gap-2"
 				onSelect={(event) => {
 					event.preventDefault();
