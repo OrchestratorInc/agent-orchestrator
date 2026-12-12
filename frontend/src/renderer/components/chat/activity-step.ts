@@ -277,7 +277,7 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 		case "web_search":
 			return webSearchStep(webSearchDetailQuery(detail, input));
 		case "WebFetch":
-			return urlStep(input("url"));
+			return urlStep(input("url") ?? webSearchPageURL(detail));
 		case "ToolSearch":
 			return toolSearchStep(input("query"));
 		case "Write": {
@@ -327,12 +327,16 @@ function untitledToolStep(
 		if (file) return readStep([file]);
 	}
 	if (toolKind === "fetch") {
-		const url = input("url") ?? input("Url") ?? (/^https?:\/\/\S+$/i.test(title) ? title : undefined);
+		const url =
+			input("url") ??
+			input("Url") ??
+			webSearchPageURL(detail) ??
+			(/^https?:\/\/\S+$/i.test(title) ? title : undefined);
 		if (url) return urlStep(url);
 		const query = webSearchDetailQuery(detail, input);
 		if (query) return webSearchStep(query);
 	}
-	if (input("variant") === "WebSearch" || /^Web search:?$/i.test(title) || webSearchActionFromOutput(detail?.output)) {
+	if (input("variant") === "WebSearch" || /^Web search:?$/i.test(title)) {
 		return webSearchStep(webSearchDetailQuery(detail, input));
 	}
 	if (toolKind === "execute") {
@@ -377,11 +381,15 @@ function webSearchDetailQuery(
 	return (
 		input("query") ??
 		(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
-		webSearchActionFromOutput(detail?.output)?.query
+		(detail?.outputTruncated ? undefined : webSearchActionFromOutput(detail?.output)?.query)
 	);
 }
 
 const MAX_WEB_SEARCH_URLS = 20;
+const MAX_WEB_SEARCH_QUERY_LENGTH = 1024;
+const MAX_WEB_SEARCH_URL_LENGTH = 2048;
+const MAX_WEB_SEARCH_OUTPUT_LENGTH = 64 * 1024;
+const WEB_SEARCH_OUTPUT_CACHE_SIZE = 32;
 const WEB_SEARCH_ACTION_TYPES = new Set([
 	"search",
 	"web_search",
@@ -391,40 +399,71 @@ const WEB_SEARCH_ACTION_TYPES = new Set([
 	"find_in_page",
 	"findinpage",
 ]);
+const WEB_SEARCH_QUERY_ACTION_TYPES = new Set(["search", "web_search", "websearch"]);
+const WEB_SEARCH_PAGE_ACTION_TYPES = new Set(["open_page", "openpage", "find_in_page", "findinpage"]);
+type WebSearchActionOutput = { type: string; query?: string; url?: string; urls: string[] };
+const webSearchOutputCache = new Map<string, WebSearchActionOutput | null>();
 
 /** Extracts query and bounded source URLs from rawOutput.action JSON when present. */
-export function webSearchActionFromOutput(output: unknown): { query?: string; urls: string[] } | undefined {
-	if (typeof output !== "string") return undefined;
+export function webSearchActionFromOutput(output: unknown): WebSearchActionOutput | undefined {
+	if (typeof output !== "string" || output.length > MAX_WEB_SEARCH_OUTPUT_LENGTH) return undefined;
+	if (webSearchOutputCache.has(output)) {
+		const cached = webSearchOutputCache.get(output) ?? undefined;
+		webSearchOutputCache.delete(output);
+		webSearchOutputCache.set(output, cached ?? null);
+		return cached;
+	}
+	const remember = (action: WebSearchActionOutput | undefined) => {
+		if (webSearchOutputCache.size >= WEB_SEARCH_OUTPUT_CACHE_SIZE) {
+			const oldest = webSearchOutputCache.keys().next().value;
+			if (oldest !== undefined) webSearchOutputCache.delete(oldest);
+		}
+		webSearchOutputCache.set(output, action ?? null);
+		return action;
+	};
 	const trimmed = output.trimStart();
-	if (!trimmed.startsWith("{")) return undefined;
+	if (!trimmed.startsWith("{")) return remember(undefined);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(trimmed);
 	} catch {
-		return undefined;
+		return remember(undefined);
 	}
-	if (!isRecord(parsed) || !isRecord(parsed.action)) return undefined;
+	if (!isRecord(parsed) || !isRecord(parsed.action)) return remember(undefined);
 	const action = parsed.action;
-	if (typeof action.type === "string" && action.type && !WEB_SEARCH_ACTION_TYPES.has(action.type.toLowerCase())) {
-		return undefined;
-	}
-	let query = typeof action.query === "string" && action.query.trim() ? action.query.trim() : undefined;
-	if (!query && Array.isArray(action.queries)) {
-		for (const item of action.queries) {
-			if (typeof item === "string" && item.trim()) {
-				query = item.trim();
-				break;
+	const type = typeof action.type === "string" ? action.type.trim().toLowerCase() : "";
+	if (!WEB_SEARCH_ACTION_TYPES.has(type)) return remember(undefined);
+	const url =
+		typeof action.url === "string" && action.url.trim().length <= MAX_WEB_SEARCH_URL_LENGTH
+			? action.url.trim()
+			: undefined;
+	let query: string | undefined;
+	if (WEB_SEARCH_QUERY_ACTION_TYPES.has(type)) {
+		query = typeof action.query === "string" && action.query.trim() ? action.query.trim() : undefined;
+		if (!query && Array.isArray(action.queries)) {
+			for (const item of action.queries) {
+				if (typeof item === "string" && item.trim()) {
+					query = item.trim();
+					break;
+				}
 			}
 		}
 	}
-	if (!query && typeof action.url === "string" && action.url.trim()) {
-		query = action.url.trim();
+	if (query && query.length > MAX_WEB_SEARCH_QUERY_LENGTH) {
+		query = `${Array.from(query).slice(0, MAX_WEB_SEARCH_QUERY_LENGTH - 3).join("")}...`;
 	}
 	const seen = new Set<string>();
 	const urls: string[] = [];
 	const addUrl = (raw: unknown) => {
-		if (typeof raw !== "string" || urls.length >= MAX_WEB_SEARCH_URLS) return;
+		if (
+			!WEB_SEARCH_QUERY_ACTION_TYPES.has(type) ||
+			typeof raw !== "string" ||
+			urls.length >= MAX_WEB_SEARCH_URLS
+		) {
+			return;
+		}
 		const url = raw.trim();
+		if (url.length > MAX_WEB_SEARCH_URL_LENGTH) return;
 		const scheme = /^(https?:\/\/)/i.exec(url)?.[1];
 		if (!scheme) return;
 		const dedupeKey = scheme.toLowerCase() + url.slice(scheme.length);
@@ -441,7 +480,14 @@ export function webSearchActionFromOutput(output: unknown): { query?: string; ur
 		}
 	}
 	addUrl(action.url);
-	return query || urls.length > 0 ? { query, urls } : undefined;
+	if (!query && !url && urls.length === 0) return remember(undefined);
+	return remember({ type, query, url, urls });
+}
+
+function webSearchPageURL(detail: ConversationActivity["detail"] | undefined): string | undefined {
+	if (detail?.outputTruncated) return undefined;
+	const action = webSearchActionFromOutput(detail?.output);
+	return action && WEB_SEARCH_PAGE_ACTION_TYPES.has(action.type) ? action.url : undefined;
 }
 
 function parseWebSearchQuery(raw: string): { site?: string; query?: string } {

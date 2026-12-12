@@ -3915,12 +3915,17 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 
 function toolBodyContent(detail: ConversationActivity["detail"] | undefined): unknown {
 	if (present(detail?.content)) return detail?.content;
-	if (typeof detail?.output !== "string" || !detail.output.trim()) return undefined;
+	if (
+		present(detail?.result) ||
+		detail?.outputTruncated ||
+		typeof detail?.output !== "string" ||
+		!detail.output.trim() ||
+		(detail.toolKind !== "fetch" && detail.providerToolName !== "WebSearch" && detail.providerToolName !== "web_search")
+	) {
+		return undefined;
+	}
 	const ws = webSearchActionFromOutput(detail.output);
 	if (ws && ws.urls.length > 0) return ws.urls.join("\n");
-	if (!present(detail?.result) && (detail.toolKind === "fetch" || detail.providerToolName === "WebSearch")) {
-		return detail.output;
-	}
 	return undefined;
 }
 
