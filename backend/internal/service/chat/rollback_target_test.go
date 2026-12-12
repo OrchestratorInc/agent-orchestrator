@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"sync"
@@ -25,6 +26,19 @@ type messageRollbackRecorder struct {
 	mu       sync.Mutex
 	targets  []ports.ChatRollbackTarget
 	recorded []ports.ChatRollbackTarget
+	blocked  error
+}
+
+func (m *messageRollbackRecorder) SendBlocked() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.blocked
+}
+
+func (m *messageRollbackRecorder) block(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blocked = err
 }
 
 func (m *messageRollbackRecorder) RollbackRecorded(_ context.Context, target ports.ChatRollbackTarget) {
@@ -430,5 +444,44 @@ func TestMessageAnchoredRollbackTellsTheProviderOnlyOnceAORecordedIt(t *testing.
 				t.Fatalf("recorded %+v, want the rolled-back target %+v", recorded[0], recorder.rollbackTargets()[0])
 			}
 		})
+	}
+}
+
+// While a rollback is unsettled the provider can take no prompt. The send is
+// refused before AO records it, so the composer can hand the draft back
+// without a failed copy in the timeline.
+func TestSendIsRefusedBeforeItIsRecordedWhileARollbackIsUnsettled(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	recorder.block(fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed))
+	_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "next", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	})
+	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("Send err = %v, want the unsettled rollback", err)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range snapshot.Messages {
+		if message.ClientMessageID == "client-2" {
+			t.Fatalf("refused send was recorded: %+v", message)
+		}
+	}
+
+	// A retry of a message AO recorded before gets its usual answer.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "first", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("retry of a recorded message refused: %v", err)
 	}
 }

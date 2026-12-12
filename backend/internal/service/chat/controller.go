@@ -1776,6 +1776,15 @@ func (c *Controller) sendLocked(
 	if handoff {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
+	// A retry of a message AO already recorded gets its usual answer; anything
+	// new is refused here, before it is recorded, while the provider cannot
+	// take it. sendMu, held here, is what a rollback holds too.
+	if gate, ok := c.conv.(ports.ChatSendGate); ok &&
+		(msg.ClientMessageID == "" || !messageAlreadyRecorded(ctx, c.store, c.conversation.ID, msg.ClientMessageID)) {
+		if err := gate.SendBlocked(); err != nil {
+			return domain.ConversationTurn{}, classify(err)
+		}
+	}
 
 	// Bind retries to the client request before adding durable continuation context.
 	var err error

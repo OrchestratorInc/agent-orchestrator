@@ -904,6 +904,13 @@ type (
 	ChatRollbackRecorder interface {
 		RollbackRecorded(ctx context.Context, target ChatRollbackTarget)
 	}
+	// ChatSendGate refuses a send before AO records it, while the provider can
+	// take no prompt for a reason only it knows, such as a rollback it has not
+	// settled. A refusal at dispatch would come after AO had recorded the
+	// message, leaving a failed turn beside the draft the user still holds.
+	ChatSendGate interface {
+		SendBlocked() error
+	}
 	// ChatForker branches a conversation, so an alternative approach can be tried
 	// without destroying the original. A nil anchor copies the whole thread; a
 	// non-nil provider turn id copies through that turn, inclusive.

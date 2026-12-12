@@ -287,6 +287,9 @@ func TestUnsettledRollbackRefusesPrompts(t *testing.T) {
 		return unsettled
 	}
 
+	if err := conv.SendBlocked(); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("SendBlocked = %v, want unconfirmed rollback", err)
+	}
 	_, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next"})
 	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
 		t.Fatalf("SendTurn err = %v, want unconfirmed rollback", err)
@@ -300,6 +303,9 @@ func TestUnsettledRollbackRefusesPrompts(t *testing.T) {
 	}
 
 	unsettled = nil
+	if err := conv.SendBlocked(); err != nil {
+		t.Fatalf("SendBlocked after settling: %v", err)
+	}
 	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next"}); err != nil {
 		t.Fatalf("SendTurn after settling: %v", err)
 	}

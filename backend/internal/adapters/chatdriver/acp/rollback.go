@@ -12,6 +12,7 @@ import (
 var (
 	_ ports.ChatMessageRollbacker = (*conversation)(nil)
 	_ ports.ChatRollbackRecorder  = (*conversation)(nil)
+	_ ports.ChatSendGate          = (*conversation)(nil)
 )
 
 // Rollback lets a binding discard history for an agent whose ACP server has no
@@ -90,6 +91,10 @@ func (c *conversation) unsettledRollback() error {
 	}
 	return nil
 }
+
+// SendBlocked refuses a send while a rollback is unsettled, before AO records
+// it; SendTurn refuses the same as a backstop.
+func (c *conversation) SendBlocked() error { return c.unsettledRollback() }
 
 // RollbackRecorded passes AO's record of a rollback on to the binding.
 func (c *conversation) RollbackRecorded(_ context.Context, target ports.ChatRollbackTarget) {
