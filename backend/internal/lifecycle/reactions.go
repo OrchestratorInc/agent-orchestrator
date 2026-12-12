@@ -136,7 +136,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if err != nil || !ok {
 			return err
 		}
-		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || !m.archiveOnMergeEnabled(ctx) {
 			return nil
 		}
 		// A merge must not race the still-working agent (#2879). A session whose
@@ -467,6 +467,14 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 	return kept, nil
 }
 
+// archiveOnMergeEnabled reads the Archive on merge setting; unwired is on.
+func (m *Manager) archiveOnMergeEnabled(ctx context.Context) bool {
+	m.mu.Lock()
+	enabled := m.archiveOnMerge
+	m.mu.Unlock()
+	return enabled == nil || enabled(ctx)
+}
+
 func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
 	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
 }
@@ -492,11 +500,7 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 	}
 	m.mu.Lock()
 	terminator := m.completionTerminator
-	archiveOnMerge := m.archiveOnMerge
 	m.mu.Unlock()
-	if archiveOnMerge != nil && !archiveOnMerge(ctx) {
-		return nil
-	}
 	if terminator == nil {
 		return errors.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
