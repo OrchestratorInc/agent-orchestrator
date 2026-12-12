@@ -954,6 +954,85 @@ func TestShutdownViaCtxCancel(t *testing.T) {
 	}
 }
 
+// TestIdleExitNoClientsAfterChildExitShutsDown is the #5948 regression: a
+// host whose child has exited and that no client ever re-attaches to must
+// shut itself down instead of serving scrollback forever after a daemon
+// crash left it unowned.
+func TestIdleExitNoClientsAfterChildExitShutsDown(t *testing.T) {
+	hostIdleExit = 20 * time.Millisecond
+	t.Cleanup(func() { hostIdleExit = 5 * time.Minute })
+
+	f := startServe(t, 108)
+	f.pty.signalExit(0)
+
+	f.waitDone(t)
+
+	f.pty.closeMu.Lock()
+	closed := f.pty.closed
+	f.pty.closeMu.Unlock()
+	if !closed {
+		t.Fatal("expected pty.Close() on idle exit")
+	}
+}
+
+// TestIdleExitFiresEvenWhenAProcessHoldsThePTYOpen: a process left running in
+// the terminal can hold the PTY open past the child's exit, so the reader
+// never returns; the idle bound must still start from the child-exit signal
+// and shut the unattended host down.
+func TestIdleExitFiresEvenWhenAProcessHoldsThePTYOpen(t *testing.T) {
+	hostIdleExit = 20 * time.Millisecond
+	t.Cleanup(func() { hostIdleExit = 5 * time.Minute })
+
+	f := startServe(t, 112)
+	// Exit the child WITHOUT closing the output pipe: pumpPTY stays blocked in
+	// Read, the way it would behind a surviving background process.
+	f.pty.doneOnce.Do(func() { close(f.pty.doneC) })
+
+	f.waitDone(t)
+
+	f.pty.closeMu.Lock()
+	closed := f.pty.closed
+	f.pty.closeMu.Unlock()
+	if !closed {
+		t.Fatal("expected pty.Close() on idle exit")
+	}
+}
+
+// TestIdleExitKeepsHostWhileClientAttachedThenShutsDownAfterDetach pins the
+// keep-alive contract: an attached viewer keeps the exited-child host up, and
+// the idle clock only runs from the last detach.
+func TestIdleExitKeepsHostWhileClientAttachedThenShutsDownAfterDetach(t *testing.T) {
+	hostIdleExit = 20 * time.Millisecond
+	t.Cleanup(func() { hostIdleExit = 5 * time.Minute })
+
+	f := startServe(t, 109)
+	c := newTestClient(t, f.addr)
+	defer c.close()
+
+	// A viewer registers itself with its first frame (attach protocol: viewers
+	// speak first — see TestViewerReplayDoesNotWaitForTheDecision). A silent
+	// connection still inside the replay-decision window is not yet in the
+	// client set, so the idle watcher would rightly not count it.
+	if err := c.send(MsgStatusReq, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if typ, _ := c.readFrame(t); typ != MsgStatusRes {
+		t.Fatalf("first frame = 0x%02x, want MsgStatusRes", typ)
+	}
+
+	f.pty.signalExit(0)
+	// Several idle windows must pass with the viewer attached.
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case err := <-f.done:
+		t.Fatalf("host shut down while a client was attached: %v", err)
+	default:
+	}
+
+	c.close()
+	f.waitDone(t)
+}
+
 // TestLateAttachReceivesNegotiatedModes is the #5039 regression: a full-screen
 // program prints its alternate-screen / mouse / bracketed-paste handshake once,
 // then produces more than MaxOutputLines lines, so the ring no longer holds the

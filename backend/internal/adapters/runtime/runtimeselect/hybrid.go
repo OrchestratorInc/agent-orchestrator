@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/conpty"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -15,6 +16,23 @@ import (
 // remain permanently routed to tmux. The version leaves room for a future host
 // protocol migration without guessing from session metadata.
 const directHandlePrefix = "ptyhost-v1:"
+
+// DirectHandleID wraps a raw conpty handle id in the persisted ptyhost-v1
+// scheme so a hybrid runtime routes it to the direct backend.
+func DirectHandleID(id string) string { return directHandlePrefix + id }
+
+// SweepDestroyHandleID formats a registry session id for rt's Destroy in the
+// orphaned pty-host sweep. A native conpty runtime (Windows) matches bare
+// session ids — the prefixed form resolves to nothing and Destroy would
+// silently no-op. A hybrid router needs the prefix to reach its direct
+// backend. Runtimes that never create conpty hosts have no entries to sweep,
+// so the prefixed default can only miss harmlessly.
+func SweepDestroyHandleID(rt ports.Runtime, id string) string {
+	if _, ok := rt.(*conpty.Runtime); ok {
+		return id
+	}
+	return DirectHandleID(id)
+}
 
 // routedBackend captures the capabilities the daemon conditionally consumes.
 // Both tmux and the detached PTY host provide them; keeping them on the router

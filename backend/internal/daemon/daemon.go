@@ -1349,6 +1349,12 @@ func Run(buildVersion string) (retErr error) {
 		return errors.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Ownerless conpty panes (the crash windows of #5948) have no one left to
+	// tear them down. Sweep before the listener accepts traffic so no fresh
+	// pane can appear mid-sweep, and before ReconcileBackground's adopt pass.
+	if reconcileErr := sessMgr.ReconcileOrphanedPtyHosts(ctx); reconcileErr != nil {
+		log.Warn("orphaned pty-host sweep deferred", "err", reconcileErr)
+	}
 	// Bot deletes left from the last run kill sessions; they wait for the
 	// reconcile above so they never race it.
 	botDeletes.Resume()
