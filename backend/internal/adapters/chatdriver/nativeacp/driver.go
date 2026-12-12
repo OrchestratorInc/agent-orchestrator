@@ -89,6 +89,9 @@ type Config struct {
 	// HistoryReconciler rewrites a completed session/load replay. See
 	// acpdriver.Config.HistoryReconciler.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	// PrepareTurn rewrites a prompt and its settings before AO applies them. See
+	// acpdriver.Config.PrepareTurn.
+	PrepareTurn acpdriver.PrepareTurnFunc
 	// NativeHistoryReplay: see acpdriver.Config. The native process must have
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
@@ -228,6 +231,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SuppressSessionModes:         cfg.SuppressSessionModes,
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
 		HistoryReconciler:            cfg.HistoryReconciler,
+		PrepareTurn:                  cfg.PrepareTurn,
 		NativeHistoryReplay:          cfg.NativeHistoryReplay,
 		SubagentRecords:              cfg.SubagentRecords,
 		SpawnedSubagents:             cfg.SpawnedSubagents,

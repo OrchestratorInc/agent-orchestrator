@@ -319,6 +319,11 @@ type Config struct {
 	// raw value on the ACP wire.
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+	// PrepareTurn rewrites a user prompt and its per-turn settings before AO
+	// applies the settings and stores the prompt. A provider uses it to
+	// translate a command it owns (OpenCode's /plan) into an AO setting, so the
+	// command never starts a provider-side turn AO receives no result for.
+	PrepareTurn PrepareTurnFunc
 	// OnAuthRejected is called when the provider rejects the credential during
 	// a live turn. It is how a cached "this credential works" verdict is
 	// corrected the moment the provider says otherwise, and it is the only
@@ -329,6 +334,10 @@ type Config struct {
 
 // TurnSettingsValidator validates live turn settings against launch-time state.
 type TurnSettingsValidator func(ports.PermissionMode, ports.ChatTurnSettings) error
+
+// PrepareTurnFunc rewrites a user prompt and its per-turn settings before AO
+// applies them. The returned text is what the provider receives.
+type PrepareTurnFunc func(text string, settings ports.ChatTurnSettings) (string, ports.ChatTurnSettings)
 
 // PermissionPolicy maps the active AO permission mode and the provider's exact
 // offered choices to an automatic response when the mapping is unambiguous.
@@ -1147,6 +1156,7 @@ func (d *Driver) initialize(
 	conv.mcpToggle = d.cfg.MCPToggle
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
+	conv.prepareTurn = d.cfg.PrepareTurn
 	conv.compactionMessage = d.cfg.CompactionMessage
 	conv.hideCommand = d.cfg.HideCommand
 	conv.historyUserChunkIsMessage = d.cfg.HistoryUserChunkIsMessage

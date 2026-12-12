@@ -29,6 +29,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionOptions:       sessionOptions,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
+		PrepareTurn:          prepareTurn,
 		EncodeProviderConversationID: func(providerID string) string {
 			return opencodeidentity.Encode(domain.HarnessOpenCodeV2, providerID)
 		},
@@ -84,7 +85,15 @@ func sessionMode(ports.PermissionMode) string {
 }
 
 func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
-	options := make([]acpdriver.SessionOption, 0, 2)
+	options := make([]acpdriver.SessionOption, 0, 3)
+	// OpenCode advertises a session "mode" config option whose choices are
+	// Build and Plan. AO's Plan setting is that option; applying it before the
+	// prompt is what makes a plan turn an observed turn instead of a command.
+	mode := "build"
+	if settings.Plan {
+		mode = "plan"
+	}
+	options = append(options, acpdriver.SessionOption{ID: "mode", Value: mode})
 	if settings.Model != "" {
 		options = append(options, acpdriver.SessionOption{ID: "model", Value: settings.Model})
 	}
@@ -93,10 +102,38 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	if settings.Effort != "" {
 		options = append(options, acpdriver.SessionOption{ID: "effort", Value: settings.Effort})
 	}
-	if len(options) == 0 {
-		return nil
-	}
 	return options
+}
+
+// prepareTurn translates OpenCode's own /plan and /build commands into AO's
+// per-turn Plan setting. OpenCode's ACP bridge acknowledges a command prompt
+// before the command's turn runs, so a /plan typed as text completes AO's turn
+// while the provider keeps planning, and AO drops the plan it never saw. AO
+// sets the session's own mode option instead and sends the rest as a normal
+// prompt, which the ACP turn then covers from start to finish.
+//
+// A bare /plan has no task to run. It is forwarded verbatim: OpenCode's ACP
+// bridge treats it as ordinary prompt text, not a mode toggle, so AO's own
+// Plan control is the supported way to change mode without a turn.
+func prepareTurn(text string, settings ports.ChatTurnSettings) (string, ports.ChatTurnSettings) {
+	trimmed := strings.TrimSpace(text)
+	command, rest := trimmed, ""
+	if i := strings.IndexAny(trimmed, " \t\r\n"); i >= 0 {
+		command, rest = trimmed[:i], strings.TrimSpace(trimmed[i+1:])
+	}
+	switch strings.ToLower(command) {
+	case "/plan":
+		if rest != "" {
+			settings.Plan = true
+			return rest, settings
+		}
+	case "/build":
+		if rest != "" {
+			settings.Plan = false
+			return rest, settings
+		}
+	}
+	return text, settings
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

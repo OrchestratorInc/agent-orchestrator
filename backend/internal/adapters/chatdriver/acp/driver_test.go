@@ -879,7 +879,8 @@ type fakeAgent struct {
 	// agentInfo, when set, is reported as the handshake's agentInfo.
 	agentInfo           *acpsdk.Implementation
 	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
+	effectiveMode       string // the single provider state both setters write
+	modeNotFound        bool   // SetSessionMode returns -32601
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
@@ -1244,6 +1245,9 @@ func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetS
 			a.options = make(map[string]string)
 		}
 		a.options[string(params.ValueId.ConfigId)] = string(params.ValueId.Value)
+		if string(params.ValueId.ConfigId) == "mode" {
+			a.effectiveMode = string(params.ValueId.Value)
+		}
 	}
 	if params.Boolean != nil {
 		if a.options == nil {
@@ -1268,6 +1272,7 @@ func (a *fakeAgent) SetSessionMode(_ context.Context, params acpsdk.SetSessionMo
 		return acpsdk.SetSessionModeResponse{}, acpsdk.NewMethodNotFound("session/set_mode")
 	}
 	a.mode = string(params.ModeId)
+	a.effectiveMode = a.mode
 	a.mu.Unlock()
 	return acpsdk.SetSessionModeResponse{}, nil
 }
@@ -3210,6 +3215,53 @@ func TestACPDriverAppliesModelBeforeModelDependentMode(t *testing.T) {
 	}
 	if agent.options["model"] != "claude-opus-4-6" || agent.options["effort"] != "low" {
 		t.Fatalf("options = %v, want selected model and effort", agent.options)
+	}
+}
+
+// session/set_mode and the "mode" config option write the same provider state.
+// After AO sets the mode itself, the next turn's option must not be skipped as
+// already-current, or consecutive plan turns run in build mode.
+func TestACPDriverConsecutivePlanTurnsKeepPlanMode(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("mode", "Mode", "mode", "build", "build", "plan"),
+	}}
+	driver := New(Config{
+		Harness:     domain.HarnessOpenCodeV2,
+		Probe:       func(context.Context) error { return nil },
+		Launch:      func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(ports.PermissionMode) string { return "build" },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			mode := "build"
+			if settings.Plan {
+				mode = "plan"
+			}
+			return []SessionOption{{ID: "mode", Value: mode}}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	for turn, plan := range []bool{true, true, false} {
+		if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Plan: plan}); err != nil {
+			t.Fatalf("turn %d apply: %v", turn+1, err)
+		}
+		agent.mu.Lock()
+		got := agent.effectiveMode
+		agent.mu.Unlock()
+		want := "build"
+		if plan {
+			want = "plan"
+		}
+		if got != want {
+			t.Fatalf("turn %d provider mode = %q, want %q", turn+1, got, want)
+		}
 	}
 }
 
