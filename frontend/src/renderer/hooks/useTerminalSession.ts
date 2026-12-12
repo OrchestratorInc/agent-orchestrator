@@ -19,6 +19,7 @@ import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux } from "../lib/terminal-mux";
+import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
@@ -48,6 +49,15 @@ export type AttachableTerminal = {
 	 */
 	write: (data: Uint8Array, done?: () => void, source?: TerminalWriteSource) => void;
 	writeln: (line: string) => void;
+	/**
+	 * Drop stranded replay-side write accounting after a recovery. The renderer
+	 * counter raised by replay-source writes is zeroed, so output gating (colour
+	 * replies, clipboard writes) resumes even when a stalled write's callback
+	 * never arrives. Writes dispatched afterwards re-raise it normally with
+	 * their own source, keeping replies to recovered history blocked while it
+	 * parses.
+	 */
+	abandonReplayWrites: () => void;
 	/** Move xterm's logical viewport and DOM scrollbar to the latest output. */
 	showLatestOutput: () => void;
 	/**
@@ -168,12 +178,21 @@ const REPLAY_TAIL_CAP_MS = 750;
 // parser task. Real replays are far below this; only a pathological stream trips
 // it, and tripping it ends only the coalesced phase: later bytes still render
 // behind the cover until the tail settles.
-const REPLAY_MAX_BYTES = 1024 * 1024;
+export const REPLAY_MAX_BYTES = 1024 * 1024;
 // A replay below the byte ceiling can still be large enough to monopolize the
 // renderer in one xterm parser task. Feed it in bounded writes behind the same
 // cover and yield between them; the user still sees one final reveal while
 // fullscreen/window input remains responsive.
-const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
+export const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
+// Deadline on outstanding write accounting. Every decrement of
+// pendingReplayWrites lives inside a write callback, so a callback that never
+// arrives — a renderer addon that swallows it, a throw on the way in — leaves
+// the counter positive forever. That is not a cosmetic stall: while it is
+// positive every later PTY frame queues instead of reaching xterm and the
+// cover never lifts, so a healthy session shows a dead pane. Recover silently
+// rather than surfacing an error; the cost of a false trip is one imperfect
+// redraw, and the cost of no deadline is the black pane.
+export const REPLAY_WRITE_DEADLINE_MS = 2_000;
 // Cover-only grace on the first replay byte. A pane that has produced NOTHING
 // has no walk to hide, so holding the cover to the cap just shows a blank
 // overlay — and past the pane's label delay (REPLAY_COVER_LABEL_MS in
@@ -455,6 +474,26 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let liveChunks: Uint8Array[] = [];
 		let liveBytes = 0;
 		let liveWriteInFlight = false;
+		// Consecutive write-stall trips without a single callback in between. The
+		// first trip is recovered in place (replay) or bounded (live writer); the
+		// second means the terminal's write queue itself is wedged — in xterm's
+		// WriteBuffer a synchronous parser throw stops the rescheduling loop, so
+		// callbacks never fire again and everything written after it piles up
+		// unparsed. In-place recovery cannot draw into that queue, so escalate to
+		// a full terminal rebuild, which re-replays history on a fresh xterm.
+		let writeStallEscalations = 0;
+		const noteWriteStall = (what: string) => {
+			writeStallEscalations += 1;
+			if (writeStallEscalations < 2) return;
+			// The store's cooldown bounds a repeating stall → rebuild → stall loop
+			// across remounts; inside it this leaves the pane to the in-place
+			// recovery (degraded, but drawing and stable). Keyed by the handle
+			// this attachment writes to: a shell carries no session, and only
+			// the terminal that stalled should be replaced.
+			if (useTerminalResetStore.getState().rebuildForWriteStall(handle)) {
+				console.warn(`[terminal] write callbacks keep stalling (${what}); rebuilding the terminal pane`);
+			}
+		};
 		const takeLiveBatch = (): Uint8Array | null => {
 			if (liveChunks.length === 0) return null;
 			let batch = liveChunks[0]!;
@@ -470,12 +509,55 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			liveBytes = 0;
 			return batch;
 		};
+		// The live writer has the same latch the replay writer had: one write in
+		// flight, flag cleared only in the callback. A callback that never arrives
+		// would strand `liveWriteInFlight` and freeze the pane on the very first
+		// post-recovery chunk, so the flag is bounded by the same no-progress
+		// deadline: it measures time since the write was dispatched, and tripping
+		// it drops the flag and continues with the queued chunks (bounded again).
+		let liveWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearLiveWriteDeadline = () => {
+			if (liveWriteDeadlineTimer === null) return;
+			clearTimeout(liveWriteDeadlineTimer);
+			liveWriteDeadlineTimer = null;
+		};
+		// Ownership token: only the callback of the most recently dispatched write
+		// may touch the deadline or the in-flight flag. After a stall trip the
+		// recovery write is already dispatched when the abandoned write's callback
+		// lands late — without the token it would cancel the recovery write's
+		// deadline and free the in-flight slot while that write is still pending.
+		let liveWriteToken = 0;
 		const writeLiveBatch = () => {
 			const batch = takeLiveBatch();
 			if (!batch) return;
 			liveWriteInFlight = true;
-			terminal.write(batch, () => {
+			const token = ++liveWriteToken;
+			clearLiveWriteDeadline();
+			liveWriteDeadlineTimer = setTimeout(() => {
+				liveWriteDeadlineTimer = null;
+				if (!isCurrentAttachment(generation, handle, mux)) return;
+				// Any callback from before this trip is now stale. Without the bump,
+				// a trip with nothing queued leaves the token unchanged, and the
+				// abandoned write's late callback would pass the token check, reset
+				// the escalation counter and let an intermittently wedged write
+				// stall-recover forever without reaching the second-trip rebuild.
+				liveWriteToken++;
+				console.warn("[terminal] live write callback did not arrive; abandoning the live writer's latch");
 				liveWriteInFlight = false;
+				noteWriteStall("live");
+				writeLiveBatch();
+				// With nothing queued this trip dispatched no write whose callback
+				// could report the next stall, and an idle terminal sends none.
+				// Probe once: a second unanswered trip reaches the rebuild, whose
+				// cooldown then owns the pane, so repeating it would only add a
+				// warn per deadline.
+				if (!liveWriteInFlight && writeStallEscalations === 1) probeWriteQueue("live");
+			}, REPLAY_WRITE_DEADLINE_MS);
+			writeToTerminal(batch, () => {
+				if (token !== liveWriteToken) return;
+				liveWriteInFlight = false;
+				clearLiveWriteDeadline();
+				writeStallEscalations = 0;
 				if (isCurrentAttachment(generation, handle, mux)) writeLiveBatch();
 			});
 		};
@@ -488,7 +570,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// write that must follow it.
 		const drainLiveOutput = () => {
 			const batch = takeLiveBatch();
-			if (batch) terminal.write(batch);
+			if (batch) writeToTerminal(batch);
 		};
 
 		let pendingReplayWrites = 0;
@@ -500,9 +582,81 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let replayBatchTimer: ReturnType<typeof setTimeout> | null = null;
 		let replayBatchDone: (() => void) | null = null;
 		let replayWritesPreserved = false;
+		let replayWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		let replayWritesAbandoned = false;
 		// Only a newly created handle can have live initial output. Component
 		// mounts, including the first mount after app startup, can replay history.
 		const initialWriteSource: TerminalWriteSource = consumeFreshTerminalHandle(handle) ? "live" : "replay";
+
+		// Every decrement of pendingReplayWrites sits inside a write callback, and
+		// each of those callbacks returns early when the attachment has been
+		// superseded. Route the counter through these two helpers so no site can
+		// raise it without arming the deadline that bounds it.
+		// The terminal handle is supplied by the owner, so this hook cannot assume
+		// its write is guarded. Absorb a synchronous throw so it cannot unwind
+		// through the replay, but leave the callback unspent: a rejected chunk is
+		// no progress, and the write's own deadline counts it as a stall exactly
+		// like a callback that never arrives. Calling `done` here would let a
+		// terminal that rejects every chunk stall-recover forever.
+		const writeToTerminal = (bytes: Uint8Array, done?: () => void, source?: TerminalWriteSource) => {
+			try {
+				terminal.write(bytes, done, source);
+			} catch (error) {
+				// The chunk is already lost; the warn is the only trace of what threw.
+				console.warn("[terminal] write threw before xterm accepted the chunk", error);
+			}
+		};
+		// A stall trip can dispatch nothing that reports on the queue: recovery
+		// re-dispatches its history without callbacks, and a live trip with an
+		// empty queue writes nothing at all. Only a later live write could report
+		// the second stall then, and an idle session — one opened after it
+		// finished — never sends one, so the cover would lift on a pane that
+		// cannot draw. An empty write still queues behind whatever is stuck, so
+		// its callback says the queue is being parsed, and the same no-progress
+		// deadline says it is not, which is the second consecutive stall.
+		let probeWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		const probeWriteQueue = (what: string) => {
+			if (probeWriteDeadlineTimer !== null) clearTimeout(probeWriteDeadlineTimer);
+			const deadline = setTimeout(() => {
+				probeWriteDeadlineTimer = null;
+				if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+				console.warn(`[terminal] the write queue stopped parsing after a stall (${what})`);
+				noteWriteStall(what);
+			}, REPLAY_WRITE_DEADLINE_MS);
+			probeWriteDeadlineTimer = deadline;
+			writeToTerminal(new Uint8Array(0), () => {
+				// Only the probe that still owns its deadline settles it. One whose
+				// deadline already fired was counted as a stall, not as progress.
+				if (probeWriteDeadlineTimer !== deadline) return;
+				clearTimeout(deadline);
+				probeWriteDeadlineTimer = null;
+				writeStallEscalations = 0;
+			});
+		};
+		const clearReplayWriteDeadline = () => {
+			if (replayWriteDeadlineTimer === null) return;
+			clearTimeout(replayWriteDeadlineTimer);
+			replayWriteDeadlineTimer = null;
+		};
+		// Clear and re-arm the stall bound. It measures time since the last write
+		// made progress, not the replay's total age: a healthy 1 MiB scrollback
+		// on a cold machine takes longer than the bound end to end, and recovery
+		// would cut it short for no reason.
+		const armReplayWriteDeadline = () => {
+			clearReplayWriteDeadline();
+			replayWriteDeadlineTimer = setTimeout(
+				() => abandonStalledReplayWrites(),
+				REPLAY_WRITE_DEADLINE_MS,
+			);
+		};
+		const beginReplayWrite = () => {
+			pendingReplayWrites += 1;
+			if (replayWriteDeadlineTimer === null) armReplayWriteDeadline();
+		};
+		const endReplayWrite = () => {
+			pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+			if (pendingReplayWrites === 0) clearReplayWriteDeadline();
+		};
 
 		// Reveal only after xterm has parsed the coalesced replay and any late tail
 		// frames have gone quiet. The tail itself streams straight into xterm behind
@@ -550,16 +704,20 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayBatchDone = done;
 			const writeNext = () => {
 				replayBatchTimer = null;
-				if (replayWritesPreserved) return;
+				if (replayWritesPreserved || replayWritesAbandoned) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				const current = replayBatchBytes;
 				if (!current) return;
 				const end = Math.min(current.length, replayBatchOffset + REPLAY_WRITE_BATCH_BYTES);
 				const batch = current.subarray(replayBatchOffset, end);
 				replayBatchOffset = end;
-				terminal.write(batch, () => {
-					if (replayWritesPreserved) return;
+				writeToTerminal(batch, () => {
+					if (replayWritesPreserved || replayWritesAbandoned) return;
 					if (!isCurrentAttachment(generation, handle, mux)) return;
+					// A parsed batch is progress: the deadline restarts from here, so
+					// it only fires when parsing is genuinely stalled.
+					armReplayWriteDeadline();
+					writeStallEscalations = 0;
 					if (replayBatchOffset >= current.length) {
 						const finished = replayBatchDone;
 						replayBatchBytes = null;
@@ -573,6 +731,59 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			};
 			writeNext();
 		};
+		// The write accounting stalled: a callback never arrived, so the counter
+		// would stay positive for the life of the attachment. Give up on the
+		// outstanding writes and put the pane back into a working state — drain
+		// what is already queued straight into xterm and lift the cover. Recovery
+		// is silent: a false trip on a slow machine costs one imperfect redraw,
+		// while doing nothing costs the whole pane.
+		const abandonStalledReplayWrites = () => {
+			clearReplayWriteDeadline();
+			if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+			replayWritesAbandoned = true;
+			if (replayBatchTimer !== null) {
+				clearTimeout(replayBatchTimer);
+				replayBatchTimer = null;
+			}
+			// Drop the stranded renderer-side accounting BEFORE re-dispatching the
+			// history: every recovered write below re-raises the renderer counter
+			// with its own source, so replies to recovered history stay blocked
+			// while it parses and the count lands back at exactly zero.
+			terminal.abandonReplayWrites();
+			// Whatever the stalled batch never got to is still ours to deliver —
+			// and it is still history. Writing it as live would let xterm answer
+			// the replay's cursor or colour queries toward the real PTY.
+			if (replayBatchBytes && replayBatchOffset < replayBatchBytes.length) {
+				writeToTerminal(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
+			}
+			replayBatchBytes = null;
+			replayBatchOffset = 0;
+			replayBatchDone = null;
+			for (const bytes of postReplayWriteQueue) {
+				writeToTerminal(bytes, undefined, tailHoldsHistory ? initialWriteSource : "live");
+			}
+			postReplayWriteQueue.length = 0;
+			postReplayWriteActive = false;
+			pendingReplayWrites = 0;
+			if (r.replayTailQuietTimer) {
+				clearTimeout(r.replayTailQuietTimer);
+				r.replayTailQuietTimer = null;
+			}
+			if (r.replayTailCapTimer) {
+				clearTimeout(r.replayTailCapTimer);
+				r.replayTailCapTimer = null;
+			}
+			r.replayTailPending = false;
+			replayRevealDeadlineReached = false;
+			terminal.showLatestOutput();
+			setReplaySettled(true);
+			// The first stall: recovered in place, nothing rebuilt yet. The writes
+			// above carry no callback, so none of them can report a second one.
+			// The probe after them can.
+			noteWriteStall("replay");
+			probeWriteQueue("recovery");
+		};
+
 		const preservePendingReplayWrites = () => {
 			if (replayWritesPreserved) return;
 			replayWritesPreserved = true;
@@ -583,12 +794,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			if (replayBatchBytes && replayBatchOffset < replayBatchBytes.length) {
 				// The current batch is already in xterm's queue. Queue the remainder in
 				// one call before dispose so it cannot be overtaken or discarded.
-				terminal.write(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
+				writeToTerminal(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
 			}
 			replayBatchBytes = null;
 			replayBatchOffset = 0;
 			replayBatchDone = null;
-			for (const bytes of postReplayWriteQueue) terminal.write(bytes, undefined, initialWriteSource);
+			for (const bytes of postReplayWriteQueue) writeToTerminal(bytes, undefined, initialWriteSource);
 			postReplayWriteQueue.length = 0;
 			postReplayWriteActive = false;
 			pendingReplayWrites = 0;
@@ -618,12 +829,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				return;
 			}
 			postReplayWriteActive = true;
-			pendingReplayWrites += 1;
-			terminal.write(bytes, () => {
-				if (replayWritesPreserved) return;
+			beginReplayWrite();
+			writeToTerminal(bytes, () => {
+				if (replayWritesPreserved || replayWritesAbandoned) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				postReplayWriteActive = false;
-				pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+				endReplayWrite();
+				writeStallEscalations = 0;
 				drainPostReplayWrites();
 			}, tailHoldsHistory ? initialWriteSource : "live");
 		};
@@ -671,14 +883,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				offset += chunk.length;
 			}
 			if (preserveBeforeTeardown) {
-				terminal.write(replay, undefined, initialWriteSource);
+				writeToTerminal(replay, undefined, initialWriteSource);
 				preservePendingReplayWrites();
 				return;
 			}
-			pendingReplayWrites += 1;
+			beginReplayWrite();
 			writeReplayBatches(replay, () => {
+				if (replayWritesAbandoned) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
-				pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+				endReplayWrite();
 				drainPostReplayWrites();
 			});
 		};

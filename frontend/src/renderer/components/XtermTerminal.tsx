@@ -154,6 +154,11 @@ const AUTOFOCUS_RETRY_FRAMES = 6;
 const COLOR_SCHEME_UPDATE_MODE = 2031;
 const COLOR_SCHEME_QUERY = 996;
 
+// Upper bound on hiding a pane while its activation settles. Generous next to
+// the fit budget (FIT_CAP_MS) plus two paint frames, so it only fires when a
+// callback is genuinely never coming.
+const ACTIVATION_WATCHDOG_MS = 2000;
+
 function preparePastedText(text: string): string {
 	return text.replace(/\r?\n/g, "\r");
 }
@@ -1423,6 +1428,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// PTY as real, so a fit only proposes from a laid-out host.
 		const proposeGrid = () => (host.clientWidth > 0 && host.clientHeight > 0 ? fit.proposeDimensions() : undefined);
 		let pendingReplayWrites = 0;
+		// Bumped by abandonReplayWrites. A settlement from an abandoned replay
+		// batch must not change the counter: it would eat one of the recovered
+		// writes' slots and open a window where history replies reach the PTY.
+		let replayWriteGeneration = 0;
 		let usesSynchronizedOutput = false;
 		let resizeGeneration = 0;
 		let coveredResizeGeneration = 0;
@@ -1977,15 +1986,24 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		shell.addEventListener("dragover", dragOverInput);
 		shell.addEventListener("drop", dropInput);
 
+		// Guarded: xterm can throw out of scrollToBottom/viewport access when its
+		// renderer was torn down underneath us (a force-lost WebGL context, a
+		// disposed viewport). A throw here must never strand the activation
+		// promise, because a cache entry stuck in "preparing" stays
+		// visibility:hidden — a permanently black pane over a live session.
 		const showLatestOutput = () => {
-			term.scrollToBottom();
-			// Hidden output can leave the offscreen DOM scrollbar stale even
-			// after xterm's logical viewport moves. Synchronize it before either
-			// the first-load cover or retained-cache container is revealed.
-			const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
-			if (!viewport) return;
-			viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-			scheduleScrollbarUpdate();
+			try {
+				term.scrollToBottom();
+				// Hidden output can leave the offscreen DOM scrollbar stale even
+				// after xterm's logical viewport moves. Synchronize it before either
+				// the first-load cover or retained-cache container is revealed.
+				const viewport = host.querySelector<HTMLElement>(".xterm-viewport");
+				if (!viewport) return;
+				viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+				scheduleScrollbarUpdate();
+			} catch (error) {
+				console.warn("Unable to show latest terminal output", error);
+			}
 		};
 
 		let cancelActivationPreparation: (() => void) | null = null;
@@ -1996,16 +2014,23 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			return new Promise((resolve) => {
 				let firstFrame: number | null = null;
 				let paintFrame: number | null = null;
+				let watchdog: ReturnType<typeof setTimeout> | null = null;
 				let finished = false;
 				const finish = () => {
 					if (finished) return;
 					finished = true;
 					if (firstFrame !== null) cancelAnimationFrame(firstFrame);
 					if (paintFrame !== null) cancelAnimationFrame(paintFrame);
+					if (watchdog !== null) clearTimeout(watchdog);
 					if (cancelActivationPreparation === finish) cancelActivationPreparation = null;
 					resolve();
 				};
 				cancelActivationPreparation = finish;
+				// A settle callback or animation frame that never runs (background
+				// throttling, a renderer that stopped painting) would otherwise keep
+				// the entry hidden forever. Reveal on a deadline instead: a pane that
+				// is one frame short of settled beats a pane that is never shown.
+				watchdog = setTimeout(finish, ACTIVATION_WATCHDOG_MS);
 
 				const finishAcrossPaintFrames = () => {
 					if (finished) return;
@@ -2024,7 +2049,12 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				// The container is in its real slot but remains hidden. Wait for its
 				// dimensions to settle (including fullscreen/sidebar transitions), fit
 				// once, and avoid the old unconditional full-grid refresh.
-				scheduleStableFit(true, finishAcrossPaintFrames);
+				try {
+					scheduleStableFit(true, finishAcrossPaintFrames);
+				} catch (error) {
+					console.warn("Unable to prepare terminal for activation", error);
+					finish();
+				}
 			});
 		};
 
@@ -2071,14 +2101,42 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						}
 					}
 				}
+				//
+				// The write is the caller's accounting boundary: the callback fires
+				// exactly once, and only for a chunk xterm accepted — a rejected
+				// chunk is no progress, so the attachment's write deadline counts it
+				// as a stall and a terminal that rejects everything still reaches
+				// the rebuild. The renderer's own replay counter is released either
+				// way, so it can never strand positive with the reveal cover stuck
+				// over a live pane.
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
-				term.write(data, () => {
-					if (source === "replay") pendingReplayWrites--;
-					else didParseResizeOutput(outputResizeGeneration);
+				const replayGeneration = replayWriteGeneration;
+				let settled = false;
+				const settle = (rejected = false) => {
+					if (settled) return;
+					settled = true;
+					if (source === "replay") {
+						// A settlement from an abandoned generation must not change the
+						// counter: recovery re-dispatched that history with fresh
+						// accounting, and a stale decrement would reach zero while the
+						// recovered history is still parsing.
+						if (replayGeneration === replayWriteGeneration) pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
+					}
+					else if (!rejected) didParseResizeOutput(outputResizeGeneration);
+					// A rejected chunk was never parsed: nothing was drawn, so there
+					// is no progress to report to the owner.
+					if (rejected) return;
 					scheduleScrollbarUpdate();
 					done?.();
-				});
+				};
+				try {
+					term.write(data, settle);
+				} catch (error) {
+					// The chunk is already lost; the warn is the only trace of what threw.
+					console.warn("[terminal] xterm write threw before accepting the chunk", error);
+					settle(true);
+				}
 			},
 			writeln: (line) => {
 				const outputResizeGeneration = resizeGeneration;
@@ -2088,6 +2146,15 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				});
 			},
 			showLatestOutput,
+			// Recovery drops stranded replay accounting: writes dispatched after
+			// this re-raise the counter with their own source, so replies to
+			// recovered history stay blocked while it parses. Without the reset a
+			// write whose callback never arrives gates colour replies and
+			// clipboard writes for the rest of this terminal's life.
+			abandonReplayWrites: () => {
+				replayWriteGeneration++;
+				pendingReplayWrites = 0;
+			},
 			prepareForActivation,
 			requestActivationFocus: () => {
 				// Parked terminals were deliberately blurred on switch-away and the
