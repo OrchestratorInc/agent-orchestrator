@@ -694,4 +694,27 @@ describe("AgentModelCombobox", () => {
 		);
 		expect(screen.getByRole("button", { name: "Worker Effort" })).toBeInTheDocument();
 	});
+
+	it("keeps display-only pinned models out of effort capability checks", async () => {
+		const onEffortChange = vi.fn();
+		const onEffortReset = vi.fn();
+		const props = {
+			"aria-label": "Worker model",
+			models: [
+				{ id: "listed-model", label: "Listed model", efforts: ["low", "high"] },
+				{ id: "pinned-model", label: "Pinned model", note: "Not listed" },
+			],
+			effortModels: [{ id: "listed-model", label: "Listed model", efforts: ["low", "high"] }],
+			effortPlacement: "chip" as const,
+			catalogLoaded: true,
+			tuning: { effort: "high", onEffortChange, onEffortReset, roleLabel: "Worker" },
+			onChange: vi.fn(),
+		};
+		const view = render(<AgentModelCombobox {...props} value="listed-model" />);
+		view.rerender(<AgentModelCombobox {...props} value="pinned-model" />);
+
+		expect(onEffortReset).toHaveBeenCalledWith("");
+		await userEvent.click(screen.getByRole("button", { name: "Worker Effort" }));
+		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
+	});
 });

@@ -64,6 +64,7 @@ export function AgentModelCombobox({
 	hostId,
 	value,
 	models,
+	effortModels,
 	allowCustom,
 	customModelEntry,
 	agentLabel,
@@ -101,6 +102,8 @@ export function AgentModelCombobox({
 	hostId?: string;
 	value: string;
 	models: AgentModel[];
+	/** Catalog-backed models for effort capability checks; excludes display-only pins. */
+	effortModels?: AgentModel[];
 	allowCustom?: boolean;
 	customModelEntry?: AgentModelCatalog["customModelEntry"];
 	agentLabel?: string;
@@ -172,7 +175,7 @@ export function AgentModelCombobox({
 		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, provider: family.group }))
 		: concreteModels, [concreteModels, families]);
 	const { selected: effortModel, invalidEffort, effortChoices: effortOptions, unverifiedEfforts } = useModelTuning({
-		models: concreteModels,
+		models: effortModels ?? concreteModels,
 		model: explicitModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
