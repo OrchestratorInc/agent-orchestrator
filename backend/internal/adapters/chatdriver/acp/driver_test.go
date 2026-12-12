@@ -877,12 +877,14 @@ type fakeAgent struct {
 	cancelCalls         int
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
-	agentInfo           *acpsdk.Implementation
-	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
-	modeRequiresOption  SessionOption
-	configNotFound      bool // SetSessionConfigOption returns -32601
-	configErr           error
+	agentInfo          *acpsdk.Implementation
+	mode               string
+	modeNotFound       bool // SetSessionMode returns -32601
+	modeRequiresOption SessionOption
+	configNotFound     bool // SetSessionConfigOption returns -32601
+	configErr          error
+	// rejectOptionID answers invalid params for that one config option only.
+	rejectOptionID      string
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
@@ -1230,6 +1232,10 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
 	a.setCalls++
+	if a.rejectOptionID != "" && params.ValueId != nil && string(params.ValueId.ConfigId) == a.rejectOptionID {
+		a.mu.Unlock()
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "value not offered"})
+	}
 	if a.configErr != nil {
 		err := a.configErr
 		a.mu.Unlock()
@@ -1890,6 +1896,65 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 	}
 	if promptMessageID == nil || *promptMessageID != "ao-client-message-1" {
 		t.Fatalf("ACP prompt message id = %v, want AO's durable client id", promptMessageID)
+	}
+}
+
+// A saved effort the model no longer offers (an OpenCode variant renamed by its
+// provider) is dropped on resume instead of making the conversation
+// unrecoverable. A rejected model still fails the resume.
+func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
+	resume := func(agent *fakeAgent) (ports.ChatConversation, error) {
+		driver := New(Config{
+			Harness:      domain.HarnessOpenCode,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+				var options []SessionOption
+				if settings.Model != "" {
+					options = append(options, SessionOption{ID: "model", Value: settings.Model})
+				}
+				if settings.Effort != "" {
+					options = append(options, SessionOption{ID: "effort", Value: settings.Effort})
+				}
+				return options
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		return driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "worker-1", ProviderConversationID: "provider-session-1", WorkspacePath: t.TempDir(),
+			Model: "bifrost/reasoning", Effort: "medium",
+		})
+	}
+
+	agent := &fakeAgent{rejectOptionID: "effort"}
+	conv, err := resume(agent)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	model, effort := agent.options["model"], agent.options["effort"]
+	agent.mu.Unlock()
+	if model != "bifrost/reasoning" || effort != "" {
+		t.Fatalf("resumed options model=%q effort=%q, want the model and no effort", model, effort)
+	}
+	// The controller's settings still name the rejected effort, so the next
+	// turn carries it; it must not fail the turn.
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "next", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"},
+	}); err != nil {
+		t.Fatalf("a turn with the rejected saved effort: %v", err)
+	}
+	agent.mu.Lock()
+	effort = agent.options["effort"]
+	agent.mu.Unlock()
+	if effort != "" {
+		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
+	}
+
+	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)
 	}
 }
 

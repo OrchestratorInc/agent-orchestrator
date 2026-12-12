@@ -101,6 +101,11 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	// rejectedEffort is a saved effort the agent refused when this
+	// conversation resumed. The controller's settings still name it, so it is
+	// left out of every turn; an effort picked later arrives through
+	// SetConfigOption and replaces it there.
+	rejectedEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
 	backgroundObserved   backgroundtasks.Tracker
@@ -963,6 +968,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	legacyMode := c.legacyMode
 	configOptions := cloneConfigOptions(c.configOptions)
 	reapply := c.reapplySettings
+	if settings.Effort != "" && settings.Effort == c.rejectedEffort {
+		settings.Effort = ""
+	}
 	c.mu.Unlock()
 	if sessionID == "" {
 		return errors.New("ACP session is not open")
