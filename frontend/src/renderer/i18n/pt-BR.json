@@ -3012,6 +3012,7 @@
 	"shortcut.dialogDescriptionSettings": "Altere os comandos do aplicativo sem afetar atalhos do terminal ou de edição de texto.",
 	"shortcut.dialogTitle": "Atalhos de teclado",
 	"shortcut.dismissNotification": "Dispensar notificação",
+	"shortcut.showAllNotifications": "Mostrar todas as notificações",
 	"shortcut.fixedIndexed": "Atalho indexado fixo",
 	"shortcut.history-back": "Voltar",
 	"shortcut.history-forward": "Avançar",

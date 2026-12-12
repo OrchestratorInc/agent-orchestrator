@@ -3013,6 +3013,7 @@
 	"shortcut.dialogDescriptionSettings": "更改应用命令，不影响终端或文本编辑快捷键。",
 	"shortcut.dialogTitle": "键盘快捷键",
 	"shortcut.dismissNotification": "关闭通知",
+	"shortcut.showAllNotifications": "显示所有通知",
 	"shortcut.fixedIndexed": "固定的编号快捷键",
 	"shortcut.history-back": "后退",
 	"shortcut.history-forward": "前进",

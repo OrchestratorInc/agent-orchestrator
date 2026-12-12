@@ -375,6 +375,14 @@ Cmd+K, the board's archive, the keyboard shortcuts list (Cmd+/), and the cloud N
 - Installation details are an expandable disclosure below the row's primary controls. Animate the details region between collapsed and expanded states, keep the disclosure control below the details, and align the content with the agent icon/list edge.
 - Icon-only actions must have an accessible name and a tooltip when their meaning is not obvious. If a text action already fits naturally, prefer the text action over an icon-only control.
 
+### Toasts
+
+- Every app toast goes through `showGlobalToast` and renders in the one deck (`components/ui/toast-stack.tsx`) in the centre panel's bottom-right corner: the newest card at the bottom, older ones peeking above and fanning out upward. Do not build another toast surface, placement or stack.
+- The newest card is in front, with up to two older ones as edges behind it. Pointing at the deck peeks them a little further, a click fans every card out, and leaving folds them back. Closed, a swipe clears the deck; open, a swipe or × clears one card. A deck that is pointed at or open, or a hidden window, holds every timer.
+- A card is one row: a 36px tile, the title (13px, medium) over at most two lines of help (11px, muted), then one action and the ×. The tile is the session's agent with the sidebar's marker for the event, or the tone's mark alone. A notification card opens its session when pressed; it has no Open button.
+- A card is a transient overlay, so it takes the menus' surface: the popover fill (lifted in translucent dark), their 5% edge and shadow, and the overlay radius, with the tile at that radius less the card's 8px padding. Its buttons keep the control radius.
+- Bell notifications toast as they arrive. The one exception is the same as for the OS notification: a request for input from the agent already on screen, where the question is in front of the person. PR outcomes still toast for that session, since they do not show in the agent pane. The bell keeps every notification; the toast only announces it. With more than one card, a focusable "Show all notifications" control fans the deck out from the keyboard, and an open deck taller than the panel scrolls.
+
 ### Kanban board and cards
 
 - The board is the project’s operational overview, not a KPI dashboard. The canonical delivery lanes are Working, Needs you, In review, and Ready to merge; archive is a separate history state.

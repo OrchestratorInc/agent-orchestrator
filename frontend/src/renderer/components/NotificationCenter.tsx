@@ -70,6 +70,7 @@ import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
+import { sessionProvider, showNotificationToast } from "../lib/notification-toast";
 
 type SessionMeta = { projectId: string; projectName: string; sessionName: string };
 
@@ -246,8 +247,10 @@ export function NotificationRuntime() {
 	useRemoteComputerUseAlerts();
 	// While the person is using this desktop, its daemons hold back phone pushes.
 	useDesktopAttentionReporter();
-	const { openPrimary } = useNotificationTargetNavigation();
+	const { openPrimary, openSession } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();
+	const navigateToSessionRef = useRef(navigateToSession);
+	navigateToSessionRef.current = navigateToSession;
 	const unreadQuery = useNotificationsQuery("unread");
 	const remoteUnread = useRemoteNotificationHosts("unread");
 	// CloudNotificationRuntime keeps the Cloud list live; this only reads it,
@@ -282,9 +285,25 @@ export function NotificationRuntime() {
 		return useUiStore.getState().visibleTerminalKindBySession[sessionId] === "worker" ? sessionId : undefined;
 	}, []);
 
+	// The transport lives as long as the shell, so it reads the latest opener.
+	// Pressing a toast opens the session it is about, even for a PR event (the
+	// bell and the OS notification still open the PR); one with no session
+	// opens what the bell would.
+	const openFromToast = (notification: NotificationDTO, hostId?: HostId) => {
+		if (notification.target.sessionId || notification.sessionId) openSession(notification, hostId);
+		else openPrimary(notification, hostId);
+	};
+	const openFromToastRef = useRef(openFromToast);
+	openFromToastRef.current = openFromToast;
+	// A notification also shows as a toast as it arrives, unless it is the on-screen agent asking for input (the OS rule, `watched`).
+	const onArrived = useCallback((notification: NotificationDTO, watched: boolean) => {
+		if (watched) return;
+		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
+		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification));
+	}, [queryClient]);
 	useEffect(
-		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId).connect(),
-		[getVisibleAgentSessionId, queryClient],
+		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, onArrived).connect(),
+		[getVisibleAgentSessionId, onArrived, queryClient],
 	);
 	useEffect(() => connectRemoteNotificationStreams(queryClient), [queryClient]);
 
@@ -333,6 +352,8 @@ export function NotificationRuntime() {
 					type: notification.type,
 					watched,
 				});
+				const remoteHostId = host.hostId;
+				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label }, () => openFromToastRef.current(notification, remoteHostId));
 			}
 			for (const id of currentIds) {
 				previousIds.delete(id);
@@ -376,6 +397,13 @@ export function NotificationRuntime() {
 				type: notification.type,
 				watched,
 			});
+			// Without a project there is nowhere to go, so the card only announces it.
+			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
+			if (!watched) showNotificationToast({ ...notification, id }, cloudSessionId && cloudProjectId ? () => {
+				recordManualWorkerOpen(cloudSessionId);
+				void captureRendererEvent("ao.notifications.opened", { target: "session" });
+				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
+			} : undefined);
 		}
 	}, [cloudItems, cloudScope]);
 

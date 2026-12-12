@@ -2954,6 +2954,7 @@
 	"shortcut.dialogDescriptionSettings": "ターミナルやテキスト編集のショートカットに影響を与えずに、アプリケーションのコマンドを変更します。",
 	"shortcut.dialogTitle": "キーボードショートカット",
 	"shortcut.dismissNotification": "通知を閉じる",
+	"shortcut.showAllNotifications": "すべての通知を表示",
 	"shortcut.fixedIndexed": "固定の番号付きショートカット",
 	"shortcut.history-back": "戻る",
 	"shortcut.history-forward": "進む",
