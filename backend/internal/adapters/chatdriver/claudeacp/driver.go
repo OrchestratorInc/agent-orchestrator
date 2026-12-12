@@ -186,6 +186,9 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				selected = models[0].ID
 			}
 			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
+			if cfg.DataDir != "" {
+				env["AO_CLAUDE_CONTEXT_WINDOWS"] = filepath.Join(cfg.DataDir, "claude-context-windows")
+			}
 			return acpdriver.Launch{
 				Command: runtimeLaunch.command,
 				Args:    runtimeLaunch.args,
@@ -455,6 +458,16 @@ func claudeACPLaunchEnv(
 		// custom option is the supported bridge for the one API model AO is
 		// actually starting this session with.
 		env["ANTHROPIC_CUSTOM_MODEL_OPTION"] = selected
+	}
+	windows := map[string]int64{}
+	for _, model := range models {
+		if id := strings.TrimSpace(model.ID); id != "" && model.ContextWindow > 0 {
+			windows[id] = model.ContextWindow
+		}
+	}
+	if encoded, err := json.Marshal(windows); err == nil && len(windows) > 0 {
+		// The adapter reports these limits until a turn's result confirms one.
+		env["AO_CLAUDE_MODEL_WINDOWS"] = string(encoded)
 	}
 	config, preserve := claudeACPModelConfig(input)
 	if preserve {

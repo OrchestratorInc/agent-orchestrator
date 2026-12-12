@@ -706,7 +706,7 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 	models := make([]ports.AgentModelInfo, 0, len(result.Models))
 	for _, model := range result.Models {
 		models = append(models, ports.AgentModelInfo{
-			ID: model.ID, Label: model.DisplayName, Efforts: model.Efforts,
+			ID: model.ID, Label: model.DisplayName, Efforts: model.Efforts, ContextWindow: model.MaxInputTokens,
 		})
 	}
 	return models, nil

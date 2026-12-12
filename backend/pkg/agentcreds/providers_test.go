@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,26 @@ func TestProbesTargetModelEndpoints(t *testing.T) {
 				t.Fatalf("probe hit a billable endpoint: %q", path)
 			}
 		})
+	}
+}
+
+func TestContextWindowsComeFromTheProvider(t *testing.T) {
+	body := `{"data":[
+		{"id":"claude-opus-5-5","max_input_tokens":1000000,"max_tokens":128000},
+		{"id":"claude-haiku-4-5-20251001","max_input_tokens":200000},
+		{"id":"claude-sonnet-5"}
+	]}`
+	models, err := parseAnthropicModels([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, model := range models {
+		got[model.ID] = model.MaxInputTokens
+	}
+	want := map[string]int64{"claude-opus-5-5": 1_000_000, "claude-haiku-4-5-20251001": 200_000, "claude-sonnet-5": 0}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("context windows = %v, want %v", got, want)
 	}
 }
 

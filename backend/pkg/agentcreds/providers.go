@@ -136,9 +136,10 @@ func parseGatewayModels(body []byte) ([]Model, error) {
 func parseAnthropicCompatibleModels(body []byte, claudeOnly bool) ([]Model, error) {
 	var payload struct {
 		Data []struct {
-			ID           string `json:"id"`
-			DisplayName  string `json:"display_name"`
-			Capabilities struct {
+			ID             string `json:"id"`
+			DisplayName    string `json:"display_name"`
+			MaxInputTokens int64  `json:"max_input_tokens"`
+			Capabilities   struct {
 				Effort map[string]json.RawMessage `json:"effort"`
 			} `json:"capabilities"`
 		} `json:"data"`
@@ -152,9 +153,10 @@ func parseAnthropicCompatibleModels(body []byte, claudeOnly bool) ([]Model, erro
 			continue
 		}
 		models = append(models, Model{
-			ID:          entry.ID,
-			DisplayName: strings.TrimSpace(entry.DisplayName),
-			Efforts:     supportedEfforts(entry.Capabilities.Effort),
+			ID:             entry.ID,
+			DisplayName:    strings.TrimSpace(entry.DisplayName),
+			Efforts:        supportedEfforts(entry.Capabilities.Effort),
+			MaxInputTokens: max(0, entry.MaxInputTokens),
 		})
 	}
 	return models, nil

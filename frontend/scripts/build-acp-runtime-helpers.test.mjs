@@ -12,18 +12,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
-	patchClaudeContextUsage,
-	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
 	patchClaudeMcpServers,
+	patchClaudePersistedContextWindows,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
+	patchClaudeCompactionWindow,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
@@ -55,6 +56,236 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 		]);
+	});
+});
+
+describe("Claude adapter patches", () => {
+	// That call sends a count_tokens request for every tool, skill and MCP server.
+	it("never ask the SDK for context usage", () => {
+		const helpers = readFileSync(new URL("./build-acp-runtime-helpers.mjs", import.meta.url), "utf8");
+		expect(helpers).not.toContain("getContextUsage");
+	});
+});
+
+describe("patchClaudePersistedContextWindows", () => {
+	const adapter = `
+const DEFAULT_CONTEXT_WINDOW = 200000;
+const contextWindowCache = new Map();
+export function cacheContextWindow(modelKey, window) {
+    if (window > 0) {
+        contextWindowCache.set(modelKey, window);
+    }
+}
+export function immediateContextWindow(key) {
+    const cached = contextWindowCache.get(key);
+    if (cached !== undefined)
+        return { size: cached, authoritative: true };
+    return { size: DEFAULT_CONTEXT_WINDOW, authoritative: false };
+}
+export function logout() {
+    contextWindowCache.clear();
+}
+`;
+	const key = "sk-ant-secret\0\0claude-fable-5-2";
+
+	function patchedAdapter() {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.mjs");
+		writeFileSync(adapterPath, adapter);
+		expect(patchClaudePersistedContextWindows(adapterPath)).toBe(true);
+		expect(patchClaudePersistedContextWindows(adapterPath)).toBe(false);
+		let processes = 0;
+		// Each import stands in for a new adapter process.
+		return (directory, oauthAccount = { accountUuid: "account", organizationUuid: "org" }) => {
+			const configDir = temporaryDirectory();
+			writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount }));
+			vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+			vi.stubEnv("AO_CLAUDE_CONTEXT_WINDOWS", directory);
+			return import(`${pathToFileURL(adapterPath)}?process=${processes++}`);
+		};
+	}
+
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("seeds a new adapter process with a window an earlier one learned", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		const first = await start(directory);
+		expect(first.immediateContextWindow(key)).toEqual({ size: 200000, authoritative: false });
+		first.cacheContextWindow(key, 1000000);
+
+		const second = await start(directory);
+		expect(second.immediateContextWindow(key)).toEqual({ size: 1000000, authoritative: true });
+		expect(second.immediateContextWindow("other").authoritative).toBe(false);
+		expect(readdirSync(directory)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+
+		second.cacheContextWindow(key, 500000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(500000);
+	});
+
+	it("never seeds a window another login learned", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		const sizeFor = async (login) => (await start(directory, login)).immediateContextWindow(key).size;
+		const personal = { accountUuid: "account", organizationUuid: "personal" };
+		(await start(directory, personal)).cacheContextWindow(key, 1000000);
+
+		expect(await sizeFor(personal)).toBe(1000000);
+		expect(await sizeFor({ accountUuid: "other", organizationUuid: "personal" })).toBe(200000);
+		expect(await sizeFor({ accountUuid: "account", organizationUuid: "team" })).toBe(200000);
+		expect(await sizeFor(null)).toBe(200000);
+	});
+
+	it("stops using a window after logout, even in the process that learned it", async () => {
+		const adapter = await patchedAdapter()(join(temporaryDirectory(), "claude-context-windows"));
+		adapter.cacheContextWindow(key, 1000000);
+		writeFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "{}");
+		adapter.logout();
+		expect(adapter.immediateContextWindow(key)).toEqual({ size: 200000, authoritative: false });
+	});
+
+	it("keeps windows in memory when there is no directory or it cannot be used", async () => {
+		const start = patchedAdapter();
+		const notADirectory = join(temporaryDirectory(), "file");
+		writeFileSync(notADirectory, "");
+		for (const directory of ["", notADirectory]) {
+			const adapter = await start(directory);
+			adapter.cacheContextWindow(key, 1000000);
+			expect(adapter.immediateContextWindow(key).size).toBe(1000000);
+			expect((await start(directory)).immediateContextWindow(key).authoritative).toBe(false);
+		}
+		expect(readdirSync(dirname(notADirectory))).toEqual(["file"]);
+	});
+
+	it("saves a window on the next result after a write failed", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		writeFileSync(directory, "");
+		const adapter = await start(directory);
+		adapter.cacheContextWindow(key, 1000000);
+		rmSync(directory);
+		adapter.cacheContextWindow(key, 1000000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(1000000);
+	});
+
+	it("ignores a saved value that is not a window", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		(await start(directory)).cacheContextWindow(key, 1000000);
+		for (const contents of ["", "not a number", "-1"]) {
+			writeFileSync(join(directory, readdirSync(directory)[0]), contents);
+			expect((await start(directory)).immediateContextWindow(key).authoritative).toBe(false);
+		}
+	});
+
+	it("uses the provider's listed limit until a result confirms one", async () => {
+		const start = patchedAdapter();
+		const directory = join(temporaryDirectory(), "claude-context-windows");
+		vi.stubEnv("AO_CLAUDE_MODEL_WINDOWS", JSON.stringify({ "claude-fable-5-2": 1000000, "claude-opus-4-6": 1000000 }));
+		const adapter = await start(directory);
+		expect(adapter.immediateContextWindow(key)).toEqual({ size: 1000000, authoritative: true });
+		expect(adapter.immediateContextWindow("p\0claude-opus-4-6[1m]").size).toBe(1000000);
+		expect(adapter.immediateContextWindow("p\0claude-unlisted").authoritative).toBe(false);
+		adapter.cacheContextWindow(key, 400000);
+		expect((await start(directory)).immediateContextWindow(key).size).toBe(400000);
+		vi.stubEnv("AO_CLAUDE_MODEL_WINDOWS", "not json");
+		expect((await start("")).immediateContextWindow(key).authoritative).toBe(false);
+	});
+
+	it("fails packaging without modifying a changed adapter", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.mjs");
+		for (const changed of [adapter.replace("new Map()", "new Map([])"), adapter + adapter]) {
+			writeFileSync(adapterPath, changed);
+			expect(() => patchClaudePersistedContextWindows(adapterPath)).toThrow("window cache patch");
+			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
+		}
+	});
+});
+
+describe("patchClaudeCompactionWindow", () => {
+	const adapter = `
+class SettingsManager { constructor() {} }
+export function newSession(params) {
+        const settingsManager = new SettingsManager(params.cwd, {
+        });
+}
+export const reports = (session) => [
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+    { size: session.contextWindowSize, },
+];
+`;
+	let adapterModule;
+	let sessions = 0;
+
+	async function patchedAdapter() {
+		if (adapterModule) return adapterModule;
+		const root = temporaryDirectory();
+		const sdk = join(root, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+		mkdirSync(sdk, { recursive: true });
+		writeFileSync(join(sdk, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk", type: "module", main: "index.js" }));
+		writeFileSync(join(sdk, "index.js"), "export const resolveSettings = async ({ cwd }) => ({ sources: globalThis.aoTestSettings[cwd] });");
+		const adapterPath = join(root, "acp-agent.mjs");
+		writeFileSync(adapterPath, adapter);
+		expect(patchClaudeCompactionWindow(adapterPath)).toBe(true);
+		expect(patchClaudeCompactionWindow(adapterPath)).toBe(false);
+		adapterModule = await import(pathToFileURL(adapterPath).href);
+		return adapterModule;
+	}
+
+	// The size a session reports, given settings files from lowest to highest precedence and process env.
+	async function reported({ files = [], env = {}, window = 1000000, model = "opus" } = {}) {
+		const adapter = await patchedAdapter();
+		const cwd = `/project-${sessions++}`;
+		globalThis.aoTestSettings = { ...globalThis.aoTestSettings, [cwd]: files.map((settings) => ({ settings })) };
+		for (const name of ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_COMPACT", "DISABLE_AUTO_COMPACT"]) vi.stubEnv(name, env[name] ?? "");
+		adapter.newSession({ cwd });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const sizes = adapter.reports({
+			cwd, contextWindowSize: window, models: { currentModelId: model },
+			modelInfos: [{ value: "opus", resolvedModel: "claude-opus-5-5[1m]" }],
+		}).map(({ size }) => size);
+		vi.unstubAllEnvs();
+		expect(new Set(sizes).size).toBe(1);
+		return sizes[0];
+	}
+
+	it("reports the model's window unless a setting lowers it", async () => {
+		expect(await reported()).toBe(1000000);
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" } })).toBe(200000);
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500000" }, window: 200000 })).toBe(200000);
+		const parsed = { "300k": 300000, " 300000 ": 300000, "250.5k": 250500, "1m": 1000000, "2000000": 1000000, "50000": 100000, "200": 100000, auto: 1000000, lots: 1000000 };
+		for (const [value, size] of Object.entries(parsed)) {
+			expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: value } })).toBe(size);
+		}
+	});
+
+	it("reads settings files the way Claude Code does", async () => {
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }] })).toBe(300000);
+		const ownAuto = { modelSettings: { "claude-opus-5-5": { autoCompactWindow: "auto" } } };
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }, ownAuto] })).toBe(1000000);
+		const own = { modelSettings: { "claude-opus-5-5": { autoCompactWindow: 400000 } } };
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }, own] })).toBe(400000);
+		expect(await reported({ files: [own, { autoCompactWindow: 300000 }] })).toBe(300000);
+		expect(await reported({ files: [own], model: "claude-sonnet-5-5" })).toBe(1000000);
+		for (const ignored of [50000, "300k", "auto"]) expect(await reported({ files: [{ autoCompactWindow: ignored }] })).toBe(1000000);
+		expect(await reported({ files: [{ autoCompactWindow: 300000 }], env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "250000" } })).toBe(250000);
+		const fileEnv = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "250000" } };
+		expect(await reported({ files: [fileEnv], env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "500000" } })).toBe(250000);
+	});
+
+	it("reports the configured window when compaction is off, as Claude Code does", async () => {
+		expect(await reported({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000", DISABLE_AUTO_COMPACT: "1" } })).toBe(200000);
+		expect(await reported({ files: [{ autoCompactEnabled: false, autoCompactWindow: 300000 }] })).toBe(300000);
+	});
+
+	it("fails packaging without modifying a changed adapter", () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.mjs");
+		for (const changed of [adapter.replace("    { size: session.contextWindowSize, },\n", ""), adapter.replace("params.cwd, {", "cwd, {")]) {
+			writeFileSync(adapterPath, changed);
+			expect(() => patchClaudeCompactionWindow(adapterPath)).toThrow("compaction window patch");
+			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
+		}
 	});
 });
 
@@ -691,350 +922,6 @@ describe("patchClaudeHibernationCheck", () => {
 		for (const missing of anchors.keys()) {
 			writeFileSync(adapterPath, anchors.filter((_, i) => i !== missing).join("\n"));
 			expect(() => patchClaudeHibernationCheck(adapterPath)).toThrow("native-task hibernation check");
-		}
-	});
-});
-
-describe("patchClaudeContextUsage", () => {
-	function patchedUsageBlock() {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, `
-                            // Send usage_update notification
-                            if (lastAssistantTotalUsage !== null) {
-                                await sendUpdate({
-                                    sessionId: params.sessionId,
-                                    update: {
-                                        sessionUpdate: "usage_update",
-                                        used: lastAssistantTotalUsage,
-                                        size: session.contextWindowSize,
-                                        cost: {
-                                            amount: message.total_cost_usd,
-                                            currency: "USD",
-                                        },
-                                        ...(message.origin && {
-                                            _meta: { "_claude/origin": message.origin },
-                                        }),
-                                    },
-                                });
-                            }
-                            if (session.cancelled) {
-`);
-
-		expect(patchClaudeContextUsage(adapterPath)).toBe(true);
-		expect(patchClaudeContextUsage(adapterPath)).toBe(false);
-		const patched = readFileSync(adapterPath, "utf8");
-		const start = patched.indexOf("// AO: publish the SDK's context snapshot");
-		const end = patched.indexOf("if (session.cancelled) {", start);
-		const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-		return new AsyncFunction("session", "sendUpdate", "state", `
-			const params = { sessionId: "s" };
-			const message = { total_cost_usd: 1.5 };
-			let lastAssistantTotalUsage = 9;
-			${patched.slice(start, end)}
-			state.read = () => lastAssistantTotalUsage;
-		`);
-	}
-
-	function claudeSession(getContextUsage) {
-		return {
-			contextWindowSize: 100,
-			contextWindowAuthoritative: false,
-			models: { currentModelId: "sonnet" },
-			query: { getContextUsage },
-		};
-	}
-
-	async function publish(run, session, sendUpdate) {
-		const updates = [];
-		const errors = [];
-		const state = {};
-		await run.call({ logger: { error: (...args) => errors.push(args) } }, session, async (notification) => {
-			updates.push(notification.update);
-			await sendUpdate?.();
-		}, state);
-		await vi.waitFor(() => expect(updates.length + errors.length).toBeGreaterThan(0));
-		return { updates, errors, state };
-	}
-
-	it("settles the result before the SDK context snapshot arrives", async () => {
-		const run = patchedUsageBlock();
-		let resolveSnapshot;
-		const session = claudeSession(() => new Promise((resolve) => { resolveSnapshot = resolve; }));
-		const updates = [];
-		const state = {};
-
-		await run.call({ logger: { error: () => {} } }, session, (notification) => {
-			updates.push(notification.update);
-		}, state);
-		expect(updates).toEqual([]);
-
-		resolveSnapshot({ totalTokens: 17, rawMaxTokens: 200 });
-		await vi.waitFor(() => expect(updates).toHaveLength(1));
-		expect(updates[0]).toMatchObject({ sessionUpdate: "usage_update", used: 17, size: 200, cost: { amount: 1.5 } });
-		expect(session.contextWindowAuthoritative).toBe(true);
-		expect(state.read()).toBe(17);
-	});
-
-	it("falls back to the message usage when the snapshot is unusable", async () => {
-		const run = patchedUsageBlock();
-		for (const getContextUsage of [
-			async () => { throw new Error("unavailable"); },
-			async () => ({ totalTokens: 0, rawMaxTokens: 200 }),
-		]) {
-			const session = claudeSession(getContextUsage);
-			const { updates } = await publish(run, session);
-			expect(updates.map(({ used, size }) => [used, size])).toEqual([[9, 100]]);
-			expect(session.contextWindowAuthoritative).toBe(false);
-		}
-	});
-
-	it("keeps the window a model switch seeded while the snapshot was pending", async () => {
-		const run = patchedUsageBlock();
-		const session = claudeSession(async () => {
-			session.models.currentModelId = "opus";
-			session.contextWindowSize = 1000;
-			return { totalTokens: 17, rawMaxTokens: 200 };
-		});
-		const { updates } = await publish(run, session);
-		expect(updates.map(({ used, size }) => [used, size])).toEqual([[17, 1000]]);
-		expect(session.contextWindowAuthoritative).toBe(false);
-	});
-
-	it("logs a failed usage publish instead of rejecting", async () => {
-		const run = patchedUsageBlock();
-		const session = claudeSession(async () => ({ totalTokens: 17, rawMaxTokens: 200 }));
-		const { errors } = await publish(run, session, async () => { throw new Error("closed"); });
-		await vi.waitFor(() => expect(errors).toHaveLength(1));
-		expect(errors[0][0]).toBe("Failed to publish Claude context usage:");
-	});
-});
-
-describe("patchClaudeContextWindowProbe", () => {
-	// The pinned adapter's top-level stream branch, as 0.70.0 ships it.
-	const streamBranch = `
-                switch (message.type) {
-                    case "stream_event": {
-                        if (message.parent_tool_use_id === null &&
-                            (message.event.type === "message_start" || message.event.type === "message_delta")) {
-                            if (message.event.type === "message_start") {
-                                lastAssistantUsage = snapshotFromUsage(message.event.message.usage);
-                                const model = message.event.message.model;
-                                if (model && model !== "<synthetic>") {
-                                    lastAssistantModel = model;
-                                    // Only upgrade from the heuristic default.
-                                    if (!session.contextWindowAuthoritative &&
-                                        session.contextWindowSize === DEFAULT_CONTEXT_WINDOW) {
-                                        const inferred = inferContextWindowFromModel(model);
-                                        if (inferred !== null) {
-                                            session.contextWindowSize = inferred;
-                                        }
-                                    }
-                                }
-                            }
-                            else {
-                                const usage = message.event.usage;
-                                const prev = lastAssistantUsage ?? ZERO_USAGE;
-                                lastAssistantUsage = {
-                                    input_tokens: usage.input_tokens ?? prev.input_tokens,
-                                    output_tokens: usage.output_tokens,
-                                    cache_read_input_tokens: usage.cache_read_input_tokens ?? prev.cache_read_input_tokens,
-                                    cache_creation_input_tokens: usage.cache_creation_input_tokens ?? prev.cache_creation_input_tokens,
-                                };
-                            }
-                            const nextUsage = totalTokens(lastAssistantUsage);
-                            if (nextUsage !== lastAssistantTotalUsage) {
-                                lastAssistantTotalUsage = nextUsage;
-                                await sendUpdate({
-                                    sessionId: params.sessionId,
-                                    update: {
-                                        sessionUpdate: "usage_update",
-                                        used: nextUsage,
-                                        size: session.contextWindowSize,
-                                    },
-                                });
-                            }
-                        }
-                        for (const notification of streamEventToAcpNotifications(message, params.sessionId)) {}
-                        break;
-                    }
-                }
-`;
-
-	// One consumer per session, holding its usage counters across messages the
-	// way the adapter's runConsumer closure does.
-	function patchedConsumer() {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, streamBranch);
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(true);
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(false);
-		const consumer = new Function("session", "sendUpdate", "logger", `
-			const params = { sessionId: "s" };
-			const DEFAULT_CONTEXT_WINDOW = 200000;
-			const ZERO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-			const inferContextWindowFromModel = (text) => /\\b1m\\b/i.test(text) ? 1000000 : null;
-			const snapshotFromUsage = (usage) => ({ ...ZERO_USAGE, ...usage });
-			const totalTokens = (usage) => Object.values(usage).reduce((sum, tokens) => sum + tokens, 0);
-			const streamEventToAcpNotifications = () => [];
-			let lastAssistantUsage = null, lastAssistantModel, lastAssistantTotalUsage = null;
-			return {
-				logger,
-				newTurn() { session.activeTurn = {}; lastAssistantUsage = null; lastAssistantTotalUsage = null; },
-				async stream(message) { ${readFileSync(adapterPath, "utf8")} },
-			};
-		`);
-		const updates = [];
-		const errors = [];
-		const logger = { error: (...args) => errors.push(args) };
-		const consume = (session) => consumer(session, async ({ update }) => { updates.push([update.used, update.size]); }, logger);
-		return { consume, updates, errors };
-	}
-
-	const start = (model, input_tokens) => ({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { model, usage: { input_tokens } } } });
-	const delta = (output_tokens) => ({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", usage: { output_tokens } } });
-
-	function freshSession(modelId, getContextUsage) {
-		return {
-			contextWindowSize: 200000,
-			contextWindowAuthoritative: false,
-			models: { currentModelId: modelId },
-			query: { getContextUsage: vi.fn(getContextUsage) },
-		};
-	}
-
-	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-	it("publishes a fable session's 1M window with the latest usage, however late the SDK answers", async () => {
-		const { consume, updates } = patchedConsumer();
-		let answer;
-		const session = freshSession("claude-fable-5-1", () => new Promise((resolve) => { answer = resolve; }));
-		const turn = consume(session);
-		vi.useFakeTimers();
-		try {
-			await turn.stream(start("claude-fable-5-1", 206000));
-			await turn.stream(start("claude-fable-5-1", 207000));
-			await turn.stream(delta(500));
-			await vi.advanceTimersByTimeAsync(10000);
-			answer({ totalTokens: 206000, rawMaxTokens: 1000000 });
-		} finally {
-			vi.useRealTimers();
-		}
-		await settle();
-		expect(session.query.getContextUsage).toHaveBeenCalledTimes(1);
-		expect(updates).toEqual([[206000, 200000], [207000, 200000], [207500, 200000], [207500, 1000000]]);
-		expect(session.contextWindowAuthoritative).toBe(true);
-	});
-
-	it("leaves a window the adapter already knows", async () => {
-		const { consume } = patchedConsumer();
-		const known = freshSession("claude-fable-5-1", async () => ({ rawMaxTokens: 1 }));
-		known.contextWindowAuthoritative = true;
-		const named = freshSession("opus[1m]", async () => ({ rawMaxTokens: 1 }));
-		await consume(known).stream(start("claude-fable-5-1", 10));
-		await consume(named).stream(start("claude-opus-4-8[1m]", 10));
-		expect(named.contextWindowSize).toBe(1000000);
-		for (const session of [known, named]) expect(session.query.getContextUsage).not.toHaveBeenCalled();
-	});
-
-	it("publishes nothing more when the probe fails, confirms 200k, loses a race, or a new turn starts", async () => {
-		const { consume, updates, errors } = patchedConsumer();
-		// A result, then a model switch, set the window while the probe ran.
-		const racing = (change) => async (session) => { await null; Object.assign(session, change); return { rawMaxTokens: 1000000 }; };
-		const cases = [
-			[async () => { throw new Error("closed"); }, [200000, false]],
-			[async () => ({ rawMaxTokens: 0 }), [200000, false]],
-			[async () => ({}), [200000, false]],
-			[async () => ({ rawMaxTokens: 200000 }), [200000, true]],
-			[racing({ contextWindowSize: 900000, contextWindowAuthoritative: true }), [900000, true]],
-			[racing({ contextWindowSize: 150000, models: { currentModelId: "claude-haiku-5-5" } }), [150000, false]],
-			[async (_, turn) => { await null; turn.newTurn(); return { rawMaxTokens: 1000000 }; }, [1000000, true]],
-		];
-		for (const [answer, window] of cases) {
-			const session = freshSession("claude-fable-5-1", () => answer(session, turn));
-			const turn = consume(session);
-			await turn.stream(start("claude-fable-5-1", 10));
-			await settle();
-			expect([session.contextWindowSize, session.contextWindowAuthoritative]).toEqual(window);
-		}
-		expect(errors).toHaveLength(1);
-		expect(updates).toEqual(cases.map(() => [10, 200000]));
-	});
-
-	it("probes again after switching back to a model, whatever became of its earlier probe", async () => {
-		for (const earlier of ["discarded", "failed", "pending"]) {
-			const { consume, updates } = patchedConsumer();
-			const answers = [];
-			const session = freshSession("claude-fable-5-1", () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
-			const turn = consume(session);
-			// The adapter's switch path replaces session.models and reseeds the window from the "1m" heuristic.
-			const switchTo = (model) => Object.assign(session, {
-				models: { currentModelId: model }, contextWindowSize: model.includes("[1m]") ? 1000000 : 200000,
-			});
-			await turn.stream(start("claude-fable-5-1", 300));
-			switchTo("claude-opus-4-8[1m]");
-			await turn.stream(start("claude-opus-4-8[1m]", 300));
-			if (earlier === "discarded") answers[0].resolve({ rawMaxTokens: 1000000 });
-			if (earlier === "failed") answers[0].reject(new Error("closed"));
-			await settle();
-			switchTo("claude-fable-5-1");
-			await turn.stream(start("claude-fable-5-1", 310));
-			expect(answers).toHaveLength(2);
-			// Still pending, the first answer may describe the other model.
-			answers[0].resolve({ rawMaxTokens: 1 });
-			await settle();
-			expect(session.contextWindowSize).toBe(200000);
-			answers[1].resolve({ rawMaxTokens: 1000000 });
-			await settle();
-			expect(updates.at(-1)).toEqual([310, 1000000]);
-		}
-	});
-
-	it("retries a failed probe on a later turn, never while one is pending", async () => {
-		const { consume, updates } = patchedConsumer();
-		const answers = [];
-		const session = freshSession("claude-fable-5-1", () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
-		const turn = consume(session);
-		await turn.stream(start("claude-fable-5-1", 100));
-		turn.newTurn();
-		await turn.stream(start("claude-fable-5-1", 200));
-		expect(answers).toHaveLength(1);
-		answers[0].reject(new Error("closed"));
-		await settle();
-		// This turn has not asked yet.
-		await turn.stream(start("claude-fable-5-1", 210));
-		answers[1].resolve({ rawMaxTokens: 0 });
-		await settle();
-		await turn.stream(start("claude-fable-5-1", 220));
-		expect(answers).toHaveLength(2);
-		// The turn was cancelled before its result corrected the window.
-		turn.newTurn();
-		await turn.stream(start("claude-fable-5-1", 230));
-		answers[2].resolve({ rawMaxTokens: 1000000 });
-		await settle();
-		expect(session.query.getContextUsage).toHaveBeenCalledTimes(3);
-		expect(updates.at(-1)).toEqual([230, 1000000]);
-	});
-
-	it("ignores indentation but fails packaging without modifying a changed adapter", () => {
-		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(adapterPath, streamBranch.replace(/^ {8}/gm, ""));
-		expect(patchClaudeContextWindowProbe(adapterPath)).toBe(true);
-		const publish = /lastAssistantTotalUsage = nextUsage;[\s\S]*?\}\);/;
-		for (const changed of [
-			streamBranch.replace("!session.contextWindowAuthoritative &&", ""),
-			streamBranch.replace("message.parent_tool_use_id === null &&", ""),
-			streamBranch.replace("if (nextUsage !== lastAssistantTotalUsage)", "if (nextUsage !== lastAssistantTotalUsage && false)"),
-			streamBranch.replace(publish, (code) => `/* ${code} */`),
-			streamBranch + streamBranch,
-			// A brace in a comment must not become the insertion point.
-			streamBranch.replace("session.contextWindowSize = inferred;", "$&\n// } end heuristic"),
-			// The branch is commented out from outside the compared text.
-			streamBranch.replace(/if \(message\.parent_tool_use_id[\s\S]*?(?=break;)/, (code) => `/*\n${code}*/ `),
-			streamBranch.replace("if (message.parent_tool_use_id === null &&", "if (message.event &&\n// $&"),
-			streamBranch.replace('case "stream_event": {', 'case "assistant": {'),
-		]) {
-			writeFileSync(adapterPath, changed);
-			expect(() => patchClaudeContextWindowProbe(adapterPath)).toThrow("context window patch");
-			expect(readFileSync(adapterPath, "utf8")).toBe(changed);
 		}
 	});
 });

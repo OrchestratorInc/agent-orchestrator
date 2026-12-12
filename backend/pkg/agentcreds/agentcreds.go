@@ -148,6 +148,8 @@ type Model struct {
 	// Opus 4.6 omits xhigh, and the 5 family accepts all five. A hardcoded list
 	// would be wrong for most of the catalog within a release.
 	Efforts []string
+	// MaxInputTokens is the model's context window as the provider reports it, or 0.
+	MaxInputTokens int64
 }
 
 // Result is a validation outcome together with what can be said about it.
