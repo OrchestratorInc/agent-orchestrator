@@ -1333,9 +1333,16 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
 	});
 
-	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
+	it("opens a clicked image at full size and restores the focused editor on Escape", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(
+			<>
+				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<textarea aria-label="Draft" />
+			</>,
+		);
+		const editor = screen.getByRole("textbox", { name: "Draft" });
+		await user.click(editor);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
@@ -1345,6 +1352,19 @@ describe("ChatMarkdown images", () => {
 
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(editor).toHaveFocus());
+	});
+
+	it("returns focus to the image button when opened from the keyboard", async () => {
+		const user = userEvent.setup();
+		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		const button = screen.getByRole("button", { name: "Open image: diagram" });
+
+		await user.tab();
+		await user.keyboard("{Enter}");
+		await screen.findByRole("dialog", { name: "diagram" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(button).toHaveFocus());
 	});
 
 	it("falls back to the alt text when an image fails to load", () => {
