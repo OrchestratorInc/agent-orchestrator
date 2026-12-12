@@ -1,5 +1,5 @@
 import { CLAUDE_DESCRIBED_MODEL, isDefaultPlaceholderLabel } from "../../../../packages/shared/models/cloud-model-label";
-import { collapseModelVariants, listsModelVariants } from "./model-variants";
+import { collapseModelVariants, findModelVariant, listsModelVariants } from "./model-variants";
 
 // Named as the mobile app names them: one copy, in packages/shared.
 export { cloudModelLabel, isDefaultPlaceholderLabel } from "../../../../packages/shared/models/cloud-model-label";
@@ -225,11 +225,11 @@ export function foldClaudeAliasDefault<T extends { id: string; label: string; is
 }
 
 /** A recorded model id by its name in the agent's list, however that agent's chat spells the id. */
-export function recordedModelName(harness: string, model: string, models: Array<{ id: string; label: string }>): string {
+export function recordedModelName(harness: string, model: string, models: Array<{ id: string; label: string; efforts?: string[] }>): string {
 	const id = model.replace(/\[.*$/, "");
 	const label = models.find((entry) => entry.id === id)?.label
 		// Cursor's chat names a model once; its list has an entry per setting.
-		?? (listsModelVariants(harness) ? collapseModelVariants(models).find((family) => family.id === id)?.label : undefined)
+		?? (listsModelVariants(harness) ? findModelVariant(collapseModelVariants(models), id)?.family.label : undefined)
 		// Claude Code's "opus" is the newest model of that family.
 		?? (harness === "claude-code" ? splitClaudeModels(models).current.find((entry) => entry.id.includes(`-${id}-`))?.label : undefined);
 	return agentModelDisplayLabel(harness, label ?? id);
