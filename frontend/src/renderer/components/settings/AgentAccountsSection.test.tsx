@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
@@ -798,4 +799,103 @@ it("sends the chosen color when adding an API key account", async () => {
 	await user.type(screen.getByLabelText("API key"), "sk-ant-api03-secret");
 	await user.click(screen.getByRole("button", { name: "Save and verify" }));
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/api-keys", { body: { provider: "claude", name: "Work", apiKey: "sk-ant-api03-secret", color: "violet" } }));
+});
+
+it("opens an account's sign-in again right under its own row", async () => {
+	const user = userEvent.setup();
+	renderPanel();
+	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+
+	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]')!;
+	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).toBeInTheDocument());
+});
+
+it("opens a key account's sign-in panel under its own row, and a new account's at the top", async () => {
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts: [device, saved, keyAccount] },
+	}));
+	const user = userEvent.setup();
+	renderPanelWithMethods();
+	const row = await waitFor(() => {
+		const found = document.querySelector<HTMLElement>('[data-agent-account="acct-key"]');
+		if (!found) throw new Error("no key account row");
+		return found;
+	});
+	await user.click(within(row).getByRole("button", { name: "Replace key" }));
+	expect(row.nextElementSibling?.tagName).toBe("SECTION");
+	expect(row.nextElementSibling).toHaveTextContent("Anthropic API key");
+	await user.click(within(row.nextElementSibling as HTMLElement).getByRole("button", { name: "Cancel" }));
+
+	await user.click(screen.getByRole("button", { name: "Add account" }));
+	expect(row.nextElementSibling?.tagName).not.toBe("SECTION");
+	expect(document.querySelector('[data-agent-account="device-claude"]')?.previousElementSibling?.tagName).toBe("SECTION");
+});
+
+it("shows the computer's own sign-in under its row", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLoginPanel={<div data-testid="cli-login-panel" />} /></TooltipProvider></QueryClientProvider>);
+	const row = await findCliLoginRow();
+	expect(row.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+function MountCounter({ mounts }: { mounts: { count: number } }) {
+	useEffect(() => { mounts.count += 1; }, [mounts]);
+	return <div data-testid="cli-login-panel" />;
+}
+
+function renderWithCliPanel(mounts: { count: number }) {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLoginPanel={<MountCounter mounts={mounts} />} /></TooltipProvider></QueryClientProvider>);
+}
+
+const savedA = { id: "acct-a", provider: "claude", device: false, default: true, signedIn: true, loggedIn: true, email: "a@example.com", kind: "subscription" };
+const accountsAre = (accounts: object[]) => getMock.mockImplementation((path: string) => Promise.resolve({
+	data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] } : { accounts },
+}));
+const findRow = (id: string) => waitFor(() => {
+	const found = document.querySelector<HTMLElement>(`[data-agent-account="${id}"]`);
+	if (!found) throw new Error(`no ${id} row`);
+	return found;
+});
+
+it("shows the computer's own sign-in under the saved row its login merged into", async () => {
+	accountsAre([{ ...device, default: false, sameLoginAs: "acct-a" }, savedA]);
+	renderWithCliPanel({ count: 0 });
+	const row = await findRow("acct-a");
+	expect(row.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+it("keeps the computer's own sign-in mounted when its login merges into a saved row mid sign-in", async () => {
+	const user = userEvent.setup();
+	const mounts = { count: 0 };
+	accountsAre([{ ...device, default: false }, savedA]);
+	renderWithCliPanel(mounts);
+	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+
+	accountsAre([{ ...device, default: false, sameLoginAs: "acct-a" }, savedA]);
+	await user.click(screen.getByRole("button", { name: "Refresh limits" }));
+	await waitFor(() => expect(document.querySelector('[data-agent-account="device-claude"]')).not.toBeInTheDocument());
+	expect((await findRow("acct-a")).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+	expect(mounts.count).toBe(1);
+});
+
+it("shows the computer's own sign-in before the saved accounts when it has no row", async () => {
+	accountsAre([saved]);
+	renderWithCliPanel({ count: 0 });
+	const row = await findRow("acct-b");
+	expect(row.previousElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+});
+
+it("moves a sign-in opened while the accounts load under its row once they arrive, without restarting it", async () => {
+	let resolve!: (value: unknown) => void;
+	getMock.mockImplementation((path: string) => path === "/api/v1/agents/accounts/usage"
+		? Promise.resolve({ data: { days: 30, usage: [] } })
+		: new Promise((done) => { resolve = done; }));
+	const mounts = { count: 0 };
+	renderWithCliPanel(mounts);
+	expect(await screen.findByTestId("cli-login-panel")).toBeInTheDocument();
+
+	resolve({ data: { accounts: [device, saved] } });
+	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+	expect(mounts.count).toBe(1);
 });
