@@ -2041,7 +2041,7 @@ function ChatWorkspaceContent({
 		() =>
 			!hideHeader ? onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
 				// Working in the right sidebar, the shortcut closes its tab instead.
-				if (tabShortcutsTargetInspector()) return;
+				if (isSettingsPageOpen() || tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (shellTarget) onCloseShellTerminal?.(shellTarget.handleId);
