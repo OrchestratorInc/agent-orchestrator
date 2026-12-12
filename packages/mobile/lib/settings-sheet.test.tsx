@@ -34,6 +34,7 @@ vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
 vi.mock("./UpdateScreen", () => ({ UpdateScreen: () => null }));
 vi.mock("./UpdateRouteKeeper", () => ({ UpdateRouteKeeper: () => null }));
 vi.mock("./StoreUpdateManager", () => ({ StoreUpdateManager: () => null }));
+vi.mock("./LayoutMetricsProvider", () => ({ LayoutMetricsProvider: ({ children }: { children: unknown }) => children, duoScreenLayout: ({ children }: { children: unknown }) => ({ duo: children }) }));
 
 import RootLayout from "../app/_layout";
 

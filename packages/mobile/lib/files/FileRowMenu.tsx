@@ -1,5 +1,6 @@
 import { MenuView, type MenuAction } from "@expo/ui/community/menu";
-import { Pressable, useWindowDimensions } from "react-native";
+import { Pressable } from "react-native";
+import { useContentWidth } from "../LayoutMetricsProvider";
 import { usePressFeedback } from "../pressFeedback";
 import { fileIconSymbols } from "./fileIcons.types";
 import { fileRowAccessibility, fileRowActionIcon, fileRowActionTitle, type FileRowAction, type FileRowMenuProps } from "./FileRowMenu.types";
@@ -14,7 +15,7 @@ export { fileRowAccessibility, fileRowActionTitle, type FileRowAction, type File
 export function FileRowMenu({ actions, onAction, onPress, accessibilityLabel, accessibilityHint, style, children }: FileRowMenuProps) {
 	// The menu hosts the row in SwiftUI, which sizes it to its content; the row
 	// spans the list, so it is given the width it would otherwise stretch to.
-	const { width } = useWindowDimensions();
+	const width = useContentWidth();
 	const feedback = usePressFeedback("row");
 	const menuActions: MenuAction[] = actions.map((action) => ({
 		id: action,
