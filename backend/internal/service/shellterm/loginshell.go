@@ -82,7 +82,7 @@ func resolveWindowsShell(preference string) (argv []string, usedFallback bool) {
 	case "powershell":
 		resolved = resolveKnownWindowsShell("powershell.exe")
 	case "wsl":
-		resolved = resolveKnownWindowsShell("wsl.exe")
+		resolved = resolveWSL()
 	case "cmd":
 		// ComSpec is authoritative for the user's Windows Command Prompt. It
 		// must win even when cmd.exe is not separately discoverable through PATH.
@@ -127,6 +127,14 @@ func resolveKnownWindowsShell(candidate string) []string {
 		return nil
 	}
 	return windowsShellArgv(path)
+}
+
+func resolveWSL() []string {
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) {
+		return nil
+	}
+	return resolveKnownWindowsShell(filepath.Join(root, "System32", "wsl.exe"))
 }
 
 func windowsShellArgv(path string) []string {
