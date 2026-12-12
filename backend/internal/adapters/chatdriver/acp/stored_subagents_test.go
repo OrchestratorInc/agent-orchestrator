@@ -257,6 +257,20 @@ func TestStoredUpdatesNameTheirChild(t *testing.T) {
 	}
 }
 
+func TestStoredReplyKeepsItsCodeIndentation(t *testing.T) {
+	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
+	follower := &storedFollower{launches: map[string]*storedLaunchState{"call_6": {turn: "turn-1"}}, tools: map[string]map[string]*toolState{}}
+	for messageID, text := range map[string]string{"m1": "    print(42)", "m2": "  "} {
+		said := acpsdk.UpdateAgentMessageText(text)
+		said.AgentMessageChunk.MessageId = &messageID
+		conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-0-a", Update: &said})
+	}
+	filed := drainEvents(conv)
+	if len(filed) != 1 || filed[0].Text != "    print(42)" {
+		t.Fatalf("filed = %+v; want only the indented reply, as written", filed)
+	}
+}
+
 func TestStoredLaunchResultIsWhatTheTerminalUpdateSent(t *testing.T) {
 	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
 	t.Cleanup(func() { close(conv.closing) })

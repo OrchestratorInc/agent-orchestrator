@@ -433,7 +433,7 @@ export function isChildMessage(step: ConversationActivity): boolean {
 }
 
 export function childMessageText(step: ConversationActivity): string {
-	return (step.detail?.progress ?? step.detail?.text ?? "").trim();
+	return step.detail?.progress ?? step.detail?.text ?? "";
 }
 
 export type StepSection =
@@ -451,7 +451,7 @@ export function stepSections(steps: readonly ConversationActivity[]): StepSectio
 		}
 		if (isChildMessage(step)) {
 			const text = childMessageText(step);
-			if (text) sections.push({ kind: "said", key: step.id, text });
+			if (text.trim()) sections.push({ kind: "said", key: step.id, text });
 			continue;
 		}
 		const last = sections.at(-1);
