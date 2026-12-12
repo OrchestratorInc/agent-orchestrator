@@ -81,8 +81,8 @@ test('an httpd change runs Go, CLI E2E and the Electron boundary', () => {
 });
 
 test('files backend tests and Go CI read from outside backend/ run the Go lane', () => {
-  assert.deepEqual(pickLanes(pr(['contracts/session-start-interface.json'])).lanes, ['go']);
-  assert.deepEqual(pickLanes(pr(['go.work'])).lanes, ['go']);
+  assert.deepEqual(pickLanes(pr(['contracts/session-start-interface.json'])).lanes, ['go', 'windows-smoke']);
+  assert.deepEqual(pickLanes(pr(['go.work'])).lanes, ['go', 'windows-smoke']);
   assert.deepEqual(pickLanes(pr(['.github/scripts/go-test-parallel.sh'])).lanes, ['go', 'config']);
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
 });
@@ -161,4 +161,24 @@ test('every always-run vitest file exists', () => {
   for (const path of list) {
     assert.doesNotThrow(() => readFileSync(new URL(`../frontend/${path}`, import.meta.url)), `missing ${path}`);
   }
+});
+
+test('Windows smoke is path-scoped, follows renames, and does not request full CI', () => {
+  for (const file of [
+    'backend/internal/adapters/runtime/conpty/host_conpty_windows.go',
+    'backend/internal/adapters/workspace/botrepos/workspace.go',
+    'backend/internal/adapters/chatdriver/persistenthost/child_windows.go',
+    'backend/internal/service/shellterm/cuecommand.go',
+    'backend/internal/session_manager/manager.go',
+    'backend/internal/windowssmoke/lifecycle_windows_test.go',
+    'frontend/src/main/terminal-command.ts',
+  ]) {
+    const result = pickLanes(pr([file]));
+    assert.ok(result.lanes.includes('windows-smoke'), file);
+    assert.equal(result.full, false);
+  }
+  const moved = { status: 'renamed', filename: 'docs/old.md', previous_filename: 'backend/internal/fspath/resolve_windows.go' };
+  assert.ok(pickLanes(pr([moved])).lanes.includes('windows-smoke'));
+  assert.ok(!pickLanes(pr(['backend/internal/storage/sqlite/telemetry.go'])).lanes.includes('windows-smoke'));
+  assert.ok(!pickLanes(pr(['frontend/src/renderer/a.ts'])).lanes.includes('windows-smoke'));
 });
