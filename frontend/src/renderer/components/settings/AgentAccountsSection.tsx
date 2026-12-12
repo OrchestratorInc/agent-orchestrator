@@ -363,8 +363,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
 	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
 	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
-	// Pinned from open to close, and keyed among the rows, so a row hidden or
-	// shown mid sign-in moves the panel instead of remounting and losing it.
+	// Pinned and keyed among the rows, so a row changing mid sign-in moves the panel, never remounts it.
 	if (!cliLoginPanel) cliAnchor.current = undefined;
 	else if (cliAnchor.current === undefined && !accounts.isLoading) cliAnchor.current = cliRowId ?? null;
 	const pinned = cliAnchor.current;

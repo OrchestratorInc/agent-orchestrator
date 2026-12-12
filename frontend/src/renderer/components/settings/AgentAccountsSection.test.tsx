@@ -807,7 +807,7 @@ it("opens an account's sign-in again right under its own row", async () => {
 	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
 
 	const row = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]')!;
-	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).not.toBeNull());
+	await waitFor(() => expect(row.nextElementSibling?.querySelector('[data-testid="agent-account-login-terminal"]')).toBeInTheDocument());
 });
 
 it("opens a key account's sign-in panel under its own row, and a new account's at the top", async () => {
