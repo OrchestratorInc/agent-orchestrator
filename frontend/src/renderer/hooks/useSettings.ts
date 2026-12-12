@@ -314,9 +314,10 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 			if (error) throw error;
 			return data;
 		},
+		// Not awaited: the notice closes on the save, not on the refetch.
 		onSuccess: (_data, enabled) => {
 			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled, source });
-			return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
+			void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
 		},
 	});
 
