@@ -19,8 +19,18 @@ export type SessionArtifact = {
 	kind: ArtifactKind;
 	size: number;
 	updatedAt: string;
-	/** The file's public link, when someone published it from the desktop's Share. */
+	/**
+	 * The file's link, shown and shared: only one the person's own Cloud list
+	 * has (see withVerifiedShareLinks), or Cloud's own for a Cloud session.
+	 */
 	shareUrl?: string;
+	/** Who shareUrl opens for: anyone, or only the people it is shared with (restricted). */
+	shareAccess?: "anyone" | "restricted";
+	/**
+	 * The link the machine reports for the file. Anything on that machine can
+	 * write it, so it is never shown: it only finds the person's own link.
+	 */
+	reportedShareUrl?: string;
 	/** Set on a file the agent registered with `ao artifact add`. */
 	registered?: boolean;
 	/** The paths the artifact had before it was renamed, so a turn that reported an old one still finds it. */
@@ -63,13 +73,13 @@ const MARKDOWN = /\.(md|markdown)$/i;
 // unless it reads as binary, as desktop does.
 const BINARY_EXTENSION = /\.(zip|gz|tgz|tar|bz2|xz|zst|7z|rar|jar|war|apk|aab|ipa|dmg|iso|exe|dll|so|dylib|bin|o|a|class|wasm|pyc|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|pages|numbers|key|epub|sqlite|sqlite3|db|parquet|avro|orc|feather|arrow|npy|npz|pkl|pickle|h5|hdf5|onnx|pt|pth|safetensors|ckpt|woff|woff2|ttf|otf|eot|psd|ai|sketch|fig|blend|glb|fbx)$/i;
 
-/** Reads the wire `artifactFiles`, dropping anything malformed. */
-export function parseArtifacts(raw: unknown): SessionArtifact[] {
+/** Reads the wire `artifactFiles`, dropping anything malformed. A machine's link stays a claim (reportedShareUrl) until verified; `verifiedLinks` is for links read from the person's own Cloud list. */
+export function parseArtifacts(raw: unknown, { verifiedLinks = false }: { verifiedLinks?: boolean } = {}): SessionArtifact[] {
 	if (!Array.isArray(raw)) return [];
 	const out: SessionArtifact[] = [];
 	for (const item of raw) {
 		if (!item || typeof item !== "object") continue;
-		const { path, name, kind, size, updatedAt, shareUrl, registered, previousPaths } = item as Record<string, unknown>;
+		const { path, name, kind, size, updatedAt, shareUrl, shareAccess, registered, previousPaths } = item as Record<string, unknown>;
 		if (typeof path !== "string" || !isSafeArtifactPath(path)) continue;
 		const link = artifactShareUrl(shareUrl);
 		out.push({
@@ -78,7 +88,7 @@ export function parseArtifacts(raw: unknown): SessionArtifact[] {
 			kind: kind === "html" || kind === "markdown" ? kind : "file",
 			size: typeof size === "number" && size >= 0 ? size : 0,
 			updatedAt: typeof updatedAt === "string" ? updatedAt : "",
-			...(link ? { shareUrl: link } : {}),
+			...(link ? (verifiedLinks ? { shareUrl: link, ...(shareAccess === "anyone" || shareAccess === "restricted" ? { shareAccess } : {}) } : { reportedShareUrl: link }) : {}),
 			...(registered === true ? { registered } : {}),
 			...(Array.isArray(previousPaths) ? { previousPaths: previousPaths.filter((entry): entry is string => typeof entry === "string") } : {}),
 		});
@@ -158,16 +168,18 @@ export function canShowArtifactHistory(artifact: Pick<SessionArtifact, "path" | 
 }
 
 /** One entry in an artifact's long-press or header menu. */
-export type ArtifactMenuAction = "open" | "share-link" | "copy-link" | "ask" | "copy" | "history" | "delete";
+export type ArtifactMenuAction = "open" | "share-link" | "copy-link" | "publish" | "ask" | "copy" | "history" | "delete";
 
 /**
  * What an artifact's menu offers, in order. The viewer already shows the file,
- * so it leaves out Open. A published file offers its public link.
+ * so it leaves out Open. A published file offers its public link, and
+ * `canPublish` adds the page that publishes it or manages its link.
  */
-export function artifactMenuActions(artifact: Pick<SessionArtifact, "path" | "kind" | "size" | "shareUrl">, { inViewer = false }: { inViewer?: boolean } = {}): ArtifactMenuAction[] {
+export function artifactMenuActions(artifact: Pick<SessionArtifact, "path" | "kind" | "size" | "shareUrl">, { inViewer = false, canPublish = false }: { inViewer?: boolean; canPublish?: boolean } = {}): ArtifactMenuAction[] {
 	return [
 		...(inViewer ? [] : ["open" as const]),
 		...(artifact.shareUrl ? ["share-link" as const, "copy-link" as const] : []),
+		...(canPublish ? ["publish" as const] : []),
 		// Any file can be asked about as a whole; text can also be quoted from the viewer.
 		"ask",
 		...(canCopyArtifact(artifact) && artifact.size <= MAX_ARTIFACT_TEXT_BYTES ? ["copy" as const] : []),

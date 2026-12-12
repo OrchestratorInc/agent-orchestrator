@@ -103,10 +103,11 @@ describe("MCP tool call", () => {
 
 	it("names the server and the tool, not a shell command", () => {
 		render(<ActivityRow activity={call} />);
-		expect(screen.getByText("search_issues")).toBeInTheDocument();
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
 		// The distinction the kind exists to draw: nothing ran in the worktree, a
-		// tool server answered. The row reads "<tool> · <server>".
-		expect(screen.getByText("· github")).toBeInTheDocument();
+		// tool server answered. The row shows the humanized tool, primary target, and server chip.
+		expect(screen.getByText("aoagents/ao")).toBeInTheDocument();
+		expect(screen.getByText("GitHub")).toBeInTheDocument();
 	});
 
 	it("shows the arguments and the answer when opened", async () => {
@@ -114,7 +115,7 @@ describe("MCP tool call", () => {
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText("Result")).toBeInTheDocument();
-		expect(screen.getByText(/aoagents\/ao/)).toBeInTheDocument();
+		expect(screen.getByText(/"aoagents\/ao"/)).toBeInTheDocument();
 	});
 
 	it("reports a failed call as failed", () => {
@@ -161,6 +162,26 @@ describe("MCP tool call", () => {
 		await userEvent.click(screen.getByRole("button"));
 		expect(screen.getByText(/larger than Orchestrator stores/i)).toBeInTheDocument();
 		expect(screen.getByText(/2\.0 MB/)).toBeInTheDocument();
+	});
+
+	// An object past the cap keeps its short fields: they are shown, under a note
+	// that its long text was left out, without the stand-in's own fields.
+	it("shows the fields a payload past the cap kept", async () => {
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					detail: {
+						toolName: "canvas_put_frames",
+						result: { frames: [{ id: "home-screen", width: 390 }], truncated: true, bytes: 40_960, note: "long text fields were not stored" },
+					},
+				})}
+			/>,
+		);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(/its long text was left out/i)).toBeInTheDocument();
+		expect(screen.getByText(/home-screen/)).toBeInTheDocument();
+		expect(screen.queryByText(/long text fields were not stored/)).not.toBeInTheDocument();
 	});
 
 	it("shows the latest progress line while a long call runs", () => {

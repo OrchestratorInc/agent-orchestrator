@@ -133,6 +133,13 @@ it("sends the failing route and status as tags, since main only keeps short oper
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("route");
 });
 
+it("tags an API error with the daemon request id's suffix so Sentry can link it to the daemon's event", () => {
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "my-laptop.local/AbCdEf1234-000042");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ request_id: "AbCdEf1234-000042" });
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500, undefined, "../etc/passwd");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("request_id");
+});
+
 it("labels an uncaught window error or rejection with a closed-list class, and nothing else", () => {
 	captureExceptionToSentry(new TypeError("Cannot read properties of undefined (reading 'x')"), { category: "renderer_exception", code: "WINDOW_ERROR" });
 	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ error_class: "null_property" });

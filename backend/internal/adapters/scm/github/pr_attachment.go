@@ -1,6 +1,8 @@
 package github
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -30,13 +32,13 @@ const attachmentsRefPrefix = "refs/ao/attachments/"
 // account cannot see at all reads as no write access too.
 func (p *Provider) AttachmentAccess(ctx context.Context, ref ports.SCMPRRef) (ports.SCMAttachmentAccess, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMAttachmentAccess{}, fmt.Errorf("github scm: attachment provider is not configured")
+		return ports.SCMAttachmentAccess{}, errors.Errorf("github scm: attachment provider is not configured")
 	}
 	if err := validAttachmentRef(ref); err != nil {
 		return ports.SCMAttachmentAccess{}, err
 	}
 	location := ref.Repo.Owner + "/" + ref.Repo.Name
-	resp, err := p.client.doRESTWithETag(ctx, repoPath(ref.Repo.Owner, ref.Repo.Name), nil, "")
+	resp, err := p.client.doRESTWithETag(ctx, http.MethodGet, repoPath(ref.Repo.Owner, ref.Repo.Name), nil, "")
 	if err != nil {
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
 			return ports.SCMAttachmentAccess{Location: location, Reason: ports.SCMAttachmentNoWriteAccess}, nil
@@ -49,7 +51,7 @@ func (p *Provider) AttachmentAccess(ctx context.Context, ref ports.SCMPRRef) (po
 		} `json:"permissions"`
 	}
 	if err := json.Unmarshal(resp.Body, &repo); err != nil {
-		return ports.SCMAttachmentAccess{}, fmt.Errorf("github scm: decode repository: %w", err)
+		return ports.SCMAttachmentAccess{}, errors.Errorf("github scm: decode repository: %w", err)
 	}
 	if !repo.Permissions.Push {
 		return ports.SCMAttachmentAccess{Location: location, Reason: ports.SCMAttachmentNoWriteAccess}, nil
@@ -64,20 +66,20 @@ func (p *Provider) AttachmentAccess(ctx context.Context, ref ports.SCMPRRef) (po
 // for CI systems that listen to every pushed ref.
 func (p *Provider) StoreAttachments(ctx context.Context, batch ports.SCMAttachmentBatch) (ports.SCMStoredAttachments, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMStoredAttachments{}, fmt.Errorf("github scm: attachment provider is not configured")
+		return ports.SCMStoredAttachments{}, errors.Errorf("github scm: attachment provider is not configured")
 	}
 	ref := batch.PR
 	if err := validAttachmentRef(ref); err != nil {
 		return ports.SCMStoredAttachments{}, err
 	}
 	if len(batch.Files) == 0 {
-		return ports.SCMStoredAttachments{}, fmt.Errorf("github scm: no attachments to store")
+		return ports.SCMStoredAttachments{}, errors.Errorf("github scm: no attachments to store")
 	}
 	paths := attachmentPaths(batch.Files)
 	entries := make([]gitTreeEntry, 0, len(batch.Files))
 	for i, file := range batch.Files {
 		if strings.TrimSpace(file.Name) == "" || strings.ContainsAny(file.Name, `/\`) || len(file.Data) == 0 {
-			return ports.SCMStoredAttachments{}, fmt.Errorf("github scm: attachment name and content are required")
+			return ports.SCMStoredAttachments{}, errors.Errorf("github scm: attachment name and content are required")
 		}
 		blobSHA, err := p.createAttachmentBlob(ctx, ref.Repo, file.Data)
 		if err != nil {
@@ -116,14 +118,14 @@ func (p *Provider) StoreAttachments(ctx context.Context, batch ports.SCMAttachme
 // and one that is already gone is not an error.
 func (p *Provider) DiscardAttachments(ctx context.Context, ref ports.SCMPRRef, handle string) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("github scm: attachment provider is not configured")
+		return errors.Errorf("github scm: attachment provider is not configured")
 	}
 	if err := validAttachmentRef(ref); err != nil {
 		return err
 	}
 	name, ok := strings.CutPrefix(handle, attachmentsRefPrefix)
 	if !ok || name == "" || strings.Contains(name, "..") {
-		return fmt.Errorf("github scm: %q is not an attachments ref", handle)
+		return errors.Errorf("github scm: %q is not an attachments ref", handle)
 	}
 	elems := append([]string{"git", "refs", "ao", "attachments"}, strings.Split(name, "/")...)
 	resp, err := p.client.doREST(ctx, http.MethodDelete, repoPath(ref.Repo.Owner, ref.Repo.Name, elems...), nil, nil)
@@ -138,7 +140,7 @@ func (p *Provider) DiscardAttachments(ctx context.Context, ref ports.SCMPRRef, h
 
 func validAttachmentRef(ref ports.SCMPRRef) error {
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return fmt.Errorf("github scm: invalid pull request reference")
+		return errors.Errorf("github scm: invalid pull request reference")
 	}
 	return nil
 }
@@ -149,7 +151,7 @@ func validAttachmentRef(ref ports.SCMPRRef) error {
 func attachmentStatus(status int, err error) error {
 	switch status {
 	case http.StatusForbidden, http.StatusNotFound:
-		return fmt.Errorf("%w: %w", ports.ErrSCMForbidden, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMForbidden, err)
 	default:
 		return mapMutationStatus(status, err)
 	}
@@ -203,10 +205,10 @@ func decodeGitSHA(body []byte, kind string) (string, error) {
 		SHA string `json:"sha"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("github scm: decode %s response: %w", kind, err)
+		return "", errors.Errorf("github scm: decode %s response: %w", kind, err)
 	}
 	if strings.TrimSpace(out.SHA) == "" {
-		return "", fmt.Errorf("github scm: %s response missing sha", kind)
+		return "", errors.Errorf("github scm: %s response missing sha", kind)
 	}
 	return out.SHA, nil
 }

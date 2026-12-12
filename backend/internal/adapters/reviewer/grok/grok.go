@@ -3,12 +3,12 @@ package grok
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 
 	workergrok "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -42,7 +42,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	rules, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return ports.ReviewCommandSpec{}, fmt.Errorf("grok reviewer: read system prompt: %w", err)
+		return ports.ReviewCommandSpec{}, errors.Errorf("grok reviewer: read system prompt: %w", err)
 	}
 	return ports.ReviewCommandSpec{Argv: []string{binary, "--no-auto-update", "--rules", string(rules), "--", inv.Prompt}}, nil
 }

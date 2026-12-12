@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { CloudCpError, type CloudCpAutomation, type CloudCpAutomationRun, type CloudCpClient, type CloudCpCreateAutomationRequest, type CloudCpUpdateAutomationRequest } from "../lib/cloud-cp";
 import { agentLabel } from "../lib/agent-options";
+import { withQueryFields } from "../lib/query-result";
 import { AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
@@ -24,7 +25,7 @@ export type CloudAutomationRun = CloudCpAutomationRun;
 export type CloudAutomation = CloudCpAutomation & { hiddenInFlightRun?: CloudAutomationRun };
 
 /** Harnesses a cloud automation can run: those with a Chat controller, whose opening turn ends the run. */
-export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor", "agy"] as const;
 
 export const cloudAutomationsQueryKey = ["cloud-automations"] as const;
 
@@ -131,7 +132,7 @@ export function useCloudAutomations() {
 		refetchInterval: (current) => cloudAutomationPollInterval(current.state.data),
 	});
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
-	return { ...query, available, orgId, userId };
+	return withQueryFields(query, { available, orgId, userId });
 }
 
 /**

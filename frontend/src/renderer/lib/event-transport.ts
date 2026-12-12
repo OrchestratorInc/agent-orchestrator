@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { notifyManager, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { setEventsConnectionState } from "./events-connection";
@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationConfigOptionsQueryKey, conversationConfigOptionsWriting, conversationQueryKey, conversationQueryRoot, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationConfigOptionsQueryKey, conversationConfigOptionsWriting, conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -20,6 +20,7 @@ import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-
 import { probeRemoteSse } from "./remote-sse-probe";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
+import { idOnlySessionUpdate as isIdOnlySessionUpdate, sessionUpdateRefreshesChat } from "../../../../packages/shared/chat/conversation-refresh";
 
 export type EventTransport = {
 	connect: () => () => void;
@@ -83,6 +84,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const pendingEditorHandoffSessions = new Set<string>();
 			const pendingModelCatalogScopes = new Map<string, { agentId: string; projectId: string }>();
 			let workspaceInvalidationPending = false;
+			let shellTerminalsInvalidationPending = false;
 			let backgroundMembershipInvalidationPending = false;
 			let allConversationsInvalidationPending = false;
 			let allEditorHandoffsInvalidationPending = false;
@@ -125,7 +127,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				close?: () => void;
 				pollTimer?: ReturnType<typeof setInterval>;
 				lastRefreshAt: number;
+				lastEventFlushAt: number;
 				idOnlyTimer?: ReturnType<typeof setTimeout>;
+				flushTimer?: ReturnType<typeof setTimeout>;
 				// Stream failures since it last delivered a frame, and the pending reopen.
 				failures: number;
 				reopenTimer?: ReturnType<typeof setTimeout>;
@@ -208,21 +212,47 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			const refreshRemote = (hostId: string, reconnect = false) => {
 				const connection = remoteSources.get(hostId);
-				if (connection) connection.lastRefreshAt = Date.now();
-				invalidate(["remote-workspaces", hostId]);
-				invalidate(["project", hostId]);
-				invalidate(["project-config", hostId]);
-				// A reconnect may follow a host restart, which settles stranded rows.
-				if (reconnect) forgetRemoteConversationRereads(queryClient, hostId);
-				if (reconnect) invalidate(["remote-conversation", hostId]);
-				if (reconnect) invalidate(["reviewer-conversation", hostId]);
-				invalidate(["session-scm-summary", hostId]);
-				invalidate(["session-reviews", hostId]);
-				invalidate(["session-usage", hostId]);
-				invalidate(["session-usage", "detail", hostId]);
-				invalidate(["session-interface-transition", hostId]);
-				invalidate(["agent-readiness", hostId]);
-				invalidate(["agent-models", hostId]);
+				if (connection) {
+					connection.lastRefreshAt = Date.now();
+					if (connection.flushTimer !== undefined) {
+						clearTimeout(connection.flushTimer);
+						connection.flushTimer = undefined;
+					}
+				}
+				notifyManager.batch(() => {
+					invalidate(["remote-workspaces", hostId]);
+					invalidate(["project", hostId]);
+					invalidate(["project-config", hostId]);
+					// A reconnect may follow a host restart, which settles stranded rows.
+					if (reconnect) forgetRemoteConversationRereads(queryClient, hostId);
+					if (reconnect) invalidate(["remote-conversation", hostId]);
+					if (reconnect) invalidate(["reviewer-conversation", hostId]);
+					invalidate(["session-scm-summary", hostId]);
+					invalidate(["session-reviews", hostId]);
+					invalidate(["session-usage", hostId]);
+					invalidate(["session-usage", "detail", hostId]);
+					invalidate(["session-interface-transition", hostId]);
+					invalidate(["agent-readiness", hostId]);
+					invalidate(["agent-models", hostId]);
+				});
+			};
+			// Coalesce bursts of remote CDC events with the same leading/trailing
+			// window used for local daemon invalidations.
+			const scheduleRemoteRefresh = (hostId: string, connection: RemoteConnection) => {
+				if (connection.flushTimer !== undefined) return;
+				const sinceLast = Date.now() - connection.lastEventFlushAt;
+				if (sinceLast < 0 || sinceLast >= INVALIDATE_WINDOW_MS) {
+					connection.lastEventFlushAt = Date.now();
+					refreshRemote(hostId);
+					return;
+				}
+				connection.flushTimer = setTimeout(() => {
+					connection.flushTimer = undefined;
+					if (!disposed && remoteSources.get(hostId) === connection) {
+						connection.lastEventFlushAt = Date.now();
+						refreshRemote(hostId);
+					}
+				}, INVALIDATE_WINDOW_MS - sinceLast);
 			};
 			// While the stream is down, poll what the stream would have refreshed.
 			const pollRemote = (hostId: string) => {
@@ -248,7 +278,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const base = baseUrlForHost(hostId);
 				if (!base) return;
 				if (remoteSources.get(hostId)?.base === base) return;
-				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, failures: 0 };
+				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, lastEventFlushAt: Number.NEGATIVE_INFINITY, failures: 0 };
 				remoteSources.set(hostId, connection);
 				refreshRemote(hostId, true);
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
@@ -282,10 +312,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
 									conversationOnly = true;
 								} else if (decoded.type === "session_updated" && sessionId && typeof payload?.interfaceTransitionId !== "string") {
-									idOnlySessionUpdate = payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
+									idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
 									// A chat that is starting or waking leaves "connecting" on a
-									// session update; a ready chat learns nothing from an id-only one.
-									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
+									// session update (sessionUpdateRefreshesChat).
+									if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, sessionId, hostId))) refreshOpenRemoteChat(hostId, sessionId);
 								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
@@ -293,7 +323,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 						if (conversationOnly) return;
 						if (idOnlySessionUpdate) refreshRemoteForIdOnlyUpdate(hostId, connection);
-						else refreshRemote(hostId);
+						else scheduleRemoteRefresh(hostId, connection);
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
@@ -327,6 +357,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -335,70 +367,76 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// it immediately without waiting out a full window.
 			let lastFlushAt = Number.NEGATIVE_INFINITY;
 			const flushPending = () => {
-				if (allConversationsInvalidationPending) {
-					invalidate(conversationQueryRoot);
-					invalidate(reviewerConversationQueryRoot);
-					allConversationsInvalidationPending = false;
-				}
-				if (backgroundMembershipInvalidationPending) {
-					invalidate(backgroundTasksQueryRoot);
-					backgroundMembershipInvalidationPending = false;
-				}
-				if (workspaceInvalidationPending) {
-					invalidate(workspaceQueryKey);
-					// A deleted session or removed project changes what is kept.
-					invalidate(keptArtifactsQueryKey);
-					invalidate(sessionScmSummaryQueryKey());
-					invalidate(sessionUsageQueryRoot);
-					workspaceInvalidationPending = false;
-					lastWorkspaceRefreshAt = Date.now();
-					idOnlyWorkspaceRefreshPending = false;
-				}
-				if (allEventScopedCachesInvalidationPending) {
-					invalidate(["session-reviews"]);
-					invalidate(["session-interface-transition"]);
-					invalidate(["agent-models"]);
-					allEventScopedCachesInvalidationPending = false;
-				}
-				if (allEditorHandoffsInvalidationPending) {
-					invalidate(editorHandoffQueryRoot);
-					allEditorHandoffsInvalidationPending = false;
-					pendingEditorHandoffSessions.clear();
-				} else {
-					for (const sessionId of pendingEditorHandoffSessions) {
-						invalidate(editorHandoffQueryKey(sessionId));
+				notifyManager.batch(() => {
+					if (allConversationsInvalidationPending) {
+						invalidate(conversationQueryRoot);
+						invalidate(reviewerConversationQueryRoot);
+						allConversationsInvalidationPending = false;
 					}
-					pendingEditorHandoffSessions.clear();
-				}
-				for (const sessionId of pendingConversationSessions) {
-					refreshLocalChat(sessionId);
-				}
-				pendingConversationSessions.clear();
-				// The agent's options are not in the chat's page: read them again too.
-				// Not while a pick is being saved: its own answer brings them.
-				for (const sessionId of pendingTurnSettingsSessions) {
-					if (!conversationConfigOptionsWriting(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
-				}
-				pendingTurnSettingsSessions.clear();
-				for (const sessionId of pendingReviewSessions) {
-					invalidate(sessionReviewsQueryKey(sessionId));
-				}
-				pendingReviewSessions.clear();
-				for (const reviewId of pendingReviewerConversations) {
-					invalidate(reviewerConversationQueryKey(reviewId));
-				}
-				pendingReviewerConversations.clear();
-				for (const sessionId of pendingInterfaceTransitionSessions) {
-					invalidate(["session-interface-transition", sessionId]);
-				}
-				pendingInterfaceTransitionSessions.clear();
-				for (const scope of pendingModelCatalogScopes.values()) {
-					// Catalogs are device-wide: pickers key them by agent, not by the
-					// project the event names, so refresh every view of this agent
-					// (pickers and Settings) together.
-					invalidate(["agent-models", scope.agentId]);
-				}
-				pendingModelCatalogScopes.clear();
+					if (backgroundMembershipInvalidationPending) {
+						invalidate(backgroundTasksQueryRoot);
+						backgroundMembershipInvalidationPending = false;
+					}
+					if (shellTerminalsInvalidationPending) {
+						invalidate(shellTerminalsQueryKey);
+						shellTerminalsInvalidationPending = false;
+					}
+					if (workspaceInvalidationPending) {
+						invalidate(workspaceQueryKey);
+						// A deleted session or removed project changes what is kept.
+						invalidate(keptArtifactsQueryKey);
+						invalidate(sessionScmSummaryQueryKey());
+						invalidate(sessionUsageQueryRoot);
+						workspaceInvalidationPending = false;
+						lastWorkspaceRefreshAt = Date.now();
+						idOnlyWorkspaceRefreshPending = false;
+					}
+					if (allEventScopedCachesInvalidationPending) {
+						invalidate(["session-reviews"]);
+						invalidate(["session-interface-transition"]);
+						invalidate(["agent-models"]);
+						allEventScopedCachesInvalidationPending = false;
+					}
+					if (allEditorHandoffsInvalidationPending) {
+						invalidate(editorHandoffQueryRoot);
+						allEditorHandoffsInvalidationPending = false;
+						pendingEditorHandoffSessions.clear();
+					} else {
+						for (const sessionId of pendingEditorHandoffSessions) {
+							invalidate(editorHandoffQueryKey(sessionId));
+						}
+						pendingEditorHandoffSessions.clear();
+					}
+					for (const sessionId of pendingConversationSessions) {
+						refreshLocalChat(sessionId);
+					}
+					pendingConversationSessions.clear();
+					// The agent's options are not in the chat's page: read them again too.
+					// Not while a pick is being saved: its own answer brings them.
+					for (const sessionId of pendingTurnSettingsSessions) {
+						if (!conversationConfigOptionsWriting(queryClient, sessionId)) invalidate(conversationConfigOptionsQueryKey(sessionId));
+					}
+					pendingTurnSettingsSessions.clear();
+					for (const sessionId of pendingReviewSessions) {
+						invalidate(sessionReviewsQueryKey(sessionId));
+					}
+					pendingReviewSessions.clear();
+					for (const reviewId of pendingReviewerConversations) {
+						invalidate(reviewerConversationQueryKey(reviewId));
+					}
+					pendingReviewerConversations.clear();
+					for (const sessionId of pendingInterfaceTransitionSessions) {
+						invalidate(["session-interface-transition", sessionId]);
+					}
+					pendingInterfaceTransitionSessions.clear();
+					for (const scope of pendingModelCatalogScopes.values()) {
+						// Catalogs are device-wide: pickers key them by agent, not by the
+						// project the event names, so refresh every view of this agent
+						// (pickers and Settings) together.
+						invalidate(["agent-models", scope.agentId]);
+					}
+					pendingModelCatalogScopes.clear();
+				});
 			};
 			// A busy stream must not postpone visible updates until traffic
 			// stops, and the first event after a quiet period must not wait out
@@ -483,7 +521,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								: undefined;
 						// A shell's program title changed; only the shell list shows it.
 						if (typeof payload?.shellTerminalHandleId === "string") {
-							void queryClient.invalidateQueries({ queryKey: shellTerminalsQueryKey });
+							shellTerminalsInvalidationPending = true;
 							conversationOnly = true;
 						}
 						// A review run can start or finish without this window asking for
@@ -538,16 +576,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
-							idOnlySessionUpdate =
-								payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
-							// Async chat startup changes the session's provisionState, but
-							// does not emit a conversationId, and the controller turning
-							// ready writes nothing of its own: whichever session update
-							// follows is what lets an open chat leave "connecting". Once the
-							// chat is ready or working, an id-only update (usage bookkeeping,
-							// cleanup facts, agent-switch rows) changes nothing in it, and
-							// refetching for each one reloaded its whole page every few seconds.
-							if (!idOnlySessionUpdate || !conversationSettled(queryClient, decoded.sessionId)) {
+							idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
+							// What lets a starting chat leave "connecting" (sessionUpdateRefreshesChat).
+							if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, decoded.sessionId))) {
 								pendingConversationSessions.add(decoded.sessionId);
 							}
 							// Native identity and provisioning changes carry the session-row
@@ -733,6 +764,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 				}
 				remoteSources.clear();
 				stopPersistingRemoteCache();

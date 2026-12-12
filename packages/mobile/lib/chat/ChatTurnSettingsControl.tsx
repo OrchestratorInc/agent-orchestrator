@@ -1,7 +1,7 @@
 import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Icon, RNHostView, Text } from "@expo/ui/jetpack-compose";
 import { height, testID, width } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
-import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack } from "../composeMenu.android";
+import { ComposerControlsRow, HarnessMark, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, SUBMENU, useCloseMenuOnBack, useMenuTriggers } from "../composeMenu.android";
 import { defaultModelChoice } from "../spawnModel";
 import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
 import { EffortSliderGauge } from "../effort-slider-host";
@@ -35,6 +35,8 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
 	const close = () => setOpenMenu(null);
 	useCloseMenuOnBack(Boolean(openMenu), close);
+	// The capsule opens its menu and closes it again.
+	const triggers = useMenuTriggers();
 	const rows = turnSettingsRows(snapshot, models, options);
 	const select = (topic: string) => rows.find((row) => row.kind === "select" && turnSettingTopic(row) === topic);
 	const modelRow = select("model");
@@ -43,7 +45,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// The effort has its slider; everything else the provider offers is listed
 	// under the models, or Android would have no way to reach it.
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? []);
+	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 
@@ -65,6 +67,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	};
 	const settingOpen = openMenu?.startsWith("setting:") ?? false;
 	const agentOpen = openMenu?.startsWith("agent") ?? false;
+	const modelMenuOpen = openMenu === "model" || openMenu === "older" || settingOpen || agentOpen;
 	const pending = otherAgents?.pending;
 	// Another agent's model only records the pick; the switch runs with the
 	// next message. Another model of the agent already picked keeps what was
@@ -92,11 +95,11 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 			// filled in the card colour as the plus's circle is.
 			capsule={
 				<ModelCapsuleMenu
-					expanded={openMenu === "model" || openMenu === "older" || settingOpen || agentOpen}
-					onDismiss={close}
+					expanded={modelMenuOpen}
+					onDismiss={triggers.onDismiss("model", close)}
 					harness={capsuleHarness || undefined}
 					title={capsuleTitle}
-					onClick={() => setOpenMenu("model")}
+					onClick={triggers.onTrigger("model", modelMenuOpen, () => setOpenMenu("model"), close)}
 					enabled={!off && Boolean(modelRow || otherRows.length || otherAgents?.agents.length)}
 					testTag="chat-model"
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.

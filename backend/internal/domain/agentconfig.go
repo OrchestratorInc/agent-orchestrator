@@ -3,6 +3,8 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // PermissionMode controls how much review an agent requires before acting. It
@@ -177,10 +179,10 @@ func (c AgentConfig) Validate() error {
 	switch c.Mode {
 	case "", "low", "medium", "high", "ultra":
 	default:
-		return fmt.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
+		return errors.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
 	}
 	if c.Permissions.Valid() {
 		return nil
 	}
-	return fmt.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
+	return errors.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
 }

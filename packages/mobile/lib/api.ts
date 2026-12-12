@@ -1119,6 +1119,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	return mapSession(data?.session ?? data);
 }
 
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
+}
+
 function artifactVersionsPath(sessionId: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-versions`;
 }

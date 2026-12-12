@@ -1446,16 +1446,19 @@ paths:
         base URL, protocol, auth style or key clears the listed models and
         lists them again, as a save does; manual models are kept, and a new
         base URL or protocol marks each one unchecked and sets
-        capabilities.responses to null, so codex leaves harnesses until a
-        verify call with probe responses succeeds on the new address. A
-        base URL on another origin (scheme, host or port) moves the key to
+        capabilities.responses to null, which leaves codex in harnesses for
+        an openai endpoint. A base URL on another origin (scheme, host or port) moves the key to
         a different recipient, so when the connection has a key the request
         must also send apiKey, a new key or null to remove it; without one
         it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing
-        changes. A new base URL on the same origin keeps the key. A harness
+        changes. A new base URL on the same origin keeps the key. A base URL
+        on another origin is another provider, so the manual models and
+        defaultModelId, which name the old provider's models, are cleared
+        unless the request also sends manualModels or defaultModelId. A harness
         default on the connection (harnessDefaults) stays saved when the
         change drops its agent from harnesses; new sessions skip it while
-        the agent is not in harnesses and use it again once it is
+        the agent is not in harnesses or the connection has no
+        defaultModelId, and use it again once both hold
         (setCustomModelHarnessDefault). Sessions running on the connection
         use the new key or address from their next model request.
       requestBody:
@@ -1547,13 +1550,13 @@ paths:
         records the outcome on the model (its check, checkedAt and
         checkError in models or manualModels, kept on later reads), and with
         probe responses whether the endpoint serves the Responses API
-        (capabilities.responses), which Codex needs. Responses support is
-        recorded for the endpoint, not the model: once it is true, Codex may
-        run any of the connection's models, and a client offers them all for
-        Codex. A model the endpoint then refuses over the Responses API fails
-        its session's turn with the control plane's message and its check
-        becomes failed. It costs the endpoint's owner a few tokens, so a
-        client sends it only when the user asks.
+        (capabilities.responses), recorded for the endpoint, not the model.
+        No check is needed to run a model: Codex runs on an openai endpoint
+        and a client offers it all the connection's models for Codex, and
+        only a check that found no Responses API (false) takes codex out of
+        harnesses. A model the endpoint refuses fails its session's turn
+        with the endpoint's message. It costs the endpoint's owner a few
+        tokens, so a client sends it only when the user asks.
       requestBody:
         required: true
         content:
@@ -1918,6 +1921,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectEnvironment"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getBrowserSignins
+      tags: [Projects]
+      description: >-
+        Whether the caller has browser sign-ins saved in the project, with their
+        counts. Never returns cookie values.
+      responses:
+        "200":
+          description: The caller's saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putBrowserSignins
+      tags: [Projects]
+      description: >-
+        Replace the caller's browser sign-ins in the project. They are stored
+        encrypted and loaded into the agent browser of every session the caller
+        starts in the project, except sessions issue intake starts. The coding
+        agent in those sessions can read every cookie. Localhost cookies are
+        refused with 422 validation_error. The response lists the caller's live
+        sessions in the project, which load the new sign-ins when told to
+        refresh.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutBrowserSigninsInput"
+      responses:
+        "200":
+          description: The saved browser sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteBrowserSignins
+      tags: [Projects]
+      description: >-
+        Delete the caller's browser sign-ins in the project. The response lists
+        the caller's live sessions in the project, whose agent browsers clear
+        their cookies when told to refresh.
+      responses:
+        "200":
+          description: The sign-ins are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserSignins"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake:
@@ -2705,6 +2769,28 @@ paths:
       responses:
         "204":
           description: The key is revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    put:
+      operationId: setServiceKeyComputers
+      tags: [Service Keys]
+      description: >-
+        Replaces the caller-owned key's computer selection. Only computers
+        linked to the caller with an Orchestrator fixed address may be selected.
+        An empty array removes computer access. Service keys cannot call this route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetServiceKeyComputersInput"
+      responses:
+        "204":
+          description: The computer selection is saved.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
@@ -8014,6 +8100,45 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: keyId
+        in: path
+        required: true
+        description: The key the bot uses, the owner of its sessions on the machine.
+        schema:
+          type: string
+    get:
+      operationId: getRemoteHostBot
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        The machine asks whether a bot may still get its sessions' events,
+        before it sends one to the bot's webhook. A deployment that predates
+        this route answers 404 without an error envelope.
+      responses:
+        "200":
+          description: Whether the bot may.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostBot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/tunnel:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -9013,6 +9138,14 @@ components:
         repair:
           type: boolean
           description: Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset.
+    RemoteHostBot:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          type: boolean
+          description: False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed.
     RemoteHostTunnel:
       type: object
       additionalProperties: false
@@ -10336,6 +10469,11 @@ components:
         revokedAt:
           type: [string, "null"]
           format: date-time
+        computerIds:
+          type: array
+          description: The selected computer IDs. Omission means no computers are selected.
+          items:
+            type: string
     ServiceKeyList:
       type: object
       additionalProperties: false
@@ -10345,6 +10483,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ServiceKey"
+        computers:
+          type: array
+          description: The caller's linked computers. Omission means this server does not support key computer access.
+          items:
+            $ref: "#/components/schemas/ServiceKeyComputer"
+    ServiceKeyComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name, fixedAddress]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fixedAddress:
+          type: boolean
+          description: Whether the computer has an Orchestrator fixed address.
+    SetServiceKeyComputersInput:
+      type: object
+      additionalProperties: false
+      required: [computerIds]
+      properties:
+        computerIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
     CreateServiceKeyInput:
       type: object
       additionalProperties: false
@@ -11336,6 +11501,64 @@ components:
           maxLength: 200
           pattern: '^[^,]*$'
           description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
+    BrowserSignins:
+      type: object
+      additionalProperties: false
+      required: [saved, sites, cookies]
+      properties:
+        saved:
+          type: boolean
+        sites:
+          type: integer
+        cookies:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+        sessions:
+          type: array
+          description: The caller's live sessions in the project, returned by PUT and DELETE.
+          items:
+            type: string
+    BrowserSigninCookie:
+      type: object
+      additionalProperties: false
+      required: [name, value, domain, path, secure, httpOnly, expires]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+        domain:
+          type: string
+          description: A host, or a leading dot for the host and its subdomains. Never localhost.
+        path:
+          type: string
+        secure:
+          type: boolean
+        httpOnly:
+          type: boolean
+        sameSite:
+          type: string
+          enum: ["", Strict, Lax, None]
+        expires:
+          type: number
+          description: Unix seconds; 0 for a session cookie.
+    PutBrowserSigninsInput:
+      type: object
+      additionalProperties: false
+      required: [sites, cookies]
+      properties:
+        sites:
+          type: integer
+          minimum: 1
+          description: How many sites the cookies come from, for counts in logs and the UI.
+        cookies:
+          type: array
+          minItems: 1
+          maxItems: 20000
+          items:
+            $ref: "#/components/schemas/BrowserSigninCookie"
     ProjectEnvironment:
       type: object
       additionalProperties: false
@@ -11391,7 +11614,7 @@ components:
           description: Why the last poll failed; absent when it did not.
     AutomationHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
       description: >-
         Harnesses an automation can run: those with a Chat controller, whose
         opening turn tells the control plane the run finished.
@@ -14848,6 +15071,9 @@ components:
               type: string
             name:
               type: string
+        ownerName:
+          type: string
+          description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -16579,7 +16805,7 @@ components:
           type: boolean
     CloudReviewerHarness:
       type: string
-      enum: [claude-code, codex, cursor]
+      enum: [claude-code, codex, cursor, agy]
     HarnessStatus:
       type: object
       additionalProperties: false
@@ -19132,8 +19358,8 @@ components:
           type: array
           description: >-
             The harnesses that can run this connection's models: opencode for
-            either protocol, claude-code for anthropic, codex for openai while
-            capabilities.responses is true. Never cursor.
+            either protocol, claude-code for anthropic, codex for openai unless
+            capabilities.responses is false. Never cursor.
           items:
             $ref: "#/components/schemas/CloudAgentHarness"
         capabilities:
@@ -19153,8 +19379,8 @@ components:
             Whether the endpoint serves the Responses API, from a verify call
             with probe responses; null until one ran, and again after a new
             base URL or protocol (updateCustomModelConnection). It holds for
-            the whole endpoint: when true, Codex may run any of the
-            connection's models.
+            the whole endpoint: false takes codex out of harnesses, and null or
+            true leaves it in.
           oneOf:
             - type: boolean
             - type: "null"

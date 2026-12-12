@@ -1595,15 +1595,21 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("menuitem", { name: "Open DevTools" })).not.toHaveAttribute("data-disabled");
 	});
 
-	it("marks blank native panels as opaque and loaded panels as live", () => {
+	it("marks blank or inactive native panels as opaque and active loaded panels as live", () => {
 		const { rerender } = render(
 			<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />,
 		);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 
 		hookState.navState = { ...hookState.navState, url: "http://localhost:3000/" };
 		rerender(<TooltipProvider><BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
 		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");
+		expect(document.documentElement).toHaveAttribute("data-browser-native-live");
+
+		rerender(<TooltipProvider><BrowserPanel active={false} onTogglePopOut={() => undefined} poppedOut={false} session={session} /></TooltipProvider>);
+		expect(screen.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "empty");
+		expect(document.documentElement).not.toHaveAttribute("data-browser-native-live");
 	});
 
 	it("swallows a failed tab selection from the tab strip", async () => {
