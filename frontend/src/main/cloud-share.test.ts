@@ -51,6 +51,12 @@ describe("resolveShareFile", () => {
 		expect(file.realPath).toBe(await fs.realpath(path.join(artifacts, "docs", "report.html")));
 	});
 
+	it("allows a filename starting with two dots inside the artifacts folder", async () => {
+		await fs.writeFile(path.join(artifacts, "..draft.md"), "draft");
+		const file = await resolveShareFile(dataDir, "sess-1", "..draft.md");
+		expect(file).toMatchObject({ name: "..draft.md", relativePath: "..draft.md" });
+	});
+
 	it("refuses anything outside it, the version history and non-files", async () => {
 		await fs.symlink(path.join(dataDir, "secret.txt"), path.join(artifacts, "link.txt"));
 		await fs.symlink(dataDir, path.join(artifacts, "up"));
