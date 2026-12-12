@@ -1894,7 +1894,8 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 	// The watcher cannot report edits made before it existed. Reconcile both
 	// workspace caches after the watch is installed and before telling the client
 	// it can stop fallback polling.
-	if _, err := c.Svc.ReconcileWorkspaceManifest(r.Context(), sessionID(r)); err != nil {
+	reconciled, err := c.Svc.ReconcileWorkspaceManifest(r.Context(), sessionID(r))
+	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
@@ -1905,7 +1906,12 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	if _, err := fmt.Fprint(w, "event: ready\ndata: {}\n\n"); err != nil {
+	// ready names the version it reconciled: a client whose manifest already has
+	// it keeps its file inventory instead of reading it all again.
+	ready, _ := json.Marshal(struct {
+		WorkspaceVersion string `json:"workspaceVersion,omitempty"`
+	}{reconciled.WorkspaceVersion})
+	if _, err := fmt.Fprintf(w, "event: ready\ndata: %s\n\n", ready); err != nil {
 		return
 	}
 	flusher.Flush()
