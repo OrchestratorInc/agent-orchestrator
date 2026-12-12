@@ -594,7 +594,7 @@ describe("ChatMarkdown", () => {
 		expect(openExternal).not.toHaveBeenCalled();
 	});
 
-	it("preserves Windows workspace paths and offers the verified file in Files", async () => {
+	it("keeps the absolute Windows path when opening an HTML link in Files", async () => {
 		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const onFileOpen = vi.fn();
@@ -609,7 +609,7 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(link);
 		await user.click(await screen.findByRole("menuitem", { name: "Open in Orchestrator" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("reports/final.html");
+		expect(onFileOpen).toHaveBeenCalledWith("C:/worktree/reports/final.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 

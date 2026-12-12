@@ -19,7 +19,7 @@ function hasNonFileScheme(reference: string): boolean {
 		trimmed.startsWith("//") ||
 		(/^[A-Za-z][A-Za-z\d+.-]*:/.test(trimmed) &&
 			!/^file:\/\//i.test(trimmed) &&
-			!/^\/?[A-Za-z]:[\\/]/.test(trimmed))
+			!/^[a-z]:(?:[\\/]|%5c|%2f)/i.test(trimmed))
 	);
 }
 
