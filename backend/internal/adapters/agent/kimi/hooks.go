@@ -152,13 +152,14 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("read %s: %w", path, err)
 	}
+	onDisk := data
 	if seeded, ok, err := kimiSeedConfig(path, data); err != nil {
 		return err
 	} else if ok {
 		data = seeded
 	}
 	body := mergeKimiHooksConfig(string(data))
-	if body == string(data) {
+	if body == string(onDisk) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
