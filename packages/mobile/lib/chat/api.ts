@@ -524,6 +524,9 @@ const STREAM_YIELD_EVERY = 256;
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Asks the daemon to gzip the event stream. The native HTTP stack decodes it; older daemons ignore it. */
+const EVENT_STREAM_COMPRESSION_HEADER = "X-AO-Event-Stream-Compression";
+
 export async function streamGlobalConversationEvents(
 	cfg: ServerConfig,
 	after: number,
@@ -533,7 +536,7 @@ export async function streamGlobalConversationEvents(
 	options?: ConversationStreamOptions,
 ): Promise<number> {
 	const res = await expoFetch(`${httpBase(cfg)}${API}/events?after=${Math.max(0, after)}`, {
-		headers: { ...authHeaders(cfg), Accept: "text/event-stream" },
+		headers: { ...authHeaders(cfg), Accept: "text/event-stream", [EVENT_STREAM_COMPRESSION_HEADER]: "1" },
 		signal,
 	});
 	if (!res.ok) throw await streamError(res);
