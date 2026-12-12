@@ -169,6 +169,9 @@ export const Route = createFileRoute("/_shell")({
 	loader: async ({ context }) => {
 		await refreshDaemonStatus().catch(() => undefined);
 		if (!usesPreviewWorkspaceData && !hasTrustedApiBaseUrl()) return;
+		// A first run mounts straight onto the onboarding, which waits for the
+		// project list itself: don't hold its first frame on the fetch.
+		if (useUiStore.getState().firstRunLaunch) return;
 		// Fresh on navigation, but deduped: a hover preload followed by its click,
 		// or a quick run of navigations, shares one /projects + /sessions fetch
 		// instead of one each. Mutations and CDC events invalidate regardless.
@@ -504,6 +507,7 @@ function ShellLayout() {
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const developerMode = useUiStore((state) => state.developerMode);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
+	const firstRunLaunch = useUiStore((state) => state.firstRunLaunch);
 	// While the full-window onboarding shows, the shell behind it takes no
 	// focus or clicks; Settings opened from it lifts that, as it steps aside.
 	const onboardingCoversShell = useUiStore((state) => state.firstRunOnboardingOpen && state.settingsModal?.scope !== "global");
@@ -1743,7 +1747,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const quitConfirmDialog = (
 		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
 	);
-	if (isStartupLoading) {
+	// A first run opens straight onto the onboarding instead of the startup
+	// screen. The onboarding covers the window, so nothing renders behind it
+	// until the shell is ready, and it sits in the same place in both trees so
+	// the daemon coming up does not remount it. If it closes before then, the
+	// startup screen takes over.
+	if (isStartupLoading && !firstRunLaunch) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
@@ -1751,6 +1760,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			</>
 		);
 	}
+	const shellReady = !isStartupLoading;
 
 	return (
 		<ShellProvider
@@ -1758,6 +1768,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		>
 			<AppBrowserLinkContext.Provider value={canOpenBrowserLink ? openBrowserLink : undefined}>
 			<SessionTopbarProvider>
+				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime />
@@ -1781,7 +1792,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
-				<FirstRunOnboarding />
+				</>) : null}
+				<FirstRunOnboarding shellReady={shellReady} />
+				{shellReady ? (<>
 				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
@@ -1912,6 +1925,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					<CommandPalette />
 				</div>
 				</TerminalCacheProvider>
+				</>) : quitConfirmDialog}
 			</SessionTopbarProvider>
 			</AppBrowserLinkContext.Provider>
 		</ShellProvider>

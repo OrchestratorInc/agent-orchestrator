@@ -432,6 +432,16 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// PreviewSession carries only the fields used by the frequent preview scan.
+type PreviewSession struct {
+	ID              SessionID
+	Kind            SessionKind
+	IsTerminated    bool
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.

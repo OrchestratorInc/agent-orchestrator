@@ -996,8 +996,7 @@ comment text.
   write was refused, such as `busy` or `startup_pending`.
 - `trigger` is what made AO read the pull request: `tick` (the regular poll),
   `forced_review` (after an AO review was posted), `session_refresh` (after an
-  agent command that probably changed it, such as `git push`),
-  `terminal_reconcile` or `other`.
+  agent command that probably changed it, such as `git push`) or `other`.
 - `clock_skew_suspect` is true when the provider's clock was ahead of this
   computer's, so a negative span was reported as 0.
 - `pickup_ms` runs from AO handing the message to the Chat session until the

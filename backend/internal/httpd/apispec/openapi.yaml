@@ -27496,6 +27496,12 @@ components:
           description: Environment values of the local command. An empty value keeps
             the stored one.
           type: object
+        excludedProjectIds:
+          description: All projects except these get the connector, including future
+            projects.
+          items:
+            type: string
+          type: array
         headers:
           additionalProperties:
             type: string
@@ -27515,10 +27521,15 @@ components:
           description: Catalog entry this connector came from.
           type: string
         projectId:
-          description: Project that gets the connector. Omit for all projects.
+          description: Single project that gets the connector.
           type:
           - "null"
           - string
+        projectIds:
+          description: Only these projects get the connector.
+          items:
+            type: string
+          type: array
         transport:
           description: http for a server URL, stdio for a local command.
           enum:
@@ -27560,6 +27571,12 @@ components:
           items:
             type: string
           type: array
+        excludedProjectIds:
+          description: All projects except these get the connector, including future
+            projects.
+          items:
+            type: string
+          type: array
         headerKeys:
           description: Names of the stored headers.
           items:
@@ -27575,10 +27592,15 @@ components:
         presetId:
           type: string
         projectId:
-          description: Absent when the connector is for all projects.
+          description: Single project that gets the connector.
           type:
           - "null"
           - string
+        projectIds:
+          description: Only these projects get the connector.
+          items:
+            type: string
+          type: array
         signedIn:
           description: Whether a sign-in token is stored.
           type: boolean
@@ -28561,6 +28583,11 @@ components:
           type:
           - "null"
           - string
+        latestMessage:
+          description: 'One plain line of the session''s newest transcript text: the
+            agent''s latest reply, or the latest prompt before a reply.'
+          maxLength: 160
+          type: string
         mode:
           enum:
           - chat
@@ -32868,6 +32895,10 @@ components:
           items:
             type: string
           type: array
+        reviewerRules:
+          type: string
+        reviewerRulesFile:
+          type: string
         reviewers:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'

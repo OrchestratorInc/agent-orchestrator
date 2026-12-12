@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { artifactLinkForPath, artifactLinkForTarget, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath } from "./session-links";
+import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, sessionLinkForWebLink } from "./session-links";
 
 describe("session links", () => {
 	it.each([
@@ -15,6 +15,17 @@ describe("session links", () => {
 		"ao://user@sessions/project/session", "ao://sessions/project/%ZZ", "ao://sessions/project/%2Faction",
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
+
+	it("maps only a listed session's exact web link to its in-app route", () => {
+		const url = "https://orchestrator.inc/open/session/__standalone__/s-1?host=h_1";
+		const workspaces = [{ id: "__standalone__", sessions: [{ id: "s-1", url }] }];
+		expect(sessionLinkForWebLink(url, workspaces)).toBe("ao://sessions/__standalone__/s-1");
+		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBeUndefined();
+	});
+
+	it("builds the Cloud web link the CLI prints", () => {
+		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");
+	});
 
 	it("trims adjacent punctuation while preserving encoded IDs", () => {
 		expect(findSessionLinks("See (ao://sessions/p/s), then ao://sessions/p/t.")).toEqual([
