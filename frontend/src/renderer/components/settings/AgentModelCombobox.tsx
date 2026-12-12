@@ -209,7 +209,11 @@ export function AgentModelCombobox({
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
 	const defaultModel = concreteModels.find((model) => model.isDefault)?.id || "";
 	const effectiveModel = explicitModel || defaultModel;
-	const variant = families ? findModelVariant(families, effectiveModel) : undefined;
+	const found = families ? findModelVariant(families, effectiveModel) : undefined;
+	// A folded model saved with its effort apart shows at that effort; a variant id keeps its own.
+	const variant = found && explicitEffort && found.family.id === effectiveModel && found.family.efforts.includes(explicitEffort)
+		? { family: found.family, variant: pickModelVariant(found.family, { ...found.variant, effort: explicitEffort }) }
+		: found;
 	// The row a Cursor variant id shows as is its model's.
 	const shownModel = variant?.family.id ?? effectiveModel;
 	// Cursor's effort is part of its model variant, so it stays in the model menu.
@@ -282,7 +286,10 @@ export function AgentModelCombobox({
 	const selectModel = (picked: string, want?: Partial<ModelVariant>) => {
 		// A Cursor model keeps the current effort, thinking and speed where it has them.
 		const family = families?.find((entry) => entry.id === picked) ?? (want ? variant?.family : undefined);
-		const modelID = family ? pickModelVariant(family, { ...(variant?.variant ?? family.defaultVariant), ...want }).id : picked;
+		const chosen = family ? pickModelVariant(family, { ...(variant?.variant ?? family.defaultVariant), ...want }) : undefined;
+		const modelID = chosen?.id ?? picked;
+		// A saved effort apart from the model follows the variant, so the two never disagree.
+		if (chosen && explicitEffort && chosen.effort !== explicitEffort) tuning?.onEffortChange(chosen.effort ?? "");
 		if (recentScope) {
 			const next = rememberRecentModel(recentScope, modelID);
 			setSessionRecentModels((current) => ({ ...current, [recentScope]: next }));
