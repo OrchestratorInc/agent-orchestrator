@@ -1184,6 +1184,21 @@ export function titleHighlights(query: string, title: string): { start: number; 
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
 	const lower = title.toLowerCase();
+	const spans = lowercaseTitleHighlights(q, lower);
+	if (lower.length === title.length || spans.length === 0) return spans;
+
+	const offsets: { start: number; end: number }[] = [];
+	let start = 0;
+	for (const char of title) {
+		const span = { start, end: start + char.length };
+		const length = char.toLowerCase().length;
+		for (let i = 0; i < length; i++) offsets.push(span);
+		start = span.end;
+	}
+	return mergeSpans(spans.map(({ start, end }) => ({ start: offsets[start]!.start, end: offsets[end - 1]!.end })));
+}
+
+function lowercaseTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
 	const whole = lower.indexOf(q);
 	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
 	const spans: { start: number; end: number }[] = [];
