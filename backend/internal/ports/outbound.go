@@ -87,6 +87,21 @@ func WithClientMessageID(ctx context.Context, clientMessageID string) context.Co
 	return context.WithValue(ctx, clientMessageIDKey{}, clientMessageID)
 }
 
+type parkedKey struct{}
+
+// WithParked marks a Chat relay as parked: it waits in the session's queue
+// without starting a turn, until the user's next message or a release carries
+// it. A terminal session has no queue and ignores it.
+func WithParked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parkedKey{}, true)
+}
+
+// ParkedFromContext reports whether WithParked marked ctx.
+func ParkedFromContext(ctx context.Context) bool {
+	parked, _ := ctx.Value(parkedKey{}).(bool)
+	return parked
+}
+
 // ClientMessageIDFromContext returns the id set by WithClientMessageID, or "".
 func ClientMessageIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(clientMessageIDKey{}).(string)

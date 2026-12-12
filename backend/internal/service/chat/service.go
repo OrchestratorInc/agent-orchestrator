@@ -3589,6 +3589,7 @@ func (s *Service) relayChatTurn(
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
+		Parked: ports.ParkedFromContext(ctx),
 	})
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller
@@ -3626,7 +3627,9 @@ func (s *Service) relayChatTurn(
 				if turn.ID == "" {
 					return s.retriedTurnID(ctx, id, msg), nil
 				}
-				s.startBackgroundWake(id)
+				if !msg.Parked {
+					s.startBackgroundWake(id)
+				}
 				return turn.ID, nil
 			}
 			if !errors.Is(err, ErrNotProvisioning) {
