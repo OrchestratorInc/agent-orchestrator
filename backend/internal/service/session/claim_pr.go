@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,11 +32,18 @@ var (
 	ErrSessionNotClaimable = errors.New("session: not claimable")
 	// ErrSessionNoWorkspace is returned when a session has no workspace path to associate with PR work.
 	ErrSessionNoWorkspace = errors.New("session: no workspace")
+	// ErrPRNotOpenedBySession is returned when a PR a session's command reported opening cannot be one it opened.
+	ErrPRNotOpenedBySession = errors.New("session: pr not opened by session")
 )
 
 // ClaimPROptions controls PR claim conflict behavior.
 type ClaimPROptions struct {
 	AllowTakeover bool
+	// OpenedBySession marks a PR the session's own command reported opening.
+	// One created before the session existed, or authored by another account
+	// than the one AO is signed in as, cannot be that PR and is refused with
+	// ErrPRNotOpenedBySession.
+	OpenedBySession bool
 }
 
 // ClaimPRResult is the session PR read model returned after a claim.
@@ -145,6 +153,9 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number, Title: obs.PR.Title}, domain.ActivityStatusFailed, ErrPRNotOpen)
 		return ClaimPRResult{}, ErrPRNotOpen
 	}
+	if opts.OpenedBySession && !s.couldHaveOpened(ctx, rec, repo, obs.PR) {
+		return ClaimPRResult{}, ErrPRNotOpenedBySession
+	}
 	reviewMode, err := s.enrichClaimReviews(ctx, refSpec, &obs)
 	if err != nil {
 		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number, Title: obs.PR.Title}, actionStatusForError(err), err)
@@ -187,6 +198,107 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		res.TakenOverFrom = []domain.SessionID{outcome.PreviousOwner}
 	}
 	return res, nil
+}
+
+// createdPRClaimTimeout bounds the background claim of one created PR,
+// retries included.
+const createdPRClaimTimeout = 45 * time.Second
+
+// createdPRClaimRetryDelays are the waits before a claim is tried again after
+// the provider could not be read or did not show the new PR yet.
+var createdPRClaimRetryDelays = [...]time.Duration{3 * time.Second, 10 * time.Second}
+
+// ClaimCreatedPRs attaches the pull requests a session's agent just opened,
+// as read from a successful `gh pr create` or `glab mr create`. It returns at
+// once and claims in the background, so neither a chat event nor an agent hook
+// waits on the provider.
+//
+// Each claim is ownership only and never takes a PR from another active
+// session: such a PR stays with its owner. A PR older than the session or
+// authored by another account is refused, and so is everything a manual claim
+// would be refused for, such as a URL outside the session's repositories or a
+// PR that is no longer open.
+func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if id == "" || len(urls) == 0 {
+		return
+	}
+	urls = slices.Clone(urls)
+	work := func() {
+		for _, prURL := range urls {
+			s.claimCreatedPR(id, prURL)
+		}
+	}
+	if s.runBackground != nil {
+		s.runBackground(work)
+		return
+	}
+	go work()
+}
+
+// couldHaveOpened applies the rule the SCM observer attributes PRs under to a
+// PR a session's command reported opening: created no earlier than the
+// session, and authored by the account AO is signed in as. It guards against
+// output that names other PRs, such as a listing run in the same command. A
+// fact the provider did not report, or an account that cannot be resolved,
+// refuses nothing.
+func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord, repo ports.SCMRepo, pr ports.SCMPRObservation) bool {
+	// GitHub reports whole seconds, so the session's creation time is cut to one.
+	if !pr.CreatedAtProvider.IsZero() && pr.CreatedAtProvider.Before(rec.CreatedAt.Truncate(time.Second)) {
+		return false
+	}
+	if s.githubIdentity == nil || strings.TrimSpace(pr.Author) == "" {
+		return true
+	}
+	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
+	return err != nil || !identity.Human || strings.TrimSpace(identity.Login) == "" || identity.Authored(pr.Author)
+}
+
+func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
+	// A chat command and an agent hook can report the same PR at once.
+	inFlight := string(id) + "\n" + prURL
+	if _, running := s.createdPRClaims.LoadOrStore(inFlight, struct{}{}); running {
+		return
+	}
+	defer s.createdPRClaims.Delete(inFlight)
+	parent := s.backgroundContext
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, createdPRClaimTimeout)
+	defer cancel()
+	// Already on the session: the SCM observer found it by branch, or the
+	// agent claimed it itself. Claiming again would only rewrite its facts.
+	if owned, err := s.store.ListPRsBySession(ctx, id); err == nil && slices.ContainsFunc(owned, func(pr domain.PullRequest) bool { return pr.URL == prURL }) {
+		return
+	}
+	_, err := s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
+	for _, wait := range createdPRClaimRetryDelays {
+		if !errors.Is(err, ErrSCMUnavailable) && !errors.Is(err, ErrPRNotFound) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		_, err = s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
+	}
+	if s.logger == nil {
+		return
+	}
+	var conflict ports.PRClaimedByActiveSessionError
+	switch {
+	case err == nil:
+		s.logger.Info("claimed the pull request the session created", "session", id, "pr", prURL)
+	case errors.As(err, &conflict):
+		s.logger.Info("created pull request belongs to another active session; left with it", "session", id, "pr", prURL, "owner", conflict.Owner)
+	case errors.Is(err, ErrPRNotOpenedBySession):
+		s.logger.Info("reported pull request was not opened by the session; left alone", "session", id, "pr", prURL)
+	default:
+		s.logger.Warn("could not claim the pull request the session created", "session", id, "pr", prURL, "err", err)
+	}
 }
 
 func (s *Service) requireProjectPRRepository(ctx context.Context, project domain.ProjectRecord, prURL string) error {

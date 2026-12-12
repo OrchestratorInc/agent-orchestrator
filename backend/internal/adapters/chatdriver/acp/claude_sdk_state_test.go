@@ -153,3 +153,28 @@ func TestClaudeSignedInServerIsReported(t *testing.T) {
 	default:
 	}
 }
+
+func TestClaudePromptSuggestionBecomesChatEvent(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "claude-session",
+		events:    make(chan ports.ChatEvent, 8),
+	}
+	for _, params := range []string{
+		`{"sessionId":"other-session","message":{"type":"prompt_suggestion","suggestion":"not ours"}}`,
+		`{"sessionId":"claude-session","message":{"type":"prompt_suggestion","suggestion":"   "}}`,
+		`{"sessionId":"claude-session","message":{"type":"prompt_suggestion","suggestion":" Run the tests \n"}}`,
+	} {
+		if !conv.handleNotification(claudeSDKMessageMethod, []byte(params)) {
+			t.Fatalf("%s was not handled", claudeSDKMessageMethod)
+		}
+	}
+	if event := <-conv.events; event.Kind != ports.ChatEventPromptSuggestion || event.Text != "Run the tests" {
+		t.Fatalf("event = %+v", event)
+	}
+	select {
+	case event := <-conv.events:
+		t.Fatalf("unexpected event %+v", event)
+	default:
+	}
+}

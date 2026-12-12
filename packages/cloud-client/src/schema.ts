@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts": {
         parameters: {
             query?: never;
@@ -620,7 +637,7 @@ export interface paths {
         delete: operations["deleteCustomModelConnection"];
         options?: never;
         head?: never;
-        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses and use it again once it is (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, which leaves codex in harnesses for an openai endpoint. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. A base URL on another origin is another provider, so the manual models and defaultModelId, which name the old provider's models, are cleared unless the request also sends manualModels or defaultModelId. A harness default on the connection (harnessDefaults) stays saved when the change drops its agent from harnesses; new sessions skip it while the agent is not in harnesses or the connection has no defaultModelId, and use it again once both hold (setCustomModelHarnessDefault). Sessions running on the connection use the new key or address from their next model request. */
         patch: operations["updateCustomModelConnection"];
         trace?: never;
     };
@@ -656,7 +673,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), recorded for the endpoint, not the model. No check is needed to run a model: Codex runs on an openai endpoint and a client offers it all the connection's models for Codex, and only a check that found no Responses API (false) takes codex out of harnesses. A model the endpoint refuses fails its session's turn with the endpoint's message. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
         post: operations["verifyCustomModel"];
         delete?: never;
         options?: never;
@@ -826,6 +843,28 @@ export interface paths {
         put: operations["putProjectEnvironment"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/browser-signins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether the caller has browser sign-ins saved in the project, with their counts. Never returns cookie values. */
+        get: operations["getBrowserSignins"];
+        /** @description Replace the caller's browser sign-ins in the project. They are stored encrypted and loaded into the agent browser of every session the caller starts in the project, except sessions issue intake starts. The coding agent in those sessions can read every cookie. Localhost cookies are refused with 422 validation_error. The response lists the caller's live sessions in the project, which load the new sign-ins when told to refresh. */
+        put: operations["putBrowserSignins"];
+        post?: never;
+        /** @description Delete the caller's browser sign-ins in the project. The response lists the caller's live sessions in the project, whose agent browsers clear their cookies when told to refresh. */
+        delete: operations["deleteBrowserSignins"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1192,7 +1231,7 @@ export interface paths {
         /** @description The automation's runs, newest occurrence first. */
         get: operations["listAutomationRuns"];
         put?: never;
-        /** @description Run the automation now, as the caller with their own credential for its harness (422 agent_provider_required without a validated one). Any member may. Refused with 409 AUTOMATION_RUN_ACTIVE while a run is in flight. The control plane does not replay this command for a reused Idempotency-Key: a retry while the run is in flight gets AUTOMATION_RUN_ACTIVE, and one after it finished starts another run. The run starts within seconds; follow it in the run list. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted, and with 409 SESSION_MOVING while a session of the automation's runs is moving to another machine. */
+        /** @description Run the automation now, as the caller with their own credential for its harness (422 agent_provider_required without a validated one). Any member may. An automation whose trigger is call runs only when called (422 AUTOMATION_CALLED). Refused with 409 AUTOMATION_RUN_ACTIVE while a run is in flight. The control plane does not replay this command for a reused Idempotency-Key: a retry while the run is in flight gets AUTOMATION_RUN_ACTIVE, and one after it finished starts another run. The run starts within seconds; follow it in the run list. Refused with 409 AUTOMATION_PROJECT_DELETED once the automation's project was deleted, and with 409 SESSION_MOVING while a session of the automation's runs is moving to another machine. */
         post: operations["runAutomationNow"];
         delete?: never;
         options?: never;
@@ -1215,6 +1254,66 @@ export interface paths {
         put: operations["subscribeAutomation"];
         post?: never;
         delete: operations["unsubscribeAutomation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's service keys in this organization, revoked ones included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key. */
+        get: operations["listServiceKeys"];
+        put?: never;
+        /** @description Makes the caller a service key (aok_) for scripts, CI and bots. It acts as the caller, only in this organization, held to its level (see bearerAuth): it never does more than the caller may, and stops working when the caller leaves the organization. The secret is in this response only; the control plane keeps its SHA-256 and last 4 characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422 validation_error for a missing or too-long name, an unknown level or expiresInDays out of range. */
+        post: operations["createServiceKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
+        delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the caller-owned key's computer selection. Only computers linked to the caller with an Orchestrator fixed address may be selected. An empty array removes computer access. Service keys cannot call this route. */
+        put: operations["setServiceKeyComputers"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3692,6 +3791,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/hooks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description An automation's hook address (Automation.hookUrl): each POST asks the automation whose trigger is call to run once, as its runAs, with its prompt's {{body.*}}, {{headers.*}} and {{query.*}} placeholders filled from the request and marked as data. Needs no sign-in; the key in the path, and the signature when the automation has a signing secret, are the check. The body is read as JSON, or as form fields with a JSON payload field read as the body, and may be at most 1 MiB (413). The checks run in order: 404 HOOK_NOT_FOUND for an unknown key, 403 INVALID_SIGNATURE when hookSignatureHeader does not carry the body's HMAC-SHA256 under the signing secret (hex, optionally sha256=, or base64), 409 HOOK_DISABLED while the automation is off; then 200 ignored when a hookFilters line does not match or the prompt fills to nothing, 400 HOOK_PROMPT_TOO_LARGE past 64 KiB, 200 duplicate when the hookDedupeKey value started a run that did not fail in the last 7 days, and 429 QUEUE_FULL while 20 of its runs wait to start. Each accepted call is its own run (trigger call) in its own new session on its own branch, alongside the automation's other runs. A run that finds the organization or its plan full waits and starts once there is room. Offered when offering.features lists automations.call. */
+        post: operations["callAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/public/free-cloud": {
         parameters: {
             query?: never;
@@ -3701,6 +3819,23 @@ export interface paths {
         };
         /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
         get: operations["getPublicFreeCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/public/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The paid plans this deployment sells, with their prices and limits, for a client that is not signed in yet, so it can show the plans before anyone signs in. Needs no sign-in and says nothing about any person or organization: which plan an organization is on, and whether it can start a free trial, is its billing summary once signed in, so no plan here carries trialDays. enabled is false, and plans empty, when the deployment sells no plans. Clients may cache the answer for five minutes. */
+        get: operations["getPublicPlans"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4026,6 +4161,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/bots/{keyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The machine asks whether a bot may still get its sessions' events,
+         *     before it sends one to the bot's webhook. A deployment that predates
+         *     this route answers 404 without an error envelope.
+         *      */
+        get: operations["getRemoteHostBot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -4340,6 +4500,8 @@ export interface components {
             limits?: components["schemas"]["PlanLimits"];
             /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
             trialDays?: number;
+            /** @description Usage credits the plan grants each month it is paid for, monthly or yearly (a yearly plan grants them every month). Absent when the plan includes none, or the deployment does not meter usage credits, and from older control planes. */
+            includedCredits?: number;
             yearly?: components["schemas"]["PlanOfferPrice"];
         };
         /** @description Another price the same plan is sold at, with the same limits: the
@@ -4371,6 +4533,13 @@ export interface components {
             /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
             tryCloud?: boolean;
         };
+        /** @description The deployment's paid plans, as a client that is not signed in sees them. */
+        PublicPlans: {
+            /** @description The deployment sells plans through self-serve billing. */
+            enabled: boolean;
+            /** @description The plans, cheapest first; empty when enabled is false. None carries trialDays. */
+            plans: components["schemas"]["PlanOffer"][];
+        };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
             token: string;
@@ -4389,6 +4558,10 @@ export interface components {
         RemoteHostTunnelRequest: {
             /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
             repair?: boolean;
+        };
+        RemoteHostBot: {
+            /** @description False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed. */
+            active: boolean;
         };
         RemoteHostTunnel: {
             /** @description The fixed address's host name. */
@@ -4743,7 +4916,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -4970,6 +5143,68 @@ export interface components {
             available: string[];
             default: string;
         };
+        /**
+         * @description What a service key may do, each level allowing everything the one before it does. read looks. operate also starts, messages and stops sessions and runs automations. manage also deletes them and changes project settings. Each operation a key can call carries x-ao-key-level, the level it needs.
+         * @enum {string}
+         */
+        ServiceKeyLevel: "read" | "operate" | "manage";
+        ServiceKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            level: components["schemas"]["ServiceKeyLevel"];
+            /** @description The secret's last 4 characters, to tell keys apart. */
+            last4: string;
+            /**
+             * Format: uuid
+             * @description The user who made the key; it acts as them.
+             */
+            createdBy: string;
+            /** @description The creator's display name, when known. */
+            createdByName?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Null never expires.
+             */
+            expiresAt: string | null;
+            /**
+             * Format: date-time
+             * @description Updated at most every 5 minutes.
+             */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** @description The selected computer IDs. Omission means no computers are selected. */
+            computerIds?: string[];
+        };
+        ServiceKeyList: {
+            keys: components["schemas"]["ServiceKey"][];
+            /** @description The caller's linked computers. Omission means this server does not support key computer access. */
+            computers?: components["schemas"]["ServiceKeyComputer"][];
+        };
+        ServiceKeyComputer: {
+            id: string;
+            name: string;
+            /** @description Whether the computer has an Orchestrator fixed address. */
+            fixedAddress: boolean;
+        };
+        SetServiceKeyComputersInput: {
+            computerIds: string[];
+        };
+        CreateServiceKeyInput: {
+            name: string;
+            /** @description Absent is operate. */
+            level?: components["schemas"]["ServiceKeyLevel"];
+            /** @description Absent is 30; null never expires. */
+            expiresInDays?: number | null;
+        };
+        CreatedServiceKey: {
+            key: components["schemas"]["ServiceKey"];
+            /** @description The aok_ secret, returned only here. Scripts send it as AO_API_KEY. */
+            secret: string;
+        };
         CurrentAccount: {
             user: components["schemas"]["CurrentUser"];
             organizations: components["schemas"]["OrganizationMembership"][];
@@ -4981,6 +5216,17 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
+            serviceKey?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                orgId: string;
+                level: components["schemas"]["ServiceKeyLevel"];
+                /** Format: date-time */
+                expiresAt: string | null;
+            } | null;
         };
         /** @enum {string} */
         AgentCapability: "interface.chat" | "interface.tui" | "model.catalog" | "model.custom" | "attachments" | "browser.preview" | "review.execute" | "session.resume";
@@ -5362,7 +5608,7 @@ export interface components {
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
-        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
             /** @enum {string} */
@@ -5371,6 +5617,35 @@ export interface components {
             repo?: string;
             /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
             assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
+        };
+        BrowserSignins: {
+            saved: boolean;
+            sites: number;
+            cookies: number;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** @description The caller's live sessions in the project, returned by PUT and DELETE. */
+            sessions?: string[];
+        };
+        BrowserSigninCookie: {
+            name: string;
+            value: string;
+            /** @description A host, or a leading dot for the host and its subdomains. Never localhost. */
+            domain: string;
+            path: string;
+            secure: boolean;
+            httpOnly: boolean;
+            /** @enum {string} */
+            sameSite?: "" | "Strict" | "Lax" | "None";
+            /** @description Unix seconds; 0 for a session cookie. */
+            expires: number;
+        };
+        PutBrowserSigninsInput: {
+            /** @description How many sites the cookies come from, for counts in logs and the UI. */
+            sites: number;
+            cookies: components["schemas"]["BrowserSigninCookie"][];
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -5399,11 +5674,25 @@ export interface components {
          * @description Harnesses an automation can run: those with a Chat controller, whose opening turn tells the control plane the run finished.
          * @enum {string}
          */
-        AutomationHarness: "claude-code" | "codex" | "cursor";
+        AutomationHarness: "claude-code" | "codex" | "cursor" | "agy";
         /** @enum {string} */
         AutomationMode: "standard" | "trusted";
         /**
-         * @description pending, starting and running are in flight. completed means the run's turn finished: the opening turn of the session it started, or the turn its prompt started in the session it continued. skipped means it did not start: the previous run was still going (PREVIOUS_RUN_ACTIVE), the automation was turned off before it started (AUTOMATION_DISABLED), a session of the automation's runs is moving to another machine (SESSION_MOVING: occurrences are skipped until the move finishes or is abandoned), or the organization or plan was full (the create-session refusal's code: SANDBOX_QUOTA_EXCEEDED, SESSION_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED). failed means it started and did not finish, or its start was refused for any other reason. timed_out means it reached maxRuntimeMinutes. When the run reaches completed, failed or timed_out, its session ends with it only while the automation's deleteSessionOnComplete is on; otherwise the session stays (paused while idle) for the next run.
+         * @description schedule runs on rrule; call runs on each accepted POST to hookUrl (callAutomation), and has no schedule.
+         * @enum {string}
+         */
+        AutomationTrigger: "schedule" | "call";
+        AutomationCallResult: {
+            /** @enum {string} */
+            status: "accepted" | "ignored" | "duplicate";
+            /**
+             * Format: uuid
+             * @description The queued run, when accepted.
+             */
+            runId?: string;
+        };
+        /**
+         * @description pending, starting and running are in flight. completed means the run's turn finished: the opening turn of the session it started, or the turn its prompt started in the session it continued. skipped means it did not start: the previous run was still going (PREVIOUS_RUN_ACTIVE), the automation was turned off before it started (AUTOMATION_DISABLED), a session of the automation's runs is moving to another machine (SESSION_MOVING: occurrences are skipped until the move finishes or is abandoned), or the organization or plan was full (the create-session refusal's code: SANDBOX_QUOTA_EXCEEDED, SESSION_LIMIT_REACHED, WORKER_SLOTS_FULL, ORCHESTRATOR_SLOTS_FULL, WINDOW_LIMIT_REACHED, WEEKLY_LIMIT_REACHED). A call can run alongside other calls and stays pending until there is room. It is skipped if the automation is off when it tries to start. failed means it started and did not finish, or its start was refused for any other reason. timed_out means it reached maxRuntimeMinutes. When the run reaches completed, failed or timed_out, its session ends with it only while the automation's deleteSessionOnComplete is on; otherwise the session stays (paused while idle). Only scheduled automations can reuse it.
          * @enum {string}
          */
         AutomationRunStatus: "pending" | "starting" | "running" | "completed" | "failed" | "skipped" | "timed_out";
@@ -5414,11 +5703,11 @@ export interface components {
             automationId: string;
             /**
              * Format: date-time
-             * @description The occurrence it ran for; the moment it was asked for, for a manual run.
+             * @description The occurrence it ran for; the moment it was asked for, for a manual run, or called, for a call run.
              */
             scheduledFor: string;
             /** @enum {string} */
-            trigger: "schedule" | "manual";
+            trigger: "schedule" | "manual" | "call";
             /**
              * Format: uuid
              * @description Who asked for a manual run.
@@ -5427,7 +5716,7 @@ export interface components {
             status: components["schemas"]["AutomationRunStatus"];
             /**
              * Format: uuid
-             * @description The session it ran in, once started. With the automation's deleteSessionOnComplete off, runs share one session: a run sends its prompt to the previous run's session when that is not deleted and when it is the session of the person the run runs as, still on the automation's harness and in Chat, and starts a new one otherwise. A session's agent runs on its creator's credential, so another member's Run now, the first run after someone else saved the automation, an agent switch or a move to the terminal starts a new session, and the earlier one ends, since it holds the shared branch. On, the session ends when the run does (completed, failed or timed_out), as deleteSession ends one: its sandbox is deleted and its transcript, artifacts and pull requests stay; it can be restored, and the next run ends a restored one again, since it holds the shared branch.
+             * @description The session it ran in, once started. Each call starts a new session on its own branch, even when earlier sessions remain. The following reuse rules apply only to scheduled automations, including manual runs. With deleteSessionOnComplete off, a run sends its prompt to the previous run's session when that is not deleted and when it is the session of the person the run runs as, still on the automation's harness and in Chat, and starts a new one otherwise. A session's agent runs on its creator's credential, so another member's Run now, the first run after someone else saved the automation, an agent switch or a move to the terminal starts a new session, and the earlier one ends, since it holds the shared branch. On, the session ends when the run does (completed, failed or timed_out), as deleteSession ends one: its sandbox is deleted and its transcript, artifacts and pull requests stay; it can be restored, and the next run ends a restored one again, since it holds the shared branch.
              */
             sessionId?: string;
             attemptCount: number;
@@ -5442,7 +5731,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        /** @description A prompt a project's worker runs on a schedule in AO Cloud. A run's session is a worker of the project, started as runAs, which the project's orchestrator adopts as it adopts any worker. With deleteSessionOnComplete off (the default) the session stays when a run finishes, pauses when idle, and the next run sends its prompt there as a new message, which wakes it; on, the session is deleted when the run finishes and each run starts a new one. All runs share one branch and keep at most one open pull request per repository on it: a run updates the pull request an earlier run left open, and once that is merged or closed the next run moves to a new branch. Run sessions can be shared only to watch, with teams and by link. */
+        /** @description A prompt a project worker runs in Orchestrator Cloud on a schedule or when called. The project orchestrator adopts each worker. Run sessions can be shared only to watch, with teams and by link. Each call starts a fresh session on its own branch, even with deleteSessionOnComplete off. Calls can run concurrently. For scheduled automations, including manual runs, keeping the session (the default) lets the next run continue in it. Deleting the session on completion starts the next run in a fresh session. These runs share a branch and update at most one open pull request per repository until it is merged or closed. The next run then moves to a new branch. */
         Automation: {
             /** Format: uuid */
             id: string;
@@ -5455,22 +5744,33 @@ export interface components {
             reasoningEffort?: string;
             mode: components["schemas"]["AutomationMode"];
             requestedOutput?: components["schemas"]["RequestedOutput"];
-            /** @description The canonical rule, with its DTSTART anchor. */
+            trigger?: components["schemas"]["AutomationTrigger"];
+            /** @description The canonical rule, with its DTSTART anchor; empty when trigger is call. */
             rrule: string;
-            /** @description The IANA timezone the rule runs in. */
+            /** @description The IANA timezone the rule runs in, and its runs' sessions are named in. */
             timezone: string;
+            /** @description Where a POST runs it (callAutomation), when trigger is call; only for a caller who may edit it (canEdit). Anyone holding it can ask for runs, so treat it as a secret. */
+            hookUrl?: string;
+            /** @description Whether calls must carry a signature (the secret itself is never returned). */
+            hookSecretSet?: boolean;
+            /** @description The request header that carries the signature, such as Sentry-Hook-Signature. */
+            hookSignatureHeader?: string;
+            /** @description Lines a call must all match to run, such as body.action=opened, body.level=fatal,error (any of), headers.X-Event!=ping (not), or body.issue (present). */
+            hookFilters?: string[];
+            /** @description Placeholders whose values identify a delivery, such as {{headers.X-GitHub-Delivery}}: a repeat within 7 days is answered duplicate unless its earlier run failed. */
+            hookDedupeKey?: string;
             enabled: boolean;
             /**
              * Format: date-time
-             * @description Absent while disabled.
+             * @description Absent while disabled or when the trigger is call.
              */
             nextRunAt?: string;
             maxRuntimeMinutes: number;
-            /** @description Whether a run's session is deleted when the run finishes. Off, the session stays (paused while idle) and the next run continues in it. */
+            /** @description Whether to delete a run's session when it finishes. When false, the session remains and pauses while idle. Only scheduled automations can continue in it. Each call starts a new session. */
             deleteSessionOnComplete: boolean;
-            /** @description The branch its runs work on. */
+            /** @description The shared branch for a scheduled automation. For a called automation this is the base name for each run's unique branch. */
             branch: string;
-            /** @description Whose credential its scheduled runs use: whoever last changed what it does or when, or turned it on. */
+            /** @description Whose credential its scheduled or called runs use: whoever last changed what it does or when, or turned it on. */
             runAs: {
                 /** Format: uuid */
                 userId: string;
@@ -5493,8 +5793,15 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description Exactly one of rrule and cron. Occurrences must be at least an hour apart. */
+        /** @description Exactly one of rrule and cron, with occurrences at least an hour apart; or trigger call with neither, which runs on each call to its hookUrl (offered when offering.features lists automations.call). A called automation's prompt is at most 64 KiB once filled. */
         CreateAutomationInput: {
+            /** @description schedule when omitted. */
+            trigger?: components["schemas"]["AutomationTrigger"];
+            /** @description Signing secret for HMAC-SHA256 of the body; set together with hookSignatureHeader, and "" with "" removes both. */
+            hookSecret?: string;
+            hookSignatureHeader?: string;
+            hookFilters?: string[];
+            hookDedupeKey?: string;
             /** Format: uuid */
             projectId: string;
             displayName: string;
@@ -5520,8 +5827,13 @@ export interface components {
             /** @default true */
             enabled: boolean;
         };
-        /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. */
+        /** @description Fields to change. rrule or cron replaces the schedule; timezone alone moves the saved rule into the new zone. The trigger does not change: a called automation takes no rrule or cron, and the hook fields only apply to one (422 validation_error otherwise). */
         UpdateAutomationInput: {
+            /** @description Signing secret for HMAC-SHA256 of the body; set together with hookSignatureHeader, and "" with "" removes both. */
+            hookSecret?: string;
+            hookSignatureHeader?: string;
+            hookFilters?: string[];
+            hookDedupeKey?: string;
             displayName?: string;
             /** @description At most 32768 bytes of UTF-8; maxLength counts characters, so a prompt with non-ASCII text can be refused (422 validation_error) under 32768 characters. */
             prompt?: string;
@@ -6982,6 +7294,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -7037,6 +7353,8 @@ export interface components {
                 userId: string;
                 name: string;
             };
+            /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
+            ownerName?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;
@@ -7772,13 +8090,17 @@ export interface components {
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
             terminateOnPrMerge?: boolean;
         };
         /** @enum {string} */
-        CloudReviewerHarness: "claude-code" | "codex" | "cursor";
+        CloudReviewerHarness: "claude-code" | "codex" | "cursor" | "agy";
         HarnessStatus: {
             harness: components["schemas"]["CloudReviewerHarness"];
             /** @enum {string} */
@@ -7987,6 +8309,14 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
@@ -9036,7 +9366,7 @@ export interface components {
             models: components["schemas"]["CustomListedModel"][];
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
-            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai unless capabilities.responses is false. Never cursor. */
             harnesses: components["schemas"]["CloudAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
@@ -9045,7 +9375,7 @@ export interface components {
             updatedAt: string;
         };
         CustomModelCapabilities: {
-            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: false takes codex out of harnesses, and null or true leaves it in. */
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
@@ -9254,6 +9584,7 @@ export interface components {
         ArtifactShareThreadId: string;
         AgentAccountId: string;
         CustomModelConnectionId: string;
+        ServiceKeyId: string;
         AutomationId: string;
         CueId: string;
         ReviewRunId: string;
@@ -9460,6 +9791,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -11036,6 +11404,82 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBrowserSigninsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved browser sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteBrowserSignins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getProjectIntakeStatus: {
         parameters: {
             query?: never;
@@ -11834,6 +12278,106 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AutomationSubscription"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listServiceKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's service keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceKeyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceKeyInput"];
+            };
+        };
+        responses: {
+            /** @description The new key and its secret, shown once. */
+            201: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceKey"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeServiceKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setServiceKeyComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceKeyComputersInput"];
+            };
+        };
+        responses: {
+            /** @description The computer selection is saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -16283,6 +16827,45 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    callAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": unknown;
+                "application/x-www-form-urlencoded": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The call was ignored or was a duplicate; no run was queued. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCallResult"];
+                };
+            };
+            /** @description A run was queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationCallResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getPublicFreeCloud: {
         parameters: {
             query?: never;
@@ -16301,6 +16884,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's plans. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPlans"];
                 };
             };
             default: components["responses"]["Error"];
@@ -16871,6 +17477,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRemoteHostBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The key the bot uses, the owner of its sessions on the machine. */
+                keyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the bot may. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostBot"];
+                };
             };
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */

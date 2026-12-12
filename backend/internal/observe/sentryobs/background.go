@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 
@@ -27,6 +28,8 @@ var backgroundComponents = map[string]struct{}{
 	"scm":             {},
 	"systeminstall":   {},
 	"trackerintake":   {},
+	"chat_host":       {},
+	"mcp":             {},
 }
 
 var backgroundOperationLabels = map[string]string{
@@ -45,6 +48,8 @@ var backgroundOperationLabels = map[string]string{
 	"scm_persist":          "SCM observer write failed",
 	"agent_install":        "Agent install job failed",
 	"tracker_spawn":        "Tracker auto-spawn failed",
+	"helper_exit":          "Helper process exited with an error",
+	"helper_panic":         "Helper process panicked",
 }
 
 // safeAgentID matches AO's fixed harness identifiers (claude-code, codex,

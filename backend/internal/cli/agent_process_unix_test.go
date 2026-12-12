@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -41,7 +42,7 @@ func TestAgentProcessSuperviseReportsExitAndPreservesOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := setActivityAPIRequest{State: "exited", Event: tc.event, LaunchID: "launch-3"}
-			if req != want {
+			if !reflect.DeepEqual(req, want) {
 				t.Fatalf("exit report = %+v, want %+v", req, want)
 			}
 		})

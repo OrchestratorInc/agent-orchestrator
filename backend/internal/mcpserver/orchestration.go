@@ -426,6 +426,75 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	return sessionSummary(response.Session), nil
 }
 
+func callSessionRestore(ctx context.Context, s *server, args map[string]any) (any, error) {
+	id := stringArg(args, "sessionId")
+	var current struct {
+		Session struct {
+			IsTerminated   bool   `json:"isTerminated"`
+			ProvisionState string `json:"provisionState"`
+			Activity       struct {
+				State string `json:"state"`
+			} `json:"activity"`
+		} `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
+		return nil, err
+	}
+	sess := current.Session
+	route, mode := "/restore", "restoreMode"
+	if !sess.IsTerminated && (sess.Activity.State == "exited" || sess.ProvisionState == "failed") {
+		route, mode = "/resume-agent", "resumeMode"
+	}
+	var res map[string]any
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(id, route), map[string]any{}, &res); err != nil {
+		return nil, err
+	}
+	if session, _ := res["session"].(map[string]any); session != nil && session["provisionState"] == "provisioning" {
+		settled, err := s.awaitSessionStart(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		res["session"] = settled
+	}
+	out := keep(res, "ok", "sessionId")
+	if value, ok := res[mode]; ok {
+		out["restoreMode"] = value
+	}
+	if session, ok := res["session"].(map[string]any); ok {
+		out["session"] = sessionSummary(session)
+	}
+	return out, nil
+}
+
+func (s *server) awaitSessionStart(ctx context.Context, id string) (map[string]any, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(waitPollInterval):
+		}
+		var current struct {
+			Session map[string]any `json:"session"`
+		}
+		if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &current); err != nil {
+			return nil, fmt.Errorf("session %s: wait for start: %w", id, err)
+		}
+		session := current.Session
+		switch {
+		case session["isTerminated"] == true:
+			return nil, fmt.Errorf("session %s was archived before it started", id)
+		case session["provisionState"] == "failed":
+			reason, _ := session["provisionError"].(string)
+			if reason = strings.TrimSpace(reason); reason == "" {
+				reason = "unknown error"
+			}
+			return nil, fmt.Errorf("session %s failed to start: %s", id, reason)
+		case session["provisionState"] != "provisioning":
+			return session, nil
+		}
+	}
+}
+
 func callSessionFork(ctx context.Context, s *server, args map[string]any) (any, error) {
 	id := stringArg(args, "requestId")
 	if id == "" {

@@ -44,6 +44,12 @@ export type SessionInterfaceTransition = {
 	/** Set when the transition moves the session to another subscription account. */
 	sourceAccountId?: string;
 	targetAccountId?: string;
+	/** Set (by Cloud) when the transition switches the session's agent; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	phase:
 		| "requested"
 		| "preflighting"

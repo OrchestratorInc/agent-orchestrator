@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,7 +237,7 @@ func assertActivityRequest(t *testing.T, got, want setActivityAPIRequest) {
 		t.Fatal("hook omitted the agent that sent it")
 	}
 	got.Harness = ""
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
@@ -1644,7 +1645,7 @@ func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
 	}
 	req.ObservedAt = time.Time{}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
+	if !reflect.DeepEqual(req, want) {
 		t.Errorf("body = %+v, want %+v", req, want)
 	}
 }
@@ -2269,17 +2270,28 @@ func TestHooks_OpenHandsSessionStartAndStopEmitNoOutput(t *testing.T) {
 }
 
 func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
-	for _, event := range []string{"pre-invocation", "post-tool-use", "stop"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		event   string
+		payload string
+		state   string
+	}{
+		{"pre-invocation", "pre-invocation", `{"conversationId":"agy-native-1"}`, "active"},
+		{"post-tool-use", "post-tool-use", `{"conversationId":"agy-native-1"}`, "active"},
+		{"legacy stop", "stop", `{"conversationId":"agy-native-1"}`, "idle"},
+		{"fully idle stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":true}`, "idle"},
+		{"busy stop", "stop", `{"conversationId":"agy-native-1","fullyIdle":false}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-7")
 			cfg := setConfigEnv(t)
 			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
 
 			out, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"conversationId":"agy-native-1"}`),
+				In:           strings.NewReader(tc.payload),
 				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "agy", event)
+			}, "hooks", "agy", tc.event)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -2290,9 +2302,20 @@ func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
 			if len(response) != 0 {
 				t.Fatalf("hook output = %s, want empty JSON object", out)
 			}
+			if tc.state == "" {
+				if capture.hits != 0 {
+					t.Fatalf("daemon calls = %d, want 0: %s", capture.hits, capture.body)
+				}
+				return
+			}
 			if capture.hits != 1 {
 				t.Fatalf("daemon calls = %d, want 1", capture.hits)
 			}
+			var req setActivityAPIRequest
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+			}
+			assertActivityRequest(t, req, setActivityAPIRequest{State: tc.state, Event: tc.event, AgentSessionID: "agy-native-1"})
 		})
 	}
 

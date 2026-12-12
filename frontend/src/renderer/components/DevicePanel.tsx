@@ -424,7 +424,7 @@ function DevicePage({
 function DeviceIntro({ action, error }: { action: ReactNode; error?: string }) {
 	const { t } = useTranslation();
 	return (
-		<DevicePage center description={t("device.introBody")} icon={<Smartphone className="size-8" />} title={t("device.introTitle")}>
+		<DevicePage center description={t("device.introBody")} icon={<Smartphone className="size-icon-display" />} title={t("device.introTitle")}>
 			<div className="flex flex-col items-center gap-3">
 				{error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]" role="alert">{error}</p> : null}
 				{action}
@@ -474,7 +474,7 @@ function PlatformChooser({ onChoose, platforms }: { onChoose: (platform: DeviceP
 							key={platform.platform}
 							onClick={() => onChoose(platform)}
 						>
-							{StateIcon ? <StateIcon aria-hidden="true" className={cn("absolute top-3 right-3 size-icon-base", tone)} /> : null}
+							{StateIcon ? <StateIcon aria-hidden="true" className={cn("absolute top-3 right-3 size-icon-md", tone)} /> : null}
 							<Logo aria-hidden="true" className="size-10 text-muted-foreground transition-colors duration-fast group-hover:text-foreground" />
 							<span className="min-w-0">
 								<span className="block text-subtitle font-medium text-foreground">{t(name)}</span>
@@ -931,7 +931,7 @@ function DeviceScreen({
 				<DeviceFrame kind={deviceFrameKind(platform, device.name, screenAspect)} screenAspect={screenAspect}>
 					<canvas
 						aria-label={t("device.screenAlt", { name: device.name })}
-						className={cn("block size-full cursor-pointer touch-none select-none", (!hasFrame || !device.booted) && "invisible")}
+						className={cn("block size-full touch-none select-none", (!hasFrame || !device.booted) && "invisible")}
 						role="img"
 						onPointerCancel={(event) => {
 							if (!pointerDown.current) return;

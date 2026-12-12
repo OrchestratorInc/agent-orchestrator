@@ -2,6 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
 import { UnreachableError } from "../connectionError";
+import { MachineUnreachableError } from "../machineConnection";
 import type { ChatImage } from "./types";
 
 const { request, storage, stored, ApiError } = vi.hoisted(() => {
@@ -24,7 +25,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
 import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -124,12 +125,13 @@ it("saves that an image message's files are on the machine, and says a dropped c
 	vi.useFakeTimers();
 	let failed: unknown;
 	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
-	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS + 10_000); });
 	expect(failed).toMatchObject({ deliveryUncertain: true });
 	expect(JSON.parse(stored.get(key)!)).toMatchObject({ hasAttachments: true, attachmentsStaged: true });
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
-	// Sent again by itself while the connection stayed gone, then given up on.
-	expect(posts("/messages")).toHaveLength(LOST_SEND_RESEND_DELAYS_MS.length + 1);
+	// Sent again by itself while the connection stayed gone (at 0, 1, 4, 10, then
+	// every 10 s up to the window's end at 60 s), then given up on.
+	expect(posts("/messages")).toHaveLength(9);
 });
 
 /** Each POST /messages answered in turn: a thrown error, or accepted. */
@@ -301,4 +303,278 @@ it("keeps a send reserved as the chat was left, to retry, instead of sending it"
 	expect(posts("/messages")).toEqual([]);
 	expect(stored.has(key)).toBe(true);
 	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
+});
+
+/** Whether the board still hears the machine, for a caller that shows its status. */
+let boardHearsMachine = false;
+/** The session chat: it shows the machine's status line, so unanswered reads stay quiet. */
+function QuietHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { quietUnanswered: { machineAnswering: boardHearsMachine } });
+	return null;
+}
+/** The reviewer chat: its only outage signal is the error. */
+function ReviewerHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { reviewId: "review-1" });
+	return null;
+}
+
+/** A shown conversation whose machine then stops answering, or answers each read with `readFailure`. */
+async function mountThenLoseMachine(readFailure: Error = new UnreachableError("offline"), Shown: () => null = QuietHarness) {
+	boardHearsMachine = false;
+	await act(async () => { renderer = create(<Shown />); });
+	expect(conversation.snapshot).toBeTruthy();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		throw readFailure;
+	});
+}
+
+it("keeps the conversation quiet when a read fails because the machine did not answer while a dropped send waits to go again", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] / 2); });
+	// The turn's events ask for a read inside the outage.
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+it("keeps a shown conversation quiet when a read fails because the machine did not answer", async () => {
+	await mountThenLoseMachine();
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// No banner, and no event may follow (an agent's last reply): the quiet read
+// must not leave the transcript behind with nothing that reads again.
+it("reads a shown conversation again on its own after a quiet failure, until one lands", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
+	await act(async () => { await conversation.refresh(); });
+	const afterFailure = reads();
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
+	expect(reads()).toBe(afterFailure + 1);
+	expect(conversation.error).toBeUndefined();
+});
+
+// The reviewer chat has no machine status line: the error is all it shows.
+it("still reports a read the machine did not answer on a screen that does not show the machine's status", async () => {
+	await mountThenLoseMachine(new UnreachableError("offline"), ReviewerHarness);
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// A page that times out every time (a large one over a slow tunnel) while the
+// board polls fine: no status line shows, so the chat must say it is stuck.
+it("reports reads that keep going unanswered while the board still hears the machine, and keeps reading", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	for (let failed = 1; failed < QUIET_READ_FAILURES_BEFORE_ERROR; failed++) {
+		expect(conversation.error).toBeUndefined();
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	}
+	expect(conversation.error).toBeTruthy();
+	// It still reads by itself, and a read that lands clears the error.
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Reads made through an outage the board saw are not this chat's problem: once
+// the machine is back, one stray timeout must not raise the error.
+it("counts only reads made while the board hears the machine toward reporting the error", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * QUIET_READ_FAILURES_BEFORE_ERROR); });
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Once the board loses the machine too, its status line says so: the error the
+// chat raised for reads it could not explain is no longer the chat's to show.
+it("clears the error it raised for unanswered reads once the board loses the machine too", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR - 1)); });
+	expect(conversation.error).toBeTruthy();
+	const readsBefore = request.mock.calls.length;
+	boardHearsMachine = false;
+	await act(async () => renderer!.update(<QuietHarness />));
+	// At the change itself, not at the next read up to QUIET_READ_RETRY_MS later.
+	expect(request.mock.calls.length).toBe(readsBefore);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// With nothing shown the error drives the full-screen offline states: the
+// board losing the machine must not clear it.
+it("keeps a first load the machine did not answer marked when the board loses the machine", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	let answering = true;
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown-quiet", { quietUnanswered: { machineAnswering: answering } }); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	answering = false;
+	await act(async () => renderer!.update(<Fresh />));
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR + 2)); });
+	expect(conversation.error).toBeUndefined();
+});
+
+it("still says so when the machine answered a read with an error", async () => {
+	await mountThenLoseMachine(new ApiError(500, "boom", "INTERNAL"));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+});
+
+it("still reports a first load the machine did not answer: the offline states and the reconnect retry need it", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	// A conversation never shown on this phone: nothing cached to show instead.
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.snapshot).toBeUndefined();
+	expect(conversation.error).toBeTruthy();
+	// The screen says the machine is not answering, not that the chat failed.
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("marks a first load the machine answered with an error as a load failure", async () => {
+	request.mockImplementation(async () => { throw new ApiError(500, "boom", "INTERNAL"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "answered-error"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// The screen reads an unanswered first load again on its own: a chat found
+// gone must stop that.
+it("stops marking a first load unanswered once the machine says the chat is gone", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "gone-later"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	request.mockImplementation(async () => { throw new ApiError(404, "gone", "SESSION_NOT_FOUND"); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.unavailable).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+/**
+ * A send whose answer is lost as the machine goes away for `outageMs`: every
+ * POST in that time reaches nothing, and with `knownDown` the app has dropped
+ * the route, so each reconnect race fails until the machine is back.
+ */
+async function sendThroughOutage(outageMs: number, knownDown: boolean) {
+	const wait = vi.fn(async () => {
+		if (Date.now() - startedAt < outageMs) throw new MachineUnreachableError("Studio Mac");
+		return config;
+	});
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < outageMs) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	if (knownDown) await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	return { outcome, wait };
+}
+
+it("keeps sending a lost message through a 30 s outage, under the same id", async () => {
+	const { outcome } = await sendThroughOutage(30_000, false);
+	await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps waiting while the machine is known down instead of failing on the first reconnect that finds nothing", async () => {
+	const { outcome, wait } = await sendThroughOutage(30_000, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+	expect(wait).toHaveBeenCalled();
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
+	expect(outcome.failed).toBeUndefined();
+	expect(conversation.pendingSends).toEqual([]);
+	expect(new Set(posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId))).toEqual(new Set([outcome.id]));
+});
+
+it("says the connection dropped once a known-down machine stays away past the window", async () => {
+	const { outcome } = await sendThroughOutage(Infinity, true);
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS - 5_000); });
+	expect(outcome.failed).toBeUndefined();
+	await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("does not send late when the wait for a route ends past the window", async () => {
+	const backAt = LOST_SEND_RESEND_WINDOW_MS + 15_000;
+	// The route wait started inside the window answers only once the machine is back.
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { setTimeout(() => resolve(config), Math.max(0, startedAt + backAt - Date.now())); }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	vi.useFakeTimers();
+	const startedAt = Date.now();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			if (Date.now() - startedAt < backAt) throw new UnreachableError("offline");
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	const triedInWindow = posts("/messages").length;
+	await act(async () => { await vi.advanceTimersByTimeAsync(backAt + 5_000); });
+	expect(posts("/messages")).toHaveLength(triedInWindow);
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+});
+
+it("still fails at once when the reconnect finds an incompatible machine", async () => {
+	const wait = vi.fn(async (): Promise<ServerConfig> => { throw Object.assign(new Error("Update Orchestrator on this machine."), { code: "HOST_INCOMPATIBLE" }); });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Are you there?").catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] + 100); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(wait).toHaveBeenCalledTimes(1);
 });

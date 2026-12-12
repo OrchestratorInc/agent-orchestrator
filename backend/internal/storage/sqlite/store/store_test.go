@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -125,6 +126,13 @@ func TestClientRequestSessionBindsOneWorkerAndPreparedPromotionCannotStealKey(t 
 	if err != nil || !found || still.ID != ids[0] {
 		t.Fatalf("binding after rejected promotion = %+v, found=%v, err=%v", still, found, err)
 	}
+}
+
+func TestSessionStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	_, _, err := s.CreateClientRequestSession(context.Background(), sampleRecord("mer"))
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
 }
 
 func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
@@ -2910,5 +2918,33 @@ func TestReviewThreadSideRoundTrips(t *testing.T) {
 	}
 	if got := write(""); got != "" {
 		t.Errorf("side after the next write = %q, want none", got)
+	}
+}
+
+func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
+
+func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "own")
+	r, _ := s.CreateSession(ctx, sampleRecord("own"))
+	if ok, err := s.SetSessionOwner(ctx, r.ID, "key-1", "Grok Bot", r.UpdatedAt); err != nil || !ok {
+		t.Fatalf("owner on a session: ok=%v err=%v", ok, err)
+	}
+	if got, _, _ := s.GetSession(ctx, r.ID); got.OwnerID != "key-1" || got.OwnerName != "Grok Bot" {
+		t.Fatalf("owner = %q %q", got.OwnerID, got.OwnerName)
+	}
+	preparation := sampleRecord("own")
+	preparation.IsTaskPreparation = true
+	p, err := s.CreateSession(ctx, preparation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.SetSessionOwner(ctx, p.ID, "key-1", "Grok Bot", p.UpdatedAt); err != nil || ok {
+		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
 	}
 }

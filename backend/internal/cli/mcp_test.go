@@ -43,7 +43,7 @@ func TestMCPCommandServesTheTools(t *testing.T) {
 	stdout := send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	_ = inW.Close()
 	go func() { _, _ = io.Copy(io.Discard, outR) }()
-	if err := <-done; err != nil || errOut.Len() != 0 || !strings.Contains(stdout, `"html_render"`) {
+	if err := <-done; err != nil || errOut.Len() != 0 || !strings.Contains(stdout, `"session_list"`) {
 		t.Fatalf("ao mcp: err=%v stderr=%s stdout=%s", err, errOut.String(), stdout)
 	}
 }

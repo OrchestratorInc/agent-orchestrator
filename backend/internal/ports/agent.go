@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -56,6 +57,12 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // a stored login whose access token expired while a refresh token remains.
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
+
+// ErrAgentModelDiscoveryNoListing marks a provider that answered but offers no
+// model listing: a gateway that serves requests without a models endpoint
+// (HTTP 404 or 405), or one that lists none. A model the user configured for
+// that provider is then the only model it is known to serve.
+var ErrAgentModelDiscoveryNoListing = errors.New("agent: provider does not list its models")
 
 // ErrAgentModelConfigurationMissing marks a discovery that found no model
 // configuration for an agent that reads its models from config files. It is

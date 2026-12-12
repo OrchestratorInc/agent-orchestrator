@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -294,6 +295,9 @@ type sessionLifecycle interface {
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
+	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
+	RefreshClaudeInChrome(ctx context.Context)
+	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
@@ -472,6 +476,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Sessions:   store,
 		PRs:        store,
 		Projects:   store,
+		RuleFiles:  gitWS,
 		Launcher: reviewcore.NewLauncher(reviewers, runtime, cfg.DataDir,
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
@@ -811,10 +816,10 @@ var _ sessionmanager.ChatLauncher = chatLauncher{}
 // forward compiles but silently turns the feature off.
 var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
+var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
-	RunPromptSuggestionTask(context.Context, domain.SessionID, string, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
@@ -912,10 +917,6 @@ func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.Agen
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt)
 }
 
-func (c chatLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turnID string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	return c.svc.RunPromptSuggestionTask(ctx, id, turnID, harness, cfg, prompt)
-}
-
 func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error) {
 	return c.svc.StartChatTurn(ctx, id, text)
 }
@@ -959,6 +960,10 @@ func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.Se
 
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChatForUpdate(ctx, id)
+}
+
+func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForLaunchChange(ctx, id)
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
@@ -1024,6 +1029,23 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
+}
+
+// createdPRClaimer hands the pull requests an agent just opened to the session
+// service, which claims them in the background. The chat service starts before
+// the session service exists, so it holds this late-bound handle; a report that
+// arrives before Bind is dropped, leaving the PR to branch attribution and the
+// agent's own claim.
+type createdPRClaimer struct {
+	sessions atomic.Pointer[sessionsvc.Service]
+}
+
+func (c *createdPRClaimer) Bind(svc *sessionsvc.Service) { c.sessions.Store(svc) }
+
+func (c *createdPRClaimer) ClaimCreatedPRs(id domain.SessionID, urls []string) {
+	if svc := c.sessions.Load(); svc != nil {
+		svc.ClaimCreatedPRs(id, urls)
+	}
 }
 
 // reviewPRRefresher lets a review trigger fetch a worker's PR fresh from the

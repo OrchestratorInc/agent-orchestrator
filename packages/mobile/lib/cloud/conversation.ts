@@ -15,6 +15,7 @@ import type {
 } from "../chat/types";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
+import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -466,6 +467,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				activityKind: "system", status, summary: status === "completed" ? "Setup passed" : payload.status === "timed_out" ? "Setup timed out" : "Setup failed",
 				detail: { event: "workspace.setup", output: str(payload.output) }, createdAt: event.createdAt,
 			});
+			continue;
+		}
+		if (event.type === "chat.agent_switched") {
+			// The session's agent changed: the "Switched" line, above a message held for the new agent.
+			const activity = agentSwitchedActivity(payload, event.sequence, event.createdAt);
+			if (activity) placeAgentSwitched(items, activity, (id) => turns.get(id)?.state === "queued");
 			continue;
 		}
 

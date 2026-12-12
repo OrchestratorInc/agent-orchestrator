@@ -56,7 +56,7 @@ SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
-  AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
+  AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
 ORDER BY next_run_at, id
 LIMIT ?;
 

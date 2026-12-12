@@ -14,13 +14,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -60,7 +60,7 @@ var ErrChanged = errors.New("nativetransfer: a source file changed during export
 
 func (m Manifest) validate() error {
 	if m.Version != formatVersion {
-		return fmt.Errorf("nativetransfer: unsupported archive version %d", m.Version)
+		return errors.Errorf("nativetransfer: unsupported archive version %d", m.Version)
 	}
 	if !filepath.IsAbs(m.SourceCwd) || !filepath.IsAbs(m.SourceProjectDir) {
 		return errors.New("nativetransfer: manifest source paths must be absolute")
@@ -72,16 +72,16 @@ func (m Manifest) validate() error {
 			return err
 		}
 		if seen[f.Path] {
-			return fmt.Errorf("nativetransfer: duplicate file %q", f.Path)
+			return errors.Errorf("nativetransfer: duplicate file %q", f.Path)
 		}
 		seen[f.Path] = true
 		if f.Size < 0 || len(f.SHA256) != sha256.Size*2 {
-			return fmt.Errorf("nativetransfer: invalid size or checksum for %q", f.Path)
+			return errors.Errorf("nativetransfer: invalid size or checksum for %q", f.Path)
 		}
 		total += f.Size
 	}
 	if total > MaxArchiveBytes {
-		return fmt.Errorf("nativetransfer: archive holds %d bytes, over the %d byte limit", total, MaxArchiveBytes)
+		return errors.Errorf("nativetransfer: archive holds %d bytes, over the %d byte limit", total, MaxArchiveBytes)
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ func (m Manifest) validate() error {
 // validRelPath accepts a clean, relative, slash-separated path that stays inside its root.
 func validRelPath(p string) error {
 	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
-		return fmt.Errorf("nativetransfer: unsafe archive path %q", p)
+		return errors.Errorf("nativetransfer: unsafe archive path %q", p)
 	}
 	return nil
 }
@@ -163,13 +163,13 @@ func writeArchiveFile(tw *tar.Writer, name string, f File) error {
 func readManifest(r io.Reader) (Manifest, *tar.Reader, func() error, error) {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return Manifest{}, nil, nil, fmt.Errorf("nativetransfer: open archive: %w", err)
+		return Manifest{}, nil, nil, errors.Errorf("nativetransfer: open archive: %w", err)
 	}
 	tr := tar.NewReader(gz)
 	hdr, err := tr.Next()
 	if err != nil {
 		_ = gz.Close()
-		return Manifest{}, nil, nil, fmt.Errorf("nativetransfer: read archive: %w", err)
+		return Manifest{}, nil, nil, errors.Errorf("nativetransfer: read archive: %w", err)
 	}
 	if hdr.Name != manifestName || hdr.Size > maxManifestSize {
 		_ = gz.Close()
@@ -178,7 +178,7 @@ func readManifest(r io.Reader) (Manifest, *tar.Reader, func() error, error) {
 	var m Manifest
 	if err := json.NewDecoder(io.LimitReader(tr, maxManifestSize)).Decode(&m); err != nil {
 		_ = gz.Close()
-		return Manifest{}, nil, nil, fmt.Errorf("nativetransfer: decode manifest: %w", err)
+		return Manifest{}, nil, nil, errors.Errorf("nativetransfer: decode manifest: %w", err)
 	}
 	if err := m.validate(); err != nil {
 		_ = gz.Close()

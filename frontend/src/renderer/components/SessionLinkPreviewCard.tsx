@@ -199,7 +199,8 @@ export function SessionLinkPreviewCard({
 				sideOffset={6}
 				side={side}
 				align={align}
-				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
+				data-pointer-control={onOpen ? "" : undefined}
+				className={cn(SESSION_CARD_CLASS, onOpen && "transition-colors hover:bg-accent")}
 				onClick={onOpen ? () => {
 					dismiss();
 					onOpen();

@@ -12,6 +12,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
+import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
@@ -625,6 +626,23 @@ describe("ChatWorkspace subagents", () => {
 
 		unmount();
 		tabBody.remove();
+	});
+
+	it("keeps a subagent's logo on the harness that launched it after the session switches harness", () => {
+		const switched: ConversationActivity = {
+			kind: "activity", id: "switch", sequence: 30, revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: "Switched provider from claude-code to opencode",
+			detail: { event: "provider_switch", sourceHarness: "claude-code", targetHarness: "opencode" },
+			createdAt: at(30),
+		};
+		render(<ChatWorkspace snapshot={{ ...snapshot("completed", [switched]), harness: "opencode" }} />);
+
+		fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+		openTeam();
+		const logo = screen.getByRole("button", { name: /Audit: info pages/ }).querySelector("img");
+		expect(logo).toHaveAttribute("src", claudeCodeLogo);
 	});
 
 	it("does not offer the panel when the chat has no subagents", () => {

@@ -7,7 +7,7 @@
  * subagent takes its instructions from the parent agent, not from the reader.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Plus } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -24,8 +24,12 @@ import {
 } from "./SubagentTeam";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
-import { readSubagent, type Subagent, type SubagentRef } from "./subagent-team";
-import type { ChatModel, TurnSettings } from "../../types/conversation";
+import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
+import { useConversation } from "../../hooks/useConversation";
+import { ChatHostId } from "./ChatTimelineItems";
+import { ChatLinkSessionScope } from "./ChatMarkdown";
+import { ChatImageSessionScope } from "./chat-image-source";
+import { hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
 /** A section lists this many children, newest first; the rest fold behind Show more. */
@@ -191,7 +195,7 @@ function SubagentGroup({
 								className="flex min-h-8 w-full min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-sm text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover"
 								onClick={() => setExpanded((current) => !current)}
 							>
-								<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-180")} />
+								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0", expanded && "rotate-180")} />
 								{expanded
 									? t("shell.showLessAgents")
 									: t("shell.showMoreAgents", { count: agents.length - ROWS_COLLAPSED })}
@@ -226,15 +230,15 @@ function SubagentListRow({
 			className="group/agent flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-sm transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover"
 			onClick={onClick}
 		>
-			<SubagentAvatar harness={harness} state={agent.state} centered />
-			<span className="min-w-0 truncate text-foreground/90">{agent.title}</span>
+			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
+			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
 			<span className="flex flex-1 items-center justify-end gap-2">
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight
 					aria-hidden="true"
-					className="size-3 shrink-0 text-muted-foreground/40 group-hover/agent:text-muted-foreground"
+					className="size-icon-xs shrink-0 text-passive group-hover/agent:text-muted-foreground"
 				/>
 			</span>
 		</Pressable>
@@ -263,6 +267,16 @@ function SubagentConversation({
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	const { t } = useTranslation();
+	const childSession = launchedSession(agent.launch);
+	const child = useConversation(childSession, useContext(ChatHostId));
+	const childSnapshot = child.snapshot;
+	const childItems = useMemo(() => {
+		if (!childSnapshot) return undefined;
+		const dropped = new Set([...hiddenTimelineTurnIds(childSnapshot), ...childSnapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
+		return childSnapshot.items.filter((item) => !item.turnId || !dropped.has(item.turnId) || (item.kind === "activity" && item.activityKind === "ao_action"));
+	}, [childSnapshot]);
+	const { hasOlder, isLoadingOlder, loadOlder } = child;
+	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems, !hasOlder) : agent), [agent, childItems, childSession, hasOlder]);
 	const elapsed = elapsedLabel(agent, now);
 	const backLabel = t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
@@ -282,12 +296,12 @@ function SubagentConversation({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button ref={backButton} type="button" variant="ghost" size="icon-sm" aria-label={backLabel} onClick={onBack}>
-							<ArrowLeft aria-hidden="true" className="size-3.5" />
+							<ArrowLeft aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent>{backLabel}</TooltipContent>
 				</Tooltip>
-				<SubagentAvatar harness={harness} state={agent.state} />
+				<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
 					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
 						{agent.title}
@@ -295,16 +309,30 @@ function SubagentConversation({
 					<SubagentTypeLabel agent={agent} />
 				</span>
 				<StateGlyph state={agent.state} />
-				{elapsed ? <span className="text-caption tabular-nums text-muted-foreground/70">{elapsed}</span> : null}
+				{elapsed ? <span className="text-caption tabular-nums text-passive">{elapsed}</span> : null}
 			</div>
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
-				<SubagentTranscript
-					agent={agent}
-					disclosureKey={`subagent-panel:${agent.launch.id}`}
-					disclosureOverrides={disclosureOverrides}
-					onDisclosureChange={onDisclosureChange}
-				/>
+				{childSession && (child.unavailable || child.error) ? (
+					<p role="status" className="pb-3 text-caption text-passive">{child.unavailable?.message ?? child.error}</p>
+				) : null}
+				{childSession && hasOlder ? (
+					<div className="flex justify-center pb-3">
+						<Button type="button" size="sm" variant="quiet" disabled={isLoadingOlder} onClick={loadOlder}>
+							{t("sideChat.loadEarlierMessages")}
+						</Button>
+					</div>
+				) : null}
+				<ChatImageSessionScope sessionId={childSession}>
+					<ChatLinkSessionScope sessionId={childSession}>
+						<SubagentTranscript
+							agent={shown}
+							disclosureKey={`subagent-panel:${agent.launch.id}`}
+							disclosureOverrides={disclosureOverrides}
+							onDisclosureChange={onDisclosureChange}
+						/>
+					</ChatLinkSessionScope>
+				</ChatImageSessionScope>
 			</div>
 			{/* Where a chat has its composer, this one shows the side chat's composer switched
 			    off: why it takes no message, in place of "Message the agent…", over the same
@@ -328,7 +356,7 @@ function SubagentConversation({
 								aria-label={t("sideChat.attachAFile")}
 								className="shrink-0"
 							>
-								<Plus aria-hidden="true" className="size-3.5" />
+								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
 								models={composerModels}
@@ -339,7 +367,7 @@ function SubagentConversation({
 							/>
 						</div>
 						<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
-							<ArrowUp aria-hidden="true" className="size-3.5" />
+							<ArrowUp aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</div>
 				</div>

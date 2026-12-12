@@ -3,12 +3,12 @@ package artifactversions
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -46,7 +46,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 			// Being written right now: the turn starts with its last version.
 			manifest[f.Path] = latest[f.Path]
 		case err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled):
-			errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
+			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
 		}
 	}
 	// Under mu, so no blob is freed while its kept copy is made, and no kept
@@ -57,7 +57,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 		if err := keepBlob(dir, sum); err != nil {
 			delete(manifest, path)
 			if !errors.Is(err, fs.ErrNotExist) {
-				errs = append(errs, fmt.Errorf("keep %s: %w", path, err))
+				errs = append(errs, errors.Errorf("keep %s: %w", path, err))
 			}
 		}
 	}
@@ -68,7 +68,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 		}
 	}
 	if err := sessionartifacts.PruneTurnArtifacts(dir, MaxKeptTurns); err != nil {
-		errs = append(errs, fmt.Errorf("prune kept turns: %w", err))
+		errs = append(errs, errors.Errorf("prune kept turns: %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -78,7 +78,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 // safe.
 func keepBlob(dir, sum string) error {
 	if len(sum) < 2 {
-		return fmt.Errorf("bad content hash %q", sum)
+		return errors.Errorf("bad content hash %q", sum)
 	}
 	target := sessionartifacts.KeptBlobPath(dir, sum)
 	if _, err := os.Lstat(target); err == nil {

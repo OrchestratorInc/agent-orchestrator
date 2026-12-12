@@ -25,6 +25,7 @@ import { BotColorPicker } from "./BotColorPicker";
  * user was before a bot's page, for leaving a bot that is gone.
  */
 export function BotOnboarding() {
+	"use no memo";
 	useRememberPlaceBeforeBots();
 	const open = useBotOnboardingStore((state) => state.open);
 	const enabled = useBotsExperience();
@@ -78,7 +79,7 @@ function BotOnboardingDialog() {
 	};
 
 	return (
-		<DialogContent showCloseButton={false} className="max-w-[32rem] gap-4 rounded-[1.25rem] bg-popover px-4 pt-4 pb-4 text-popover-foreground">
+		<DialogContent showCloseButton={false} className="max-w-[32rem] gap-4 px-4 pt-4 pb-4">
 			<CloseButton floating aria-label={t("common.close")} onClick={closeBotOnboarding} />
 			<DialogHeader className="items-center text-center">
 				<DialogTitle className="text-lg">{t("bots.onboarding.identityTitle")}</DialogTitle>

@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -25,7 +24,7 @@ func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
 		case errors.Is(err, sql.ErrNoRows):
 			r.InterfaceMode = domain.ReviewerInterfaceTUI
 		default:
-			return fmt.Errorf("get review interface mode: %w", err)
+			return errors.Errorf("get review interface mode: %w", err)
 		}
 	}
 	return s.qw.UpsertReview(ctx, gen.UpsertReviewParams{
@@ -86,7 +85,7 @@ func (s *Store) GetReviewBySession(ctx context.Context, id domain.SessionID) (do
 		return domain.Review{}, false, nil
 	}
 	if err != nil {
-		return domain.Review{}, false, fmt.Errorf("get review by session %s: %w", id, err)
+		return domain.Review{}, false, errors.Errorf("get review by session %s: %w", id, err)
 	}
 	return reviewFromGetReviewBySessionRow(row), true, nil
 }
@@ -99,7 +98,7 @@ func (s *Store) GetReviewBySessionAndHarness(ctx context.Context, id domain.Sess
 		return domain.Review{}, false, nil
 	}
 	if err != nil {
-		return domain.Review{}, false, fmt.Errorf("get review by session %s harness %s: %w", id, harness, err)
+		return domain.Review{}, false, errors.Errorf("get review by session %s harness %s: %w", id, harness, err)
 	}
 	return reviewFromGetReviewBySessionAndHarnessRow(row), true, nil
 }
@@ -111,7 +110,7 @@ func (s *Store) GetReviewByID(ctx context.Context, id string) (domain.Review, bo
 		return domain.Review{}, false, nil
 	}
 	if err != nil {
-		return domain.Review{}, false, fmt.Errorf("get review %s: %w", id, err)
+		return domain.Review{}, false, errors.Errorf("get review %s: %w", id, err)
 	}
 	return reviewFromReview(row), true, nil
 }
@@ -121,7 +120,7 @@ func (s *Store) GetReviewByID(ctx context.Context, id string) (domain.Review, bo
 func (s *Store) ListReviewsBySession(ctx context.Context, id domain.SessionID) ([]domain.Review, error) {
 	rows, err := s.qr.ListReviewsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list reviews for session %s: %w", id, err)
+		return nil, errors.Errorf("list reviews for session %s: %w", id, err)
 	}
 	out := make([]domain.Review, 0, len(rows))
 	for _, row := range rows {
@@ -137,7 +136,7 @@ func (s *Store) ListReviewsBySession(ctx context.Context, id domain.SessionID) (
 func (s *Store) ListLiveReviewerHandles(ctx context.Context) ([]domain.ReviewerHandle, error) {
 	rows, err := s.qr.ListLiveReviewerHandles(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list live reviewer handles: %w", err)
+		return nil, errors.Errorf("list live reviewer handles: %w", err)
 	}
 	out := make([]domain.ReviewerHandle, 0, len(rows))
 	for _, row := range rows {
@@ -168,7 +167,7 @@ func (s *Store) RecordReviewChatControllerError(ctx context.Context, id, message
 func (s *Store) ListRecoverableChatReviews(ctx context.Context) ([]domain.Review, error) {
 	rows, err := s.qr.ListRecoverableChatReviews(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list recoverable reviewer chats: %w", err)
+		return nil, errors.Errorf("list recoverable reviewer chats: %w", err)
 	}
 	out := make([]domain.Review, 0, len(rows))
 	for _, row := range rows {
@@ -257,7 +256,7 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 		ReviewerModel:      r.ReviewerModel,
 	})
 	if isSQLiteUnique(err) {
-		return fmt.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
+		return errors.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
 	}
 	return err
 }
@@ -293,7 +292,7 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		FromStatuses:       fromJSON,
 	})
 	if err != nil {
-		return false, fmt.Errorf("transition review run %s to %s: %w", id, to, err)
+		return false, errors.Errorf("transition review run %s to %s: %w", id, to, err)
 	}
 	return n > 0, nil
 }
@@ -333,7 +332,7 @@ func (s *Store) TransitionReviewRunsBySession(ctx context.Context, sessionID dom
 	}
 	ids, err := s.qw.TransitionReviewRunsBySession(ctx, params)
 	if err != nil {
-		return nil, fmt.Errorf("transition review runs for session %s to %s: %w", sessionID, to, err)
+		return nil, errors.Errorf("transition review runs for session %s to %s: %w", sessionID, to, err)
 	}
 	return ids, nil
 }
@@ -369,7 +368,7 @@ func (s *Store) TransitionReviewRunsForOlderSHA(ctx context.Context, sessionID d
 		FromStatuses:       fromJSON,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("transition older review runs for session %s pr %s to %s: %w", sessionID, prURL, to, err)
+		return nil, errors.Errorf("transition older review runs for session %s pr %s to %s: %w", sessionID, prURL, to, err)
 	}
 	return ids, nil
 }
@@ -433,7 +432,7 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 
 func reviewRunStatusesJSON(statuses []domain.ReviewRunStatus) (string, error) {
 	if len(statuses) == 0 {
-		return "", fmt.Errorf("review run transition needs at least one from-state")
+		return "", errors.Errorf("review run transition needs at least one from-state")
 	}
 	encoded, err := json.Marshal(statuses)
 	if err != nil {
@@ -449,7 +448,7 @@ func (s *Store) GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, 
 		return domain.ReviewRun{}, false, nil
 	}
 	if err != nil {
-		return domain.ReviewRun{}, false, fmt.Errorf("get review run %s: %w", id, err)
+		return domain.ReviewRun{}, false, errors.Errorf("get review run %s: %w", id, err)
 	}
 	return reviewRunFromRow(row), true, nil
 }
@@ -464,7 +463,7 @@ func (s *Store) GetReviewRunBySessionPRAndSHA(ctx context.Context, id domain.Ses
 		return domain.ReviewRun{}, false, nil
 	}
 	if err != nil {
-		return domain.ReviewRun{}, false, fmt.Errorf("get review run for session %s pr %s sha %s: %w", id, prURL, targetSHA, err)
+		return domain.ReviewRun{}, false, errors.Errorf("get review run for session %s pr %s sha %s: %w", id, prURL, targetSHA, err)
 	}
 	return reviewRunFromRow(row), true, nil
 }
@@ -477,7 +476,7 @@ func (s *Store) GetReviewRunBySessionPRSHAAndHarness(ctx context.Context, id dom
 		return domain.ReviewRun{}, false, nil
 	}
 	if err != nil {
-		return domain.ReviewRun{}, false, fmt.Errorf("get review run for session %s pr %s sha %s harness %s: %w", id, prURL, targetSHA, harness, err)
+		return domain.ReviewRun{}, false, errors.Errorf("get review run for session %s pr %s sha %s harness %s: %w", id, prURL, targetSHA, harness, err)
 	}
 	return reviewRunFromRow(row), true, nil
 }
@@ -486,7 +485,7 @@ func (s *Store) GetReviewRunBySessionPRSHAAndHarness(ctx context.Context, id dom
 func (s *Store) ListReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListReviewRunsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list review runs for session %s: %w", id, err)
+		return nil, errors.Errorf("list review runs for session %s: %w", id, err)
 	}
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
@@ -500,7 +499,7 @@ func (s *Store) ListReviewRunsBySession(ctx context.Context, id domain.SessionID
 func (s *Store) ListActiveReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListActiveReviewRunsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list active review runs for session %s: %w", id, err)
+		return nil, errors.Errorf("list active review runs for session %s: %w", id, err)
 	}
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
@@ -514,7 +513,7 @@ func (s *Store) ListActiveReviewRunsBySession(ctx context.Context, id domain.Ses
 func (s *Store) ListActiveReviewRuns(ctx context.Context) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListActiveReviewRuns(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list active review runs: %w", err)
+		return nil, errors.Errorf("list active review runs: %w", err)
 	}
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
@@ -527,7 +526,7 @@ func (s *Store) ListActiveReviewRuns(ctx context.Context) ([]domain.ReviewRun, e
 func (s *Store) ListReviewRunsByBatch(ctx context.Context, id domain.SessionID, batchID string) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListReviewRunsByBatch(ctx, gen.ListReviewRunsByBatchParams{SessionID: id, BatchID: batchID})
 	if err != nil {
-		return nil, fmt.Errorf("list review runs for session %s batch %s: %w", id, batchID, err)
+		return nil, errors.Errorf("list review runs for session %s batch %s: %w", id, batchID, err)
 	}
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
@@ -541,7 +540,7 @@ func (s *Store) ListReviewRunsByBatch(ctx context.Context, id domain.SessionID, 
 func (s *Store) ListPendingReviewRunNotices(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListPendingReviewRunNoticesBySession(ctx, gen.ListPendingReviewRunNoticesBySessionParams{SessionID: id, MaxAttempts: domain.ReviewWorkerNoticeMaxAttempts})
 	if err != nil {
-		return nil, fmt.Errorf("list pending review notices for session %s: %w", id, err)
+		return nil, errors.Errorf("list pending review notices for session %s: %w", id, err)
 	}
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
@@ -555,7 +554,7 @@ func (s *Store) ListPendingReviewRunNotices(ctx context.Context, id domain.Sessi
 func (s *Store) ListSessionsWithPendingReviewRunNotices(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListSessionsWithPendingReviewRunNotices(ctx, domain.ReviewWorkerNoticeMaxAttempts)
 	if err != nil {
-		return nil, fmt.Errorf("list sessions with pending review notices: %w", err)
+		return nil, errors.Errorf("list sessions with pending review notices: %w", err)
 	}
 	return ids, nil
 }
@@ -584,7 +583,7 @@ func (s *Store) ReviewNoticeChatDelivery(ctx context.Context, sessionID domain.S
 		return "", "", false, false, nil
 	}
 	if err != nil {
-		return "", "", false, false, fmt.Errorf("review notice chat delivery for %s: %w", sessionID, err)
+		return "", "", false, false, errors.Errorf("review notice chat delivery for %s: %w", sessionID, err)
 	}
 	return row.State, row.ErrorMessage, row.Started, true, nil
 }
@@ -750,7 +749,7 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 func (s *Store) ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error) {
 	rows, err := s.qr.ListCurrentHeadReviewRunsBySession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("list current-head review runs for %s: %w", id, err)
+		return nil, errors.Errorf("list current-head review runs for %s: %w", id, err)
 	}
 	out := make([]domain.CurrentHeadReviewRun, 0, len(rows))
 	for _, r := range rows {
@@ -779,11 +778,11 @@ func (s *Store) ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("marshal session ids: %w", err)
+		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
 	rows, err := s.qr.ListCurrentHeadReviewRunsBySessions(ctx, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("list current-head review runs for sessions: %w", err)
+		return nil, errors.Errorf("list current-head review runs for sessions: %w", err)
 	}
 	for _, r := range rows {
 		out[r.SessionID] = append(out[r.SessionID], domain.CurrentHeadReviewRun{

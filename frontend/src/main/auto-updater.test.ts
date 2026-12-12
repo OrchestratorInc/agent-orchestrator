@@ -10,10 +10,11 @@ import { requestDesktopShutdown } from "./desktop-shutdown";
 
 type UpdateSettings = {
   enabled: boolean;
-  channel: "latest" | "nightly";
+  channel: "latest" | "nightly" | "rc";
   nightlyAck: boolean;
   feature: { pr: number } | null;
   macDifferentialUpdates?: boolean;
+  rcReturnChannel?: "latest" | "nightly";
 };
 
 type UpdateSettingsReader = ReturnType<
@@ -5650,4 +5651,519 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     module.reportUpdateFailure(new Error("Update check timed out. The update service did not respond in time. Try again."), "check");
     expect(sink).toHaveBeenCalledTimes(3);
   } finally { resetMainErrorCaptureForTests(); }
+});
+
+// Release Candidate channel (Developer Mode only). Fixtures mirror the GitHub
+// releases API as observed on 2026-12-08: published RCs (v0.15.8-rc.1 through
+// v0.15.10-rc.1) are prereleases WITHOUT rc*.yml manifests, Stable and Nightly
+// releases carry latest*.yml / nightly*.yml.
+describe("release candidate channel", () => {
+  const rc = { enabled: false, channel: "rc", nightlyAck: false, feature: null, macDifferentialUpdates: true } as const;
+  const stable = { enabled: false, channel: "latest", nightlyAck: false, feature: null } as const;
+  const suffix = (platform: NodeJS.Platform) => (platform === "darwin" ? "-mac" : platform === "linux" ? "-linux" : "");
+  const aliasAssets = [
+    "agent-orchestrator-darwin-arm64.zip", "agent-orchestrator-darwin-x64.zip", "Orchestrator-darwin-arm64.dmg",
+    "Orchestrator-darwin-x64.dmg", "agent-orchestrator-win32-x64.exe", "agent-orchestrator-linux-x64.AppImage",
+  ].map((name) => ({ name }));
+  const release = (tag: string, prerelease: boolean, manifests: string[], extra: Partial<{ draft: boolean; body: string }> = {}) => ({
+    tag_name: tag, draft: false, prerelease, body: `notes for ${tag}`,
+    assets: [...aliasAssets, ...manifests.flatMap((feed) => ["", "-mac", "-linux"].map((s) => ({ name: `${feed}${s}.yml` })))],
+    ...extra,
+  });
+  // Today's live shape: newest first, RCs without manifests among nightlies.
+  const liveFeed = [
+    release("v0.15.11-nightly.202612071539", true, ["nightly"]),
+    release("v0.15.11-pr4900.1", true, ["pr4900"]),
+    release("v0.15.10", false, ["latest"]),
+    release("v0.15.10-rc.1", true, []),
+    release("v0.15.9", false, ["latest"]),
+    release("v0.15.9-rc.1", true, []),
+  ];
+
+  let resourcesPath = "";
+  let originalResourcesPath: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    resourcesPath = mkdtempSync(nodePath.join(os.tmpdir(), "ao-rc-feed-"));
+    writeFileSync(nodePath.join(resourcesPath, "app-update.yml"), "provider: github\nowner: Untrivial-ai\nrepo: agent-orchestrator\n");
+    originalResourcesPath = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+  });
+  afterEach(() => {
+    if (originalResourcesPath) Object.defineProperty(process, "resourcesPath", originalResourcesPath);
+    else Reflect.deleteProperty(process, "resourcesPath");
+    rmSync(resourcesPath, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const serveReleases = (releases: unknown[]) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(releases), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const feedCalls = (h: Awaited<ReturnType<typeof importAutoUpdater>>) =>
+    h.autoUpdater.setFeedURL.mock.calls.map(([options]) => options as Record<string, unknown>);
+  const providerName = (options: Record<string, unknown>) =>
+    options.provider === "custom" ? (options.updateProvider as { name: string }).name : options.provider;
+
+  async function rcHarness(version: string, settings: UpdateSettings = { ...rc }) {
+    const h = await importAutoUpdater(settings, { version });
+    h.writeUpdateSettings.mockImplementation(async (_dir, next) => { h.readUpdateSettings.mockResolvedValue(next); });
+    await h.module.setMacDifferentialUpdates(stateDir, true);
+    return h;
+  }
+
+  it.each(["darwin", "win32", "linux"] as const)("selects only strict vX.Y.Z-rc.N releases carrying the %s RC manifest", async (platform) => {
+    const { releaseFeedChannel } = (await importAutoUpdater()).module;
+    const s = suffix(platform);
+    const withManifest = (tag: string, prerelease = true, feed = "rc", draft = false) =>
+      ({ tag_name: tag, draft, prerelease, assets: [{ name: `${feed}${s}.yml` }] });
+    expect(releaseFeedChannel(withManifest("v0.15.10-rc.1"), "rc", s)).toBe("rc");
+    expect(releaseFeedChannel(withManifest("v0.15.10", false, "latest"), "rc", s)).toBe("latest");
+    // Today's published RCs: no manifest, not an installable update.
+    for (const live of liveFeed) {
+      expect(releaseFeedChannel(live, "rc", s)).toBe(live.prerelease ? undefined : "latest");
+    }
+    for (const rejected of [
+      withManifest("v0.15.10-rc.1", true, "rc", true), // draft
+      withManifest("v0.15.10-rc.1", false), // not a prerelease
+      withManifest("v0.15.10-rc"), // no RC number
+      withManifest("v0.15.10-rc.1.1"),
+      withManifest("v0.15.10-rc.1+build.5"),
+      withManifest("0.15.10-rc.1"), // no v prefix
+      withManifest("v0.15.10-rcx.1"),
+      withManifest("v0.15.11-nightly.202612071539", true, "nightly"),
+      withManifest("v0.15.11-nightly.202612071539"), // nightly tag with an rc manifest
+      withManifest("v0.15.11-pr4900.1", true, "pr4900"),
+      withManifest("v0.15.10-rc.1", true, "nightly"), // wrong manifest
+      withManifest("v0.15.10", true, "latest"), // stable-shaped prerelease
+      { ...withManifest("v0.15.10-rc.1"), assets: [{ name: `rc${s === "-mac" ? "-linux" : "-mac"}.yml` }] }, // other platform only
+    ]) {
+      expect(releaseFeedChannel(rejected, "rc", s), rejected.tag_name).toBeUndefined();
+    }
+    // Isolation the other way: Nightly and feature channels never take RCs.
+    expect(releaseFeedChannel(withManifest("v0.15.10-rc.1"), "nightly", s)).toBeUndefined();
+    expect(releaseFeedChannel(withManifest("v0.15.10-rc.1"), "pr4900", s)).toBeUndefined();
+  });
+
+  describe.each(["darwin", "win32", "linux"] as const)("published Stable gate on %s", (platform) => {
+    const s = suffix(platform);
+    const other = s === "-mac" ? "-linux" : "-mac";
+    const r = (tag: string, prerelease: boolean, manifests: string[]) =>
+      ({ tag_name: tag, draft: false, prerelease, assets: manifests.map((name) => ({ name })) });
+
+    it("never selects an RC already promoted to Stable, even when that Stable lacks this platform's manifest", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      for (const stableManifests of [[`latest${s}.yml`], [`latest${other}.yml`], []]) {
+        const picked = selectFeedRelease([r("v0.15.10", false, stableManifests), r("v0.15.10-rc.1", true, [`rc${s}.yml`])], "rc", s);
+        expect(picked?.release.tag_name, JSON.stringify(stableManifests)).toBe(stableManifests[0] === `latest${s}.yml` ? "v0.15.10" : undefined);
+      }
+      // Any higher Stable also retires older-base RCs.
+      expect(selectFeedRelease([r("v0.16.0", false, []), r("v0.15.11-rc.2", true, [`rc${s}.yml`])], "rc", s)).toBeUndefined();
+      // Drafts and prerelease-shaped tags never count as published Stable.
+      expect(selectFeedRelease([{ ...r("v0.15.10", false, []), draft: true }, r("v0.15.10-rc.1", true, [`rc${s}.yml`])], "rc", s)?.release.tag_name).toBe("v0.15.10-rc.1");
+    });
+
+    it("selects an eligible next-base RC over the current Stable", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      const picked = selectFeedRelease([
+        r("v0.15.10", false, [`latest${s}.yml`]),
+        r("v0.15.10-rc.1", true, [`rc${s}.yml`]),
+        r("v0.15.11-rc.1", true, [`rc${s}.yml`]),
+      ], "rc", s);
+      expect(picked).toMatchObject({ release: { tag_name: "v0.15.11-rc.1" }, feedChannel: "rc" });
+    });
+
+    it("skips an RC missing this platform's manifest", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      const releases = [r("v0.15.10", false, [`latest${s}.yml`]), r("v0.15.11-rc.1", true, [`rc${other}.yml`])];
+      expect(selectFeedRelease(releases, "rc", s)?.release.tag_name).toBe("v0.15.10");
+      expect(selectFeedRelease(releases.slice(1), "rc", s)).toBeUndefined();
+    });
+
+    it("leaves Nightly selection untouched by the Stable gate", async () => {
+      const { selectFeedRelease } = (await importAutoUpdater()).module;
+      expect(selectFeedRelease([r("v0.15.10", false, []), r("v0.15.10-nightly.202612010000", true, [`nightly${s}.yml`])], "nightly", s)
+        ?.release.tag_name).toBe("v0.15.10-nightly.202612010000");
+    });
+
+    it("offers 0.15.9 nothing when the only RC was promoted to a Stable without this platform's manifest", async () => {
+      const restore = stubProcess(platform, "/usr/bin/node");
+      try {
+        serveReleases([r("v0.15.10", false, [`latest${other}.yml`]), r("v0.15.10-rc.1", true, [`rc${s}.yml`])]);
+        const h = await rcHarness("0.15.9");
+        await h.module.checkForUpdatesNow(stateDir);
+        expect(feedCalls(h).every((options) => options.provider !== "generic")).toBe(true);
+        expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+        expect(h.module.getUpdateStatus().state).toBe("not-available");
+      } finally {
+        restore();
+      }
+    });
+
+    it("offers 0.15.9 the next-base RC end to end", async () => {
+      const restore = stubProcess(platform, "/usr/bin/node");
+      try {
+        serveReleases([r("v0.15.10", false, [`latest${s}.yml`]), r("v0.15.10-rc.1", true, [`rc${s}.yml`]), r("v0.15.11-rc.1", true, [`rc${s}.yml`])]);
+        const h = await rcHarness("0.15.9");
+        let feedAtCheck: Record<string, unknown> | undefined;
+        h.autoUpdater.checkForUpdates.mockImplementation(async () => { feedAtCheck = feedCalls(h).at(-1); return undefined; });
+        await h.module.checkForUpdatesNow(stateDir);
+        expect(feedAtCheck).toMatchObject({ provider: "generic", channel: "rc", url: expect.stringMatching(/\/download\/v0\.15\.11-rc\.1$/) });
+        expect(h.autoUpdater.allowDowngrade).toBe(false);
+      } finally {
+        restore();
+      }
+    });
+  });
+
+  it.each(["darwin", "win32", "linux"] as const)("offers nothing on %s against today's live feed, which has no RC manifests", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
+    try {
+      serveReleases(liveFeed);
+      const h = await rcHarness("0.15.10");
+      await h.module.checkForUpdatesNow(stateDir);
+      const calls = feedCalls(h);
+      expect(calls.every((options) => options.provider !== "generic")).toBe(true);
+      expect(providerName(calls.at(-1)!)).toBe("NoReleaseCandidateProvider");
+      expect(h.autoUpdater.channel).toBe("rc");
+      expect(h.autoUpdater.allowDowngrade).toBe(false);
+      expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(h.module.getUpdateStatus().state).toBe("not-available");
+    } finally {
+      restore();
+    }
+  });
+
+  it.each(["darwin", "win32", "linux"] as const)("resolves the newest RC on %s past newer Nightly and feature builds", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
+    try {
+      serveReleases([
+        release("v0.15.12-nightly.202612080000", true, ["nightly"]),
+        release("v0.15.12-pr4901.3", true, ["pr4901"]),
+        release("v0.15.11-rc.2", true, ["rc"]),
+        release("v0.15.11-rc.1", true, ["rc"]),
+        release("v0.15.10", false, ["latest"]),
+      ]);
+      const h = await rcHarness("0.15.10");
+      let feedAtCheck: Record<string, unknown> | undefined;
+      let channelAtCheck = "";
+      h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+        feedAtCheck = feedCalls(h).at(-1);
+        channelAtCheck = h.autoUpdater.channel;
+        return undefined;
+      });
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(feedAtCheck).toEqual({
+        provider: "generic",
+        url: "https://github.com/Untrivial-ai/agent-orchestrator/releases/download/v0.15.11-rc.2",
+        channel: "rc",
+        useMultipleRangeRequest: false,
+      });
+      expect(channelAtCheck).toBe("rc");
+      // Later background checks start from the strict RC provider again.
+      expect(providerName(feedCalls(h).at(-1)!)).toBe("NoReleaseCandidateProvider");
+    } finally {
+      restore();
+    }
+  });
+
+  it("prefers a Stable that promoted the same-base RC, without downgrade permission", async () => {
+    serveReleases([release("v0.15.10", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])]);
+    const h = await rcHarness("0.15.9");
+    let feedAtCheck: Record<string, unknown> | undefined;
+    let channelAtCheck = "";
+    let downgradeAtCheck = true;
+    h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+      feedAtCheck = feedCalls(h).at(-1);
+      channelAtCheck = h.autoUpdater.channel;
+      downgradeAtCheck = h.autoUpdater.allowDowngrade;
+      return undefined;
+    });
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(feedAtCheck).toMatchObject({ provider: "generic", channel: "latest", url: expect.stringMatching(/\/download\/v0\.15\.10$/) });
+    expect(channelAtCheck).toBe("latest");
+    expect(downgradeAtCheck).toBe(false);
+    expect(h.autoUpdater.channel).toBe("rc");
+  });
+
+  it.each([
+    { running: "0.15.10-rc.1", newest: "v0.15.10-rc.1" },
+    { running: "0.15.10-rc.2", newest: "v0.15.10-rc.1" },
+    { running: "0.15.11-nightly.202612071539", newest: "v0.15.10-rc.1" },
+  ])("never points $running at an RC that is not newer ($newest)", async ({ running, newest }) => {
+    serveReleases([release(newest, true, ["rc"])]);
+    const h = await rcHarness(running);
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(feedCalls(h).every((options) => options.provider !== "generic")).toBe(true);
+    expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a promoted Stable staged under RC instead of discarding it as another channel", async () => {
+    serveReleases([]);
+    const h = await rcHarness("0.15.9");
+    await h.module.checkForUpdatesNow(stateDir);
+    // Staged while the check pointed the generic feed at the promoted Stable.
+    h.autoUpdater.channel = "latest";
+    h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+    h.autoUpdater.channel = "rc";
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
+  });
+
+  it("records a promoted Stable downloaded after the check as Stable, so leaving RC keeps it", async () => {
+    serveReleases([release("v0.15.10", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])]);
+    const h = await rcHarness("0.15.9");
+    h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+      const next = await update(await h.readUpdateSettings());
+      const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+      await h.writeUpdateSettings(_dir, coerced);
+      return coerced;
+    });
+    h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+      h.updaterEvents.get("update-available")?.({ version: "0.15.10" });
+      return { isUpdateAvailable: true, updateInfo: { version: "0.15.10" } };
+    });
+    await h.module.checkForUpdatesNow(stateDir);
+    expect(h.autoUpdater.channel).toBe("rc");
+    // The manual Download action completes from the cached Stable offer.
+    h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+    await h.module.setMacDifferentialUpdates(stateDir, false);
+    expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
+  });
+
+  describe("an offer that is available but not downloaded when Developer Mode turns off", () => {
+    async function offered(feed: unknown[], version: string) {
+      serveReleases(feed);
+      const h = await rcHarness("0.15.9");
+      h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+        const next = await update(await h.readUpdateSettings());
+        const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+        await h.writeUpdateSettings(_dir, coerced);
+        return coerced;
+      });
+      h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+        h.updaterEvents.get("update-available")?.({ version });
+        return { isUpdateAvailable: true, updateInfo: { version } };
+      });
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version });
+      await h.module.setMacDifferentialUpdates(stateDir, false);
+      return h;
+    }
+
+    it("withdraws an RC offer, refuses to download it and refuses a late completion", async () => {
+      const h = await offered([release("v0.15.11-rc.1", true, ["rc"])], "0.15.11-rc.1");
+      expect(h.module.getUpdateStatus().state).toBe("idle");
+      await h.module.downloadUpdateNow("req-1");
+      expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", message: expect.stringContaining("channel you left") });
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.11-rc.1" });
+      expect(h.module.getUpdateStatus().staged).toBeUndefined();
+      expect(h.autoUpdater.autoInstallOnAppQuit).toBe(false);
+    });
+
+    it("keeps a promoted Stable offer available and downloadable", async () => {
+      const h = await offered([release("v0.15.10", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])], "0.15.10");
+      expect(h.module.getUpdateStatus()).toMatchObject({ state: "available", version: "0.15.10" });
+      await h.module.downloadUpdateNow("req-2");
+      expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+      expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    });
+  });
+
+  describe("returning a tester to their previous channel once their RC ships as Stable", () => {
+    const shipped = [
+      release("v0.15.11-nightly.202612090000", true, ["nightly"]),
+      release("v0.15.10", false, ["latest"]),
+      release("v0.15.10-rc.1", true, ["rc"]),
+    ];
+
+    it("remembers the channel a user left for RC and keeps it while on RC", async () => {
+      serveReleases([]);
+      const h = await rcHarness("0.15.9", { enabled: true, channel: "nightly", nightlyAck: true, feature: null, macDifferentialUpdates: true });
+      await h.module.checkForUpdatesNow(stateDir, { settings: { ...rc, enabled: true } });
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+      // A later save on RC (another RC selection, the automatic switch) keeps it.
+      await h.module.setUpdateSettings(stateDir, { ...rc, enabled: false });
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+      // Leaving RC by hand forgets it.
+      await h.module.setUpdateSettings(stateDir, { ...stable, macDifferentialUpdates: true });
+      expect((await h.readUpdateSettings()).rcReturnChannel).toBeUndefined();
+    });
+
+    it("moves a Nightly user running the promoted RC back to Nightly and downloads the usual Nightly update", async () => {
+      serveReleases(shipped);
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, enabled: true, rcReturnChannel: "nightly" } as UpdateSettings);
+      let feedAtCheck: Record<string, unknown> | undefined;
+      let channelAtCheck = "";
+      let autoDownloadAtCheck = false;
+      h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+        feedAtCheck = feedCalls(h).at(-1);
+        channelAtCheck = h.autoUpdater.channel;
+        autoDownloadAtCheck = h.autoUpdater.autoDownload;
+        return undefined;
+      });
+      await h.module.startAutoUpdates(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "nightly", nightlyAck: true });
+      expect((await h.readUpdateSettings()).rcReturnChannel).toBeUndefined();
+      expect(channelAtCheck).toBe("nightly");
+      expect(feedAtCheck).toMatchObject({ provider: "generic", channel: "nightly", url: expect.stringMatching(/v0\.15\.11-nightly\.202612090000$/) });
+      expect(autoDownloadAtCheck).toBe(true);
+      expect(h.autoUpdater.allowDowngrade).toBe(false);
+    });
+
+    it("returns to Stable when no previous channel was recorded", async () => {
+      serveReleases(shipped);
+      const h = await rcHarness("0.15.10-rc.1");
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "latest", nightlyAck: false });
+      expect(h.autoUpdater.channel).toBe("latest");
+    });
+
+    it.each([
+      ["its RC has not shipped yet", "0.15.10-rc.1", [release("v0.15.9", false, ["latest"]), release("v0.15.10-rc.1", true, ["rc"])]],
+      ["it runs a Nightly, not an RC", "0.15.11-nightly.202612070000", shipped],
+      ["it runs the Stable, not an RC", "0.15.10", shipped],
+      ["only a draft Stable exists", "0.15.10-rc.1", [{ ...release("v0.15.10", false, ["latest"]), draft: true }]],
+    ])("stays on RC while %s", async (_name, running, releases) => {
+      serveReleases(releases);
+      const h = await rcHarness(running, { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect(await h.readUpdateSettings()).toMatchObject({ channel: "rc", rcReturnChannel: "nightly" });
+    });
+
+    it("stays on RC when the releases list cannot be fetched, and returns on a later check", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status: 403 })));
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("rc");
+      serveReleases(shipped);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("nightly");
+    });
+
+    it("replaces a staged Stable from the RC channel with the Nightly after returning", async () => {
+      serveReleases([release("v0.15.10-rc.1", true, ["rc"])]);
+      const h = await rcHarness("0.15.10-rc.1", { ...rc, rcReturnChannel: "nightly" } as UpdateSettings);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("rc");
+      // The promoted Stable downloads on the RC channel, then the next check returns.
+      h.autoUpdater.channel = "latest";
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+      h.autoUpdater.channel = "rc";
+      expect(h.module.getUpdateStatus().staged).toMatchObject({ version: "0.15.10" });
+      serveReleases(shipped);
+      await h.module.checkForUpdatesNow(stateDir);
+      expect((await h.readUpdateSettings()).channel).toBe("nightly");
+      expect(h.autoUpdater.channel).toBe("nightly");
+      expect(h.module.getUpdateStatus().staged).toBeUndefined();
+    });
+  });
+
+  it("returns to Stable from a newer RC without downgrading", async () => {
+    serveReleases([]);
+    const h = await rcHarness("0.15.11-rc.1");
+    h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+      const available = h.autoUpdater.allowDowngrade && semver.lt("0.15.10", "0.15.11-rc.1");
+      h.updaterEvents.get(available ? "update-available" : "update-not-available")?.({ version: "0.15.10" });
+      return { isUpdateAvailable: available, updateInfo: { version: "0.15.10" } };
+    });
+    await h.module.checkForUpdatesNow(stateDir, { settings: { ...stable, macDifferentialUpdates: true } });
+    expect(h.autoUpdater.channel).toBe("latest");
+    expect(h.autoUpdater.allowDowngrade).toBe(false);
+    expect(h.module.getUpdateStatus()).toMatchObject({ state: "unsupported", message: expect.stringContaining("older than the installed build") });
+    expect(h.autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each(["darwin", "win32", "linux"] as const)("disarms a staged RC on %s when switching to Stable", async (platform) => {
+    const restore = stubProcess(platform, "/usr/bin/node");
+    try {
+      serveReleases([]);
+      const h = await rcHarness("0.15.10");
+      await h.module.checkForUpdatesNow(stateDir);
+      h.updaterEvents.get("update-downloaded")?.({ version: "0.15.11-rc.1" });
+      expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
+      await h.module.checkForUpdatesNow(stateDir, { settings: { ...stable, macDifferentialUpdates: true } });
+      expect(h.autoUpdater.autoInstallOnAppQuit).toBe(false);
+      expect(h.module.getUpdateStatus().staged).toBeUndefined();
+      await expect(h.module.quitAndInstallUpdate()).rejects.toThrow(/Check for updates/);
+      expect(h.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  // The download finishes while the switch is still queued behind it. Refusing
+  // in "update-downloaded" is what stops MacUpdater's Squirrel handoff.
+  it.each([
+    { how: "switching to Stable", leave: (h: Awaited<ReturnType<typeof importAutoUpdater>>) => h.module.setUpdateSettings(stateDir, { ...stable, macDifferentialUpdates: true }) },
+    { how: "turning Developer Mode off", leave: (h: Awaited<ReturnType<typeof importAutoUpdater>>) => h.module.setMacDifferentialUpdates(stateDir, false) },
+  ])("refuses an RC download that completes after $how", async ({ leave }) => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const restore = stubProcess(platform, "/usr/bin/node");
+      try {
+        serveReleases([release("v0.15.11-rc.1", true, ["rc"])]);
+        const h = await rcHarness("0.15.10");
+        // The real store drops RC to Stable once Developer Mode is off.
+        h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+          const next = await update(await h.readUpdateSettings());
+          const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+          await h.writeUpdateSettings(_dir, coerced);
+          return coerced;
+        });
+        const download = deferred();
+        h.autoUpdater.checkForUpdates.mockImplementation(async () => {
+          h.updaterEvents.get("update-available")?.({ version: "0.15.11-rc.1" });
+          return { isUpdateAvailable: true, updateInfo: { version: "0.15.11-rc.1" }, downloadPromise: download.promise };
+        });
+        const check = h.module.checkForUpdatesNow(stateDir);
+        await flushMicrotasks();
+        const left = leave(h);
+        h.updaterEvents.get("update-downloaded")?.({ version: "0.15.11-rc.1" });
+        expect(h.autoUpdater.autoInstallOnAppQuit, platform).toBe(false);
+        expect(h.module.getUpdateStatus().staged, platform).toBeUndefined();
+        download.resolve();
+        await check;
+        await left;
+        expect(h.autoUpdater.channel, platform).toBe("latest");
+        expect(h.autoUpdater.autoInstallOnAppQuit, platform).toBe(false);
+        await expect(h.module.quitAndInstallUpdate()).rejects.toThrow(/Check for updates/);
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  it("drops a staged RC and the RC feed when Developer Mode is turned off", async () => {
+    serveReleases([]);
+    const h = await rcHarness("0.15.10");
+    h.updateUpdateSettings.mockImplementation(async (_dir, update) => {
+      const next = await update(await h.readUpdateSettings());
+      const coerced = next.channel === "rc" && next.macDifferentialUpdates !== true ? { ...next, channel: "latest" as const } : next;
+      await h.writeUpdateSettings(_dir, coerced);
+      return coerced;
+    });
+    await h.module.checkForUpdatesNow(stateDir);
+    h.updaterEvents.get("update-downloaded")?.({ version: "0.15.11-rc.1" });
+    await h.module.setMacDifferentialUpdates(stateDir, false);
+    expect(await h.readUpdateSettings()).toMatchObject({ channel: "latest", macDifferentialUpdates: false });
+    expect(h.autoUpdater.channel).toBe("latest");
+    expect(providerName(feedCalls(h).at(-1)!)).toBe("StableGitHubProvider");
+    expect(h.autoUpdater.autoInstallOnAppQuit).toBe(false);
+    expect(h.module.getUpdateStatus().staged).toBeUndefined();
+  });
+
+  it("leaves Stable and Nightly downloads untouched by turning Developer Mode off", async () => {
+    serveReleases([]);
+    const h = await importAutoUpdater({ ...stable, enabled: false }, { version: "0.15.9" });
+    await h.module.checkForUpdatesNow(stateDir);
+    h.updaterEvents.get("update-downloaded")?.({ version: "0.15.10" });
+    await h.module.setMacDifferentialUpdates(stateDir, false);
+    expect(h.module.getUpdateStatus()).toMatchObject({ staged: { version: "0.15.10" } });
+    expect(h.autoUpdater.autoInstallOnAppQuit).toBe(true);
+  });
 });

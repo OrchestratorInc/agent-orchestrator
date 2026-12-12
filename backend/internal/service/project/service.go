@@ -217,7 +217,7 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
-	p.CanonicalRepo, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.OwnerAvatarURL
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
@@ -302,7 +302,13 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
 	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
 
-	name := string(id)
+	// Show the folder as the user named it ("Q3 plan (v2)", "日本語"), not the
+	// slug its id is made from; runs of whitespace (a tab, trailing spaces)
+	// become one space. A name with nothing left falls back to the id.
+	name := folderDisplayName(path)
+	if name == "" {
+		name = string(id)
+	}
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 		if utf8.RuneCountInString(name) > maxDisplayNameLen {
@@ -1066,6 +1072,22 @@ func projectConfigPtr(projectConfig domain.ProjectConfig) *domain.ProjectConfig 
 	return &cfg
 }
 
+// folderDisplayName is the last element of path with each run of whitespace
+// (including control characters) made one space, as a project's default name.
+func folderDisplayName(path string) string {
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	base = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, base)
+	return strings.Join(strings.Fields(base), " ")
+}
+
 func projectDisplayName(row domain.ProjectRecord) string {
 	if strings.TrimSpace(row.DisplayName) != "" {
 		return row.DisplayName
@@ -1074,7 +1096,11 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// Keep a path that names an existing entry as given, since a folder's name
+	// may start or end with whitespace; trim only one that does not.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}
@@ -1220,7 +1246,8 @@ func isGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeGitReportedPath(path, strings.TrimSpace(string(out)))
+	// Trim only git's one "\n": a folder name may end in whitespace.
+	top := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
 	return samePath(top, comparablePath(path))
 }
 

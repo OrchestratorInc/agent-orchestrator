@@ -40,6 +40,34 @@ export function mediaTime(key: string): number {
 	return playback.get(key)?.time ?? 0;
 }
 
+/**
+ * How the person left a file's video player: whether it may start on its own
+ * (it was playing, not paused by them), its speed, looping and sound. The
+ * session inspector is rebuilt when another session is shown, so coming back
+ * to this one rebuilds the player; it picks these up and carries on as it was.
+ */
+export type MediaPlayerState = {
+	autoplay?: boolean;
+	speed?: number;
+	loop?: boolean;
+	volume?: number;
+	muted?: boolean;
+};
+
+const playerStates = new Map<string, MediaPlayerState>();
+
+export function mediaPlayerState(key: string): MediaPlayerState | undefined {
+	return playerStates.get(key);
+}
+
+export function rememberMediaPlayerState(key: string, state: MediaPlayerState): void {
+	const known = playerStates.get(key);
+	playerStates.delete(key);
+	playerStates.set(key, { ...known, ...state });
+	while (playerStates.size > KEEP) playerStates.delete(playerStates.keys().next().value!);
+}
+
 export function forgetMediaPlayback(): void {
 	playback.clear();
+	playerStates.clear();
 }

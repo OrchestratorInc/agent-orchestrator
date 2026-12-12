@@ -199,6 +199,9 @@ func (m *Manager) Validate(ctx context.Context, in ImportValidationInput) (Impor
 		NextStep:       ImportNextStepContinue,
 	}
 	info, statErr := os.Stat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return invalidImportResult(importKind, path, "PATH_NOT_FOUND"), nil
+	}
 	if statErr != nil {
 		return invalidImportResult(importKind, path, "INVALID_PATH"), nil //nolint:nilerr // validation failures are reported in-band so the UI can show blocking errors
 	}
@@ -368,6 +371,9 @@ func validatePreparationTarget(target gitPreparationTarget) error {
 		name := strings.TrimSpace(target.Input.GitHubRepository.Name)
 		if owner == "" || name == "" {
 			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_REQUIRED", "GitHub repository owner and name are required before Orchestrator can create an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
+		}
+		if !validGitHubRepositoryName(name) {
+			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_NAME_INVALID", "\""+name+"\" is not a valid GitHub repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters. A name cannot end in \".git\" or be \".\" or \"..\".", map[string]any{"repoPath": target.Status.RepoPath, "name": name})
 		}
 	}
 	if required[GitPreparationActionSetRemote] && strings.TrimSpace(target.Input.RemoteURL) == "" {
@@ -634,7 +640,12 @@ func importGitHubPreparationIncomplete(ctx context.Context, path string) bool {
 }
 
 func normalizeImportPath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// A folder's name may start or end with whitespace ("test   "), so keep a
+	// path that names an existing entry as given; trim only one that does not,
+	// such as a pasted path with a stray space or newline around it.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", errors.New("path is required")
 	}
@@ -700,8 +711,15 @@ func isImportGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeImportGitPath(path, strings.TrimSpace(string(out)))
+	top := normalizeImportGitPath(path, gitPathOutput(string(out)))
 	return sameImportPath(top, comparableImportPath(path))
+}
+
+// gitPathOutput is a path git printed, without the one "\n" git ends it
+// with. TrimSpace (or trimming every CR/LF) would also strip whitespace the
+// folder name itself ends with ("test   ", or even a trailing newline).
+func gitPathOutput(out string) string {
+	return strings.TrimSuffix(out, "\n")
 }
 
 func isBareImportRepo(ctx context.Context, path string) bool {
@@ -720,6 +738,16 @@ func importRepoHasDetachedHead(ctx context.Context, path string) bool {
 }
 
 var importScpRemotePattern = regexp.MustCompile(`^[^/@:\s]+@[^/:\s]+:(.+)$`)
+
+var importGitHubRepositoryNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// validGitHubRepositoryName reports whether GitHub accepts name for a new
+// repository as given. GitHub rewrites other characters (a space or comma
+// becomes "-"), so gh would create a repository whose URL is not the origin
+// Orchestrator sets; refuse such a name up front instead.
+func validGitHubRepositoryName(name string) bool {
+	return importGitHubRepositoryNamePattern.MatchString(name) && name != "." && name != ".." && !strings.HasSuffix(strings.ToLower(name), ".git")
+}
 
 func validateImportRemoteURL(raw string) error {
 	value := strings.TrimSpace(raw)

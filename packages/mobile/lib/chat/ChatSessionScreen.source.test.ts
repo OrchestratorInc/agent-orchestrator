@@ -165,17 +165,21 @@ describe("the composer and the keyboard", () => {
 		for (const source of [screenSource, cloudScreenSource]) {
 			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS,");
 			// A composer that opened before takes its settled padding at once (composerOpening).
-			expect(source).toContain("if (measured) composerOpens.settledAt(padding);");
+			expect(source).toContain("if (!measured) return;\n\t\tsetComposerPadded(true);\n\t\tcomposerOpens.settledAt(padding);");
 			expect(source).toContain("openDeficit={composerDeficit}");
 			// Only a padding settled once the composer worked out its pill is remembered (useComposerPadding).
 			expect(source).toContain("openDeficitMeasured={composerMeasured}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
 			expect(source).toContain("composerGrowth={composerFieldGrowth}");
-			// The conversation opens already padded for it (ChatTimeline's `insetsPending`).
-			expect(source).toContain("insetsPending={composerHeight === 0}");
+			// The conversation opens already padded for it (ChatTimeline's `insetsPending`). A padding
+			// settled before the composer worked out its pill is short, so it does not end the wait:
+			// taken for the padding, the measured one could land with the reveal, and the conversation
+			// drew a frame short of its end (3 of 24 launches into a chat on an iPhone 17 Pro Max).
+			expect(source).toContain("insetsPending={!composerPadded}");
+			expect(source).not.toContain("insetsPending={composerHeight === 0}");
 			// Drawn alike before, its padding is known at its first layout, so the opening does not wait out the settle hidden.
-			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) setComposerHeight(known);");
+			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) {\n\t\t\tsetComposerHeight(known);\n\t\t\tsetComposerPadded(true);\n\t\t}");
 			expect(source).toContain("composerOpens.settledAt(padding);");
 		}
 		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.

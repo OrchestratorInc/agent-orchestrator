@@ -3,11 +3,12 @@
 package agentruntime
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 )
@@ -106,7 +107,7 @@ func BuildLaunchCommand(cfg LaunchConfig) ([]string, error) {
 	case HarnessOpenCode:
 		return buildOpencodeLaunch(cfg), nil
 	default:
-		return nil, fmt.Errorf("agentruntime: unsupported harness %q", cfg.Harness)
+		return nil, errors.Errorf("agentruntime: unsupported harness %q", cfg.Harness)
 	}
 }
 
@@ -131,7 +132,7 @@ func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 	case HarnessOpenCode:
 		return buildOpencodeRestore(cfg, identity), true, nil
 	default:
-		return nil, false, fmt.Errorf("agentruntime: unsupported harness %q", cfg.Harness)
+		return nil, false, errors.Errorf("agentruntime: unsupported harness %q", cfg.Harness)
 	}
 }
 
@@ -224,7 +225,7 @@ func buildClaudeLaunch(cfg LaunchConfig) ([]string, error) {
 	if cfg.NativeSessionID != "" {
 		nativeID, err := uuid.Parse(strings.TrimSpace(cfg.NativeSessionID))
 		if err != nil {
-			return nil, fmt.Errorf("claude-code: invalid native session id: %w", err)
+			return nil, errors.Errorf("claude-code: invalid native session id: %w", err)
 		}
 		cmd = append(cmd, "--session-id", nativeID.String())
 	} else if cfg.SessionID != "" {
@@ -290,17 +291,17 @@ func appendClaudeSystemPrompt(cmd []string, promptFile, prompt string) ([]string
 	if promptFile != "" {
 		info, err := os.Stat(promptFile)
 		if err != nil {
-			return nil, fmt.Errorf("claude-code: inspect system prompt file: %w", err)
+			return nil, errors.Errorf("claude-code: inspect system prompt file: %w", err)
 		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("claude-code: system prompt file %q is not a regular file", promptFile)
+			return nil, errors.Errorf("claude-code: system prompt file %q is not a regular file", promptFile)
 		}
 		file, err := os.Open(promptFile) //nolint:gosec // path is host-owned launch config
 		if err != nil {
-			return nil, fmt.Errorf("claude-code: open system prompt file: %w", err)
+			return nil, errors.Errorf("claude-code: open system prompt file: %w", err)
 		}
 		if err := file.Close(); err != nil {
-			return nil, fmt.Errorf("claude-code: close system prompt file: %w", err)
+			return nil, errors.Errorf("claude-code: close system prompt file: %w", err)
 		}
 		return append(cmd, "--append-system-prompt-file", promptFile), nil
 	}

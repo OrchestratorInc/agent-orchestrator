@@ -19,7 +19,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -29,6 +28,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"gopkg.in/yaml.v3"
 )
@@ -230,13 +231,13 @@ func cleanReal(path string) string {
 // copied is skipped. With no skills to give, the folder is removed.
 func Sync(ctx context.Context, cfg Config) (Result, error) {
 	if cfg.Dir == "" || !filepath.IsAbs(cfg.Dir) {
-		return Result{}, fmt.Errorf("skill bridge folder must be absolute, got %q", cfg.Dir)
+		return Result{}, errors.Errorf("skill bridge folder must be absolute, got %q", cfg.Dir)
 	}
 	if cfg.Limits == (Limits{}) {
 		cfg.Limits = DefaultLimits
 	}
 	if cfg.Layout != AgentsLayout && cfg.Layout != ClaudeLayout {
-		return Result{}, fmt.Errorf("skill bridge layout %q is not supported", cfg.Layout)
+		return Result{}, errors.Errorf("skill bridge layout %q is not supported", cfg.Layout)
 	}
 	skillsPath := filepath.FromSlash(cfg.Layout)
 	root, err := openFolder(cfg.Dir, skillsPath)
@@ -584,7 +585,7 @@ func scanSkill(ctx context.Context, root string, limits Limits) (skillContents, 
 		contents.size += info.Size()
 		contents.files = append(contents.files, skillEntry{rel: rel, source: source, mode: info.Mode().Perm()})
 		if contents.size > limits.SkillBytes || len(contents.files) > limits.SkillFiles {
-			return fmt.Errorf("the skill is over the limit of %d MB or %d files", limits.SkillBytes>>20, limits.SkillFiles)
+			return errors.Errorf("the skill is over the limit of %d MB or %d files", limits.SkillBytes>>20, limits.SkillFiles)
 		}
 		_, _ = fmt.Fprintf(hash, "%q %d %o %d\n", rel, info.Size(), info.Mode().Perm(), info.ModTime().UnixNano())
 		return nil
