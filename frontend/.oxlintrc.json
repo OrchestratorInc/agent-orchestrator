@@ -1,0 +1,29 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"jsPlugins": ["@shadcn/lint"],
+	"categories": {
+		"correctness": "off"
+	},
+	"settings": {
+		"shadcn": {
+			"componentImports": ["(^|/)ui/[a-z-]+$"],
+			"ignoreImports": ["(^|/)ui/pressable$"],
+			"note": "See DESIGN.md for the design rules and approved exceptions."
+		}
+	},
+	"rules": {
+		"shadcn/no-raw-colors": "warn",
+		"shadcn/no-unknown-classes": "warn",
+		"shadcn/no-arbitrary-values": "warn",
+		"shadcn/no-restyle": ["warn", { "allow": ["layout"] }]
+	},
+	"overrides": [
+		{
+			"files": ["src/renderer/components/ui/**"],
+			"rules": {
+				"shadcn/no-restyle": "off",
+				"shadcn/no-arbitrary-values": "off"
+			}
+		}
+	]
+}
