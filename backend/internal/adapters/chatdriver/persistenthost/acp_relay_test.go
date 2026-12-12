@@ -640,6 +640,35 @@ func TestACPRelayStalledPromptEndsWhenTheAdapterAnswersTheCancel(t *testing.T) {
 	}
 }
 
+// Answering a side-channel RPC (such as background-task polling every few
+// seconds while the session is open) proves only that the adapter's event loop
+// is alive, not that the active prompt is making progress. Those responses must
+// not reset the stall watchdog.
+func TestACPRelayStallWatchdogIgnoresNonPromptRPCResponses(t *testing.T) {
+	relay, _ := startStallTestPrompt(t)
+
+	// Pretend the prompt has already been silent for longer than promptStallTimeout.
+	stale := time.Now().Add(-2 * promptStallTimeout)
+	relay.lastActivityAt = stale
+
+	// Client polls _ao/session/background_tasks and the adapter responds.
+	poll := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":99,"method":"_ao/session/background_tasks","params":{"sessionId":"session-live"}}`+"\n"), 1)
+	if len(poll) == 0 {
+		t.Fatal("background-tasks poll was not forwarded")
+	}
+	resp, _ := relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, poll)+`,"result":{"tasks":[]}}`+"\n"), 1, true)
+	if len(resp) == 0 {
+		t.Fatal("background-tasks response was not forwarded")
+	}
+
+	if !relay.lastActivityAt.Equal(stale) {
+		t.Fatalf("non-prompt RPC response reset lastActivityAt: got %v, want %v", relay.lastActivityAt, stale)
+	}
+	if first := failStalled(t, relay, 1, time.Now()); len(first.provider) == 0 {
+		t.Fatal("non-prompt RPC response prevented stall watchdog from firing")
+	}
+}
+
 func startStallTestPrompt(t *testing.T) (*acpRelay, string) {
 	t.Helper()
 	relay := newTestACPRelay(t)

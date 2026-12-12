@@ -1505,22 +1505,15 @@ func (c *conversation) finishPrompt(
 	// rejection carries no event ID; erasing the receipt here would make the
 	// controller's later ACK of that receipt a no-op and leave the host refusing
 	// every prompt until restart.
-	if eventID != "" {
-		c.mu.Lock()
-		c.terminalEventID = eventID
-		c.mu.Unlock()
-	}
-	c.emit(ports.ChatEvent{
-		Kind: ports.ChatEventTurnCompleted, ProviderEventID: eventID,
-		ProviderTurnID: turnID, TurnState: state, FailureCode: failureCode, Err: turnErr,
-		UsageLimitResetsAt: usageLimitResetsAt,
-	})
-	// Release the turn before announcing readiness, not after. A consumer that
-	// reacts to ChatControllerReady by sending the next turn — AO's own queue
-	// drain does exactly that — would otherwise race this unlock and be refused
-	// with "already has a turn in flight", depending purely on which goroutine
-	// the scheduler picks. Ready has to mean ready.
+	//
+	// Release the turn before emitting ChatEventTurnCompleted, not after. AO's
+	// queue drain reacts to ChatEventTurnCompleted (not only ChatControllerReady)
+	// by sending the next turn; releasing after emit races that drain and fails
+	// the queued turn with "already has a turn in flight".
 	c.mu.Lock()
+	if eventID != "" {
+		c.terminalEventID = eventID
+	}
 	if c.activeTurn == turnID {
 		c.activeTurn = ""
 		c.settlingTurn = ""
@@ -1534,6 +1527,11 @@ func (c *conversation) finishPrompt(
 		c.releasePendingSteersLocked()
 	}
 	c.mu.Unlock()
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderEventID: eventID,
+		ProviderTurnID: turnID, TurnState: state, FailureCode: failureCode, Err: turnErr,
+		UsageLimitResetsAt: usageLimitResetsAt,
+	})
 	if sessionLost {
 		// Ready would let the queue drain into a provider that cannot serve it.
 		// Stopping ends the stream after the failed turn above, so the controller
