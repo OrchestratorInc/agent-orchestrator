@@ -990,7 +990,9 @@ func Run(buildVersion string) (retErr error) {
 	}
 	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
+	unsubscribeWorkerReports := startWorkerReporter(ctx, cdcPipe.Broadcaster, reportsvc.NewWorkerReporter(reportsvc.WorkerReporterDeps{Store: store, Reports: reportSvc, Logger: log}))
 	defer func() {
+		unsubscribeWorkerReports()
 		unsubscribeReportActivity()
 		stop()
 		<-reportDeliveryDone
