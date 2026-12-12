@@ -72,6 +72,25 @@ describe("worker messages without a limit, for chat and Cloud delivery", () => {
 });
 
 describe("worker messages under the daemon's limit", () => {
+	it.each([
+		["fenced", "<!-->\n\n", "Keep this example:\n```html\n<!-- sample -->\n```"],
+		["indented", "", "    <!-- sample -->\n    return 1"],
+	])("keeps %s code after leading metadata for single sends and Send all", (_, prefix, visible) => {
+		const body = `<!-- bot -->\n\n<!--\n${"x".repeat(4500)}\n-->\n\n${prefix}${visible}`;
+		const summary = comment({ kind: "summary", body });
+		const inline = comment({ kind: "inline", body, file: "a.html", url: `${PR_URL}#discussion_r1` });
+		const batch = reviewCommentsWorkerMessage(block, [summary, inline], SEND_MESSAGE_MAX_BYTES);
+
+		expect(batch.included).toEqual([summary, inline]);
+		for (const entry of batch.included) {
+			const single = reviewCommentWorkerMessage(entry, block, SEND_MESSAGE_MAX_BYTES);
+			expect(single).toContain(visible);
+			expect(single).not.toContain("<!-- bot -->");
+			expect(batch.text).toContain(`${visible}\nURL: ${entry.url}`);
+		}
+		expect(reviewCommentWorkerMessage(summary, block)).toContain(body);
+	});
+
 	it("sends a comment that fits whole, with no note", () => {
 		const message = reviewCommentWorkerMessage(comment(), block, SEND_MESSAGE_MAX_BYTES);
 

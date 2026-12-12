@@ -38,6 +38,19 @@ export function sanitizeWorkerMessagePart(value: string): string {
 	return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
 }
 
+function workerReviewBody(body: string, maxBytes: number | undefined): string {
+	if (maxBytes === undefined) return sanitizeWorkerMessagePart(body.trim());
+	let text = sanitizeWorkerMessagePart(body.trimEnd());
+	while (true) {
+		text = text.replace(/^(?:[ \t]*(?:\r\n?|\n))+/, "");
+		if (!/^ {0,3}<!--/.test(text)) break;
+		const end = text.indexOf("-->");
+		if (end === -1) break;
+		text = text.slice(end + 3);
+	}
+	return text;
+}
+
 /** A name, location or URL capped under a limit; as written without one. */
 const capPart = (text: string, cap: number, maxBytes: number | undefined) => maxBytes === undefined ? text : boundPart(text, cap);
 
@@ -74,7 +87,7 @@ export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" 
 		const location = comment.file ? capPart(sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`), LOCATION_MAX_BYTES, maxBytes) : comment.kind === "summary" ? "review summary" : "general PR comment";
 		return {
 			head: `${index + 1}. ${reviewer} · ${location}`,
-			body: sanitizeWorkerMessagePart(comment.body.trim() || "No comment body provided."),
+			body: workerReviewBody(comment.body, maxBytes) || "No comment body provided.",
 			url: comment.url ? `URL: ${capPart(sanitizeWorkerMessagePart(comment.url), URL_MAX_BYTES, maxBytes)}` : "",
 		};
 	});
@@ -109,7 +122,7 @@ export function formatInlineReviewCommentMessage(comment: { body?: string; file?
 	const reviewer = capPart(sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer"), NAME_MAX_BYTES, maxBytes);
 	const file = sanitizeWorkerMessagePart(comment.file?.trim() || "");
 	const location = file ? capPart(`${file}${comment.line ? `:${comment.line}` : ""}`, LOCATION_MAX_BYTES, maxBytes) : "general PR comment";
-	const body = sanitizeWorkerMessagePart(comment.body?.trim() || "No comment body provided.");
+	const body = workerReviewBody(comment.body ?? "", maxBytes) || "No comment body provided.";
 	const url = capPart(sanitizeWorkerMessagePart(comment.url?.trim() || ""), URL_MAX_BYTES, maxBytes);
 	const build = (text: string) => {
 		const lines = [
@@ -134,7 +147,7 @@ export function formatInlineReviewCommentMessage(comment: { body?: string; file?
 /** A review summary for the worker; its body cut to fit `maxBytes` when given. */
 export function formatReviewSummaryMessage(summary: { body: string; pullRequestUrl?: string; reviewerId: string; source: "agent" | "external"; url?: string | null }, maxBytes?: number): string {
 	const reviewer = capPart(sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer"), NAME_MAX_BYTES, maxBytes);
-	const body = sanitizeWorkerMessagePart(summary.body.trim());
+	const body = workerReviewBody(summary.body, maxBytes);
 	const url = capPart(sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim()), URL_MAX_BYTES, maxBytes);
 	const source = summary.source === "agent" ? "Orchestrator review" : "external PR review";
 	const build = (text: string) => {
