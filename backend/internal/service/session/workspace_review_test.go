@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -427,6 +428,42 @@ func TestGetWorkspaceDiffsCombinesUntrackedAndTrackedPathsInOneRepo(t *testing.T
 	patch := got.Groups[0].Patch
 	if !strings.Contains(patch, "+goodbye") || !strings.Contains(patch, "+new notes") {
 		t.Fatalf("patch did not contain both the tracked and untracked change:\n%s", patch)
+	}
+}
+
+func TestGetWorkspaceDiffsQuotesUntrackedPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot create these filenames")
+	}
+	repo := newWorkspaceRepo(t)
+	files := []struct{ path, before, after string }{
+		{"tab\there.txt", `"a/tab\there.txt"`, `"b/tab\there.txt"`},
+		{"line\nbreak.txt", `"a/line\nbreak.txt"`, `"b/line\nbreak.txt"`},
+		{"notes.txt ", `"a/notes.txt "`, `"b/notes.txt "`},
+		{"notes.txt", "a/notes.txt", "b/notes.txt"},
+		{"\"\\\x01.txt", `"a/\"\\\001.txt"`, `"b/\"\\\001.txt"`},
+	}
+	var paths []string
+	for _, file := range files {
+		writeWorkspaceFile(t, repo, file.path, "added\n")
+		paths = append(paths, file.path)
+	}
+	svc := workspaceReviewService(t, repo)
+	got, err := svc.GetWorkspaceDiffs(context.Background(), "ao-1", WorkspaceDiffInput{
+		Scope: WorkspaceDiffUncommitted, Paths: paths, ContextLines: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Groups) != 1 {
+		t.Fatalf("groups = %#v", got.Groups)
+	}
+	patch := got.Groups[0].Patch
+	for _, file := range files {
+		header := fmt.Sprintf("diff --git %s %s\nnew file mode 100644\n--- /dev/null\n+++ %s\n", file.before, file.after, file.after)
+		if !strings.Contains(patch, header) {
+			t.Errorf("missing header for %q in %q", file.path, patch)
+		}
 	}
 }
 
