@@ -13,7 +13,7 @@ import (
 
 func TestAiderProjectHistoryDiscoveryAndNativeMessages(t *testing.T) {
 	project := t.TempDir()
-	writeFile(t, filepath.Join(project, aiderImportHistory), "# aider chat started\n> model configuration\n\n#### make a greeting\n#### with two lines\n\nHello\n> secret tool output\n#### next turn\n\nDone\n")
+	writeFile(t, filepath.Join(project, aiderImportHistory), "# aider chat started\n> model configuration\n\n#### make a greeting\n#### with two lines\n\nHello\n> secret tool output\n#### next turn\n \t\r\n    const value = 1;\n    return value;\n\n")
 	groups, err := discoverAiderProject(context.Background(), project)
 	if err != nil || len(groups) != 1 {
 		t.Fatalf("discover = %+v, %v", groups, err)
@@ -28,7 +28,7 @@ func TestAiderProjectHistoryDiscoveryAndNativeMessages(t *testing.T) {
 	if got.fingerprint == "" {
 		t.Fatalf("native snapshot was not fingerprinted: %+v", got)
 	}
-	wantTexts(t, got.messages, "user: make a greeting\nwith two lines", "assistant: Hello", "user: next turn", "assistant: Done")
+	wantTexts(t, got.messages, "user: make a greeting\nwith two lines", "assistant: Hello", "user: next turn", "assistant:     const value = 1;\n    return value;")
 	if got.nativeID != groups[0].key || got.cwd != canonical(project) || got.title != "make a greeting with two lines" {
 		t.Fatalf("transcript = %+v", got)
 	}
