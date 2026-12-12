@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -92,10 +91,4 @@ func (i OrchestratorIdentity) Validate() error {
 		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
 	return nil
-}
-
-// ProjectObjectivePath is where Orchestrator keeps a project's OBJECTIVE.md.
-// It lives under the data dir so it never dirties a repo checkout.
-func ProjectObjectivePath(dataDir string, id ProjectID) string {
-	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
 }

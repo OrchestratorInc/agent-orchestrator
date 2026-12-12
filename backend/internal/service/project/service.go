@@ -954,6 +954,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if !ok || !row.ArchivedAt.IsZero() {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -992,6 +993,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err != nil || !ok {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
+	m.refreshProjectFiles(ctx, fresh)
 	return m.projectFromRow(ctx, fresh), nil
 }
 
@@ -1451,6 +1453,7 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1481,5 +1484,6 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }

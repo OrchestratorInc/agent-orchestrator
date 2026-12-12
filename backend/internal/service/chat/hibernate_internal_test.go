@@ -72,3 +72,35 @@ func TestWakeTimedOutKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 		t.Fatal("a failure the agent did not answer was not retried past the wake deadline")
 	}
 }
+
+func TestPromptRefreshStopsIdleOrchestratorsOnly(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	s := &Service{now: func() time.Time { return now }}
+	idle := domain.SessionRecord{
+		ID: "orch", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)},
+		Metadata: domain.SessionMetadata{ProviderConversationID: "thread"},
+	}
+	refresh := hibernateOptions{promptRefresh: true, ignoreViews: true, minIdle: chatHibernateGrace}
+
+	if !refresh.enabled(s) {
+		t.Fatal("a prompt refresh must run whatever the hibernation setting")
+	}
+	if !refresh.eligible(s, idle) {
+		t.Fatal("an idle orchestrator should restart for a new prompt")
+	}
+	if (hibernateOptions{}).eligible(s, idle) {
+		t.Fatal("idle hibernation must still keep orchestrators running")
+	}
+
+	busy := idle
+	busy.Activity.State = domain.ActivityActive
+	if refresh.eligible(s, busy) {
+		t.Fatal("a turn in progress must keep the provider")
+	}
+	recent := idle
+	recent.Activity.LastActivityAt = now.Add(-time.Second)
+	if refresh.eligible(s, recent) {
+		t.Fatal("a session active seconds ago is not quiet yet")
+	}
+}

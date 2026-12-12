@@ -7611,12 +7611,13 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "Worker-only rule.") {
 		t.Fatalf("worker rules must not be in orchestrator system prompt:\n%s", systemPrompt)
 	}
-	objectiveFile := domain.ProjectObjectivePath(dataDir, "mer")
-	if !strings.Contains(systemPrompt, "## Your Objective\n\nKeep CI green.") || !strings.Contains(systemPrompt, objectiveFile) {
-		t.Fatalf("objective missing from orchestrator system prompt:\n%s", systemPrompt)
+	// The objective belongs to V2 (TestOrchestratorPromptV2CarriesTheIdentity);
+	// V1 keeps the project prompt it always had.
+	if strings.Contains(systemPrompt, "Keep CI green.") {
+		t.Fatalf("V1 orchestrator prompt must not carry the V2 objective:\n%s", systemPrompt)
 	}
-	if data, err := os.ReadFile(objectiveFile); err != nil || string(data) != "Keep CI green.\n" {
-		t.Fatalf("OBJECTIVE.md = %q, %v", data, err)
+	if _, err := os.Stat(filepath.Join(dataDir, "project-files", "mer", domain.ProjectObjectiveFileName)); !os.IsNotExist(err) {
+		t.Fatalf("OBJECTIVE.md should no longer be written: %v", err)
 	}
 }
 

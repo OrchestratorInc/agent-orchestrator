@@ -129,6 +129,21 @@ type Service struct {
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
+	modeChanged  atomic.Pointer[func(context.Context, domain.OrchestratorMode)]
+}
+
+// SetOrchestratorModeChanged supplies what runs after the mode is saved.
+func (s *Service) SetOrchestratorModeChanged(changed func(context.Context, domain.OrchestratorMode)) {
+	s.modeChanged.Store(&changed)
+}
+
+// OrchestratorMode is the saved mode, V1 when it cannot be read.
+func (s *Service) OrchestratorMode(ctx context.Context) domain.OrchestratorMode {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	if err != nil {
+		return domain.OrchestratorModeV1
+	}
+	return snapshot.OrchestratorMode.WithDefault()
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.
@@ -319,8 +334,8 @@ var ErrOrchestratorModeUnsupported = errors.New("orchestrator mode setting is no
 // ErrInvalidOrchestratorMode reports a mode other than v1 or v2.
 var ErrInvalidOrchestratorMode = errors.New("orchestrator mode must be v1 or v2")
 
-// SetOrchestratorMode switches which interface the app shows. Nothing in the
-// daemon reads it.
+// SetOrchestratorMode switches which interface the app shows and which prompt
+// orchestrator sessions get.
 func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (Snapshot, error) {
 	if !mode.Valid() {
 		return Snapshot{}, ErrInvalidOrchestratorMode
@@ -331,6 +346,9 @@ func (s *Service) SetOrchestratorMode(ctx context.Context, mode domain.Orchestra
 	}
 	if err := store.SetOrchestratorMode(ctx, mode, s.now()); err != nil {
 		return Snapshot{}, err
+	}
+	if changed := s.modeChanged.Load(); changed != nil && *changed != nil {
+		(*changed)(ctx, mode)
 	}
 	return s.Get(ctx)
 }

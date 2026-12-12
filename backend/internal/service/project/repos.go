@@ -113,6 +113,7 @@ func (m *Service) UpdateRepo(ctx context.Context, id domain.ProjectID, name stri
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_REPO_NOT_FOUND", "Unknown repo")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectWithRepos(ctx, row)
 }
 

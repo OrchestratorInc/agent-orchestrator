@@ -630,6 +630,7 @@ type Manager struct {
 	// nil means they do not (see SetVersionRefreshPolicy).
 	versionPolicyMu sync.Mutex
 	versionPolicy   func() VersionRefreshPolicy
+	identity        orchestratorIdentityState
 	// computerUse reports the "Let agents use this computer" setting; nil is off.
 	computerUseMu     sync.Mutex
 	computerUse       func(context.Context) bool
@@ -7715,9 +7716,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
-		if bot := project.Config.Identity; bot != nil && strings.TrimSpace(bot.Objective) != "" {
-			cfg.Objective = bot.Objective
-			cfg.ObjectiveFile = m.writeObjectiveFile(project)
+		if err := m.orchestratorV2Prompt(ctx, &cfg, project, sessionID); err != nil {
+			return "", err
 		}
 	case domain.KindWorker:
 		if projectID != "" {

@@ -1,0 +1,329 @@
+package sessionmanager
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// ChatPromptRestarter restarts an idle chat provider so it takes a rebuilt prompt.
+type ChatPromptRestarter interface {
+	RestartForNewPrompt(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
+// promptRetryDelay is just over the chat service's quiet period before a restart.
+var promptRetryDelay = 31 * time.Second
+
+const maxPromptRetries = 20
+
+// orchestratorIdentityState records the prompt key each live orchestrator started with.
+type orchestratorIdentityState struct {
+	mu      sync.Mutex
+	mode    func(context.Context) domain.OrchestratorMode
+	told    map[domain.SessionID]string
+	retries map[domain.SessionID]*promptRetry
+}
+
+type promptRetry struct {
+	timer    *time.Timer
+	attempts int
+}
+
+// SetOrchestratorMode supplies the V1/V2 setting; without it sessions get the V1 prompt.
+func (m *Manager) SetOrchestratorMode(mode func(context.Context) domain.OrchestratorMode) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	m.identity.mode = mode
+}
+
+func (m *Manager) orchestratorMode(ctx context.Context) domain.OrchestratorMode {
+	m.identity.mu.Lock()
+	mode := m.identity.mode
+	m.identity.mu.Unlock()
+	if mode == nil {
+		return domain.OrchestratorModeV1
+	}
+	return mode(ctx).WithDefault()
+}
+
+func (m *Manager) orchestratorIdentity(ctx context.Context, project domain.ProjectRecord) ([]byte, error) {
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return nil, errors.Errorf("list repos for %s: %w", project.ID, err)
+	}
+	return domain.OrchestratorIdentityYAML(project, repos)
+}
+
+func (m *Manager) writeIdentityFile(projectID string, text []byte) string {
+	if m.dataDir == "" || projectID == "" {
+		return ""
+	}
+	path := domain.OrchestratorIdentityPath(m.dataDir, domain.ProjectID(projectID))
+	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, text) {
+		return path
+	}
+	if err := writeFileAtomic(path, text); err != nil {
+		m.logger.Warn("write orchestrator.yaml", "projectID", projectID, "error", err)
+		return ""
+	}
+	_ = os.Remove(filepath.Join(filepath.Dir(path), domain.ProjectObjectiveFileName))
+	return path
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, err = tmp.Write(data)
+	err = errors.Join(err, tmp.Chmod(0o600), tmp.Close())
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		_ = os.Remove(name)
+	}
+	return err
+}
+
+func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptConfig, project domain.ProjectRecord, sessionID domain.SessionID) error {
+	mode := m.orchestratorMode(ctx)
+	if mode != domain.OrchestratorModeV2 || project.ID == "" {
+		if sessionID != "" {
+			m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+		}
+		return nil
+	}
+	identity, err := m.orchestratorIdentity(ctx, project)
+	if err != nil {
+		return err
+	}
+	cfg.V2 = true
+	cfg.Identity = string(identity)
+	cfg.IdentityFile = m.writeIdentityFile(project.ID, identity)
+	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Name) != "" {
+		cfg.Project.Name = identity.Name
+	}
+	if sessionID != "" {
+		m.noteOrchestratorPrompt(sessionID, orchestratorPromptKey(mode, identity))
+	}
+	return nil
+}
+
+func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
+	if mode != domain.OrchestratorModeV2 {
+		return string(domain.OrchestratorModeV1)
+	}
+	sum := sha256.Sum256(identity)
+	return string(mode) + ":" + hex.EncodeToString(sum[:])
+}
+
+func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	if m.identity.told == nil {
+		m.identity.told = make(map[domain.SessionID]string)
+	}
+	m.identity.told[id] = key
+}
+
+func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID domain.ProjectID) (string, error) {
+	mode := m.orchestratorMode(ctx)
+	if mode != domain.OrchestratorModeV2 {
+		return orchestratorPromptKey(mode, nil), nil
+	}
+	project, err := m.loadProject(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	identity, err := m.orchestratorIdentity(ctx, project)
+	if err != nil {
+		return "", err
+	}
+	m.writeIdentityFile(project.ID, identity)
+	return orchestratorPromptKey(mode, identity), nil
+}
+
+// RefreshOrchestratorPrompts restarts stale live orchestrator chats of a project, or of all when projectID is "", once each is idle.
+func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID domain.ProjectID) error {
+	var (
+		recs []domain.SessionRecord
+		err  error
+	)
+	if projectID == "" {
+		recs, err = m.store.ListAllSessions(ctx)
+	} else {
+		recs, err = m.store.ListSessions(ctx, projectID)
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, rec := range recs {
+		if !liveOrchestratorChat(rec) {
+			continue
+		}
+		if err := m.refreshOrchestratorPrompt(ctx, rec.ID); err != nil {
+			errs = append(errs, errors.Errorf("refresh prompt of %s: %w", rec.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) refreshOrchestratorPromptsInBackground(projectID domain.ProjectID) {
+	go func() {
+		ctx, cancel := context.WithTimeout(m.versionContext(), 2*time.Minute)
+		defer cancel()
+		if err := m.RefreshOrchestratorPrompts(ctx, projectID); err != nil {
+			m.logger.Warn("refresh orchestrator prompts", "projectID", projectID, "error", err)
+		}
+	}()
+}
+
+func liveOrchestratorChat(rec domain.SessionRecord) bool {
+	return rec.Kind == domain.KindOrchestrator && rec.ProjectID != "" && !rec.IsTerminated &&
+		rec.HibernatedAt == nil && rec.Activity.State != domain.ActivityExited &&
+		domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
+}
+
+// A session this daemon never started counts as stale: what it was told is unknown.
+func (m *Manager) orchestratorPromptStale(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	if !liveOrchestratorChat(rec) {
+		return false, nil
+	}
+	key, err := m.currentOrchestratorPromptKey(ctx, rec.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	m.identity.mu.Lock()
+	told, known := m.identity.told[rec.ID]
+	m.identity.mu.Unlock()
+	return !known || told != key, nil
+}
+
+func (m *Manager) refreshOrchestratorPrompt(ctx context.Context, id domain.SessionID) error {
+	restarter, ok := m.chat.(ChatPromptRestarter)
+	if !ok {
+		return nil
+	}
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	stale, err := m.orchestratorPromptStale(ctx, rec)
+	if err != nil || !stale {
+		m.clearPromptRetry(id)
+		return err
+	}
+	restarted, err := m.restartForPrompt(ctx, restarter, id)
+	if err != nil {
+		return err
+	}
+	if restarted {
+		m.clearPromptRetry(id)
+		m.logger.Info("orchestrator restarted with its updated prompt", "session", id, "projectID", rec.ProjectID)
+		return nil
+	}
+	if rec.Activity.State == domain.ActivityIdle {
+		m.schedulePromptRetry(id)
+		return nil
+	}
+	m.markPromptWaiting(id)
+	return nil
+}
+
+func (m *Manager) markPromptWaiting(id domain.SessionID) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	if m.identity.retries == nil {
+		m.identity.retries = make(map[domain.SessionID]*promptRetry)
+	}
+	if m.identity.retries[id] == nil {
+		m.identity.retries[id] = &promptRetry{}
+	}
+}
+
+// restartForPrompt takes the idle-hibernation claim so a restore, kill or switch in progress wins.
+func (m *Manager) restartForPrompt(ctx context.Context, restarter ChatPromptRestarter, id domain.SessionID) (bool, error) {
+	operationCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := m.beginAgentOperation(operationCtx, id, agentOperationHibernate); err != nil {
+		if errors.Is(err, errAgentOperationInProgress) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer m.endAgentOperation(id, agentOperationHibernate)
+	if active, err := m.hasActiveInterfaceTransition(operationCtx, id); err != nil || active {
+		return false, err
+	}
+	return restarter.RestartForNewPrompt(operationCtx, id)
+}
+
+func (m *Manager) schedulePromptRetry(id domain.SessionID) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	if m.identity.retries == nil {
+		m.identity.retries = make(map[domain.SessionID]*promptRetry)
+	}
+	retry := m.identity.retries[id]
+	if retry == nil {
+		retry = &promptRetry{}
+		m.identity.retries[id] = retry
+	}
+	if retry.timer != nil || retry.attempts >= maxPromptRetries {
+		return
+	}
+	retry.attempts++
+	retry.timer = time.AfterFunc(promptRetryDelay, func() {
+		m.identity.mu.Lock()
+		if current := m.identity.retries[id]; current != nil {
+			current.timer = nil
+		}
+		m.identity.mu.Unlock()
+		ctx, cancel := context.WithTimeout(m.versionContext(), 2*time.Minute)
+		defer cancel()
+		if err := m.refreshOrchestratorPrompt(ctx, id); err != nil {
+			m.logger.Warn("refresh orchestrator prompt", "session", id, "error", err)
+		}
+	})
+}
+
+func (m *Manager) clearPromptRetry(id domain.SessionID) {
+	m.identity.mu.Lock()
+	defer m.identity.mu.Unlock()
+	if retry := m.identity.retries[id]; retry != nil && retry.timer != nil {
+		retry.timer.Stop()
+	}
+	delete(m.identity.retries, id)
+}
+
+func (m *Manager) promptRefreshAfterTurn(rec domain.SessionRecord) {
+	if !liveOrchestratorChat(rec) {
+		return
+	}
+	m.identity.mu.Lock()
+	retry := m.identity.retries[rec.ID]
+	waiting := retry != nil && retry.timer == nil
+	if retry != nil {
+		retry.attempts = 0
+	}
+	m.identity.mu.Unlock()
+	if waiting {
+		m.schedulePromptRetry(rec.ID)
+	}
+}
