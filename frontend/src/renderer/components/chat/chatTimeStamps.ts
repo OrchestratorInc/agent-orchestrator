@@ -18,12 +18,3 @@ export function timeStampedMessageIds(items: readonly ConversationItem[]): Reado
 	}
 	return stamped;
 }
-
-/** The user's newest message: the one that says "Read" and when, under its bubble. */
-export function latestUserMessageId(items: readonly ConversationItem[]): string | undefined {
-	for (let index = items.length - 1; index >= 0; index -= 1) {
-		const item = items[index];
-		if (item?.kind === "message" && item.role === "user") return item.id;
-	}
-	return undefined;
-}

@@ -4617,13 +4617,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in oklch, var(--color-raised) 92%, black);
 }
 
-/* Under a message just sent: "Delivered" shows for a moment, then gives way to "Read" and the time. */
+/* "Delivered" under a message just sent: it shows for a moment and goes, taking no room. */
 .chat-delivered {
-	animation: chat-delivered 1.5s ease-out 0.2s both;
-}
-
-.chat-read-after {
-	animation: chat-read-in 0.35s ease-out 1.6s both;
+	opacity: 0;
+	animation: chat-delivered 2.4s ease-out 0.25s both;
 }
 
 @keyframes chat-delivered {
@@ -4631,18 +4628,12 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		opacity: 0;
 		transform: translateY(-3px);
 	}
-	18%,
-	78% {
+	12%,
+	75% {
 		opacity: 1;
 		transform: none;
 	}
 	100% {
-		opacity: 0;
-	}
-}
-
-@keyframes chat-read-in {
-	from {
 		opacity: 0;
 	}
 }
@@ -4692,11 +4683,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-delivered {
-		display: none;
-	}
-
-	.chat-read-after,
+	.chat-delivered,
 	.bot-typing-enter,
 	.bot-typing-dot {
 		animation: none;

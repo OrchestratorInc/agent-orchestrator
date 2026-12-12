@@ -6250,7 +6250,6 @@
 	"bots.working.working": "Arbeitet daran",
 	"chat.newMessages": "Neue Nachrichten",
 	"chat.delivered": "Zugestellt",
-	"chat.read": "Gelesen {{time}}",
 	"orchestratorView.pageTitle": "Was soll dieser Orchestrator übernehmen?",
 	"bots.repos.trayAdd": "Repo",
 	"bots.agent": "Agent",

@@ -6250,7 +6250,6 @@
 	"bots.working.working": "作業しています",
 	"chat.newMessages": "新着メッセージ",
 	"chat.delivered": "配信済み",
-	"chat.read": "既読 {{time}}",
 	"orchestratorView.pageTitle": "このオーケストレーターに何を任せますか？",
 	"bots.repos.trayAdd": "リポジトリ",
 	"bots.agent": "エージェント",

@@ -6250,7 +6250,6 @@
 	"bots.working.working": "작업 중",
 	"chat.newMessages": "새 메시지",
 	"chat.delivered": "전송됨",
-	"chat.read": "읽음 {{time}}",
 	"orchestratorView.pageTitle": "이 오케스트레이터에게 무엇을 맡길까요?",
 	"bots.repos.trayAdd": "저장소",
 	"bots.agent": "에이전트",
