@@ -14,13 +14,23 @@ const statusMark: Record<WorkspaceFileSummary["status"], { letter: string; class
 	unmodified: { letter: "M", className: "text-passive", key: "modified" },
 };
 
+export function ChangeCountDescription({ additions, deletions }: { additions: number; deletions: number }) {
+	const { t } = useTranslation();
+	const counts = [
+		additions > 0 && t("inspector.git.linesAdded", { count: additions }),
+		deletions > 0 && t("inspector.git.linesDeleted", { count: deletions }),
+	];
+	return <span className="sr-only">{counts.filter(Boolean).join(", ")}</span>;
+}
+
 /** +/− for a file or row, leaving out a side with nothing on it. */
 export function ChangeCounts({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
 	if (additions === 0 && deletions === 0) return null;
 	return (
 		<span className={cn("inline-flex shrink-0 gap-1 font-mono tabular-nums", className)}>
-			{additions > 0 ? <span className="text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="text-error">−{deletions}</span> : null}
+			{additions > 0 ? <span aria-hidden="true" className="text-success">+{additions}</span> : null}
+			{deletions > 0 ? <span aria-hidden="true" className="text-error">−{deletions}</span> : null}
+			<ChangeCountDescription additions={additions} deletions={deletions} />
 		</span>
 	);
 }
