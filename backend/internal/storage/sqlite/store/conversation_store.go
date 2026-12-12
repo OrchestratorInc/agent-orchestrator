@@ -3010,8 +3010,9 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 	for _, row := range rows {
 		batch = append(batch, domain.QueuedTurn{
 			TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-			Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
-			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+			Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+			DeliveryContentJSON: row.DeliveryContentJson,
+			SenderSessionID:     row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 			SenderDisplayName: row.SenderDisplayName, ProviderSwitchJSON: row.ProviderSwitchJson,
 		})
 	}
@@ -3046,8 +3047,9 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			}
 			batch = append(batch, domain.QueuedTurn{
 				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
-				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+				Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+				DeliveryContentJSON: row.DeliveryContentJson,
+				SenderSessionID:     row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName,
 			})
 		}
