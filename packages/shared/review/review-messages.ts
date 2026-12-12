@@ -39,12 +39,14 @@ export function sanitizeWorkerMessagePart(value: string): string {
 }
 
 function workerReviewBody(body: string, maxBytes: number | undefined): string {
-	let text = sanitizeWorkerMessagePart(body.trim());
-	if (maxBytes === undefined) return text;
-	while (text.startsWith("<!--")) {
-		const end = text.indexOf("-->", 4);
+	if (maxBytes === undefined) return sanitizeWorkerMessagePart(body.trim());
+	let text = sanitizeWorkerMessagePart(body.trimEnd());
+	while (true) {
+		text = text.replace(/^(?:[ \t]*(?:\r\n?|\n))+/, "");
+		if (!/^ {0,3}<!--/.test(text)) break;
+		const end = text.indexOf("-->");
 		if (end === -1) break;
-		text = text.slice(end + 3).trimStart();
+		text = text.slice(end + 3);
 	}
 	return text;
 }

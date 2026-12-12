@@ -72,9 +72,11 @@ describe("worker messages without a limit, for chat and Cloud delivery", () => {
 });
 
 describe("worker messages under the daemon's limit", () => {
-	it("budgets visible feedback instead of leading metadata for single sends and Send all", () => {
-		const visible = "Keep this example:\n```html\n<!-- sample -->\n```";
-		const body = `<!-- bot -->\n\n<!--\n${"x".repeat(4500)}\n-->\n${visible}`;
+	it.each([
+		["fenced", "<!-->\n\n", "Keep this example:\n```html\n<!-- sample -->\n```"],
+		["indented", "", "    <!-- sample -->\n    return 1"],
+	])("keeps %s code after leading metadata for single sends and Send all", (_, prefix, visible) => {
+		const body = `<!-- bot -->\n\n<!--\n${"x".repeat(4500)}\n-->\n\n${prefix}${visible}`;
 		const summary = comment({ kind: "summary", body });
 		const inline = comment({ kind: "inline", body, file: "a.html", url: `${PR_URL}#discussion_r1` });
 		const batch = reviewCommentsWorkerMessage(block, [summary, inline], SEND_MESSAGE_MAX_BYTES);
