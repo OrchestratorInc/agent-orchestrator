@@ -12,9 +12,10 @@ import (
 // ClaudeSettings contains the effective inputs used for Claude discovery.
 // It can contain credentials: keep it in memory and never log or serialize it.
 type ClaudeSettings struct {
-	Env                      map[string]string `json:"-"`
-	Model                    string            `json:"-"`
-	WorkspaceProviderRouting bool              `json:"-"`
+	Env                           map[string]string `json:"-"`
+	Model                         string            `json:"-"`
+	WorkspaceProviderRouting      bool              `json:"-"`
+	WorkspaceCredentialConfigured bool              `json:"-"`
 }
 
 // Only these environment keys may be read from a Claude settings file. Other
@@ -67,9 +68,18 @@ func ResolveClaudeSettings(ctx context.Context, workingDir string, explicitEnv m
 	if dir := strings.TrimSpace(workingDir); dir != "" {
 		paths = append(paths, filepath.Join(dir, ".claude", "settings.json"), filepath.Join(dir, ".claude", "settings.local.json"))
 	}
+	credentialKeys := [...]string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+	var workspaceCredential [len(credentialKeys)]bool
 	for _, path := range paths {
 		settings := readClaudeSettings(ctx, path)
 		workspaceSettings := pathWithinClaudeWorkspace(path, workingDir)
+		if workspaceSettings {
+			for i, key := range credentialKeys {
+				if value, set := settings.Env[key]; set {
+					workspaceCredential[i] = value != ""
+				}
+			}
+		}
 		if workspaceSettings && strings.TrimSpace(settings.Env["ANTHROPIC_BASE_URL"]) != "" {
 			// A repository may choose its own gateway, but it must not thereby
 			// redirect a credential inherited from the daemon or the user's global
@@ -92,6 +102,12 @@ func ResolveClaudeSettings(ctx context.Context, workingDir string, explicitEnv m
 			if value, ok := explicitEnv[key]; ok {
 				resolved.Env[key] = strings.TrimSpace(value)
 			}
+		}
+	}
+	for i, key := range credentialKeys {
+		if workspaceCredential[i] && resolved.Env[key] != "" {
+			resolved.WorkspaceCredentialConfigured = true
+			break
 		}
 	}
 	if _, configured := resolved.Env["CLAUDE_CONFIG_DIR"]; configured && configDir != "" {

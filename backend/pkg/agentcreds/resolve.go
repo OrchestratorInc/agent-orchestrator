@@ -56,7 +56,8 @@ type ResolveOptions struct {
 	// DisableStoredCredentials prevents gateway configuration read from a
 	// workspace from inheriting a subscription token from the user's keychain or
 	// credentials file. Explicit launch credentials remain eligible.
-	DisableStoredCredentials bool
+	DisableStoredCredentials  bool
+	workspaceClaudeCredential bool
 }
 
 // WithClaudeSettings applies the shared settings resolver to the launch context.
@@ -74,6 +75,7 @@ func (o ResolveOptions) WithClaudeSettings(ctx context.Context) ResolveOptions {
 		merged[key] = value
 	}
 	o.CommandEnv = merged
+	o.workspaceClaudeCredential = settings.WorkspaceCredentialConfigured
 	if settings.WorkspaceProviderRouting {
 		o.DisableStoredCredentials = true
 	}
@@ -84,6 +86,12 @@ func (o ResolveOptions) WithClaudeSettings(ctx context.Context) ResolveOptions {
 		return base.env(key)
 	}
 	return o
+}
+
+// HasWorkspaceClaudeCredential reports whether WithClaudeSettings found an
+// effective credential in project settings, not the ambient process or home.
+func (o ResolveOptions) HasWorkspaceClaudeCredential() bool {
+	return o.workspaceClaudeCredential
 }
 
 func (o ResolveOptions) env(name string) string {

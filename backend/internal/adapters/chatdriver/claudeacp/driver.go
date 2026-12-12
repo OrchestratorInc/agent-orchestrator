@@ -87,6 +87,31 @@ type claudeLaunchAuthenticator interface {
 	ValidateLaunchAuth(context.Context, string, map[string]string) (ports.AgentAuthStatus, error)
 }
 
+type claudeRuntimeCredentialProvider interface {
+	RuntimeCredentialEnv(string, map[string]string) map[string]string
+}
+
+// reviewerLaunchEnv gives a local Claude reviewer the same first-party login
+// selection as a worker. Reviewers bypass the worker session manager's
+// environment preparation, so the saved AO login must be applied here before
+// both the auth probe and the ACP process start.
+func reviewerLaunchEnv(ctx context.Context, plugin claudePlugin, cfg acpdriver.LaunchConfig) map[string]string {
+	credentials, ok := plugin.(claudeRuntimeCredentialProvider)
+	if !ok || !cfg.ReadOnly || strings.TrimSpace(cfg.Env["AO_REVIEW_WORKER_SESSION_ID"]) == "" {
+		return cfg.Env
+	}
+	// Keep AO's saved credential out of launches that select another provider
+	// or a gateway, including one declared only in the workspace's settings.
+	// A first-party credential declared in workspace settings also wins;
+	// let Claude read it there without copying settings into the child env.
+	options := (agentcreds.ResolveOptions{WorkingDir: cfg.WorkspacePath, CommandEnv: cfg.Env}).WithClaudeSettings(ctx)
+	provider, known := agentcreds.ResolveProvider("", options)
+	if !known || provider != agentcreds.ProviderFirstParty || options.DisableStoredCredentials || options.HasWorkspaceClaudeCredential() {
+		return cfg.Env
+	}
+	return credentials.RuntimeCredentialEnv(cfg.DataDir, cfg.Env)
+}
+
 // New constructs the Claude Code ACP driver over the existing Claude agent
 // plugin. The plugin remains the canonical discovery/auth implementation for
 // both Chat and TUI modes.
@@ -153,6 +178,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
 			authStarted := time.Now()
+			cfg.Env = reviewerLaunchEnv(ctx, plugin, cfg)
 			if err := validateClaudeLaunchAuth(ctx, plugin, cfg.WorkspacePath, cfg.Env, log); err != nil {
 				return acpdriver.Launch{}, err
 			}

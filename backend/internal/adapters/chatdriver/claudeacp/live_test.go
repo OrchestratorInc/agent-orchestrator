@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("AO_TEST_CLAUDE_REVIEW_PROVIDER") == "1" {
+		os.Exit(runReviewerAuthFixture())
+	}
 	if response := os.Getenv("AO_TEST_CLAUDE_USAGE_LIMIT_RESPONSE"); response != "" {
 		if err := serveClaudeUsageLimitFixture(response); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
