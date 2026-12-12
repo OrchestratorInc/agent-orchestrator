@@ -259,6 +259,19 @@ describe("moveSession", () => {
 		expect(source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
 	});
 
+	it("cancels a pending move when the source could not clear its reservation", async () => {
+		const { input, target } = hosts();
+		const source = fakeClient({
+			"POST /api/v1/sessions/{sessionId}/transfer/prepare": () => ({ error: { code: "TRANSFER_PENDING", message: "Move still pending" } }),
+			"POST /api/v1/sessions/{sessionId}/transfer/cancel": () => {
+				expect(target.calls).toContain("POST /api/v1/sessions/transfer/{transferId}/cancel");
+				return { data: {} };
+			},
+		});
+		await expect(moveSession({ ...input, source: { ...input.source, client: source.client } })).rejects.toMatchObject({ code: "TRANSFER_PENDING", resumedSource: true });
+		expect(source.bodies["POST /api/v1/sessions/{sessionId}/transfer/cancel"]).toEqual({ transferId: "tr1" });
+	});
+
 	it("retries a dropped receive once instead of resuming the source", async () => {
 		let attempts = 0;
 		const { source, input } = hosts(undefined, () => {
