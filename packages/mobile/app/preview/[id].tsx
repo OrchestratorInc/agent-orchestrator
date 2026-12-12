@@ -1,10 +1,10 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Platform, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Alert, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { WebView, type WebViewNavigation } from "react-native-webview";
-import { getPreview } from "../../lib/api";
+import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
+import { getPreview, sendMessage } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { ApprovalOverlay } from "../../lib/approvals/ApprovalOverlay";
@@ -13,11 +13,16 @@ import type { ApprovalCard, ApprovalDecision } from "../../lib/approvals/types";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
+import { ReviewButton } from "../../lib/files/ReviewButton";
+import { reviewKey } from "../../lib/files/reviewStore";
+import { haptics } from "../../lib/haptics";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
+import { annotateOverlayScript, annotateSyncScript, parseAnnotateMessage, type AnnotateTheme } from "../../lib/preview/annotatePicker";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
+import { addPreviewComment, previewCommentLabel, previewCommentMarks, previewCommentMessages, previewComments, removePreviewComments, updatePreviewComment, usePreviewComments, type PreviewComment } from "../../lib/preview/previewComments";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
@@ -136,6 +141,110 @@ function SessionPreviewContent() {
 		web.current?.reload();
 	}, [config]);
 
+	// Comment mode, the desktop browser's annotate mode on the phone: the page's
+	// overlay (annotatePicker) outlines a tapped element and opens the desktop's
+	// composer beside it; an added comment is a numbered marker there. The screen
+	// keeps the comments (see previewComments) and sends them as desktop does.
+	const [commenting, setCommenting] = useState(false);
+	const [composing, setComposing] = useState(false);
+	const [commentBusy, setCommentBusy] = useState(false);
+	const [commentNotice, setCommentNotice] = useState<string>();
+	const commentsKey = reviewKey(currentHostId ?? undefined, sessionID);
+	const queuedComments = usePreviewComments(commentsKey);
+	const commentMode = commenting && showingApp;
+	// Signs the overlay's messages; the page never sees it. One per web view.
+	const overlayToken = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`, []);
+	const overlayScript = useMemo(() => annotateOverlayScript(overlayToken), [overlayToken]);
+	const overlayTheme = useMemo((): AnnotateTheme => ({
+		background: t.bgElevated,
+		foreground: t.textPrimary,
+		muted: t.bgElevatedHover,
+		mutedForeground: t.textSecondary,
+		border: t.borderDefault,
+		accent: t.accent,
+		accentForeground: t.onAccent,
+	}), [t]);
+	const marks = useMemo(() => previewCommentMarks(queuedComments), [queuedComments]);
+	const syncOverlay = useCallback(() => {
+		web.current?.injectJavaScript(annotateSyncScript({ enabled: commentMode, theme: overlayTheme, marks }));
+	}, [commentMode, marks, overlayTheme]);
+	useEffect(syncOverlay, [syncOverlay]);
+	const toggleCommenting = useCallback(() => {
+		haptics.select();
+		setComposing(false);
+		setCommenting(!commenting);
+	}, [commenting]);
+	// Leaving the app view, or another session, ends comment mode; queued comments stay.
+	useEffect(() => {
+		setCommenting(false);
+		setComposing(false);
+	}, [showingApp, sessionID, routeHostId]);
+	useEffect(() => {
+		if (!commentNotice) return;
+		AccessibilityInfo.announceForAccessibility(commentNotice);
+		const timer = setTimeout(() => setCommentNotice(undefined), 3_000);
+		return () => clearTimeout(timer);
+	}, [commentNotice]);
+	const onWebMessage = useCallback((event: WebViewMessageEvent) => {
+		if (!commentMode) return;
+		const message = parseAnnotateMessage(event.nativeEvent.data, overlayToken);
+		if (!message) return;
+		const known = (id: string) => previewComments(commentsKey).some((comment) => comment.id === id);
+		switch (message.action) {
+			case "composing":
+				if (message.open) haptics.select();
+				setComposing(message.open);
+				return;
+			case "add":
+				addPreviewComment(commentsKey, message.context, message.body);
+				haptics.success();
+				return;
+			case "update":
+				if (known(message.id)) updatePreviewComment(commentsKey, message.id, message.body);
+				return;
+			case "remove":
+				if (known(message.id)) removePreviewComments(commentsKey, [message.id]);
+				return;
+		}
+	}, [commentMode, commentsKey, overlayToken]);
+	// Sends the queue one page at a time; each message the daemon accepts drops
+	// the comments it carried, so a failure keeps only the rest. As on desktop,
+	// sending ends comment mode.
+	const sendQueued = useCallback(async () => {
+		const pending = previewComments(commentsKey);
+		const target = currentConfig.current;
+		if (!pending.length) return;
+		setCommentBusy(true);
+		try {
+			if (!target) throw new AoError("PREVIEW_COMMENT_OFFLINE", "Not connected to this machine.");
+			for (const { message, ids } of previewCommentMessages(pending)) {
+				await sendMessage(target, sessionID, message, { userAuthored: true });
+				removePreviewComments(commentsKey, ids);
+			}
+			haptics.success();
+			setCommenting(false);
+			setCommentNotice("Sent. The agent's reply appears in the session.");
+		} catch (cause) {
+			haptics.error();
+			Alert.alert("Couldn't send the comments", userFacingError(cause, "Your comments are still here. Try again."));
+		} finally {
+			setCommentBusy(false);
+		}
+	}, [commentsKey, sessionID]);
+	// The confirmation lists what goes, so nothing is sent that the reader did not write.
+	const reviewQueued = useCallback(() => {
+		const pending = previewComments(commentsKey);
+		if (!pending.length || commentBusy) return;
+		const noun = pending.length === 1 ? "comment" : "comments";
+		const byId = new Map(pending.map((comment) => [comment.id, comment]));
+		const summary = previewCommentMarks(pending).map((mark) => `${mark.number}. ${previewCommentLabel(byId.get(mark.id)!.context)}: ${mark.body}`).join("\n");
+		Alert.alert(`Send ${pending.length} ${noun} to the agent?`, summary, [
+			{ text: "Cancel", style: "cancel" },
+			{ text: "Discard", style: "destructive", onPress: () => removePreviewComments(commentsKey, previewComments(commentsKey).map((comment) => comment.id)) },
+			{ text: "Send", style: "default", onPress: () => void sendQueued() },
+		]);
+	}, [commentBusy, commentsKey, sendQueued]);
+
 	// Reload and the choice between the two views, as native items in the bar.
 	// Memoized: each new element re-registers the header's items, and the page
 	// re-renders on every preview poll. The live browser draws the bar's right
@@ -145,10 +254,13 @@ function SessionPreviewContent() {
 	const modeMenu = useMemo(() => showMenu ? previewModeMenu({ mode, appAvailable: canShowResponsive, onSelect: setActive }) : null, [canShowResponsive, mode, showMenu]);
 	const headerItems = useMemo(() => modeMenu && !showingBrowser ? (
 		<Stack.Toolbar placement="right">
-			{showingApp ? <Stack.Toolbar.Button icon={toolbarIcon("refresh")} accessibilityLabel="Reload app preview" onPress={reloadApp} /> : null}
+			{showingApp ? (commenting
+				? <Stack.Toolbar.Button accessibilityLabel="Stop commenting" style={{ fontWeight: "600" }} onPress={toggleCommenting}>Done</Stack.Toolbar.Button>
+				: <Stack.Toolbar.Button icon={toolbarIcon("chat")} accessibilityLabel="Comment on the app preview" onPress={toggleCommenting} />) : null}
+			{showingApp && !commenting ? <Stack.Toolbar.Button icon={toolbarIcon("refresh")} accessibilityLabel="Reload app preview" onPress={reloadApp} /> : null}
 			{modeMenu}
 		</Stack.Toolbar>
-	) : null, [modeMenu, reloadApp, showingApp, showingBrowser]);
+	) : null, [commenting, modeMenu, reloadApp, showingApp, showingBrowser, toggleCommenting]);
 
 	// Android's back walks the page's own history first, as a browser's does,
 	// and leaves Preview once the page is back where it started.
@@ -231,7 +343,16 @@ function SessionPreviewContent() {
 					setWebProgress(0);
 				}}
 				onLoadProgress={(event) => setWebProgress(event.nativeEvent.progress)}
-				onLoadEnd={() => setWebProgress(1)}
+				onLoadEnd={() => {
+					setWebProgress(1);
+					// A new page starts with the overlay off: it follows the screen again.
+					syncOverlay();
+				}}
+				// Before the page's scripts, so they cannot see the overlay's token.
+				injectedJavaScriptBeforeContentLoaded={overlayScript}
+				onMessage={onWebMessage}
+				// The composer focuses its field when it opens, keyboard and all.
+				keyboardDisplayRequiresUserAction={false}
 				onNavigationStateChange={onWebNavigation}
 				onHttpError={(event) => setPreviewError(previewHttpErrorCopy(event.nativeEvent.statusCode))}
 				onError={(event) => setPreviewError(event.nativeEvent.description || "Couldn't load this preview.")}
@@ -242,6 +363,13 @@ function SessionPreviewContent() {
 				<Text style={styles.webErrorText}>{previewError}</Text>
 				<Button variant="ghost" title="Retry" onPress={reloadApp} />
 			</View> : null}
+			{commentMode && !composing && !commentNotice && !queuedComments.length ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
+				<Text style={styles.commentHintText}>Tap an element to comment on it</Text>
+			</View> : null}
+			{commentNotice ? <View pointerEvents="none" style={[styles.commentHint, { top: space.md }]}>
+				<Text style={styles.commentHintText}>{commentNotice}</Text>
+			</View> : null}
+			{composing ? null : <ReviewButton count={queuedComments.length} onPress={reviewQueued} />}
 		</View>}
 		<ApprovalOverlay subscribe={subscribeSessionApprovals} decide={decideSessionApproval} openedFor={openedApproval} bottom={insets.bottom + space.lg} />
 	</View>;
@@ -267,6 +395,18 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 		paddingLeft: space.md,
 		paddingVertical: space.xxs,
 	},
+	commentHint: {
+		position: "absolute",
+		alignSelf: "center",
+		borderRadius: radius.lg,
+		borderCurve: "continuous",
+		borderWidth: rowDividerWidth,
+		borderColor: t.borderSubtle,
+		backgroundColor: t.bgElevated,
+		paddingHorizontal: space.md,
+		paddingVertical: space.sm,
+	},
+	commentHintText: { color: t.textPrimary, fontFamily: font.medium, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	webErrorText: { flex: 1, color: t.textSecondary, fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });
 

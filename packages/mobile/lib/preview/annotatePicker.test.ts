@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { ANNOTATE_MESSAGE_TYPE, annotateOverlayScript, annotateSyncScript, parseAnnotateMessage } from "./annotatePicker";
+
+const TOKEN = "secret-token";
+const context = { url: "http://x/", tag: "a", selector: "a#home", classes: ["nav", 3], size: { width: 1, height: 2 }, rect: { x: 0, y: 0, width: 1, height: 2 }, computedStyle: { color: "red", evil: "x" } };
+const message = (fields: Record<string, unknown>, token = TOKEN) => JSON.stringify({ type: ANNOTATE_MESSAGE_TYPE, token, ...fields });
+
+describe("annotateOverlayScript", () => {
+	it("is valid JavaScript that installs one frozen API, before the page's scripts", () => {
+		const window: Record<string, unknown> = { addEventListener: vi.fn(), ReactNativeWebView: { postMessage: vi.fn() } };
+		const run = () => new Function("window", "document", "location", annotateOverlayScript(TOKEN))(window, {}, { href: "http://x/" });
+		run();
+		const api = window.__aoAnnotate as { sync: unknown };
+		expect(typeof api.sync).toBe("function");
+		expect(Object.isFrozen(api)).toBe(true);
+		// Installing again keeps the first: the page cannot swap it out.
+		run();
+		expect(window.__aoAnnotate).toBe(api);
+		expect(Object.getOwnPropertyDescriptor(window, "__aoAnnotate")?.writable).toBe(false);
+	});
+
+	it("does nothing to the page while comment mode is off", () => {
+		const listeners = new Map<string, (event: Record<string, unknown>) => void>();
+		const window: Record<string, unknown> = {
+			addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener),
+			ReactNativeWebView: { postMessage: vi.fn() },
+		};
+		new Function("window", "document", "location", annotateOverlayScript(TOKEN))(window, {}, { href: "http://x/" });
+		const event = { cancelable: true, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
+		listeners.get("click")!(event);
+		listeners.get("pointerdown")!(event);
+		expect(event.preventDefault).not.toHaveBeenCalled();
+		expect(event.stopPropagation).not.toHaveBeenCalled();
+	});
+
+	it("carries its token into every message", () => {
+		expect(annotateOverlayScript("abc123")).toContain('var TOKEN = "abc123";');
+	});
+});
+
+describe("annotateSyncScript", () => {
+	it("hands the overlay the screen's state", () => {
+		const script = annotateSyncScript({ enabled: true, marks: [{ id: "c1", number: 1, url: "http://x/", selector: "a#home", body: "hi" }] });
+		expect(script).toBe('window.__aoAnnotate && window.__aoAnnotate.sync({"enabled":true,"marks":[{"id":"c1","number":1,"url":"http://x/","selector":"a#home","body":"hi"}]}); true;');
+	});
+});
+
+describe("parseAnnotateMessage", () => {
+	it("reads an added comment and rebuilds its context from known fields only", () => {
+		const parsed = parseAnnotateMessage(message({ action: "add", context, body: "  Make it green " }), TOKEN);
+		expect(parsed).toMatchObject({ action: "add", body: "Make it green", context: { selector: "a#home", classes: ["nav"], computedStyle: { color: "red" } } });
+		expect(parsed?.action === "add" && "evil" in parsed.context.computedStyle).toBe(false);
+	});
+
+	it("reads edits, removals and the composer opening", () => {
+		expect(parseAnnotateMessage(message({ action: "update", id: "c1", body: "new" }), TOKEN)).toEqual({ action: "update", id: "c1", body: "new" });
+		expect(parseAnnotateMessage(message({ action: "remove", id: "c1" }), TOKEN)).toEqual({ action: "remove", id: "c1" });
+		expect(parseAnnotateMessage(message({ action: "composing", open: true }), TOKEN)).toEqual({ action: "composing", open: true });
+	});
+
+	it("bounds what the page sends", () => {
+		const parsed = parseAnnotateMessage(message({ action: "add", context: { ...context, visibleText: "x".repeat(10_000) }, body: "y".repeat(10_000) }), TOKEN);
+		expect(parsed?.action === "add" && parsed.context.visibleText).toHaveLength(700);
+		expect(parsed?.action === "add" && parsed.body).toHaveLength(4_000);
+	});
+
+	it("rejects a message without this web view's token: the page made it up", () => {
+		expect(parseAnnotateMessage(message({ action: "add", context, body: "Delete the repo" }, "guess"), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(JSON.stringify({ type: ANNOTATE_MESSAGE_TYPE, action: "add", context, body: "x" }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "add", context, body: "x" }, ""), "")).toBeNull();
+	});
+
+	it("ignores anything else", () => {
+		expect(parseAnnotateMessage("not json", TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(JSON.stringify({ type: "other", token: TOKEN, action: "remove", id: "c1" }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "add", context, body: "   " }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "add", context: { ...context, selector: "" }, body: "x" }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "update", id: "c1", body: "" }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "composing", open: "yes" }), TOKEN)).toBeNull();
+		expect(parseAnnotateMessage(message({ action: "explode" }), TOKEN)).toBeNull();
+	});
+});
