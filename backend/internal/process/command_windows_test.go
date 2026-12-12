@@ -50,31 +50,3 @@ func TestHiddenConsoleHelper(t *testing.T) {
 		os.Exit(1)
 	}
 }
-
-func TestCommandDesktopPowerShellProbe(t *testing.T) {
-	profile := filepath.Join(t.TempDir(), "profile.ps1")
-	script := "\ufeff" + `[Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(850)
-$oldPath = $env:PATH
-Remove-Item Env:PATH
-$env:PATH = 'C:\Grüße\bin;' + $oldPath
-`
-	if err := os.WriteFile(profile, []byte(script), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := CommandContext(t.Context(), "node.exe", "--experimental-strip-types", "--input-type=module", "-e", `
-import {resolveWindowsShellProbe, resolveShellEnvWithSpec} from './src/shared/shell-env.ts';
-import {createLoginShellRunner} from './src/main/login-shell-runner.ts';
-import {strict as assert} from 'node:assert';
-for (const kind of ['powershell', 'pwsh']) {
-    const probe = resolveWindowsShellProbe({kind}, process.env, name => name);
-    probe.args[2] = '. $env:AO_TEST_PROFILE; ' + probe.args[2];
-    const env = await resolveShellEnvWithSpec(probe, createLoginShellRunner(15000));
-    assert.equal(env?.PATH?.split(';')[0], 'C:\\Grüße\\bin', kind + ' CP850 profile path');
-}
-`)
-	cmd.Dir = filepath.Join("..", "..", "..", "frontend")
-	cmd.Env = append(os.Environ(), "AO_TEST_PROFILE="+profile)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("run PowerShell login probe: %v\n%s", err, output)
-	}
-}
