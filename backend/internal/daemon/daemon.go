@@ -971,6 +971,17 @@ func Run(buildVersion string) (retErr error) {
 	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
+	lcStack.LCM.SetArchiveOnMergeEnabled(settingsSvc.ArchiveOnMergeEnabled)
+	settingsSvc.SetArchiveOnMergeObserver(func() {
+		go func() {
+			sessions, err := store.ListAllSessions(ctx)
+			if err != nil {
+				log.Warn("archive on merge: list sessions", "err", err)
+				return
+			}
+			lcStack.LCM.ArchiveMergedWorkers(ctx, sessions)
+		}()
+	})
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
 	// pane writes. Holding it here deadlocked every reaction to a hibernated

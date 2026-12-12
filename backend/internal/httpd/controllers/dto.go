@@ -5014,6 +5014,8 @@ type SettingsResponse struct {
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// BotsExperience shows the bot UI in the app.
 	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
+	// ArchiveOnMerge archives a worker session once all its pull requests merge.
+	ArchiveOnMerge bool `json:"archiveOnMerge" description:"A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -5057,6 +5059,11 @@ type UpdateSessionRetentionRequest struct {
 
 // UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
 type UpdateComputerUseRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateArchiveOnMergeRequest turns archive on merge on or off.
+type UpdateArchiveOnMergeRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 

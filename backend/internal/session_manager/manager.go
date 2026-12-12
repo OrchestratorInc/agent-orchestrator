@@ -1042,8 +1042,8 @@ type Deps struct {
 	// Logger receives spawn-time diagnostics (e.g. when the session PATH
 	// cannot be pinned to the daemon binary). Nil defaults to slog.Default().
 	Logger *slog.Logger
-	// TerminateOnPRMerge is the daemon-wide default for whether sessions auto-terminate
-	// when their PR is merged. Nil falls back to env var / hardcoded false.
+	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
+	// when their PR is merged. Nil falls back to env var / hardcoded true.
 	TerminateOnPRMerge *bool
 }
 
@@ -7276,16 +7276,15 @@ func normalizeWorkspacePath(p string) string {
 // ---- helpers ----
 
 // resolveTerminateOnPRMerge resolves whether a newly created session should auto-terminate
-// when its PR merges. The precedence order is:
-// explicit per-session value > project default > user/global default > hardcoded FALSE.
-// Once created, the per-session toggle in the UI/API overrides.
+// when its PR merges. Orchestrator and bot home sessions always resolve to false;
+// worker sessions resolve in order: explicit per-session > project default > global default > true.
 func resolveTerminateOnPRMerge(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, defaultPolicy *bool) bool {
-	// 1. Explicit per-session value
+	if cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindBot {
+		return false
+	}
 	if cfg.TerminateOnPRMerge != nil {
 		return *cfg.TerminateOnPRMerge
 	}
-
-	// 2. Project default
 	role := roleOverride(cfg.Kind, projectConfig)
 	if role.AgentConfig.TerminateOnPRMerge != nil {
 		return *role.AgentConfig.TerminateOnPRMerge
@@ -7296,8 +7295,6 @@ func resolveTerminateOnPRMerge(cfg ports.SpawnConfig, projectConfig domain.Proje
 	if projectConfig.AgentConfig.TerminateOnPRMerge != nil {
 		return *projectConfig.AgentConfig.TerminateOnPRMerge
 	}
-
-	// 3. User / global default
 	if defaultPolicy != nil {
 		return *defaultPolicy
 	}
@@ -7306,9 +7303,7 @@ func resolveTerminateOnPRMerge(cfg ports.SpawnConfig, projectConfig domain.Proje
 			return v
 		}
 	}
-
-	// 4. Hardcoded FALSE
-	return false
+	return true
 }
 
 func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, defaultPolicy *bool, now time.Time) domain.SessionRecord {

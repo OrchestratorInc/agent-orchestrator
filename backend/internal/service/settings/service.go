@@ -35,6 +35,7 @@ type Store interface {
 	SetCanvas(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
+	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
 }
 
 // Snapshot is the current preference set.
@@ -71,7 +72,10 @@ type Snapshot struct {
 	// default, keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// ArchiveOnMerge archives a worker session once all its pull requests
+	// merge (Settings, General). On by default; off keeps sessions open.
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -132,6 +136,8 @@ type Service struct {
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
 	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
 	claudeInChromeChanged atomic.Pointer[func()]
+	// archiveOnMergeTurnedOn is told after Archive on merge is saved on.
+	archiveOnMergeTurnedOn atomic.Pointer[func()]
 	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
 	// for a read that fails. A save bumps claudeInChromeGen, so a read that
 	// began before it cannot put the old choice back.
@@ -261,6 +267,30 @@ func (s *Service) CommitAttributionEnabled(ctx context.Context) bool {
 func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetCommitAttribution(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// ArchiveOnMergeEnabled reports whether merged worker sessions are archived. It
+// is read at each merge; a read failure counts as off, so nothing is archived
+// on an unreadable setting.
+func (s *Service) ArchiveOnMergeEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.ArchiveOnMerge
+}
+
+// SetArchiveOnMergeObserver supplies what runs after Archive on merge is saved on.
+func (s *Service) SetArchiveOnMergeObserver(turnedOn func()) {
+	s.archiveOnMergeTurnedOn.Store(&turnedOn)
+}
+
+// SetArchiveOnMerge switches archive on merge for open and future worker sessions.
+func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetArchiveOnMerge(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if turnedOn := s.archiveOnMergeTurnedOn.Load(); enabled && turnedOn != nil && *turnedOn != nil {
+		(*turnedOn)()
 	}
 	return s.Get(ctx)
 }

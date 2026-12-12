@@ -335,6 +335,7 @@ var shippedMigrations = map[int64]string{
 	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
 	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
 	20261209221500000: "20261209221500000_app_settings_claude_in_chrome.sql",
+	20261210073958715: "20261210073958715_default_worker_terminate_on_pr_merge.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -601,5 +602,84 @@ INSERT INTO projects (
 				t.Fatalf("%s.%s count = %d, want exactly 1 after repair", table, column, columns)
 			}
 		}
+	}
+}
+
+func TestDefaultWorkerTerminateOnPRMergeMigration(t *testing.T) {
+	db := openMigratedDatabaseCopy(t, 20261208193803682)
+	const ts = "2026-12-09T00:00:00Z"
+	if _, err := db.Exec(`
+INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, config, kind)
+VALUES
+  ('p1', '/repo/p1', 'https://example.com/p1.git', 'P1', ?, '{"terminateOnPrMerge":false,"autoReview":true}', 'single_repo'),
+  ('p2', '/repo/p2', 'https://example.com/p2.git', 'P2', ?, '{"terminateOnPrMerge":true}', 'single_repo')
+`, ts, ts); err != nil {
+		t.Fatalf("seed projects: %v", err)
+	}
+	if _, err := db.Exec(`
+INSERT INTO sessions (id, project_id, num, kind, harness, activity_state, activity_last_at, is_terminated, terminate_on_pr_merge, created_at, updated_at)
+VALUES
+  ('w-no-pr',    'p1', 1, 'worker',       'claude-code', 'idle',   ?, 0, 0, ?, ?),
+  ('w-open-pr',  'p1', 2, 'worker',       'claude-code', 'idle',   ?, 0, 0, ?, ?),
+  ('w-mixed-pr', 'p1', 3, 'worker',       'claude-code', 'idle',   ?, 0, 0, ?, ?),
+  ('w-merged',   'p1', 4, 'worker',       'claude-code', 'idle',   ?, 0, 0, ?, ?),
+  ('w-archived', 'p1', 5, 'worker',       'claude-code', 'exited', ?, 1, 0, ?, ?),
+  ('orch',       'p1', 6, 'orchestrator', 'claude-code', 'idle',   ?, 0, 1, ?, ?)
+`, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts, ts); err != nil {
+		t.Fatalf("seed sessions: %v", err)
+	}
+	if _, err := db.Exec(`
+INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, is_merged, is_closed)
+VALUES
+  ('https://github.com/o/r/pull/1', 'w-open-pr',  1, 'open',   'none', 'unknown', 'unknown', ?, 0, 0),
+  ('https://github.com/o/r/pull/2', 'w-mixed-pr', 2, 'merged', 'none', 'unknown', 'unknown', ?, 1, 0),
+  ('https://github.com/o/r/pull/3', 'w-mixed-pr', 3, 'open',   'none', 'unknown', 'unknown', ?, 0, 0),
+  ('https://github.com/o/r/pull/4', 'w-merged',   4, 'merged', 'none', 'unknown', 'unknown', ?, 1, 0)
+`, ts, ts, ts, ts); err != nil {
+		t.Fatalf("seed prs: %v", err)
+	}
+
+	if err := migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	want := map[string]bool{
+		"w-no-pr":    true,
+		"w-open-pr":  true,
+		"w-mixed-pr": true,
+		"w-merged":   false,
+		"w-archived": false,
+		"orch":       false,
+	}
+	for id, wantFlag := range want {
+		var got bool
+		if err := db.QueryRow(`SELECT terminate_on_pr_merge FROM sessions WHERE id = ?`, id).Scan(&got); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		if got != wantFlag {
+			t.Errorf("session %s terminate_on_pr_merge = %v, want %v", id, got, wantFlag)
+		}
+	}
+
+	var archiveOnMerge bool
+	if err := db.QueryRow(`SELECT archive_on_merge FROM app_settings WHERE id = 1`).Scan(&archiveOnMerge); err != nil {
+		t.Fatal(err)
+	}
+	if !archiveOnMerge {
+		t.Error("app_settings.archive_on_merge must default to on")
+	}
+
+	var p1Cfg, p2Cfg string
+	if err := db.QueryRow(`SELECT config FROM projects WHERE id = 'p1'`).Scan(&p1Cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p1Cfg, `"terminateOnPrMerge":false`) {
+		t.Errorf("p1 explicit false terminateOnPrMerge was removed: %s", p1Cfg)
+	}
+	if err := db.QueryRow(`SELECT config FROM projects WHERE id = 'p2'`).Scan(&p2Cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p2Cfg, "terminateOnPrMerge") {
+		t.Errorf("p2 explicit true terminateOnPrMerge was unexpectedly removed: %s", p2Cfg)
 	}
 }

@@ -458,7 +458,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
 					settings: {
 						autoReview: session.autoReviewEnabled ?? false,
-						terminateOnPrMerge: session.terminateOnPrMerge ?? false,
+						terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind !== "orchestrator"),
 						autoInjectReview: session.autoInjectReview ?? false,
 						autoInjectCI: session.autoInjectCI ?? false,
 					},

@@ -47,7 +47,9 @@ type AppSettings struct {
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
 	AccountHandoff       bool
-	UpdatedAt            time.Time
+	// ArchiveOnMerge archives a worker session once all its pull requests merge.
+	ArchiveOnMerge bool
+	UpdatedAt      time.Time
 }
 
 // GetAppSettings reads the preference row.
@@ -74,6 +76,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
+		ArchiveOnMerge:       row.ArchiveOnMerge,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -145,6 +148,19 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 		UpdatedAt:         now,
 	}); err != nil {
 		return errors.Errorf("set commit attribution: %w", err)
+	}
+	return nil
+}
+
+// SetArchiveOnMerge persists whether worker sessions archive once their pull requests merge.
+func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetArchiveOnMerge(ctx, gen.SetArchiveOnMergeParams{
+		ArchiveOnMerge: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set archive on merge: %w", err)
 	}
 	return nil
 }

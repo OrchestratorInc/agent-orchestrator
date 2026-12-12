@@ -136,7 +136,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if err != nil || !ok {
 			return err
 		}
-		if rec.IsTerminated || !rec.TerminateOnPRMerge {
+		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || !m.archiveOnMergeEnabled(ctx) {
 			return nil
 		}
 		// A merge must not race the still-working agent (#2879). A session whose
@@ -465,6 +465,33 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 		}
 	}
 	return kept, nil
+}
+
+// archiveOnMergeEnabled reads the Archive on merge setting; unwired is on.
+func (m *Manager) archiveOnMergeEnabled(ctx context.Context) bool {
+	m.mu.Lock()
+	enabled := m.archiveOnMerge
+	m.mu.Unlock()
+	return enabled == nil || enabled(ctx)
+}
+
+func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
+	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
+}
+
+// ArchiveMergedWorkers archives the open, idle workers whose pull requests all
+// merged. It runs when Archive on merge is turned on: merges seen while it was
+// off are not reported again for an unchanged PR. Each goes through teardown
+// admission, so a worker that resumed after the list was read is left running;
+// one still working is archived when it goes idle.
+func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.SessionRecord) {
+	for _, rec := range sessions {
+		if rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) {
+			continue
+		}
+		m.deferredWG.Add(1)
+		m.terminateDeferredMerge(ctx, rec.ID)
+	}
 }
 
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {

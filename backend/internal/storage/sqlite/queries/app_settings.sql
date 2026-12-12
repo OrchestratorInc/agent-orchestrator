@@ -51,3 +51,6 @@ UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetBotsExperience :exec
 UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetArchiveOnMerge :exec
+UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
