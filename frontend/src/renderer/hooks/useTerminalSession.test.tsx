@@ -257,6 +257,9 @@ function setup({
 
 beforeEach(() => {
 	vi.useFakeTimers();
+	// The store persists across tests: a rebuild in one test must not leave its
+	// cooldown behind to swallow the next test's escalation.
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 afterEach(() => {
@@ -600,14 +603,17 @@ describe("useTerminalSession", () => {
 			expect(terminal.lines).toContain("after deadline");
 		});
 
-		it("recovers when a write throws synchronously", () => {
+		it("recovers when a write throws, counting the lost chunk as a stall", () => {
 			const { view, terminal, muxes } = setup();
 			terminal.throwOnWrite = true;
 			act(() => muxes[0].emitOpened("handle-1"));
 			act(() => muxes[0].emitData("handle-1", "replay"));
 			act(() => void vi.advanceTimersByTime(60 + 750));
+			// A throw is not progress: the lost chunk is a stalled write, so the
+			// cover waits for the deadline instead of treating the write as parsed.
+			expect(view.result.current.replaySettled).toBe(false);
 
-			// A throw loses the chunk, but the accounting must still settle so the
+			// The deadline recovers the pane as for any other stalled write: the
 			// cover comes off and the attachment keeps working.
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
 			expect(view.result.current.replaySettled).toBe(true);
@@ -634,8 +640,9 @@ describe("useTerminalSession", () => {
 			expect(terminal.abandonReplayWritesCalls).toBe(1);
 			// Batch 1 and the recovered remainder are history: their query answers
 			// must not reach the PTY. The queued tail frame is flushed as live, per
-			// the accepted recovery contract.
-			expect(terminal.writeSources).toEqual(["replay", "replay", "live"]);
+			// the accepted recovery contract. The trailing empty write is the probe
+			// left behind to report a second stall.
+			expect(terminal.writeSources).toEqual(["replay", "replay", "live", "live"]);
 			// Rendering resumes as live output right after recovery.
 			act(() => muxes[0].emitData("handle-1", "after recovery"));
 			expect(terminal.writeSources.at(-1)).toBe("live");
@@ -705,7 +712,7 @@ describe("useTerminalSession", () => {
 		it("rebuilds the terminal when write callbacks keep stalling, cooldown-blocking repeats", () => {
 			const { view, terminal, muxes } = setup();
 			terminal.autoCompleteWrites = false;
-			const noncesBefore = useTerminalResetStore.getState().nonces["sess-1"] ?? 0;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
 			// First stall: the replay's batch callback never arrives. Recovered in
 			// place — no rebuild yet.
 			act(() => muxes[0].emitOpened("handle-1"));
@@ -713,27 +720,24 @@ describe("useTerminalSession", () => {
 			act(() => void vi.advanceTimersByTime(60));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
 			expect(view.result.current.replaySettled).toBe(true);
-			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore);
-			// Second stall with no progress in between: the write queue itself is
-			// wedged (xterm stops rescheduling after a parser throw), so escalate.
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore);
+			// No progress in between: the write queue itself is wedged (xterm stops
+			// rescheduling after a parser throw), so escalate.
 			act(() => muxes[0].emitData("handle-1", "live chunk"));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
-			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
-			// A third stall inside the cooldown must not loop remounts.
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+			// Another stall inside the cooldown must not loop remounts.
 			act(() => muxes[0].emitData("handle-1", "more"));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
-			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
 		});
 
 		it("does not let a stalled write's late callback reset the rebuild escalation", () => {
 			const { terminal, muxes } = setup({ coverInitialReplay: false });
 			terminal.autoCompleteWrites = false;
-			// The store persists across tests; drop a previous test's rebuild so
-			// the cooldown cannot swallow this test's escalation.
-			useTerminalResetStore.setState({ lastStallRebuildAt: {} });
-			const noncesBefore = useTerminalResetStore.getState().nonces["sess-1"] ?? 0;
+			const noncesBefore = useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0;
 			act(() => muxes[0].emitOpened("handle-1"));
-			// Trip with nothing queued: the recovery dispatch writes nothing, so
+			// Trip with nothing queued: the live writer dispatches nothing, so
 			// the ownership token is still the abandoned write's.
 			act(() => muxes[0].emitData("handle-1", "chunk a"));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
@@ -744,7 +748,82 @@ describe("useTerminalSession", () => {
 			// Second trip reaches the rebuild.
 			act(() => muxes[0].emitData("handle-1", "chunk b"));
 			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
-			expect(useTerminalResetStore.getState().nonces["sess-1"] ?? 0).toBe(noncesBefore + 1);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(noncesBefore + 1);
+		});
+
+		it("rebuilds the terminal when a stalled idle session prints nothing more", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			// Opening a session that finished earlier: the replay's callback never
+			// arrives, and no live output follows that could report a second stall.
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			// Recovered in place: the cover lifts and nothing is rebuilt yet.
+			expect(view.result.current.replaySettled).toBe(true);
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(0);
+			// The recovery writes carry no callback of their own. The empty probe
+			// left behind them is not parsed either: that is the second stall.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(1);
+		});
+
+		it("does not rebuild when xterm is still parsing after recovery", () => {
+			const { terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			// The abandoned write's callback lands late and is ignored. The probe's
+			// callback is parsed within the deadline, which is progress: a merely
+			// slow queue must not be escalated.
+			act(() => terminal.completeOneWrite());
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(0);
+		});
+
+		it("rebuilds a stalled shell by its handle, with no session behind it", () => {
+			// A shell pane attaches with no session, so its handle is all a
+			// rebuild can be keyed on.
+			const { terminal, muxes } = setup({ attachedSession: undefined, shellTerminalHandleId: "shell-1" });
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("shell-1"));
+			act(() => muxes[0].emitData("shell-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["shell-1"] ?? 0).toBe(1);
+		});
+
+		it("rebuilds the terminal when every write is rejected", () => {
+			const { terminal, muxes } = setup();
+			terminal.throwOnWrite = true;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history"));
+			act(() => void vi.advanceTimersByTime(60));
+			// A rejected write counts as a stall, so the deadline recovers...
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			// ...and the rejected probe reaches the rebuild. Counting a throw as
+			// progress would let a terminal that refuses everything stall forever.
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(1);
+		});
+
+		it("rebuilds the terminal when a lone live write stalls on an idle pane", () => {
+			// Reviewer panes and fresh handles stream without the replay gate, so
+			// their first stall is a live one. With nothing queued behind it and
+			// no output after it, only a probe can report the second stall.
+			const { terminal, muxes } = setup({ coverInitialReplay: false });
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "only chunk"));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(0);
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(useTerminalResetStore.getState().stallNonces["handle-1"] ?? 0).toBe(1);
 		});
 
 		it("streams reviewer-style attachments without the replay gate", () => {

@@ -2664,6 +2664,24 @@ describe("XtermTerminal", () => {
 		expect(onInput).toHaveBeenCalledWith("\x1b]11;rgb:f5f5/f5f5/f4f4\x07", "protocol");
 	});
 
+	it("counts a write xterm rejects as a stall, not as progress", () => {
+		const onInput = vi.fn();
+		let terminal: AttachableTerminal | undefined;
+		render(<XtermTerminal theme="dark" onReady={(handle) => { terminal = handle; handle.onUserInput(onInput); }} />);
+		const done = vi.fn();
+		vi.spyOn(state.lastTerminal!, "write").mockImplementation(() => {
+			throw new Error("write data discarded, use flow control to avoid losing data");
+		});
+		terminal!.write(new TextEncoder().encode("\x1b]11;?\x07"), done, "replay");
+		// Rejected before xterm queued it. The owner's callback stays pending, so
+		// the attachment's write deadline sees a stall instead of progress.
+		expect(done).not.toHaveBeenCalled();
+		// The renderer's own replay accounting is released all the same: replies
+		// to later live output are not gated for the rest of the terminal's life.
+		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b]11;rgb:f5f5/f5f5/f4f4\x07"));
+		expect(onInput).toHaveBeenCalledWith("\x1b]11;rgb:f5f5/f5f5/f4f4\x07", "protocol");
+	});
+
 	it("does not forward an unsolicited cursor-position-shaped input", () => {
 		const onInput = vi.fn();
 		render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);

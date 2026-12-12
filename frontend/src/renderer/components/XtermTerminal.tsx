@@ -2106,15 +2106,17 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				}
 				//
 				// The write is the caller's accounting boundary: the callback fires
-				// exactly once — xterm may also invoke it for a chunk it accepted
-				// before throwing, and a throw on the way in must still settle — so
-				// the replay counter can never strand positive with the reveal cover
-				// stuck over a live pane.
+				// exactly once, and only for a chunk xterm accepted — a rejected
+				// chunk is no progress, so the attachment's write deadline counts it
+				// as a stall and a terminal that rejects everything still reaches
+				// the rebuild. The renderer's own replay counter is released either
+				// way, so it can never strand positive with the reveal cover stuck
+				// over a live pane.
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
 				const replayGeneration = replayWriteGeneration;
 				let settled = false;
-				const settle = () => {
+				const settle = (rejected = false) => {
 					if (settled) return;
 					settled = true;
 					if (source === "replay") {
@@ -2124,7 +2126,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						// recovered history is still parsing.
 						if (replayGeneration === replayWriteGeneration) pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
 					}
-					else didParseResizeOutput(outputResizeGeneration);
+					else if (!rejected) didParseResizeOutput(outputResizeGeneration);
+					// A rejected chunk was never parsed: nothing was drawn, so there
+					// is no progress to report to the owner.
+					if (rejected) return;
 					scheduleScrollbarUpdate();
 					done?.();
 				};
@@ -2133,7 +2138,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				} catch (error) {
 					// The chunk is already lost; the warn is the only trace of what threw.
 					console.warn("[terminal] xterm write threw before accepting the chunk", error);
-					settle();
+					settle(true);
 				}
 			},
 			writeln: (line) => {

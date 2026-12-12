@@ -484,12 +484,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		let writeStallEscalations = 0;
 		const noteWriteStall = (what: string) => {
 			writeStallEscalations += 1;
-			const sessionId = sessionRef.current?.id;
-			if (writeStallEscalations < 2 || !sessionId) return;
+			if (writeStallEscalations < 2) return;
 			// The store's cooldown bounds a repeating stall → rebuild → stall loop
 			// across remounts; inside it this leaves the pane to the in-place
-			// recovery (degraded, but drawing and stable).
-			if (useTerminalResetStore.getState().rebuildForWriteStall(sessionId)) {
+			// recovery (degraded, but drawing and stable). Keyed by the handle
+			// this attachment writes to: a shell carries no session, and only
+			// the terminal that stalled should be replaced.
+			if (useTerminalResetStore.getState().rebuildForWriteStall(handle)) {
 				console.warn(`[terminal] write callbacks keep stalling (${what}); rebuilding the terminal pane`);
 			}
 		};
@@ -545,6 +546,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				liveWriteInFlight = false;
 				noteWriteStall("live");
 				writeLiveBatch();
+				// With nothing queued this trip dispatched no write whose callback
+				// could report the next stall, and an idle terminal sends none.
+				// Probe once: a second unanswered trip reaches the rebuild, whose
+				// cooldown then owns the pane, so repeating it would only add a
+				// warn per deadline.
+				if (!liveWriteInFlight && writeStallEscalations === 1) probeWriteQueue("live");
 			}, REPLAY_WRITE_DEADLINE_MS);
 			writeToTerminal(batch, () => {
 				if (token !== liveWriteToken) return;
@@ -586,17 +593,45 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// superseded. Route the counter through these two helpers so no site can
 		// raise it without arming the deadline that bounds it.
 		// The terminal handle is supplied by the owner, so this hook cannot assume
-		// its write is guarded. Absorb a synchronous throw here too: the chunk is
-		// already lost, and letting it unwind would abort the replay mid-flight and
-		// strand the accounting the deadline below exists to protect.
+		// its write is guarded. Absorb a synchronous throw so it cannot unwind
+		// through the replay, but leave the callback unspent: a rejected chunk is
+		// no progress, and the write's own deadline counts it as a stall exactly
+		// like a callback that never arrives. Calling `done` here would let a
+		// terminal that rejects every chunk stall-recover forever.
 		const writeToTerminal = (bytes: Uint8Array, done?: () => void, source?: TerminalWriteSource) => {
 			try {
 				terminal.write(bytes, done, source);
 			} catch (error) {
 				// The chunk is already lost; the warn is the only trace of what threw.
 				console.warn("[terminal] write threw before xterm accepted the chunk", error);
-				done?.();
 			}
+		};
+		// A stall trip can dispatch nothing that reports on the queue: recovery
+		// re-dispatches its history without callbacks, and a live trip with an
+		// empty queue writes nothing at all. Only a later live write could report
+		// the second stall then, and an idle session — one opened after it
+		// finished — never sends one, so the cover would lift on a pane that
+		// cannot draw. An empty write still queues behind whatever is stuck, so
+		// its callback says the queue is being parsed, and the same no-progress
+		// deadline says it is not, which is the second consecutive stall.
+		let probeWriteDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+		const probeWriteQueue = (what: string) => {
+			if (probeWriteDeadlineTimer !== null) clearTimeout(probeWriteDeadlineTimer);
+			const deadline = setTimeout(() => {
+				probeWriteDeadlineTimer = null;
+				if (replayWritesPreserved || !isCurrentAttachment(generation, handle, mux)) return;
+				console.warn(`[terminal] the write queue stopped parsing after a stall (${what})`);
+				noteWriteStall(what);
+			}, REPLAY_WRITE_DEADLINE_MS);
+			probeWriteDeadlineTimer = deadline;
+			writeToTerminal(new Uint8Array(0), () => {
+				// Only the probe that still owns its deadline settles it. One whose
+				// deadline already fired was counted as a stall, not as progress.
+				if (probeWriteDeadlineTimer !== deadline) return;
+				clearTimeout(deadline);
+				probeWriteDeadlineTimer = null;
+				writeStallEscalations = 0;
+			});
 		};
 		const clearReplayWriteDeadline = () => {
 			if (replayWriteDeadlineTimer === null) return;
@@ -742,10 +777,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayRevealDeadlineReached = false;
 			terminal.showLatestOutput();
 			setReplaySettled(true);
-			// A second abandonment without progress in between means recovery keeps
-			// writing into a queue nothing is draining: escalate to the owner-level
-			// terminal rebuild (the store's cooldown bounds the loop).
+			// The first stall: recovered in place, nothing rebuilt yet. The writes
+			// above carry no callback, so none of them can report a second one.
+			// The probe after them can.
 			noteWriteStall("replay");
+			probeWriteQueue("recovery");
 		};
 
 		const preservePendingReplayWrites = () => {

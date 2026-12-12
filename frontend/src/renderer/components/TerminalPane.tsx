@@ -45,7 +45,7 @@ import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attach
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
-import { terminalResetNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
+import { terminalResetNonce, terminalStallNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
@@ -192,12 +192,11 @@ function cacheDescriptor(
 	if (terminalTarget?.kind === "shell") {
 		if (!terminalTargetBelongsToSession(terminalTarget, session?.id)) return null;
 		const ownerKey = `shell:${session?.id ?? "standalone"}:${terminalTarget.handleId}`;
-		// The reset nonce must be part of the key: a write-stall rebuild bumps
-		// only the nonce, so without it the session's wedged shell terminal stays
-		// mounted while the worker terminal remounts as a collateral side effect.
-		const nonce = session?.id ? terminalResetNonce(session.id) : 0;
+		// Keyed on the shell's own handle: a write-stall rebuild replaces the
+		// wedged shell, and only it. A standalone shell has no session, and the
+		// session's agent terminal is not implicated by a stalled shell.
 		return {
-			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|reset:${nonce}`,
+			cacheKey: `${ownerKey}|handle:${terminalTarget.handleId}|generation:${terminalTarget.generation}|stall:${terminalStallNonce(terminalTarget.handleId)}`,
 			generation: terminalTarget.generation,
 			handleId: terminalTarget.handleId,
 			kind: "shell",
@@ -228,8 +227,10 @@ function cacheDescriptor(
 	// reconcile loop instead disposes a worker terminal when its epoch moves
 	// BETWEEN two known values (a genuine re-provision), and a restore rebuilds via
 	// the nonce, so the key only needs the restore nonce to force a clean re-mint.
+	// The stall nonce is keyed by this terminal's own handle: a write-stall
+	// rebuild remounts the agent terminal that stalled and nothing else.
 	return {
-		cacheKey: `${ownerKey}|handle:${handleId}|reset:${nonce}`,
+		cacheKey: `${ownerKey}|handle:${handleId}|reset:${nonce}|stall:${terminalStallNonce(handleId)}`,
 		generation,
 		handleId,
 		kind: "worker",
@@ -412,7 +413,14 @@ export function TerminalCacheProvider({
 			// of the cached one whose cursor still points at the dead epoch's replay
 			// position. Without this the rebuilt mux dials `after=<stale>` and the new
 			// epoch (which replays from 0) never sends output, so the pane never opens.
-			const factoryKey = `${paneSession.id}:${kind}:${identity}:${terminalResetNonce(paneSession.id)}`;
+			// A write-stall rebuild mounts an empty xterm. Keying on that terminal's
+			// stall nonce hands it a factory with a fresh cursor, so the replay
+			// repaints the pane instead of resuming past its own history.
+			const stallHandle =
+				terminalTarget?.kind === "shell" || terminalTarget?.kind === "reviewer"
+					? terminalTarget.handleId
+					: paneSession.terminalHandleId;
+			const factoryKey = `${paneSession.id}:${kind}:${identity}:${terminalResetNonce(paneSession.id)}:${terminalStallNonce(stallHandle)}`;
 			const cached = cloudMuxFactoriesRef.current.get(factoryKey);
 			if (cached) return cached;
 			const sessionId = paneSession.id;
@@ -846,16 +854,22 @@ export function TerminalPane({
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
 	// a fresh mount against the new worker epoch. Reading through the store hook is
 	// what makes the bump reactive; cacheDescriptor/resolveCreateMux read the same
-	// value non-reactively. The nonce is also part of the non-cached AttachedTerminal
-	// key (remote-worker and reviewer panes bypass the retained cache), so a
-	// write-stall rebuild — which only bumps the nonce — replaces those terminals
-	// too. Placed above the early returns so the hook order is stable regardless
-	// of the render path.
-	const resetNonce = useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
+	// value non-reactively. Placed above the early returns so the hook order is
+	// stable regardless of the render path.
+	useTerminalResetStore((state) => (session?.id ? (state.nonces[session.id] ?? 0) : 0));
+	// Same for the stall nonce of the handle this pane attaches by, which a
+	// write-stall rebuild bumps for that terminal alone. It is also part of the
+	// non-cached AttachedTerminal key (remote-worker and reviewer panes bypass
+	// the retained cache), so the rebuild replaces those terminals too.
+	const terminalHandleId =
+		terminalTarget.kind === "reviewer" || terminalTarget.kind === "shell"
+			? terminalTarget.handleId
+			: (session?.terminalHandleId ?? "");
+	const stallNonce = useTerminalResetStore((state) => state.stallNonces[terminalHandleId] ?? 0);
 	const terminalKey =
-		terminalTarget?.kind === "reviewer" || terminalTarget?.kind === "shell"
-			? `${terminalTarget.handleId}:${resetNonce}`
-			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}:${resetNonce}`;
+		terminalTarget.kind === "reviewer" || terminalTarget.kind === "shell"
+			? `${terminalTarget.handleId}:${stallNonce}`
+			: `${session?.terminalHandleId ?? "empty"}:${session?.terminalGeneration ?? ""}:${stallNonce}`;
 
 	if (endedShell) {
 		return <EndedShellTerminal hostId={shellHostId} shell={endedShell} />;

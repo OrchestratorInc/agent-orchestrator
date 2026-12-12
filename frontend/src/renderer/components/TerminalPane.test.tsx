@@ -223,6 +223,7 @@ beforeEach(() => {
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
 	useUiStore.setState({ inspectorSessions: {} });
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 describe("cloud terminal routing", () => {
@@ -1015,6 +1016,52 @@ describe("TerminalCacheProvider", () => {
 				expect(container?.dataset.terminalActivationPhase).toBe("visible");
 				expect(container?.style.visibility).not.toBe("hidden");
 			});
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("replaces only the stalled terminal on a write-stall rebuild", async () => {
+		const shell = { createdAt: "2026-09-01T00:00:00Z", handleId: "shell-a", projectId: "proj-1", sessionId: sessionA.id, title: "Shell A", workingDir: "/repo" } satisfies ShellTerminal;
+		const shellTarget = { kind: "shell", handleId: shell.handleId, generation: shell.createdAt, sessionId: sessionA.id, title: shell.title } satisfies TerminalTarget;
+		const view = renderCachedPane({ session: sessionA, sessions: [sessionA], shellTerminals: [shell] });
+		const workerSelector = `[data-terminal-cache-key^="session:${sessionA.id}:worker|"]`;
+		const shellSelector = `[data-terminal-cache-key^="shell:${sessionA.id}:shell-a|"]`;
+		try {
+			await waitFor(() => activeXterm());
+			const workerHost = document.querySelector(workerSelector);
+			view.show(sessionA, shellTarget);
+			await waitFor(() => expect(document.querySelector(shellSelector)).not.toBeNull());
+			const mounts = xtermMounts.value;
+
+			// The session's shell keeps stalling. The rebuild is keyed by the
+			// shell's own handle: the shell is replaced, the parked agent
+			// terminal of the same session is not.
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(shell.handleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 1));
+			expect(document.querySelector(workerSelector)).toBe(workerHost);
+
+			// And the other way round: a stalled agent terminal must not remount
+			// the session's healthy shell.
+			const shellHost = document.querySelector(shellSelector);
+			view.show(sessionA);
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(xtermMounts.value).toBe(mounts + 2));
+			expect(document.querySelector(shellSelector)).toBe(shellHost);
+		} finally {
+			view.restore();
+		}
+	});
+
+	it("gives a terminal rebuilt for a write stall a fresh Cloud mux factory", async () => {
+		const cloudSession = { ...sessionA, cloud: { orgId: "cloud-org" } } satisfies WorkspaceSession;
+		const view = renderCachedPane({ session: cloudSession, sessions: [cloudSession] });
+		try {
+			// The rebuilt pane mounts an empty xterm. A factory shared with the
+			// stalled one would resume from its replay cursor and never repaint.
+			const stalledFactory = terminalSessionOptions.at(-1)?.createMux;
+			act(() => { useTerminalResetStore.getState().rebuildForWriteStall(sessionA.terminalHandleId); });
+			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).not.toBe(stalledFactory));
 		} finally {
 			view.restore();
 		}

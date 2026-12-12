@@ -27,11 +27,18 @@ type TerminalResetState = {
 	nonces: Record<string, number>;
 	reconnecting: Record<string, boolean>;
 	baselineEpoch: Record<string, number>;
+	/**
+	 * Per terminal handle, unlike the session-keyed records above: a write-stall
+	 * rebuild must replace the one terminal whose writes keep stalling. That is
+	 * the handle it attaches by — a shell carries no session, and a session's
+	 * other terminals are not implicated by one of them stalling.
+	 */
+	stallNonces: Record<string, number>;
 	lastStallRebuildAt: Record<string, number>;
 	bump: (sessionId: string, currentEpoch: number) => void;
 	advanceEpoch: (sessionId: string) => void;
 	markConnected: (sessionId: string) => void;
-	rebuildForWriteStall: (sessionId: string) => boolean;
+	rebuildForWriteStall: (terminalHandle: string) => boolean;
 };
 
 // A write-stall rebuild is the escalation when the attachment's recovery gives
@@ -46,6 +53,7 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 	nonces: {},
 	reconnecting: {},
 	baselineEpoch: {},
+	stallNonces: {},
 	lastStallRebuildAt: {},
 	bump: (sessionId, currentEpoch) =>
 		set((state) => ({
@@ -76,13 +84,13 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 	// Returns false — without touching anything — while the previous rebuild is
 	// still inside the cooldown, which is what turns a repeating stall into a
 	// stable degraded pane instead of a remount loop.
-	rebuildForWriteStall: (sessionId) => {
+	rebuildForWriteStall: (terminalHandle) => {
 		const now = Date.now();
-		const last = useTerminalResetStore.getState().lastStallRebuildAt[sessionId] ?? Number.NEGATIVE_INFINITY;
+		const last = useTerminalResetStore.getState().lastStallRebuildAt[terminalHandle] ?? Number.NEGATIVE_INFINITY;
 		if (now - last < STALL_REBUILD_COOLDOWN_MS) return false;
 		set((state) => ({
-			nonces: { ...state.nonces, [sessionId]: (state.nonces[sessionId] ?? 0) + 1 },
-			lastStallRebuildAt: { ...state.lastStallRebuildAt, [sessionId]: now },
+			stallNonces: { ...state.stallNonces, [terminalHandle]: (state.stallNonces[terminalHandle] ?? 0) + 1 },
+			lastStallRebuildAt: { ...state.lastStallRebuildAt, [terminalHandle]: now },
 		}));
 		return true;
 	},
@@ -96,4 +104,13 @@ export const useTerminalResetStore = create<TerminalResetState>((set) => ({
 export function terminalResetNonce(sessionId?: string): number {
 	if (!sessionId) return 0;
 	return useTerminalResetStore.getState().nonces[sessionId] ?? 0;
+}
+
+/**
+ * Reads a terminal handle's write-stall rebuild nonce without a React
+ * subscription, for the same hook-free callers as `terminalResetNonce`.
+ */
+export function terminalStallNonce(terminalHandle?: string): number {
+	if (!terminalHandle) return 0;
+	return useTerminalResetStore.getState().stallNonces[terminalHandle] ?? 0;
 }
