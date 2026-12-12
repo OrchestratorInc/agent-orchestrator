@@ -489,25 +489,57 @@ func (m *Manager) stopChatBestEffort(ctx context.Context, id domain.SessionID) {
 // a refusal — the controller queues a mid-turn message, which is strictly better
 // than the terminal path's habit of dropping a nudge it cannot safely deliver.
 func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (bool, error) {
+	handled, _, err := m.sendChatState(ctx, id, message, clientMessageID, options)
+	return handled, err
+}
+
+// chatRelayStateLauncher is a ChatLauncher that also reports the state its
+// relay left the turn in. A launcher without it reports nothing, and the send
+// is then only accepted.
+type chatRelayStateLauncher interface {
+	RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error)
+}
+
+// sendChatState is sendChat that also reports what is known about delivery.
+func (m *Manager) sendChatState(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (bool, ports.MessageDeliveryState, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return false, errors.Errorf("send %s: session: %w", id, err)
+		return false, "", errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		return false, nil
+		return false, "", nil
 	}
 	if m.chat == nil {
-		return true, errors.Errorf("send %s: %w: chat mode is not available in this build",
+		return true, "", errors.Errorf("send %s: %w: chat mode is not available in this build",
 			id, ports.ErrChatUnsupported)
 	}
 	if rec.IsTerminated {
-		return true, errors.Errorf("send %s: %w", id, ErrTerminated)
+		return true, "", errors.Errorf("send %s: %w", id, ErrTerminated)
 	}
-	_, relayErr := m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	var state domain.TurnState
+	var relayErr error
+	if launcher, ok := m.chat.(chatRelayStateLauncher); ok {
+		_, state, relayErr = launcher.RelaySessionChatTurnState(ctx, id, message, clientMessageID, options)
+	} else {
+		_, relayErr = m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	}
 	if relayErr != nil {
-		return true, errors.Errorf("send %s: %w", id, relayErr)
+		return true, "", errors.Errorf("send %s: %w", id, relayErr)
 	}
-	return true, nil
+	return true, chatDeliveryState(state), nil
+}
+
+// chatDeliveryState maps the state a relay left its turn in. A duplicate of an
+// already recorded message has no turn, so it reports only acceptance.
+func chatDeliveryState(state domain.TurnState) ports.MessageDeliveryState {
+	switch state {
+	case domain.TurnStateQueued:
+		return ports.MessageDeliveryQueued
+	case domain.TurnStateRunning:
+		return ports.MessageDeliveryDispatched
+	default:
+		return ports.MessageDeliveryAccepted
+	}
 }
 
 // SessionModeDefaults supplies the daemon-owned default session interface.

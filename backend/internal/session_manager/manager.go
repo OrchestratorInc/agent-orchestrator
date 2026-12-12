@@ -6294,6 +6294,14 @@ func (m *Manager) Send(ctx context.Context, id domain.SessionID, message string,
 // SendWithOptions delivers a message with caller-supplied authorship facts that
 // are independent of the mechanism AO uses to carry it.
 func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+	_, err := m.SendWithDeliveryState(ctx, id, message, attachment, options)
+	return err
+}
+
+// SendWithDeliveryState is SendWithOptions that also reports what AO knows
+// about the message's delivery when the send returns (see
+// ports.MessageDeliveryState). It is empty only when the send failed.
+func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if attachment != nil {
 		// Reuses StageAttachments rather than a bespoke writer: it already owns the
 		// empty-workspace guard (refusing beats writing under the daemon's cwd),
@@ -6301,12 +6309,12 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 		// creation, and the git-exclude step.
 		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
 		if err != nil {
-			return errors.Errorf("send %s: attachment: %w", id, err)
+			return "", errors.Errorf("send %s: attachment: %w", id, err)
 		}
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.send(ctx, id, message, "", options)
+	return m.sendWithConfirmationStop(ctx, id, message, "", options, nil)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -6374,7 +6382,7 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}, stopConfirmation); err != nil {
+	if _, err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}, stopConfirmation); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -6593,7 +6601,8 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	_, err := m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	return err
 }
 
 func (m *Manager) sendWithConfirmationStop(
@@ -6602,23 +6611,23 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) error {
+) (ports.MessageDeliveryState, error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
 	// only after the target controller is active.
 	if queued, err := m.queueDuringInterfaceTransition(ctx, id, message, clientMessageID, options); err != nil {
-		return errors.Errorf("send %s: interface transition: %w", id, err)
+		return "", errors.Errorf("send %s: interface transition: %w", id, err)
 	} else if queued {
-		return nil
+		return ports.MessageDeliveryQueued, nil
 	}
 	// Chat mode has no pane to type into, so it does not go through the messenger
 	// at all. Without this branch the send reached the runtime guard and was
 	// refused as "missing runtime handles" — true of the handles, wrong about the
 	// session, and it left `ao send` and orchestrator-to-worker relay unable to
 	// reach a chat worker.
-	if handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
-		return err
+	if handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled {
+		return state, err
 	}
 
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
@@ -6630,7 +6639,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	message, err := m.prepareOutboundMessage(ctx, id, message)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if options.InteractionAt.IsZero() {
 		options.InteractionAt = m.clock()
@@ -6689,30 +6698,30 @@ func (m *Manager) sendWithConfirmationStop(
 	inputBaseline := time.Now()
 	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
 	if err != nil {
-		return errors.Errorf("send %s: %w", id, err)
+		return "", errors.Errorf("send %s: %w", id, err)
 	}
 	switch outcome {
 	case sessionguard.SuppressedComposerBusy:
-		return errors.Errorf("send %s: %w", id, ErrComposerBusy)
+		return "", errors.Errorf("send %s: %w", id, ErrComposerBusy)
 	case sessionguard.SuppressedNotFound:
-		return errors.Errorf("send %s: %w", id, ErrNotFound)
+		return "", errors.Errorf("send %s: %w", id, ErrNotFound)
 	case sessionguard.SuppressedTerminated:
-		return errors.Errorf("send %s: %w", id, ErrTerminated)
+		return "", errors.Errorf("send %s: %w", id, ErrTerminated)
 	case sessionguard.SuppressedExited:
-		return errors.Errorf("send %s: %w", id, ErrAgentExited)
+		return "", errors.Errorf("send %s: %w", id, ErrAgentExited)
 	case sessionguard.SuppressedAwaitingUser:
-		return errors.Errorf("send %s: %w", id, ErrAwaitingDecision)
+		return "", errors.Errorf("send %s: %w", id, ErrAwaitingDecision)
 	case sessionguard.SuppressedStartupPending:
-		return errors.Errorf("send %s: %w", id, ErrStartupPending)
+		return "", errors.Errorf("send %s: %w", id, ErrStartupPending)
 	case sessionguard.SuppressedInputGated:
-		return errors.Errorf("send %s: %w", id, ErrOperationInProgress)
+		return "", errors.Errorf("send %s: %w", id, ErrOperationInProgress)
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
 	if options.SenderSessionID != "" && clientMessageID == "" {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
-				return errors.Errorf("record interaction: %w", err)
+				return "", errors.Errorf("record interaction: %w", err)
 			}
 		}
 	}
@@ -6731,17 +6740,39 @@ func (m *Manager) sendWithConfirmationStop(
 		// still fail the send with ErrDeliveryUnconfirmed once it runs. Log so a
 		// store error is not swallowed silently.
 		m.logger.Warn("send: confirm skipped, session lookup failed", "sessionID", id, "error", err)
-		return nil
+		return ports.MessageDeliveryAccepted, nil
 	}
 	if !ok {
-		return nil
+		return ports.MessageDeliveryAccepted, nil
 	}
 	if m.harnessNudgeSafe(rec.Harness) {
-		if err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop); err != nil {
-			return errors.Errorf("send %s: %w", id, err)
+		confirmed, err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop)
+		if err != nil {
+			return "", errors.Errorf("send %s: %w", id, err)
+		}
+		// Observed activity alone cannot be attributed to this message: the
+		// session may already have been in a turn, or another send may have
+		// started one around this write. Only this delivery's own durable
+		// marker shows that this message was taken up.
+		if confirmed && m.deliveryEvidenceRecorded(ctx, id, evidence) {
+			return ports.MessageDeliverySeenActive, nil
 		}
 	}
-	return nil
+	return ports.MessageDeliveryAccepted, nil
+}
+
+// deliveryEvidenceRecorded reports whether the session now carries an
+// acceptance marker tied to this exact message: the coordination checkpoint
+// naming this delivery's id. A user prompt's LatestUserPromptAt is shared by
+// every send, so a concurrent send's write can advance it; it is enough to
+// stop nudging, but not to say this message was taken up. A failed read
+// proves nothing.
+func (m *Manager) deliveryEvidenceRecorded(ctx context.Context, id domain.SessionID, evidence deliveryEvidence) bool {
+	if evidence.coordinationID == "" {
+		return false
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	return err == nil && ok && semanticMessageAccepted(rec, evidence.coordinationID)
 }
 
 func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
@@ -6870,7 +6901,7 @@ func (e deliveryEvidence) accepted(rec domain.SessionRecord) bool {
 	return false
 }
 
-func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) error {
+func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) (bool, error) {
 	return m.confirmActiveWithNudge(ctx, id, evidence, stop, func(nudgeCtx context.Context) (sessionguard.Outcome, error) {
 		accepted := false
 		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(_ context.Context, rec domain.SessionRecord) (bool, func()) {
@@ -6894,21 +6925,21 @@ func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard
 
 type confirmationStopCheck func(context.Context) (bool, error)
 
-func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionID, evidence deliveryEvidence, stop confirmationStopCheck, nudge func(context.Context) (sessionguard.Outcome, error)) error {
+func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionID, evidence deliveryEvidence, stop confirmationStopCheck, nudge func(context.Context) (sessionguard.Outcome, error)) (bool, error) {
 	for attempt := 1; ; attempt++ {
 		if m.confirmationStopRequested(ctx, id, attempt, stop) {
-			return nil
+			return false, nil
 		}
 		outcome, err := m.waitForActive(ctx, id, evidence)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if outcome == waitActive {
-			return nil
+			return true, nil
 		}
 		if outcome == waitBlocked {
 			m.logger.Info("send: session awaiting a decision; skipping Enter nudge", "sessionID", id, "attempt", attempt)
-			return nil
+			return false, nil
 		}
 		if attempt >= m.sendConfirm.maxAttempts {
 			// A submission can land between the final poll and this decision,
@@ -6919,10 +6950,10 @@ func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionI
 			// coordination delivery ID), so it cannot be satisfied by unrelated
 			// activity.
 			if rec, ok, readErr := m.store.GetSession(ctx, id); readErr == nil && ok && evidence.accepted(rec) {
-				return nil
+				return true, nil
 			}
 			m.logger.Warn("send: activity confirmation budget exhausted", "sessionID", id, "attempts", attempt)
-			return ErrDeliveryUnconfirmed
+			return false, ErrDeliveryUnconfirmed
 		}
 		// Timed out with budget remaining: the previous Enter did not land.
 		// Nudge again with an Enter-only send. Deliver re-reads state
@@ -6932,19 +6963,19 @@ func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionI
 		// per-poll check inside waitForActive cannot cover; a store failure
 		// inside the guard fails closed (no Enter on an unknown state).
 		if m.confirmationStopRequested(ctx, id, attempt, stop) {
-			return nil
+			return false, nil
 		}
 		nudgeOutcome, nudgeErr := nudge(ctx)
 		if nudgeErr != nil {
 			m.logger.Warn("send: confirm re-send failed", "sessionID", id, "attempt", attempt, "error", nudgeErr)
-			return nudgeErr
+			return false, nudgeErr
 		}
 		if nudgeOutcome != sessionguard.Sent {
 			// Not necessarily blocked: the session may also have become active,
 			// terminated, or vanished since the poll — the outcome says which.
 			// The mutation-safe switch path additionally suppresses active turns.
 			m.logger.Info("send: session unavailable before nudge; skipping Enter nudge", "sessionID", id, "attempt", attempt, "outcome", nudgeOutcome.String())
-			return nil
+			return false, nil
 		}
 	}
 }

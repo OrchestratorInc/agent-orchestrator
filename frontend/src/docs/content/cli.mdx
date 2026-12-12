@@ -358,7 +358,9 @@ Sends a message through the daemon to a running session.
 ao send --session ao-123 --message "Please address the failing test"
 ```
 
-`--session` and `--message` are required for ordinary sends. When called from a session with `AO_SESSION_ID`, Orchestrator prefixes the sender identity.
+An ordinary send needs a session and a message, as flags or as arguments: `ao send ao-123 "Please address the failing test"` is the same send. Give each value one way, not both; `ao send --session ao-123 "<message>"` takes the one argument as the message. Quote the message as one argument: in an unquoted message a word like `--wait` is read as a flag, and more than two arguments exits `2`. Put `--` before a message that starts with a dash: `ao send ao-123 -- "--steer is broken"`. When called from a session with `AO_SESSION_ID`, Orchestrator prefixes the sender identity.
+
+A plain send prints one line with what the daemon knew when it answered: the agent was seen taking this exact message up (a send from another session to a terminal agent that reports prompt submission, such as Claude Code), a Chat turn was started with it, it was queued behind a running turn, a sleeping session or an interface switch, or it was only accepted, with delivery to the agent not confirmed. None of these means the agent acted on it. `--json` reports the same fact as `deliveryState` (`seen_active`, `dispatched`, `queued` or `accepted`). On an idle session, add `--wait` to block until its next turn finishes or asks for an answer; that turn can come from another sender, so check the transcript with `ao session get <id> --transcript 5` to confirm this message was taken up. If the session is in the middle of a turn, a plain send with `--wait` exits 1 without sending; run `ao session wait <id>` first, or add `--steer`.
 
 Use `--steer` to steer an active supported Chat turn or submit a normal turn when idle. `--client-message-id` supplies a stable delivery handle. If delivery is uncertain, recover the recorded result without resending:
 

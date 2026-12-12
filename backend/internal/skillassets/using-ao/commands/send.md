@@ -10,15 +10,49 @@ an agent mid-turn, use `--steer`.
 ## Syntax
 
 ```
-ao send [flags]
+ao send --session <id> --message "<text>" [flags]
+ao send <id> "<text>" [flags]
 ```
+
+The two forms are the same. Give the session and the message either as
+arguments or with their flags, not both. With `--session`, a single argument is
+the message: `ao send --session <id> "<text>"`. Flags may come before or after
+the two arguments.
+
+Always quote the message as one argument. In an unquoted message, a word such
+as `--wait` or `--steer` is read as a flag and dropped from the text. More than
+two positional arguments exits 2 and sends nothing, but an unquoted message
+that leaves two, such as `ao send <id> hello --steer`, is sent with that flag
+applied. Quoting keeps flag-like words inside the text, as in
+`ao send <id> "document the --steer flag"`. A message that starts with a dash
+is still read as a flag, so put `--` before it:
+`ao send <id> -- "--steer is broken"`.
+
+## What it prints
+
+A plain send prints one line with what the daemon knew when it answered:
+
+| Line | What the daemon knows |
+|---|---|
+| `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) recorded the submission of this exact message, by its delivery id. Only a send from another Orchestrator session carries that id, so a send from your own terminal reports at most accepted. The session going active is never enough, since another turn can explain it. |
+| `Orchestrator started a new turn in mer-3 with the message and handed it to the provider; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. |
+| `Orchestrator queued the message for mer-3; it is delivered when the running turn ends, the session wakes, or its interface switch finishes.` | It waits behind a running Chat turn, a sleeping session, or an interface switch. |
+| `Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.` | It was written to the agent, or recorded, with no signal that the agent took it up. An older daemon always gives this line. |
+
+None of these lines means the agent acted on the message. With `--json`, the
+same fact is `deliveryState`: `seen_active`, `dispatched`, `queued` or
+`accepted`, and it is absent from an older daemon. `--wait` (see below) returns when
+the session finishes a turn that began after the send was prepared; that turn
+can belong to another sender, so it does not prove this message was taken up.
+Check the transcript with `ao session get <id> --transcript 5`. `--steer`
+prints its own receipt instead, and `--json` prints only the JSON result.
 
 ## Flags
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--message string` | Message body | Required unless `--recover-only` |
-| `--session string` | Session id | Required |
+| `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
+| `--session string` | Session id | Required unless given as the first argument |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |

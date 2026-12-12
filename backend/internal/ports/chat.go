@@ -562,6 +562,32 @@ type MessageDeliveryOptions struct {
 	AuthoredByUser  bool
 }
 
+// MessageDeliveryState is what AO knows about a message it accepted for a
+// session, at the moment the send returns. Each value names the fact AO holds;
+// none of them means the agent acted on the message.
+type MessageDeliveryState string
+
+const (
+	// MessageDeliverySeenActive means a terminal agent was seen taking up this
+	// message: confirmation ran and the agent's prompt-submit hook recorded
+	// the coordination checkpoint naming this delivery's id. Session activity
+	// and the shared latest-prompt time never reach it, since another send can
+	// explain both, so a user-authored send reports at most accepted. Only
+	// harnesses that report both prompt-submit and blocked signals run
+	// confirmation.
+	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
+	// MessageDeliveryDispatched means a Chat session started a new turn with the
+	// message and handed it to the provider. The provider's own turn-started
+	// event is not part of this fact.
+	MessageDeliveryDispatched MessageDeliveryState = "dispatched"
+	// MessageDeliveryQueued means AO holds the message durably and delivers it after
+	// the running turn ends, the session wakes, or an interface handoff finishes.
+	MessageDeliveryQueued MessageDeliveryState = "queued"
+	// MessageDeliveryAccepted means AO wrote or recorded the message but has no
+	// signal that the agent took it up.
+	MessageDeliveryAccepted MessageDeliveryState = "accepted"
+)
+
 // ChatTurnSettings are the per-turn choices a provider accepts alongside the
 // message text.
 //

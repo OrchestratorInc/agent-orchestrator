@@ -12461,8 +12461,13 @@ func TestSend_SkipsConfirmForHooklessHarness(t *testing.T) {
 	m := newSendTestManager(t, fakeAgent{}, msg, st)
 
 	start := time.Now()
-	if err := m.Send(context.Background(), "s1", "hello", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "hello", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Nothing was observed, so only acceptance can be reported.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted for a harness that cannot confirm", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (no nudges for a hookless harness)", len(msg.msgs))
@@ -13196,8 +13201,14 @@ func TestSend_ConfirmsAndNudgesUntilActive(t *testing.T) {
 	msg := &flipOnNudgeMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// The session went active, but no marker ties that turn to this message: a
+	// concurrent send could have started it. Activity alone is not uptake.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when only activity was seen", state)
 	}
 	if len(msg.msgs) != 2 {
 		t.Fatalf("Send calls = %d, want 2 (initial + one nudge)", len(msg.msgs))
@@ -13260,12 +13271,102 @@ func TestSend_ConfirmAcceptsRetainedSubmissionEvidence(t *testing.T) {
 	msg := &advancePromptOnNudgeMessenger{sessionID: "s1", store: st, at: base.Add(time.Hour)}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil,
-		ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil,
+		ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send error = %v, want nil (retained submission evidence recognized)", err)
+	}
+	// The advanced prompt time stops the nudges, but it is shared by every send,
+	// so it does not tie the uptake to this message.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted from timestamp-only evidence", state)
 	}
 	if got := st.sessions["s1"].Activity.State; got == domain.ActivityActive {
 		t.Fatalf("Activity.State = active, want it to have stayed idle (evidence path, not the active path)")
+	}
+}
+
+func TestSend_SeenActiveNeedsThisDeliverysOwnCheckpoint(t *testing.T) {
+	// Only the coordination checkpoint naming this delivery's id ties uptake
+	// to this message. Session activity (an earlier or concurrent turn) and the
+	// shared latest-prompt time (which a concurrent user-authored send also
+	// writes) can both come from another message, so neither may report it.
+	const launchID = "launch-1"
+	for _, tc := range []struct {
+		name         string
+		activeBefore bool
+		fromSession  bool
+		// promptTime advances LatestUserPromptAt during the write, as another
+		// send's prompt record would.
+		promptTime bool
+		// checkpoint records the coordination checkpoint for this delivery.
+		checkpoint bool
+		// spoil alters the recorded checkpoint so it no longer names this
+		// delivery in the current launch.
+		spoil func(*domain.SessionMetadata)
+		want  ports.MessageDeliveryState
+	}{
+		{name: "already in a turn, no marker", activeBefore: true, want: ports.MessageDeliveryAccepted},
+		{name: "another send's turn starts during the write", want: ports.MessageDeliveryAccepted},
+		{name: "another send's prompt time advances during the write", promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "user prompt, own prompt time", activeBefore: true, promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, no checkpoint", fromSession: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, its own checkpoint", fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "already in a turn, its own checkpoint", activeBefore: true, fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "checkpoint from a stale launch", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointGeneration = "launch-0" }, want: ports.MessageDeliveryAccepted},
+		{name: "checkpoint naming another delivery", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointTurnID = "session-send:other" }, want: ports.MessageDeliveryAccepted},
+		{name: "this delivery's id outside a coordination checkpoint", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointState = domain.ConversationCheckpointLegacy }, want: ports.MessageDeliveryAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			state := domain.ActivityIdle
+			if tc.activeBefore {
+				state = domain.ActivityActive
+			}
+			st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+				Activity: domain.Activity{State: state},
+				Metadata: domain.SessionMetadata{LatestUserPromptAt: time.Now().Add(-time.Hour), RuntimeLaunchID: launchID}})
+			msg := &fakeMessenger{onSend: func(id domain.SessionID, message string) {
+				if message == "" {
+					return
+				}
+				rec := st.sessions[id]
+				rec.Activity.State = domain.ActivityActive
+				if tc.promptTime {
+					rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Hour)
+					rec.UpdatedAt = rec.Metadata.LatestUserPromptAt
+				}
+				if tc.checkpoint {
+					deliveryID, ok := domain.CoordinationDeliveryID(message)
+					if !ok {
+						t.Fatalf("session send was not wrapped with a delivery id: %q", message)
+					}
+					rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointCoordination
+					rec.Metadata.ConversationCheckpointGeneration = launchID
+					rec.Metadata.ConversationCheckpointTurnID = deliveryID
+					if tc.spoil != nil {
+						tc.spoil(&rec.Metadata)
+					}
+				}
+				st.sessions[id] = rec
+			}}
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+
+			options := ports.MessageDeliveryOptions{AuthoredByUser: true}
+			if tc.fromSession {
+				options = ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"}
+			}
+			got, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil, options)
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("delivery state = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -13379,8 +13480,14 @@ func TestSend_NoNudgeWhenBlockedAppearsMidWait(t *testing.T) {
 	msg := &blockOnSendMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.Send(context.Background(), "s1", "run the migration", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "run the migration", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Confirmation stopped at the decision without seeing the agent start, so
+	// it must not be reported as seen active.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when confirmation stopped at a decision", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (blocked observed mid-confirm, no nudge)", len(msg.msgs))

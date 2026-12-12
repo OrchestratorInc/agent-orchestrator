@@ -2047,6 +2047,37 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	if launcher.relayed[last] != "AO review done: approved" || launcher.relayIDs[last] != "review-done:run-1:0" {
 		t.Fatalf("relay = %q under %q, want the notice under its attempt id", launcher.relayed[last], launcher.relayIDs[last])
 	}
+
+	// A launcher that cannot report the turn's state leaves only acceptance.
+	if state, err := mgr.SendWithDeliveryState(ctx, rec.ID, "no state", nil, ports.MessageDeliveryOptions{}); err != nil || state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery = %q (%v), want accepted from a launcher without turn state", state, err)
+	}
+	for _, tc := range []struct {
+		turn domain.TurnState
+		want ports.MessageDeliveryState
+	}{
+		{domain.TurnStateQueued, ports.MessageDeliveryQueued},
+		{domain.TurnStateRunning, ports.MessageDeliveryDispatched},
+		// A duplicate of an already recorded message comes back with no turn.
+		{"", ports.MessageDeliveryAccepted},
+	} {
+		mgr.chat = stateRelayLauncher{recordingLauncher: launcher, state: tc.turn}
+		if state, err := mgr.SendWithDeliveryState(ctx, rec.ID, "with state", nil, ports.MessageDeliveryOptions{}); err != nil || state != tc.want {
+			t.Errorf("turn %q: delivery = %q (%v), want %q", tc.turn, state, err, tc.want)
+		}
+	}
+}
+
+// stateRelayLauncher is a recordingLauncher whose relay also reports the state
+// it left the turn in.
+type stateRelayLauncher struct {
+	*recordingLauncher
+	state domain.TurnState
+}
+
+func (l stateRelayLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error) {
+	turnID, err := l.RelaySessionChatTurn(ctx, id, text, clientMessageID, options)
+	return turnID, l.state, err
 }
 
 // A terminated chat session cannot receive a message, matching the terminal path.

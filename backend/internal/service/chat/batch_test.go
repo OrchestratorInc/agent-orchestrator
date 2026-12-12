@@ -807,3 +807,37 @@ func TestQueuedTypedMessagesDrainOnePerTurn(t *testing.T) {
 		t.Fatalf("fifth provider input = %q", got)
 	}
 }
+
+func TestRelayStateIsNotQueuedOnceTheSendDrainsIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// An older automation message waits in the queue of an idle controller, so
+	// the next relay finds it ahead and drains both in one provider input.
+	created, err := h.st.AppendUserMessage(ctx, h.ctrl.ConversationID(), testSession, h.ctrl.Generation(),
+		domain.ConversationMessage{ID: "older-message", Text: "older relay", Origin: domain.MessageOriginAutomation,
+			ClientMessageID: "older-relay"},
+		"older-turn", time.Now())
+	if err != nil || !created {
+		t.Fatalf("queue older message: created=%v err=%v", created, err)
+	}
+
+	_, state, err := h.svc.RelaySessionChatTurnState(ctx, testSession, "newer relay", "newer-relay",
+		ports.MessageDeliveryOptions{SenderSessionID: "worker-one"})
+	if err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+	sent := h.conv.sentTexts()
+	if len(sent) != 1 || !strings.Contains(sent[0], "newer relay") {
+		t.Fatalf("provider input = %q, want the drained batch carrying the newer relay", sent)
+	}
+	if state == domain.TurnStateQueued {
+		t.Fatalf("state = %q for a message the provider already received", state)
+	}
+
+	// While that batch's turn runs, a further relay really is queued.
+	_, state, err = h.svc.RelaySessionChatTurnState(ctx, testSession, "while busy", "while-busy",
+		ports.MessageDeliveryOptions{SenderSessionID: "worker-one"})
+	if err != nil || state != domain.TurnStateQueued {
+		t.Fatalf("relay while busy: state=%q err=%v, want queued", state, err)
+	}
+}
