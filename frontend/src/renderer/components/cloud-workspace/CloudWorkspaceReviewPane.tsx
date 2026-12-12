@@ -1,10 +1,11 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQueries, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileCode2, GitCommitHorizontal, MessageSquarePlus } from "@/components/app-icons";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudWorkspaceReviewDiffsQueryOptions, cloudWorkspaceView, invalidateCloudWorkspaceViews } from "../../hooks/useCloudWorkspaceReview";
+import { cloudWorkspaceReviewDiffsQueryOptions, cloudWorkspaceReviewSummaryQueryOptions, cloudWorkspaceView, invalidateCloudWorkspaceViews } from "../../hooks/useCloudWorkspaceReview";
 import type { FilesReviewSelection } from "../../hooks/useFilesReviewSelection";
 import { CloudCpError, type CloudCpClient, type CloudCpWorkspaceReviewCommit, type CloudCpWorkspaceReviewFileSummary, type CloudCpWorkspaceReviewResponse, type CloudCpWorkspaceReviewScope } from "../../lib/cloud-cp";
+import { filePatch } from "../../lib/cloud-diff-patch";
 import { cn } from "../../lib/utils";
 import { useUiStore, type CloudReviewUiState } from "../../stores/ui-store";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
@@ -19,6 +20,15 @@ import { CloudDiffFile } from "./CloudDiffFile";
 import type { CloudFileOpenOptions } from "./CloudWorkspaceExplorer";
 
 const PATCH_BATCH_SIZE = 100;
+/** The worker's answer to a diff fenced by a workspace version the agent has since changed. */
+const SNAPSHOT_STALE_CODE = "WORKSPACE_SNAPSHOT_STALE";
+
+function isSnapshotStale(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === SNAPSHOT_STALE_CODE;
+}
+
+/** A file's diff as shown: its own part of its batch's patch, and the workspace version it was read at. */
+type ShownPatch = { patch: string; workspaceVersion: string };
 type WorkingScope = "unstaged" | "staged" | "untracked";
 const scopeOrder: WorkingScope[] = ["unstaged", "staged", "untracked"];
 const statusLabel: Record<CloudCpWorkspaceReviewFileSummary["status"], string> = {
@@ -172,18 +182,54 @@ export function CloudWorkspaceReviewPane({
 		if (refMoved) invalidateCloudWorkspaceViews(queryClient, client, baseUrl, orgId, sessionId);
 	}, [baseUrl, client, orgId, queryClient, refMoved, sessionId]);
 	const openContext: CloudFileOpenOptions = viewing ? { source: target.source } : { commitSha: selectedCommit?.sha, scope };
+	// Each file gets its own part of its batch's patch, split once per batch.
+	// A diff read for an earlier workspace version stays on screen while the
+	// new version's batch loads (every version change keys new batches),
+	// instead of every file going back to "Loading diff" each time the agent
+	// writes; it is replaced as soon as the new one arrives.
+	// Kept per session and repository too: the pane stays mounted when the
+	// shell switches sessions, and another session's diff must never show.
+	const shownKey = JSON.stringify([baseUrl, orgId, sessionId, repository ?? "", selectionKey]);
+	const shownPatches = useRef<{ key: string; byPath: Map<string, ShownPatch> }>({ key: shownKey, byPath: new Map() });
 	const patchByPath = useMemo(() => {
-		const result = new Map<string, string>();
-		for (const query of diffQueries) for (const group of query.data?.groups ?? []) for (const path of group.includedPaths) result.set(path, group.patch);
-		return result;
-	}, [diffQueries]);
+		if (shownPatches.current.key !== shownKey) shownPatches.current = { key: shownKey, byPath: new Map() };
+		const shown = shownPatches.current.byPath;
+		diffQueries.forEach((query, index) => {
+			if (!query.data) return;
+			// The batch answers for all its paths: one it no longer includes
+			// (deferred now) drops the diff an earlier version showed.
+			for (const path of batches[index] ?? []) shown.delete(path);
+			for (const group of query.data.groups) for (const path of group.includedPaths) shown.set(path, { patch: filePatch(group.patch, path), workspaceVersion: query.data.workspaceVersion });
+		});
+		// A file no longer requested (deferred now, or its Load diff reset by
+		// a new fingerprint) shows no kept diff, so its Load diff shows again.
+		const requestedPaths = new Set(batches.flat());
+		for (const path of shown.keys()) if (!requestedPaths.has(path)) shown.delete(path);
+		return new Map(shown);
+		// batches is derived from the same render as diffQueries, which changes whenever it does.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [diffQueries, shownKey]);
+	// A batch fenced by a version the agent changed since is answered stale
+	// (409, not retried): read the summary again at once for the new version,
+	// whose batches then load, rather than showing the error until the next
+	// poll. Once per version, so a summary that still names it shows the error.
+	const summaryQueryKey = cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId, sessionId }).queryKey;
+	const summaryFetching = useIsFetching({ queryKey: summaryQueryKey, exact: true }) > 0;
+	const staleRetried = useRef(new Set<string>());
+	const snapshotStale = !viewing && diffQueries.some((query) => isSnapshotStale(query.error));
+	useEffect(() => {
+		if (!snapshotStale || staleRetried.current.has(data.workspaceVersion)) return;
+		staleRetried.current.add(data.workspaceVersion);
+		void queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId, sessionId }).queryKey, exact: true });
+	}, [baseUrl, client, data.workspaceVersion, orgId, queryClient, sessionId, snapshotStale]);
+	const staleRecovering = snapshotStale && (summaryFetching || !staleRetried.current.has(data.workspaceVersion));
 	const deferredReasonByPath = useMemo(() => {
 		const result = new Map<string, string>();
 		for (const query of diffQueries) for (const group of query.data?.groups ?? []) for (const entry of group.deferred) result.set(entry.path, entry.reason);
 		return result;
 	}, [diffQueries]);
 	const retryAll = () => diffQueries.forEach((query) => void query.refetch());
-	const firstError = diffQueries.find((query) => query.error)?.error;
+	const firstError = diffQueries.find((query) => query.error && !(staleRecovering && isSnapshotStale(query.error)))?.error;
 	const groupError = diffQueries.flatMap((query) => query.data?.groups ?? []).flatMap((group) => group.errors)[0];
 	const isViewed = (file: CloudCpWorkspaceReviewFileSummary) => isViewedRecord(file, viewedRecords);
 	const toggleViewed = (file: CloudCpWorkspaceReviewFileSummary) => setViewedRecords((current) => {
@@ -246,7 +292,8 @@ export function CloudWorkspaceReviewPane({
 			{diffQueries.some((query) => query.isPending) && patchByPath.size === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
 			{files.length === 0 ? <PanelMessage action={allFiles.length === 0 && !viewing ? <Button onClick={onBrowseAll}>{t("files.browseAll")}</Button> : undefined} compact>{allFiles.length === 0 ? t("files.noneChanged") : t("files.noFilterMatches")}</PanelMessage> : null}
 			{files.map((file) => {
-				const patch = patchByPath.get(file.path);
+				const shown = patchByPath.get(file.path);
+				const patch = shown?.patch;
 				const deferred = deferredByDefault(file) && !fileStates[file.path]?.loadedDeferred;
 				const reason = deferredReasonByPath.get(file.path);
 				const closed = fileStates[file.path]?.collapsed;
@@ -281,7 +328,7 @@ export function CloudWorkspaceReviewPane({
 					</PopoverContent>
 					</Popover>
 					{/* A sibling repository's paths are relative to it, so they would not name the file in the session's chat. */}
-					{!closed && patch ? <CloudDiffFile annotation={annotation} baseUrl={baseUrl} chatReferences={repository === undefined} client={client} commitSha={selectedCommit?.sha} file={file} onActiveSelectionChange={() => undefined} orgId={orgId} patch={patch} scope={reviewScope} sessionId={sessionId} source={viewing ? target.source : undefined} split={split} surface="review" view={view} workspaceVersion={workspaceVersion} /> : null}
+					{!closed && patch ? <CloudDiffFile annotation={annotation} baseUrl={baseUrl} chatReferences={repository === undefined} client={client} commitSha={selectedCommit?.sha} file={file} onActiveSelectionChange={() => undefined} orgId={orgId} patch={patch} scope={reviewScope} sessionId={sessionId} source={viewing ? target.source : undefined} split={split} surface="review" view={view} workspaceVersion={shown?.workspaceVersion || workspaceVersion} /> : null}
 					{!closed && !patch ? <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground"><span className="min-w-0 flex-1">{file.binary ? t("files.binaryUnavailable") : deferred ? t("files.deferredDiff") : reason ? t("files.diffUnavailableReason", { reason }) : t("files.loadingDiff")}</span>{deferred ? <Button onClick={() => setFileStates({ ...fileStates, [file.path]: { ...fileStates[file.path], loadedDeferred: true } })} size="sm" variant="secondary">{t("files.loadDiff")}</Button> : null}<Button onClick={() => onOpenFile?.(file.path, { ...openContext, mode: "file" })} size="sm" variant="secondary">{t("files.fileView")}</Button></div> : null}
 				</section>;
 			})}

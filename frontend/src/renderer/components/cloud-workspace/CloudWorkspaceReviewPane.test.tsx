@@ -12,7 +12,7 @@ import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
 import { CloudWorkspaceReviewPane } from "./CloudWorkspaceReviewPane";
 
-vi.mock("./CloudDiffFile", () => ({ CloudDiffFile: ({ chatReferences, file, split, surface }: { chatReferences?: boolean; file: CloudCpWorkspaceReviewFileSummary; split: boolean; surface: string }) => <div data-chat={String(chatReferences)} data-split={String(split)} data-surface={surface} data-testid={`diff:${file.path}`} /> }));
+vi.mock("./CloudDiffFile", () => ({ CloudDiffFile: ({ chatReferences, file, patch, split, surface, workspaceVersion }: { chatReferences?: boolean; file: CloudCpWorkspaceReviewFileSummary; patch: string; split: boolean; surface: string; workspaceVersion: string }) => <div data-chat={String(chatReferences)} data-patch={patch} data-split={String(split)} data-surface={surface} data-testid={`diff:${file.path}`} data-version={workspaceVersion} /> }));
 
 const changed = (path: string): CloudCpWorkspaceReviewFileSummary => ({ path, status: "modified", additions: 2, deletions: 1, size: 20, binary: false, editable: true, fileFingerprint: `fp:${path}` });
 const annotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn() };
@@ -102,6 +102,112 @@ describe("CloudWorkspaceReviewPane", () => {
 		unmount();
 		renderPane(oneDiff(), { repository: "api" });
 		expect(await screen.findByTestId("diff:src/App.tsx")).toHaveAttribute("data-chat", "false");
+	});
+
+	describe("diff batches", () => {
+		const part = (path: string, line: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${line}\n`;
+		function twoFiles(version: string): CloudCpWorkspaceReviewResponse {
+			const app = changed("src/App.tsx");
+			const util = changed("src/util.ts");
+			return { ...data(), workspaceVersion: version, files: [app, util], sections: { unstaged: [app, util], staged: [], untracked: [], committed: [] }, commits: [] };
+		}
+		const answer = (version: string, line: string) => ({ workspaceVersion: version, groups: [{ patch: part("src/App.tsx", line) + part("src/util.ts", line), truncated: false, includedPaths: ["src/App.tsx", "src/util.ts"], deferred: [], errors: [] }] });
+		function pane(queryClient: QueryClient, client: CloudCpClient, summary: CloudCpWorkspaceReviewResponse, sessionId = "session-1") {
+			return <QueryClientProvider client={queryClient}><TooltipProvider><CloudWorkspaceReviewPane annotation={annotation} baseUrl="https://cloud.test" client={client} data={summary} filter="" onBrowseAll={vi.fn()} orgId="org-1" ready sessionId={sessionId} split /></TooltipProvider></QueryClientProvider>;
+		}
+
+		// The shell keeps the pane mounted when it switches sessions.
+		it("never shows another session's kept diff", async () => {
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockReturnValueOnce(new Promise(() => undefined));
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/App.tsx");
+			rerender(pane(queryClient, client, twoFiles("v9"), "session-2"));
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-2", expect.anything()));
+			expect(screen.queryByTestId("diff:src/App.tsx")).not.toBeInTheDocument();
+			expect(screen.getAllByText("Loading diff...").length).toBeGreaterThan(0);
+		});
+
+		// Each file's view parses what it is handed: the batch's whole patch made
+		// every file parse every other file's diff too.
+		it("hands each file only its own part of its batch's patch", async () => {
+			renderPane({ getWorkspaceReviewDiffs: vi.fn().mockResolvedValue(answer("v1", "new")) } as unknown as CloudCpClient, { data: twoFiles("v1"), ready: true });
+			expect(await screen.findByTestId("diff:src/App.tsx")).toHaveAttribute("data-patch", part("src/App.tsx", "new"));
+			expect(screen.getByTestId("diff:src/util.ts")).toHaveAttribute("data-patch", part("src/util.ts", "new"));
+		});
+
+		it("keeps showing the diffs it has while the next version's batch loads", async () => {
+			let answerNext: (value: unknown) => void = () => undefined;
+			const getWorkspaceReviewDiffs = vi.fn()
+				.mockResolvedValueOnce(answer("v1", "first"))
+				.mockReturnValueOnce(new Promise((resolve) => { answerNext = resolve; }));
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			expect(await screen.findByTestId("diff:src/App.tsx")).toHaveAttribute("data-version", "v1");
+			rerender(pane(queryClient, client, twoFiles("v2")));
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenCalledTimes(2));
+			expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-1", expect.objectContaining({ workspaceVersion: "v2" }));
+			// The v1 diff, read at v1, stays while v2's is read.
+			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-patch", part("src/App.tsx", "first"));
+			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-version", "v1");
+			expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
+			answerNext(answer("v2", "second"));
+			await waitFor(() => expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-patch", part("src/App.tsx", "second")));
+			expect(screen.getByTestId("diff:src/App.tsx")).toHaveAttribute("data-version", "v2");
+		});
+
+		it("drops a kept diff that the next version defers", async () => {
+			const deferredNow = { workspaceVersion: "v2", groups: [{ patch: part("src/util.ts", "second"), truncated: false, includedPaths: ["src/util.ts"], deferred: [{ path: "src/App.tsx", reason: "too_large" }], errors: [] }] };
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockResolvedValueOnce(deferredNow);
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/App.tsx");
+			rerender(pane(queryClient, client, twoFiles("v2")));
+			await waitFor(() => expect(screen.getByTestId("diff:src/util.ts")).toHaveAttribute("data-version", "v2"));
+			expect(screen.queryByTestId("diff:src/App.tsx")).not.toBeInTheDocument();
+		});
+
+		it("drops a kept diff for a file the next version no longer requests, so its Load diff shows", async () => {
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockResolvedValueOnce({ workspaceVersion: "v2", groups: [{ patch: part("src/App.tsx", "second"), truncated: false, includedPaths: ["src/App.tsx"], deferred: [], errors: [] }] });
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/util.ts");
+			// The agent grows util.ts past the size diffed by default.
+			const grown = twoFiles("v2");
+			const util = { ...grown.files[1], size: 600 * 1024, fileFingerprint: "fp:grown" };
+			rerender(pane(queryClient, client, { ...grown, files: [grown.files[0], util], sections: { ...grown.sections, unstaged: [grown.files[0], util] } }));
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-1", expect.objectContaining({ workspaceVersion: "v2", paths: ["src/App.tsx"] })));
+			await userEvent.click(await screen.findByRole("button", { name: "Expand src/util.ts" }));
+			expect(screen.queryByTestId("diff:src/util.ts")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Load diff" })).toBeInTheDocument();
+		});
+
+		// A batch fenced by a version the agent has since changed answers 409
+		// stale, which is not retried: the summary is read again at once.
+		it("reads the summary again once when a batch is stale, and hides the error while it does", async () => {
+			const stale = new CloudCpError("The workspace changed.", { status: 409, code: "WORKSPACE_SNAPSHOT_STALE" });
+			const getWorkspaceReviewDiffs = vi.fn().mockRejectedValue(stale);
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const summaryKey = ["cloud-workspace-review", "https://cloud.test", "org-1", "session-1", "summary"];
+			let answerSummary: (value: unknown) => void = () => undefined;
+			const getSummary = vi.fn(() => new Promise((resolve) => { answerSummary = resolve; }));
+			const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockImplementation(async (filters) => {
+				// The summary's observer lives in the explorer; read it as it would.
+				if (JSON.stringify(filters?.queryKey) === JSON.stringify(summaryKey)) void queryClient.fetchQuery({ queryKey: summaryKey, queryFn: getSummary });
+			});
+			render(pane(queryClient, { getWorkspaceReviewDiffs } as unknown as CloudCpClient, twoFiles("v1")));
+			await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: summaryKey, exact: true }));
+			await waitFor(() => expect(getSummary).toHaveBeenCalledTimes(1));
+			expect(screen.queryByText("The workspace changed.")).not.toBeInTheDocument();
+			// The summary still names v1: the error shows, and v1 is not asked again.
+			answerSummary(twoFiles("v1"));
+			expect(await screen.findByText("The workspace changed.")).toBeInTheDocument();
+			expect(invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(summaryKey))).toHaveLength(1);
+		});
 	});
 
 	describe("reviewing another branch or a PR", () => {
