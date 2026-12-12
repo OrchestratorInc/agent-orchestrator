@@ -12216,20 +12216,17 @@ components:
       type: object
       additionalProperties: false
       required: [name, color]
+      description: >-
+        name, color and objective are trimmed, then held to OrchestratorIdentity's
+        limits (name must not be empty); a value that breaks them is refused
+        with 422 validation_error.
       properties:
         name:
           type: string
-          minLength: 1
-          maxLength: 64
-          pattern: '^[^@\x00-\x1f\x7f]*$'
         color:
           type: string
-          minLength: 1
-          maxLength: 32
-          pattern: '^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?$'
         objective:
           type: string
-          maxLength: 16384
         orchestratorId:
           $ref: "#/components/schemas/OrchestratorId"
         config:
@@ -12257,19 +12254,15 @@ components:
       additionalProperties: false
       description: >-
         Omitted or null fields keep their stored value. Name, color and
-        objective are trimmed before they are checked.
+        objective are trimmed, then held to OrchestratorIdentity's limits; a
+        value that breaks them is refused with 422 validation_error.
       properties:
         name:
           type: [string, "null"]
-          maxLength: 64
-          pattern: '^[^@\x00-\x1f\x7f]*$'
         color:
           type: [string, "null"]
-          maxLength: 32
-          pattern: '^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)?$'
         objective:
           type: [string, "null"]
-          maxLength: 16384
         setUp:
           type: [boolean, "null"]
     ProjectRepositoryEntry:

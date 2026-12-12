@@ -5903,6 +5903,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** @description name, color and objective are trimmed, then held to OrchestratorIdentity's limits (name must not be empty); a value that breaks them is refused with 422 validation_error. */
         CreateOrchestratorInput: {
             name: string;
             color: string;
@@ -5911,7 +5912,7 @@ export interface components {
             /** @description Other project settings, as a repository project's create takes them (agents, rules, Setup). The orchestrator's identity is name, color and objective above only, and it starts with no repository: a config carrying identity, source, layout, repos or the legacy coder.extraRepos is refused with 422 validation_error. Add repositories with POST .../repos. */
             config?: components["schemas"]["ProjectConfig"] & unknown;
         };
-        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed before they are checked. */
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
