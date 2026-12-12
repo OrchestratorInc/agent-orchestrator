@@ -497,8 +497,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const hasNativeBrowser = Boolean(window.ao?.browser);
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
 	// Not on an agent tab: its page is its viewer's picture of the agent's page.
-	const onAgentTab = Boolean(tabs.find((tab) => tab.active)?.remote);
-	const canAnnotate = Boolean(session && window.ao?.browser && viewId && navState.url && !onAgentTab);
+	const activeRemote = tabs.find((tab) => tab.active)?.remote;
+	const onAgentTab = Boolean(activeRemote);
+	// An agent tab annotates through its viewer, when the viewer supports it.
+	const canAnnotate = Boolean(session && window.ao?.browser && viewId && navState.url && (!onAgentTab || activeRemote?.annotate));
 	// An agent tab's localhost page is the host's: opened here it would be this
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
@@ -1476,7 +1478,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						agentStatusLabel ||
 						(canRetryAnnotation
 							? t("browser.retryAnnotation")
-							: onAgentTab
+							: onAgentTab && !activeRemote?.annotate
 								? t("browser.annotateAgentTab")
 								: t("browser.annotate"))
 					}

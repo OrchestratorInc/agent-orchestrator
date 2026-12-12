@@ -141,6 +141,7 @@ import {
 } from "./browser-host/utils";
 import {
   annotationPageKey,
+  annotationPageUrl,
   annotationSessionFor,
   cancelAnnotation,
   isSameAnnotationPage,
@@ -3285,9 +3286,12 @@ export function createBrowserViewHost(
     if (!browserSession || !browserSession.tabs.size) return;
     assertProfileStable(browserSession);
     const entry = activeEntry(browserSession);
-    // An agent tab shows the agent's page as its viewer's picture: a pick
-    // would land on the viewer's canvas and report the viewer's address.
-    if (input.enabled && entry.agentTab !== undefined) return;
+    // An agent tab shows the agent's page as its viewer's picture: the
+    // overlay asks the viewer what is under the pointer (remote mode), so
+    // only a viewer that answers it can be annotated. An older one's picks
+    // would land on its canvas.
+    const remote = entry.agentTab !== undefined;
+    if (input.enabled && remote && !entry.remote?.annotate) return;
     if (!input.enabled) {
       // Drop the open composer when leaving annotation mode. Keep saved
       // batch annotations/markers so they reappear on the next entry.
@@ -3303,6 +3307,7 @@ export function createBrowserViewHost(
     const annotationSession = annotationSessionFor(entry);
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: input.enabled,
+      ...(remote ? { remote: true } : {}),
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
       ...(entry.annotationDictation ? { dictation: true } : {}),
@@ -3402,7 +3407,7 @@ export function createBrowserViewHost(
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
     entry.annotationSessions.delete(
-      annotationPageKey(entry.view.webContents.getURL()),
+      annotationPageKey(annotationPageUrl(entry)),
     );
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,

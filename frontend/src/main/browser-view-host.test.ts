@@ -5254,7 +5254,7 @@ describe("agent browser runtime", () => {
 		const viewer = `${AGENT_VIEWER}?embed=1&sq=70&ss=1`;
 		// The sync runs off the reporting tab's own event.
 		const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string }; preview?: boolean };
+		type Tab = { id: string; url: string; title: string; active: boolean; favicon?: string; remote?: { tabId: string; annotate?: boolean }; preview?: boolean };
 		// A remote session's view: its first tab (t1) and the agent browser (a1, views[1]).
 		const openAgent = async (store?: BrowserProfileStore, sessionId = "sess-1") => {
 			const host = setupTabHost(store);
@@ -5846,15 +5846,25 @@ describe("agent browser runtime", () => {
 			expect(findOpened()).toBe(true);
 		});
 
-		it("never starts annotating on an agent tab, whose page is its viewer's picture", async () => {
-			const { invoke, agent, views, viewId } = await openAgent();
+		it("annotates an agent tab only through a viewer that answers the overlay", async () => {
+			const { invoke, agent, views, viewId, tabs } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			// A viewer from before remote annotating: its page is only a picture.
+			agent.emitConsoleMessage(0, report());
+			await settle();
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
 			expect(agent.send).not.toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true }));
-			// A person's tab annotates as before.
+			expect((await tabs()).find(({ id }) => id === "a1")?.remote).toEqual({ tabId: "R1" });
+			// One that answers it: the overlay picks through it, on the agent's page.
+			agent.emitConsoleMessage(0, report({ annotate: true }));
+			await settle();
+			expect((await tabs()).find(({ id }) => id === "a1")?.remote).toEqual({ tabId: "R1", annotate: true });
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			expect(agent.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, remote: true }));
+			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
-			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true }));
+			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.not.objectContaining({ remote: true }));
 		});
 
 		// How many viewers each view has loaded (a tab starts on about:blank).
