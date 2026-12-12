@@ -9,7 +9,7 @@
 // are consumed as a unit. End-of-string is accepted because streamed chunks can
 // end halfway through a control sequence.
 const ESCAPE =
-	/\x1B(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][\s\S]*?(?:\x07|\x1B\\|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
+	/\x1B(?:\[[0-?\x07\b\n\r]*(?:[ -/][ -/\x07\b\n\r]*)?(?:[@-~]|$)|\][\s\S]*?(?:\x07|\x1B\\|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
 const LEFTOVER_CONTROLS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
 export function stripAnsi(text: string): string {
@@ -19,7 +19,9 @@ export function stripAnsi(text: string): string {
 	) {
 		return text;
 	}
-	const withoutEscapes = text.replace(ESCAPE, "");
+	const withoutEscapes = text.replace(ESCAPE, (sequence) =>
+		sequence[1] === "[" ? sequence.replace(/[^\r\b\n]+/g, "") : "",
+	);
 	if (withoutEscapes.indexOf("\r") < 0 && withoutEscapes.indexOf("\b") < 0) {
 		return withoutEscapes.replace(LEFTOVER_CONTROLS, "");
 	}
