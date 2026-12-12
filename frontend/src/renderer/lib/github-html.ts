@@ -1,3 +1,4 @@
+import type { Element, Root } from "hast";
 import type { Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -16,14 +17,27 @@ const schema = {
 	protocols: { ...defaultSchema.protocols, href: [...(defaultSchema.protocols?.href ?? []), "ao"] },
 };
 
+function rehypeNormalizeWebSchemes() {
+	return function walk(parent: Root | Element) {
+		for (const node of parent.children) {
+			if (node.type !== "element") continue;
+			const key = node.tagName === "a" ? "href" : node.tagName === "img" ? "src" : undefined;
+			if (key && typeof node.properties[key] === "string") {
+				node.properties[key] = node.properties[key].replace(/^https?:/i, (scheme) => scheme.toLowerCase());
+			}
+			walk(node);
+		}
+	};
+}
+
 /** For PR comments and reviews: images keep their source, size and text, for the image renderer to decide on. */
-export const GITHUB_HTML_REHYPE: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, {
+export const GITHUB_HTML_REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeNormalizeWebSchemes, [rehypeSanitize, {
 	...schema,
 	attributes: { ...schema.attributes, img: ["src", "alt", "width", "height"] },
 }]];
 
 /** For chat, which never loads remote images: an `<img>` keeps no attributes. */
-export const GITHUB_HTML_REHYPE_NO_IMAGES: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, {
+export const GITHUB_HTML_REHYPE_NO_IMAGES: Options["rehypePlugins"] = [rehypeRaw, rehypeNormalizeWebSchemes, [rehypeSanitize, {
 	...schema,
 	attributes: { ...schema.attributes, img: [], code: [["className", /^language-./, "math-inline", "math-display"]] },
 }]];
