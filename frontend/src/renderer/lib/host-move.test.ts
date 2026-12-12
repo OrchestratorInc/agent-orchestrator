@@ -250,7 +250,7 @@ describe("moveSession", () => {
 	});
 
 	it("leaves a busy agent alone when the source refuses to prepare", async () => {
-		const { source, input } = hosts();
+		const { source, target, input } = hosts();
 		const sourceClient = source.client as unknown as { POST: (path: string, options?: unknown) => Promise<unknown> };
 		const post = sourceClient.POST;
 		sourceClient.POST = async (path, options) => {
@@ -262,6 +262,9 @@ describe("moveSession", () => {
 		expect(error).toBeInstanceOf(MoveError);
 		expect(error.resumedSource).toBe(true);
 		expect(error.message).toContain("middle of a turn");
+		expect(error.code).toBe("TRANSFER_AGENT_BUSY");
+		expect(target.calls).toEqual(["POST /api/v1/sessions/transfer/receive"]);
+		expect(source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
 	});
 
 	it("retries a dropped receive once instead of resuming the source", async () => {
