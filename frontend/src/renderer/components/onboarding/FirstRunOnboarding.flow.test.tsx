@@ -1,0 +1,254 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { githubAuthRequirementQueryOptions } from "../../hooks/useSystemRequirementsGate";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { aoBridge } from "../../lib/bridge";
+import { useUiStore } from "../../stores/ui-store";
+import { FirstRunOnboarding } from "./FirstRunOnboarding";
+
+// The flow's branching: which page it opens on, Back, and closing when a
+// project appears from elsewhere.
+
+const mocks = vi.hoisted(() => ({
+	workspaces: [] as Array<{ id: string; kind: string }>,
+	cloudStatus: "unauthenticated" as string,
+	ghReady: false,
+	agentReady: false,
+	agentChecking: false,
+	daemonStatus: { state: "ready" } as { state: string; code?: string },
+	workspacesLoaded: true,
+}));
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-router")>()),
+	useNavigate: () => vi.fn(async () => undefined),
+}));
+
+vi.mock("../../lib/shell-context", () => ({
+	useShell: () => ({ daemonStatus: mocks.daemonStatus }),
+}));
+
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: mocks.workspacesLoaded ? mocks.workspaces : undefined, isSuccess: mocks.workspacesLoaded }),
+	useCloudProjectsQuery: () => ({ isLoading: false }),
+	useSharedCloudWorkspacesQuery: () => ({ isLoading: false }),
+}));
+
+vi.mock("../../hooks/useCloudOrg", () => ({
+	useCloudOrg: () => ({ isLoading: false }),
+}));
+
+vi.mock("../../lib/cloud-session", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/cloud-session")>()),
+	useCloudSession: () => ({ configured: true, session: null, status: mocks.cloudStatus, signIn: vi.fn(), signOut: vi.fn() }),
+}));
+
+vi.mock("../../hooks/useSystemRequirementsGate", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useSystemRequirementsGate")>()),
+	// As in the app, the requirements query waits for the daemon's URL, so it is still checking until then.
+	useSystemRequirementsGate: () => ({ checking: mocks.daemonStatus.state !== "ready", requirements: [{ id: "gh", satisfied: mocks.ghReady }] }),
+	useGitHubAuthRequirement: () => ({ isPending: false, data: { satisfied: mocks.ghReady } }),
+}));
+
+vi.mock("../../hooks/useAgentReadinessQuery", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useAgentReadinessQuery")>()),
+	useAgentReadinessQuery: () => {
+		const freshness = mocks.agentChecking ? "checking" : "fresh";
+		return {
+			data: {
+				agents: [{
+					id: "claude-code",
+					label: "Claude Code",
+					effectiveReadiness: mocks.agentReady ? "ready" : "not_ready",
+					installation: { state: mocks.agentReady ? "installed" : "not_installed", freshness },
+					authentication: { state: mocks.agentReady ? "authorized" : "unknown", freshness },
+				}],
+			},
+		};
+	},
+}));
+
+const queryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function renderOnboarding() {
+	const client = queryClient();
+	const view = render(
+		<QueryClientProvider client={client}>
+			<FirstRunOnboarding />
+		</QueryClientProvider>,
+	);
+	return {
+		...view,
+		rerenderOnboarding: () => view.rerender(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding />
+			</QueryClientProvider>,
+		),
+	};
+}
+
+const pageTitle = () => screen.findByRole("heading", { level: 1 });
+
+describe("FirstRunOnboarding flow", () => {
+	let markSeen: ReturnType<typeof vi.spyOn>;
+
+	beforeEach(() => {
+		window.localStorage.clear();
+		mocks.workspaces = [];
+		mocks.cloudStatus = "unauthenticated";
+		mocks.ghReady = false;
+		mocks.agentReady = false;
+		mocks.agentChecking = false;
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		useUiStore.setState({ firstRunOnboardingOpen: false, firstRunLaunch: false, settingsModal: null });
+		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("pending");
+		markSeen = vi.spyOn(aoBridge.appState, "markFirstRunProjectPromptSeen").mockResolvedValue(undefined);
+	});
+
+	it("opens on the first frame of a first-run launch, before the daemon is ready", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const resetQueries = vi.spyOn(QueryClient.prototype, "resetQueries");
+		const { container, rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+		expect(resetQueries).not.toHaveBeenCalled();
+		// The copy waits for the checks the daemon answers.
+		expect(container.querySelector("h1")).toBeNull();
+		expect(aoBridge.appState.getFirstRunProjectPrompt).not.toHaveBeenCalled();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(useUiStore.getState().firstRunLaunch).toBe(true);
+		// Checks answered before the daemon was up are asked again.
+		expect(resetQueries).toHaveBeenCalledWith({ queryKey: githubAuthRequirementQueryOptions.queryKey });
+		resetQueries.mockRestore();
+	});
+
+	it("closes a first-run launch whose project list arrives with projects, even resumed", async () => {
+		window.localStorage.setItem("ao.firstRun.page", "defaults");
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+	});
+
+	it("steps a first-run launch aside when the daemon fails to start, still pending", async () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const { rerenderOnboarding } = renderOnboarding();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+
+		mocks.daemonStatus = { state: "error", code: "spawn_failed" };
+		rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		expect(markSeen).not.toHaveBeenCalled();
+		expect(useUiStore.getState().firstRunLaunch).toBe(false);
+
+		// The daemon recovers: the flow opens again.
+		mocks.daemonStatus = { state: "ready" };
+		mocks.workspacesLoaded = true;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+	});
+
+	it("does not step aside for Settings until the shell can draw it", () => {
+		useUiStore.setState({ firstRunLaunch: true });
+		mocks.daemonStatus = { state: "starting" };
+		mocks.workspacesLoaded = false;
+		const client = queryClient();
+		const view = render(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady={false} />
+			</QueryClientProvider>,
+		);
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } as never }));
+		expect(screen.getByTestId("first-run-onboarding")).not.toHaveAttribute("data-aside");
+
+		view.rerender(
+			<QueryClientProvider client={client}>
+				<FirstRunOnboarding shellReady />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("first-run-onboarding")).toHaveAttribute("data-aside");
+		act(() => useUiStore.setState({ settingsModal: null }));
+	});
+
+	it("opens on Tools when something is missing, without Back", async () => {
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+	});
+
+	it("passes over Tools when everything is ready, and offers no Back to it", async () => {
+		mocks.ghReady = true;
+		mocks.agentReady = true;
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Make Orchestrator yours");
+		expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+	});
+
+	it("waits for the agents' own checks before passing over Tools", async () => {
+		mocks.ghReady = true;
+		mocks.agentReady = true;
+		mocks.agentChecking = true;
+		const { container, rerenderOnboarding } = renderOnboarding();
+		await waitFor(() => expect(useUiStore.getState().firstRunOnboardingOpen).toBe(true));
+		// Still checking: nothing shown yet, rather than a page about to be passed over.
+		expect(container.querySelector("h1")).toBeNull();
+		mocks.agentChecking = false;
+		rerenderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Make Orchestrator yours");
+	});
+
+	it("finishes when it opens on Sign in already signed in", async () => {
+		window.localStorage.setItem("ao.firstRun.page", "signin");
+		mocks.cloudStatus = "authenticated";
+		renderOnboarding();
+		await waitFor(() => expect(markSeen).toHaveBeenCalled());
+		expect(screen.queryByTestId("first-run-onboarding")).toBeNull();
+	});
+
+	it("resumes a run stored on Sign in by an earlier flow on Tools", async () => {
+		window.localStorage.setItem("ao.firstRun.step", "signin");
+		renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+	});
+
+	it("closes when a project appears before the person moves, and not after", async () => {
+		const first = renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
+		first.rerenderOnboarding();
+		await waitFor(() => expect(screen.queryByTestId("first-run-onboarding")).toBeNull());
+		first.unmount();
+
+		window.localStorage.clear();
+		mocks.workspaces = [];
+		markSeen.mockClear();
+		// An agent ready (Continue enabled), GitHub still missing (Tools shown).
+		mocks.agentReady = true;
+		const second = renderOnboarding();
+		expect(await pageTitle()).toHaveTextContent("Your tools");
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await screen.findByRole("heading", { level: 1, name: "Make Orchestrator yours" });
+		mocks.workspaces = [{ id: "p1", kind: "single_repo" }];
+		act(() => second.rerenderOnboarding());
+		await Promise.resolve();
+		expect(screen.getByTestId("first-run-onboarding")).toBeInTheDocument();
+		expect(markSeen).not.toHaveBeenCalled();
+	});
+});

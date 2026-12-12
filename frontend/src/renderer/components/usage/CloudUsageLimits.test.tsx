@@ -67,24 +67,30 @@ describe("CloudUsageLimits", () => {
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 
-	it("leaves an agy Google login out of the list for now", () => {
+	it("shows an agy Google login's per-model quota after Claude", () => {
 		const agyId = "55555555-5555-4555-8555-555555555555";
 		render(<CloudUsageLimits
 			now={now}
 			accounts={[
 				account({ email: "claude@example.com" }),
-				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", isDefault: false }),
+				account({ id: agyId, agent: "agy", credentialType: "google_oauth", email: "agy@example.com", plan: "Google AI Pro", isDefault: false }),
 			]}
 			limits={[
 				reading({ accountId: agyId, agent: "agy", source: "usage_endpoint", windows: [
 					{ id: "agy:gemini-4-hydrogen", label: "Gemini 4 Hydrogen", usedPercent: 25, resetsAt: "2026-11-30T18:00:00Z" },
+					// Two models on a five-hour window keep their own names.
+					{ id: "agy:gemini-4-neon", label: "Gemini 4 Neon", usedPercent: 40, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
+					{ id: "agy:gemini-4-argon", label: "Gemini 4 Argon", usedPercent: 60, durationMinutes: 300, resetsAt: "2026-11-30T18:00:00Z" },
 				] }),
 			]}
 		/>);
 
-		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code"]);
-		expect(screen.queryByText("agy@example.com")).not.toBeInTheDocument();
-		expect(screen.queryByRole("progressbar", { name: /Gemini 4 Hydrogen/ })).not.toBeInTheDocument();
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Claude Code", "AGY"]);
+		expect(screen.getByText("agy@example.com")).toBeInTheDocument();
+		expect(screen.getByText(/^Google AI Pro plan · Checked/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Hydrogen: 25% used/ })).toHaveAttribute("aria-valuenow", "25");
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Neon: 40% used/ })).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
 	});
 
 	it("says when an account has no reading yet, and when its reading is old", () => {
