@@ -136,6 +136,8 @@ const InsideArtifactLink = createContext(false);
 const SafeOriginContent = createContext(false);
 /** Images read as their alt text and load nothing; links and code keep their chips. */
 const InertImages = createContext(false);
+/** Web links fetch their site icon on render and their preview on hover or focus. */
+const LinkPreviews = createContext(true);
 const REMOTE_PREVIEW_UNAVAILABLE = "This link points to the remote host. Preview is unavailable on this device.";
 const OpenChatLink = createContext<{
 	sessionId?: string;
@@ -288,6 +290,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	className,
 	safeOrigin = false,
 	inertImages = false,
+	linkPreviews = true,
 	remarkPlugins,
 	rehypePlugins,
 }: {
@@ -303,6 +306,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	safeOrigin?: boolean;
 	/** Images show their alt text and load nothing: another session's steer, until the reader opens it. */
 	inertImages?: boolean;
+	/**
+	 * Off for text an agent wrote to ask for something (an approval): its links stay
+	 * clickable, but nothing is fetched for them (site icon, hover preview or its
+	 * preload) before the reader clicks.
+	 */
+	linkPreviews?: boolean;
 	/** Run after the built-in plugins; keep the array stable, a new one re-parses the text. */
 	remarkPlugins?: Options["remarkPlugins"];
 	rehypePlugins?: Options["rehypePlugins"];
@@ -320,6 +329,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 	return (
 		<SafeOriginContent.Provider value={safeOrigin}>
 			<InertImages.Provider value={inertImages}>
+			<LinkPreviews.Provider value={linkPreviews}>
 			<div
 				className={cn(
 					"chat-md leading-[1.58]",
@@ -336,6 +346,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					</Markdown>
 				)}
 			</div>
+			</LinkPreviews.Provider>
 			</InertImages.Provider>
 		</SafeOriginContent.Provider>
 	);
@@ -647,6 +658,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
+	const linkPreviews = useContext(LinkPreviews);
 	const userMessage = useContext(UserMessageChips);
 	// The chip's logo and a bare link's title come from the session list, read with a query client.
 	const canReadSessions = useContext(QueryClientContext) !== undefined;
@@ -693,7 +705,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	return (
 		<AppLink
 			href={href}
-			noHoverPreview={hostLocal}
+			noHoverPreview={hostLocal || !linkPreviews}
 			inAppOnly={hostLocal}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
@@ -765,7 +777,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				</FileChip>
 			) : (
 				<>
-					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
+					{href && linkPreviews && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
 						<InsideMarkdownLink.Provider value>
 							<InsideArtifactLink.Provider value={sessionLink && !placeLink && !isSessionLink(href!)}>{children}</InsideArtifactLink.Provider>
