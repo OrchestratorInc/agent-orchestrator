@@ -4537,7 +4537,7 @@ const SessionRow = memo(function SessionRow({
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
 		[queryClient, session.hostId],
 	);
-	const rename = useSessionRename(session, refreshWorkspaces);
+	const rename = useSessionRename(session, refreshWorkspaces, reorder?.setActivatorNodeRef);
 	const [contextMenuOpen, setContextMenuOpen] = useState(false);
 	// No preview while renaming, dragging, or with the context menu open.
 	const preview = useSessionPreviewHover(
@@ -4680,15 +4680,7 @@ const SessionRow = memo(function SessionRow({
 						onBlur={() => void rename.commit()}
 						onChange={(e) => rename.setDraft(e.target.value)}
 						onFocus={(e) => e.currentTarget.select()}
-						onKeyDown={(e) => {
-							if (e.key === "Enter") {
-								e.preventDefault();
-								e.currentTarget.blur();
-							} else if (e.key === "Escape") {
-								e.preventDefault();
-								rename.cancel();
-							}
-						}}
+						onKeyDown={rename.onEditorKeyDown}
 						value={rename.draft}
 					/>
 					<SessionMessageAge session={session} />
@@ -4809,7 +4801,7 @@ const SessionRow = memo(function SessionRow({
 								event.stopPropagation();
 								beginRename();
 							}}
-							ref={reorder?.setActivatorNodeRef}
+							ref={rename.buttonRef}
 							type="button"
 						>
 							{detailed ? (

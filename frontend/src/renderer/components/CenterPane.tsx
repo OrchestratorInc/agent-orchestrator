@@ -754,7 +754,7 @@ export function SessionPaneTab({
 	// persist a title without updating their query cache. The project
 	// orchestrator's tab shows its role, not a name, so it is never renamable.
 	const renameSession = onRenamed && session && !isOrchestratorSession(session) ? session : undefined;
-	const rename = useSessionRename(renameSession, onRenamed);
+	const rename = useSessionRename(renameSession, onRenamed, ref);
 	const editingContent = renameSession && rename.isEditing ? (
 		<input
 			aria-label={t("shell.renameSession", { title: renameSession.title })}
@@ -765,15 +765,7 @@ export function SessionPaneTab({
 			onBlur={() => void rename.commit()}
 			onChange={(event) => rename.setDraft(event.target.value)}
 			onFocus={(event) => event.currentTarget.select()}
-			onKeyDown={(event) => {
-				if (event.key === "Enter") {
-					event.preventDefault();
-					event.currentTarget.blur();
-				} else if (event.key === "Escape") {
-					event.preventDefault();
-					rename.cancel();
-				}
-			}}
+			onKeyDown={rename.onEditorKeyDown}
 			value={rename.draft}
 		/>
 	) : undefined;
@@ -812,7 +804,7 @@ export function SessionPaneTab({
 				title: title ?? (isTruncated ? label : t("terminal.sessionAria")),
 				type: "button",
 			}}
-			buttonRef={ref}
+			buttonRef={rename.buttonRef}
 			editingContent={editingContent}
 			editingValue={rename.draft}
 			icon={tabIcon}
