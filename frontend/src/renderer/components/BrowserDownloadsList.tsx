@@ -9,6 +9,7 @@ function formatBytes(bytes: number): string {
 	const units = ["B", "KB", "MB", "GB"];
 	const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
 	const value = bytes / 1024 ** exponent;
+	if (Math.round(value) === 1024 && exponent < units.length - 1) return `1.0 ${units[exponent + 1]}`;
 	return `${value >= 10 || exponent === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[exponent]}`;
 }
 
