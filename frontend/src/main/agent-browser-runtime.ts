@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pageText } from "../shared/browser-page-text";
 import { AgentBrowserCDPBridge, type AgentBrowserTargetProvider } from "./agent-browser-cdp-bridge";
 
 const MAX_ARGUMENTS = 100;
@@ -855,13 +856,15 @@ function nativeWaitArguments(args: Record<string, unknown>): string[] {
 	const timeout = String(numberValue(args.timeoutMs, 10_000, 1, 55_000));
 	if (typeof args.text === "string" && args.text) return ["wait", "--text", args.text, "--timeout", timeout];
 	if (typeof args.textGone === "string" && args.textGone) {
-		return ["wait", `text=${args.textGone}`, "--state", "hidden", "--timeout", timeout];
+		const expression = `!(${pageText.toString()})(document).includes(${JSON.stringify(args.textGone)})`;
+		return ["wait", "--fn", expression, "--timeout", timeout];
 	}
 	if (typeof args.selector === "string" && args.selector) {
 		return ["wait", args.selector, "--timeout", timeout];
 	}
 	if (typeof args.selectorGone === "string" && args.selectorGone) {
-		return ["wait", args.selectorGone, "--state", "detached", "--timeout", timeout];
+		const expression = `document.querySelector(${JSON.stringify(args.selectorGone)}) === null`;
+		return ["wait", "--fn", expression, "--timeout", timeout];
 	}
 	if (typeof args.url === "string" && args.url) return ["wait", "--url", `**${args.url}**`, "--timeout", timeout];
 	if (args.load === true) return ["wait", "--load", "load", "--timeout", timeout];

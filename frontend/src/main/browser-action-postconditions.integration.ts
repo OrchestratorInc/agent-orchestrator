@@ -602,6 +602,30 @@ async function run(): Promise<void> {
 			assert.ok(ref, `Missing ${name} in snapshot: ${snapshot}`);
 			return ref;
 		}
+		{
+			const sessionId = "native-disappearance";
+			await nativeCommand(sessionId, "open", { url: new URL("/destination", fixtureURL).href });
+			const contents = activeWebContents();
+			await contents.executeJavaScript(`
+				const spinner = document.querySelector("p");
+				spinner.id = "spinner";
+				spinner.textContent = 'Saving "draft"…';
+			`);
+			const textGone = 'Saving "draft"';
+			const selectorGone = '[id="spinner"]';
+			await assert.rejects(nativeCommand(sessionId, "wait", { textGone, timeoutMs: 250 }), {
+				code: "AGENT_BROWSER_WAIT_TIMEOUT",
+			});
+			await contents.executeJavaScript("setTimeout(() => spinner.hidden = true, 250)");
+			await nativeCommand(sessionId, "wait", { textGone, timeoutMs: 2_500 });
+			await assert.rejects(nativeCommand(sessionId, "wait", { selectorGone, timeoutMs: 250 }), {
+				code: "AGENT_BROWSER_WAIT_TIMEOUT",
+			});
+			await contents.executeJavaScript("setTimeout(() => spinner.remove(), 250)");
+			await nativeCommand(sessionId, "wait", { selectorGone, timeoutMs: 2_500 });
+			await nativeCommand(sessionId, "__destroy-session");
+			process.stdout.write("browser native disappearance waits passed\n");
+		}
 		for (const name of ["Open report link", "Open report window"]) {
 			for (let attempt = 0; attempt < 3; attempt++) {
 				const sessionId = `native-popup-${name.endsWith("link") ? "link" : "window"}-${attempt}`;

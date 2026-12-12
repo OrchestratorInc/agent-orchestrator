@@ -2,10 +2,9 @@
 // world. Trusted pointer and keyboard input happens in the service worker
 // (debugger tier); everything here is DOM-level (the T0 tier) or read-only.
 
+import { pageText } from "../shared/browser-page-text";
 import { BridgeError } from "./protocol";
 import { buildSnapshot, INTERACTIVE_ROLES, type RefRegistry, roleOf, accessibleName } from "./snapshot";
-
-const MAX_TEXT = 50_000;
 
 export type Geometry = { x: number; y: number; width: number; height: number; inViewport: boolean };
 
@@ -172,13 +171,6 @@ export function scrollPage(document: Document, direction: string, amount: number
 	if (element) htmlElement(element).scrollBy?.({ left: dx, top: dy });
 	else view.scrollBy?.({ left: dx, top: dy });
 	return { x: view.scrollX ?? 0, y: view.scrollY ?? 0 };
-}
-
-export function pageText(document: Document, element?: Element): string {
-	const target = (element ?? document.body ?? document.documentElement) as HTMLElement | null;
-	if (!target) return "";
-	const text = typeof target.innerText === "string" ? target.innerText : (target.textContent ?? "");
-	return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text;
 }
 
 export function elementValue(element: Element): string {

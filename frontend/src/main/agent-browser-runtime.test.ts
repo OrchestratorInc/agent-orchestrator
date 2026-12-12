@@ -31,6 +31,7 @@ describe("agent-browser command policy", () => {
 			["eval", "document.cookie"],
 			["snapshot", "--cdp", "9222"],
 			["snapshot", "--profile", "Default"],
+			["wait", "#spinner", "--state", "detached"],
 			["get", "cdp-url"],
 			["open", "file:///tmp/secret"],
 			["network", "route", "*", "--abort"],
@@ -84,14 +85,6 @@ describe("AO action translation", () => {
 	});
 
 	it("maps waits, tabs, frames, and dialogs without accepting arbitrary evaluation", () => {
-		expect(nativeArgumentsForAction("wait", { textGone: "Saving...", timeoutMs: 2_500 })).toEqual([
-			"wait",
-			"text=Saving...",
-			"--state",
-			"hidden",
-			"--timeout",
-			"2500",
-		]);
 		expect(nativeArgumentsForAction("tab-select", { tabId: "t2" })).toEqual(["tab", "t2"]);
 		// agent-browser's `get text` needs a selector; page text reads <body>.
 		expect(nativeArgumentsForAction("get", { property: "text" })).toEqual(["get", "text", "body"]);
