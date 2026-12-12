@@ -1466,6 +1466,9 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
+export const FirstNewMessage = createContext<string | undefined>(undefined);
+
 /**
  * The commands the turn ran, in order, for a bubbles chat: a command the reply
  * names shows whether it passed when the agent ran that same command.
@@ -2052,6 +2055,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
 	const face = useContext(LiveWorkingMarkOverride);
 	const leadReply = useContext(BubbleLeadReply);
+	const firstNew = useContext(FirstNewMessage) === message.id;
+	const { t } = useTranslation();
 	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
@@ -2085,6 +2090,13 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
+			{firstNew ? (
+				<div role="separator" className="chat-live-label flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
+					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+					{t("chat.newMessages")}
+					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+				</div>
+			) : null}
 			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
 			{faceSlot ? (
 				<span className="flex w-5 shrink-0 justify-center pt-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
@@ -2104,7 +2116,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
-						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
+						// A part that appears while the reply is being written grows in; one read from history is just there.
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1", renderingStreaming && "chat-reply-bubble-enter")}>
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">

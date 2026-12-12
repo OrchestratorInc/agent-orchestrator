@@ -189,7 +189,9 @@ import {
 	BotEraLook,
 	BubbleReplies,
 	ChatHostId,
+	FirstNewMessage,
 } from "./ChatTimelineItems";
+import { useFirstNewMessageId } from "./chatReadThrough";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
 import {
 	type BackgroundTally,
@@ -5554,6 +5556,7 @@ export function Timeline({
 	// A bot's chat draws bubbles only below the line where its orchestrator became a
 	// bot (Orchestrator V2): the turns above keep the look they had in V1.
 	const bubbleReplies = useContext(BubbleReplies);
+	const firstNewMessageId = useFirstNewMessageId(bubbleReplies, snapshot.sessionId, snapshot.latestSequence, timelineItems);
 	// On the orchestrator's own chat (V2 off) the bot's stretch keeps the bot's look.
 	const botEraLook = useContext(BotEraLook);
 	const botEraGroups = useMemo(
@@ -6826,6 +6829,7 @@ export function Timeline({
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
+		<FirstNewMessage.Provider value={firstNewMessageId}>
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
@@ -7191,6 +7195,7 @@ export function Timeline({
 				</Button>
 			) : null}
 		</div>
+		</FirstNewMessage.Provider>
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>

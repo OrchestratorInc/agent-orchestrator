@@ -4594,6 +4594,88 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: 16px 4px 16px 16px;
 }
 
+/* In a bot's chat the user's bubble takes a wash of the bot's colour (set on the
+   bot's page), so the two sides read apart at a glance. A queued message keeps
+   its unfilled outline. */
+[data-bubble-turn] .cursor-chat-human-message:not([data-queued]) {
+	background: color-mix(in oklch, var(--chat-bot-color, var(--color-bg-elevated)) 26%, var(--color-bg-elevated));
+}
+
+:root[data-theme="light"] [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) {
+	background: color-mix(in oklch, var(--chat-bot-color, var(--color-bg-tertiary)) 18%, var(--color-bg-tertiary));
+}
+
+/* A reply bubble that arrives while the reader watches grows in from its tight
+   corner; the user's own message rises from the composer. */
+.chat-reply-bubble-enter {
+	transform-origin: 0 0;
+	animation: chat-reply-bubble-in var(--duration-moderate) cubic-bezier(0.3, 1.3, 0.5, 1) both;
+}
+
+@keyframes chat-reply-bubble-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.92);
+	}
+	45% {
+		opacity: 1;
+	}
+}
+
+[data-bubble-turn] .chat-human-message-enter {
+	transform-origin: 100% 100%;
+	animation-name: chat-bubble-send-in;
+}
+
+@keyframes chat-bubble-send-in {
+	from {
+		opacity: 0;
+		transform: translateY(28px) scale(0.94);
+	}
+	60% {
+		opacity: 1;
+	}
+}
+
+/* The dots a bot shows while it has nothing to say yet: each lifts in turn, in the bot's colour. */
+.bot-typing-dot {
+	width: 5px;
+	height: 5px;
+	border-radius: 9999px;
+	background: var(--chat-bot-color, currentColor);
+	opacity: 0.4;
+	animation: bot-typing-dot-lift 1.3s ease-in-out infinite;
+}
+
+.bot-typing-dot:nth-child(2) {
+	animation-delay: 0.16s;
+}
+
+.bot-typing-dot:nth-child(3) {
+	animation-delay: 0.32s;
+}
+
+@keyframes bot-typing-dot-lift {
+	0%,
+	60%,
+	100% {
+		opacity: 0.4;
+		transform: translateY(0);
+	}
+	30% {
+		opacity: 1;
+		transform: translateY(-3px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.chat-reply-bubble-enter,
+	[data-bubble-turn] .chat-human-message-enter,
+	.bot-typing-dot {
+		animation: none;
+	}
+}
+
 /* Editing a sent message keeps its bubble. A hidden copy of the draft shares the
    textarea's grid cell and sizes it, so the box fits its text the way the bubble
    did and grows only as the text does. A long message folds as its bubble does

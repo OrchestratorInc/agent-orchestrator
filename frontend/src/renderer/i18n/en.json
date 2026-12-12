@@ -6231,6 +6231,7 @@
 	"bots.working.web": "Looking it up online",
 	"bots.working.waiting": "Waiting for the session",
 	"bots.working.working": "Working on it",
+	"chat.newMessages": "New messages",
 	"orchestratorView.pageTitle": "What should this orchestrator take on?",
 	"bots.repos.trayAdd": "Repo",
 	"bots.agent": "Agent",
