@@ -80,6 +80,16 @@ describe("window-state", () => {
 		expect(resolveRestoredWindowState(offscreen, displays, { minWidth: 960, minHeight: 640 })).toBeNull();
 	});
 
+	it("falls back when shrinking a window from a disconnected left display would hide it", () => {
+		const displays: DisplayWorkArea[] = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+		const saved: PersistedWindowState = {
+			bounds: { x: -2040, y: 180, width: 2200, height: 800 },
+			maximized: false,
+			fullscreen: false,
+		};
+		expect(resolveRestoredWindowState(saved, displays, { minWidth: 960, minHeight: 640 })).toBeNull();
+	});
+
 	it("clamps restored bounds between minimum dimensions and the matched display workArea", () => {
 		const displays: DisplayWorkArea[] = [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }];
 		const small: PersistedWindowState = {
