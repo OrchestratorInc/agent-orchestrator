@@ -1,0 +1,238 @@
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBrowserView } from "../../hooks/useBrowserView";
+import { useHostConnection } from "../../hooks/useHostConnection";
+import { sessionBrowserUnavailable } from "../../lib/artifact-preview";
+import { nextArtifactRequestKey } from "../../lib/artifact-requests";
+import { sessionUiKey } from "../../lib/hosts";
+import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
+import { useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
+import { inspectorIsOpen, type InspectorView, useUiStore } from "../../stores/ui-store";
+import type { WorkspaceSession } from "../../types/workspace";
+import { useBrowserAnnotationQueue } from "../BrowserPanel";
+import type { ArtifactOpenRequest } from "../SessionArtifactsView";
+import { SessionInspector } from "../SessionInspector";
+import {
+	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
+	QUICK_DETAILS_RESERVE_PX,
+	SessionQuickDetailsFloatingPanel,
+	SessionQuickDetailsPanel,
+	SessionQuickDetailsTrigger,
+} from "../SessionQuickDetails";
+import { BotMascot } from "./BotMascot";
+import { BotPanel } from "./BotPanel";
+import { type BotView, useBotOps } from "./bot-ops";
+
+/**
+ * A bot's page with the modular sidebar on (Developer mode) gets a session
+ * page's right side: its rail is the inspector on the bot's home session
+ * (closable tabs, the + menu, Browser, Side chat and Subagents while the chat
+ * has some, and Summary, named after the bot, with the bot's details on top),
+ * and the overview card stands in for it while it is closed, its rows opening
+ * their tabs. The page's ?panel=true says whether the rail is open; the inspector
+ * opens and closes itself through the store (its last tab closed, a background
+ * task opened), so each follows the other. Off, or until the home session is
+ * read, `enabled` is false and the page keeps the bot panel alone.
+ */
+export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef }: {
+	bot: BotView;
+	home?: WorkspaceSession;
+	hostId?: string;
+	panelOpen: boolean;
+	onPanelOpenChange: (open: boolean) => void;
+	/** The setup questions are open: no panel toggle and no overview card. */
+	setupActive: boolean;
+	settledClosed: boolean;
+	splitRef: RefObject<HTMLDivElement | null>;
+}) {
+	const enabled = useModularSidebarEnabled() && home !== undefined;
+	const uiKey = enabled && home ? sessionUiKey(home.id, hostId ?? home.hostId) : "";
+	const storeOpen = useUiStore((state) => (enabled ? inspectorIsOpen(state.inspectorSessions, uiKey) : false));
+	const quickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
+	// The chat reports whether it has subagents to list, as a session's chat does.
+	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
+	const sessionCount = useBotOps().sessions.data?.length;
+
+	// The page opens and closes the rail; the store hears it, so the inspector agrees.
+	useLayoutEffect(() => {
+		if (enabled) useUiStore.getState().setInspectorOpen(uiKey, panelOpen);
+	}, [enabled, uiKey, panelOpen]);
+	// The inspector's own opens and closes reach the page. Only a change in the
+	// store counts, so the page's own change, which the store follows a render
+	// later, is not undone; a home session read late, or a new one, starts afresh.
+	const lastStoreOpen = useRef({ key: uiKey, open: storeOpen });
+	useEffect(() => {
+		const was = lastStoreOpen.current;
+		lastStoreOpen.current = { key: uiKey, open: storeOpen };
+		if (enabled && was.key === uiKey && was.open !== storeOpen && storeOpen !== panelOpen) onPanelOpenChange(storeOpen);
+	}, [enabled, uiKey, storeOpen, panelOpen, onPanelOpenChange]);
+
+	// Docked beside the chat where it fits, as on a session's page; floating over it where it doesn't.
+	const [canDock, setCanDock] = useState(() => typeof window === "undefined" || window.innerWidth >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX + 240);
+	useEffect(() => {
+		const split = splitRef.current;
+		if (!enabled || !split) return;
+		const apply = (width: number) => {
+			if (width > 0) setCanDock(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
+		};
+		apply(split.clientWidth);
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver((entries) => apply(entries[0]?.contentRect.width ?? split.clientWidth));
+		observer.observe(split);
+		return () => observer.disconnect();
+	}, [enabled, splitRef]);
+
+	// Stable, so the chat's Subagents hookup is not rebuilt on every render.
+	const panelOpenChange = useRef(onPanelOpenChange);
+	panelOpenChange.current = onPanelOpenChange;
+	const openView = useCallback((next: InspectorView) => {
+		useUiStore.getState().setInspectorView(uiKey, next);
+		panelOpenChange.current(true);
+	}, [uiKey]);
+	const revealSubagents = useCallback(() => openView("subagents"), [openView]);
+	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
+	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
+	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
+	const sideChatsAvailable = useSideChatsAvailable(enabled ? home : undefined, hostId);
+	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiKey, sideChatsAvailable);
+
+	// An artifact opened from Summary or the card opens in the Artifacts tab.
+	const [artifactRequests, setArtifactRequests] = useState<Record<string, ArtifactOpenRequest>>({});
+	const openArtifact = (target: { feedback?: boolean; path: string }) => {
+		setArtifactRequests((current) => ({ ...current, [uiKey]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() } }));
+		openView("artifacts");
+	};
+
+	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive;
+	const quickDetailsShown = quickDetailsWanted && !panelOpen;
+	const closeQuickDetails = () => useUiStore.getState().setQuickDetailsOpen(false);
+
+	if (!enabled || !home) return { enabled: false as const };
+	// The bot's face and name head the overview card and name the Summary tab.
+	const identity = { icon: <BotMascot color={bot.color} className="size-icon-sm" />, label: bot.name };
+	return {
+		enabled: true as const,
+		// Beside the panel toggle while the rail is closed, as on a session's page.
+		trigger: panelOpen || setupActive ? null : (
+			<SessionQuickDetailsTrigger isOpen={quickDetailsShown} onToggle={() => useUiStore.getState().toggleQuickDetails(uiKey, { closeInspector: true })} />
+		),
+		// For the chat's column: a docked card makes room beside it (styles.css).
+		contentProps: {
+			"data-slot": "session-content",
+			"data-session-content": "",
+			"data-quick-details-docked": quickDetailsWanted && canDock ? "" : undefined,
+			"data-quick-details-shown": quickDetailsShown ? "" : undefined,
+			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
+		},
+		// For the chat: its subagents and side chats open in the rail's tabs.
+		chat: { subagentContainer, onRevealSubagents: revealSubagents, sideChatContainer, onSideChatsChange },
+		quickDetails: (
+			<SessionQuickDetailsFloatingPanel
+				embedded
+				inspectorOpen={panelOpen}
+				isOpen={quickDetailsShown}
+				onDismiss={closeQuickDetails}
+				reserveSpace={canDock}
+				sessionKey={uiKey}
+			>
+				<SessionQuickDetailsPanel
+					heading={identity}
+					hostId={hostId}
+					key={uiKey}
+					onOpenArtifact={openArtifact}
+					onOpenInspectorView={openView}
+					orchestrator
+					session={home}
+					sessionCount={sessionCount}
+					subagentsAvailable={subagentsAvailable}
+				/>
+			</SessionQuickDetailsFloatingPanel>
+		),
+		rail: (
+			<BotInspectorRail
+				artifactRequest={artifactRequests[uiKey] ?? null}
+				home={home}
+				hostId={hostId}
+				onArtifactRequestConsumed={(key) => setArtifactRequests((current) => {
+					const request = current[uiKey];
+					return request?.key === key && request.feedback ? { ...current, [uiKey]: { ...request, feedback: undefined } } : current;
+				})}
+				onOpenArtifact={openArtifact}
+				onOpenView={openView}
+				panelOpen={panelOpen}
+				settledClosed={settledClosed}
+				sideChatView={showSideChatTab ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSideChatContainer} /> : undefined}
+				subagentsView={subagentsAvailable ? <div className="h-full min-h-0 flex-1" key={uiKey} ref={setSubagentContainer} /> : undefined}
+				// Inset like Summary's own sections.
+				summaryTab={{ ...identity, lead: <BotPanel bot={bot} className="px-3" /> }}
+			/>
+		),
+	};
+}
+
+/**
+ * The inspector on the bot's home session. Its Browser is that session's own
+ * view, the one its session page shows, so what the bot opens with
+ * `ao preview` is there; a new preview opens the tab, as on the session page.
+ */
+function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView }: {
+	home: WorkspaceSession;
+	hostId?: string;
+	panelOpen: boolean;
+	settledClosed: boolean;
+	summaryTab: { label: string; icon: ReactNode; lead: ReactNode };
+	sideChatView?: ReactNode;
+	subagentsView?: ReactNode;
+	artifactRequest: ArtifactOpenRequest | null;
+	onArtifactRequestConsumed: (key: number) => void;
+	onOpenArtifact: (target: { feedback?: boolean; path: string }) => void;
+	onOpenView: (view: InspectorView) => void;
+}) {
+	const uiKey = sessionUiKey(home.id, hostId ?? home.hostId);
+	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
+	const { baseUrl: remoteBase } = useHostConnection(hostId);
+	const previewUrl = home.previewUrl?.trim() || undefined;
+	const browserUnavailable = sessionBrowserUnavailable(home, hostId);
+	const browserView = useBrowserView({
+		sessionId: uiKey,
+		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
+		active: panelOpen && view === "browser",
+		poppedOut: false,
+		terminated: browserUnavailable,
+		sessionEnded: home.isTerminated,
+		previewUrl,
+		previewRevision: home.previewRevision,
+	});
+	const browserAnnotationQueue = useBrowserAnnotationQueue({
+		sessionId: home.id,
+		hostId,
+		sourcePreviewUrl: home.previewUrl,
+		navUrl: browserView.navState.url,
+	});
+	// Only a preview that arrives while the page is open counts; one from before, or another home's, does not.
+	const previewKey = !previewUrl ? "" : typeof home.previewRevision === "number" ? `revision:${home.previewRevision}` : `url:${previewUrl}`;
+	const previewBaseline = useRef({ key: uiKey, preview: previewKey });
+	useEffect(() => {
+		const was = previewBaseline.current;
+		previewBaseline.current = { key: uiKey, preview: previewKey };
+		if (was.key !== uiKey || was.preview === previewKey) return;
+		if (previewKey && !browserUnavailable) onOpenView("browser");
+	}, [browserUnavailable, onOpenView, previewKey, uiKey]);
+	return (
+		<SessionInspector
+			orchestrator
+			session={home}
+			hostId={hostId}
+			browserView={browserView}
+			browserAnnotationQueue={browserAnnotationQueue}
+			isInspectorVisible={panelOpen || !settledClosed}
+			view={view}
+			onViewChange={(next) => useUiStore.getState().setInspectorView(uiKey, next)}
+			artifactRequest={artifactRequest}
+			onArtifactRequestConsumed={onArtifactRequestConsumed}
+			onOpenArtifact={onOpenArtifact}
+			sideChatView={sideChatView}
+			subagentsView={subagentsView}
+			summaryTab={summaryTab}
+		/>
+	);
+}

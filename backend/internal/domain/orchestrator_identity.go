@@ -19,6 +19,11 @@ const (
 	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
 )
 
+// OrchestratorDefaultColors are the colors orchestrators show before the user
+// picks one, handed out in this order so they start apart. They are the app's
+// palette names (frontend lib/bot-palette.ts), starting at the default.
+var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "teal", "pink", "orange", "red"}
+
 // ErrProjectConfigUnreadable refuses a config write over a stored config that
 // cannot be parsed, so the stored one is left as it is.
 var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")
@@ -37,7 +42,18 @@ type OrchestratorIdentity struct {
 	Objective string `json:"objective,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
+	// V2Marked records that the orchestrator's conversation has its one
+	// "V1 → V2" marker, or needed none (it had no V1 history).
+	V2Marked bool `json:"v2Marked,omitempty"`
 }
+
+// OrchestratorV2Event is the system activity event that marks where a
+// project's orchestrator conversation moved from Orchestrator V1 to V2.
+const OrchestratorV2Event = "orchestrator.v2"
+
+// OrchestratorV2ProviderItemID keys a conversation's one "V1 → V2" marker, so
+// a repeated write finds the marker already there.
+const OrchestratorV2ProviderItemID = "ao-orchestrator-v2"
 
 // Validate checks the identity against the limits shared with Cloud.
 func (i OrchestratorIdentity) Validate() error {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage } from "../types/conversation";
-import { isBotChatItemVisible } from "./bot-chat";
+import { botChatItems, isBotChatItemVisible } from "./bot-chat";
 
 const message = (over: Partial<ConversationMessage>): ConversationMessage => ({
 	kind: "message",
@@ -34,5 +34,20 @@ describe("bot chat filter", () => {
 	it("keeps the bot's activity, such as an approval it waits on", () => {
 		const activity = { kind: "activity", id: "a" } as unknown as ConversationActivity;
 		expect(isBotChatItemVisible(activity)).toBe(true);
+	});
+
+	it("shows the chat above the line where the orchestrator became a bot as V1 showed it", () => {
+		const system = (id: string, sequence: number, event: string) =>
+			({ kind: "activity", id, sequence, activityKind: "system", detail: { event } }) as unknown as ConversationActivity;
+		const v1Report = message({ id: "v1-report", sequence: 1, origin: "automation", text: "Reports since your previous turn:" });
+		expect(botChatItems([v1Report])).toEqual([]);
+		const chat = [
+			v1Report,
+			system("reset", 2, "context.reset"),
+			system("line", 3, "orchestrator.v2"),
+			message({ id: "v2-report", sequence: 4, origin: "automation", text: "Reports since your previous turn:" }),
+			message({ id: "v2-ask", sequence: 5, text: "plan the release" }),
+		];
+		expect(botChatItems(chat).map((item) => item.id)).toEqual(["v1-report", "line", "v2-ask"]);
 	});
 });

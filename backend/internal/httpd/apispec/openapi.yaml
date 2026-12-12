@@ -4964,7 +4964,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -5014,7 +5014,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -5096,7 +5096,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BotRepoSetupInput'
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
         required: true
       responses:
         "200":
@@ -10493,6 +10493,188 @@ paths:
       summary: Ask a host that runs the desktop app which version it installs next
       tags:
       - identity
+  /api/v1/repo-setup/apply:
+    post:
+      operationId: applyRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoSetupEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run a setup option for a folder (Git, first commit, GitHub repository,
+        push), then check it again
+      tags:
+      - projects
+  /api/v1/repo-setup/apply/stream:
+    post:
+      operationId: applyRepoSetupStream
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoSetupStreamEvent'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Run a setup option for a folder, streaming each step as a server-sent
+        event; the last event carries the result or the error
+      tags:
+      - projects
+  /api/v1/repo-setup/check:
+    post:
+      operationId: checkRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRepoSetupPathRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoCheckEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say whether a picked folder can be added to a project as a repo, and
+        if not what it lacks and how to fix it
+      tags:
+      - projects
+  /api/v1/repo-setup/plan:
+    post:
+      operationId: planRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReposetupRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersRepoPlanEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Preview a setup option for a folder: the repository and the first
+        commit; changes nothing'
+      tags:
+      - projects
   /api/v1/reports:
     get:
       operationId: listReports
@@ -25450,146 +25632,17 @@ components:
       - needsConfirm
       - hasGitignore
       type: object
-    BotRepoCheck:
-      properties:
-        gaps:
-          items:
-            $ref: '#/components/schemas/BotRepoGap'
-          type: array
-        name:
-          type: string
-        owners:
-          items:
-            type: string
-          type: array
-        path:
-          type: string
-        ready:
-          type: boolean
-      required:
-      - path
-      - name
-      - ready
-      type: object
     BotRepoCheckEnvelope:
       properties:
         check:
-          $ref: '#/components/schemas/BotRepoCheck'
+          $ref: '#/components/schemas/ReposetupRepoCheck'
       required:
       - check
-      type: object
-    BotRepoFileGroup:
-      properties:
-        dir:
-          type: boolean
-        files:
-          type: integer
-        name:
-          type: string
-        secret:
-          type: boolean
-      required:
-      - name
-      - dir
-      - files
-      type: object
-    BotRepoGap:
-      properties:
-        id:
-          enum:
-          - not_git
-          - no_remote
-          type: string
-        options:
-          items:
-            $ref: '#/components/schemas/BotRepoOption'
-          type: array
-      required:
-      - id
-      - options
-      type: object
-    BotRepoInputField:
-      properties:
-        choices:
-          items:
-            type: string
-          type: array
-        default:
-          type: string
-        id:
-          type: string
-        kind:
-          enum:
-          - owner
-          - text
-          - choice
-          type: string
-      required:
-      - id
-      - kind
-      type: object
-    BotRepoOption:
-      properties:
-        id:
-          enum:
-          - create_github
-          - pick_other
-          type: string
-        inputs:
-          items:
-            $ref: '#/components/schemas/BotRepoInputField'
-          type: array
-        recommended:
-          type: boolean
-      required:
-      - id
-      type: object
-    BotRepoPlan:
-      properties:
-        gitignore:
-          type: string
-        included:
-          items:
-            $ref: '#/components/schemas/BotRepoFileGroup'
-          type: array
-        includedBytes:
-          format: int64
-          type: integer
-        includedFiles:
-          type: integer
-        leftOut:
-          items:
-            $ref: '#/components/schemas/BotRepoFileGroup'
-          type: array
-        newCommit:
-          type: boolean
-        private:
-          type: boolean
-        repository:
-          type: string
-        secrets:
-          items:
-            type: string
-          type: array
-        steps:
-          items:
-            type: string
-          type: array
-      required:
-      - repository
-      - private
-      - newCommit
-      - includedFiles
-      - includedBytes
-      - included
-      - leftOut
-      - secrets
-      - steps
       type: object
     BotRepoPlanEnvelope:
       properties:
         plan:
-          $ref: '#/components/schemas/BotRepoPlan'
+          $ref: '#/components/schemas/ReposetupRepoPlan'
       required:
       - plan
       type: object
@@ -25655,92 +25708,18 @@ components:
     BotRepoSetupEnvelope:
       properties:
         result:
-          $ref: '#/components/schemas/BotRepoSetupResult'
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
       required:
       - result
-      type: object
-    BotRepoSetupInput:
-      properties:
-        gitignore:
-          type:
-          - "null"
-          - boolean
-        name:
-          type: string
-        option:
-          type: string
-        owner:
-          type: string
-        path:
-          type: string
-        private:
-          type:
-          - "null"
-          - boolean
-        pushSecrets:
-          type: boolean
-      required:
-      - path
-      - option
-      type: object
-    BotRepoSetupProgress:
-      properties:
-        state:
-          enum:
-          - running
-          - done
-          type: string
-        step:
-          enum:
-          - git_init
-          - gitignore
-          - first_commit
-          - github_created
-          - pushed
-          type: string
-      required:
-      - step
-      - state
-      type: object
-    BotRepoSetupResult:
-      properties:
-        check:
-          $ref: '#/components/schemas/BotRepoCheck'
-        repository:
-          type: string
-        steps:
-          items:
-            $ref: '#/components/schemas/BotRepoSetupStep'
-          type: array
-        url:
-          type: string
-      required:
-      - steps
-      - check
-      type: object
-    BotRepoSetupStep:
-      properties:
-        detail:
-          type: string
-        id:
-          enum:
-          - git_init
-          - gitignore
-          - first_commit
-          - github_created
-          - pushed
-          type: string
-      required:
-      - id
       type: object
     BotRepoSetupStreamEvent:
       properties:
         error:
           $ref: '#/components/schemas/APIError'
         progress:
-          $ref: '#/components/schemas/BotRepoSetupProgress'
+          $ref: '#/components/schemas/ReposetupRepoSetupProgress'
         result:
-          $ref: '#/components/schemas/BotRepoSetupResult'
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
       type: object
     BotResponse:
       properties:
@@ -28617,6 +28596,43 @@ components:
           type: string
       required:
       - apiKey
+      type: object
+    ControllersRepoCheckEnvelope:
+      properties:
+        check:
+          $ref: '#/components/schemas/ReposetupRepoCheck'
+      required:
+      - check
+      type: object
+    ControllersRepoPlanEnvelope:
+      properties:
+        plan:
+          $ref: '#/components/schemas/ReposetupRepoPlan'
+      required:
+      - plan
+      type: object
+    ControllersRepoSetupEnvelope:
+      properties:
+        result:
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
+      required:
+      - result
+      type: object
+    ControllersRepoSetupPathRequest:
+      properties:
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    ControllersRepoSetupStreamEvent:
+      properties:
+        error:
+          $ref: '#/components/schemas/APIError'
+        progress:
+          $ref: '#/components/schemas/ReposetupRepoSetupProgress'
+        result:
+          $ref: '#/components/schemas/ReposetupRepoSetupResult'
       type: object
     ControllersRequestRereviewRequest:
       properties:
@@ -32883,9 +32899,13 @@ components:
           type: string
         setUp:
           type: boolean
+        v2Marked:
+          type: boolean
       type: object
     OrchestratorIdentityView:
       properties:
+        chatUnsupported:
+          type: boolean
         color:
           type: string
         name:
@@ -34181,6 +34201,209 @@ components:
       - projectId
       - createdAt
       - repeatCount
+      type: object
+    ReposetupRepoCheck:
+      properties:
+        gaps:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoGap'
+          type: array
+        name:
+          type: string
+        owners:
+          items:
+            type: string
+          type: array
+        path:
+          type: string
+        ready:
+          type: boolean
+      required:
+      - path
+      - name
+      - ready
+      type: object
+    ReposetupRepoFileGroup:
+      properties:
+        dir:
+          type: boolean
+        files:
+          type: integer
+        name:
+          type: string
+        secret:
+          type: boolean
+      required:
+      - name
+      - dir
+      - files
+      type: object
+    ReposetupRepoGap:
+      properties:
+        id:
+          enum:
+          - not_git
+          - no_remote
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoOption'
+          type: array
+      required:
+      - id
+      - options
+      type: object
+    ReposetupRepoInputField:
+      properties:
+        choices:
+          items:
+            type: string
+          type: array
+        default:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - owner
+          - text
+          - choice
+          type: string
+      required:
+      - id
+      - kind
+      type: object
+    ReposetupRepoOption:
+      properties:
+        id:
+          enum:
+          - create_github
+          - pick_other
+          type: string
+        inputs:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoInputField'
+          type: array
+        recommended:
+          type: boolean
+      required:
+      - id
+      type: object
+    ReposetupRepoPlan:
+      properties:
+        gitignore:
+          type: string
+        included:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoFileGroup'
+          type: array
+        includedBytes:
+          format: int64
+          type: integer
+        includedFiles:
+          type: integer
+        leftOut:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoFileGroup'
+          type: array
+        newCommit:
+          type: boolean
+        private:
+          type: boolean
+        repository:
+          type: string
+        secrets:
+          items:
+            type: string
+          type: array
+        steps:
+          items:
+            type: string
+          type: array
+      required:
+      - repository
+      - private
+      - newCommit
+      - includedFiles
+      - includedBytes
+      - included
+      - leftOut
+      - secrets
+      - steps
+      type: object
+    ReposetupRepoSetupInput:
+      properties:
+        gitignore:
+          type:
+          - "null"
+          - boolean
+        name:
+          type: string
+        option:
+          type: string
+        owner:
+          type: string
+        path:
+          type: string
+        private:
+          type:
+          - "null"
+          - boolean
+        pushSecrets:
+          type: boolean
+      required:
+      - path
+      - option
+      type: object
+    ReposetupRepoSetupProgress:
+      properties:
+        state:
+          enum:
+          - running
+          - done
+          type: string
+        step:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - step
+      - state
+      type: object
+    ReposetupRepoSetupResult:
+      properties:
+        check:
+          $ref: '#/components/schemas/ReposetupRepoCheck'
+        repository:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/ReposetupRepoSetupStep'
+          type: array
+        url:
+          type: string
+      required:
+      - steps
+      - check
+      type: object
+    ReposetupRepoSetupStep:
+      properties:
+        detail:
+          type: string
+        id:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - id
       type: object
     ResolveCanvasCommentsRequest:
       properties:

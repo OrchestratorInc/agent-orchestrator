@@ -107,6 +107,7 @@ type Service struct {
 	githubRepos    ports.GitHubRepositoryResolver
 	dataDir        string
 	projectFiles   FilesWriter
+	supportsChat   func(domain.AgentHarness) bool
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
@@ -149,6 +150,10 @@ type Deps struct {
 	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
 	// orchestrator folders. Left nil, only the owned root's copy is written.
 	ProjectFiles FilesWriter
+	// SupportsChat reports whether an agent has a Chat driver, so a project
+	// whose orchestrator agent has none is not shown as an Orchestrator V2
+	// orchestrator. Left nil, every agent counts as supported.
+	SupportsChat func(domain.AgentHarness) bool
 }
 
 // New returns a project service backed by the given durable store.
@@ -173,6 +178,7 @@ func NewWithDeps(d Deps) *Service {
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
 		dataDir:        d.DataDir,
+		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
 	}
 	if s.clock == nil {
@@ -191,7 +197,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
-	views := identities(projects)
+	views := m.identities(projects)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -240,7 +246,7 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	if projects, err := m.store.ListProjects(ctx); err == nil {
-		if view, ok := identities(projects)[row.ID]; ok {
+		if view, ok := m.identities(projects)[row.ID]; ok {
 			p.Identity = &view
 		}
 	}

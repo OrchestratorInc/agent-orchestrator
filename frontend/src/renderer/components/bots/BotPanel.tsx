@@ -1,16 +1,18 @@
 import { Plus, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, botRepoInputs, useBotSessions, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH } from "../../hooks/useProjectBot";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
+import { type BotView, useBotOps } from "./bot-ops";
 
 function Section({ id, title, action, hideTitle, children }: { id?: string; title: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
 	return (
@@ -33,9 +35,9 @@ function ErrorText({ error }: { error?: string }) {
 	return error ? <p role="alert" className="text-sm text-error">{error}</p> : null;
 }
 
-function NameField({ bot }: { bot: Bot }) {
+function NameField({ bot }: { bot: BotView }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
+	const ops = useBotOps();
 	const [name, setName] = useState(bot.name);
 	// Escape blurs the field before the restored name renders; this stops that blur from saving the edit.
 	const cancelled = useRef(false);
@@ -47,7 +49,7 @@ function NameField({ bot }: { bot: Bot }) {
 			setName(bot.name);
 			return;
 		}
-		update.mutate({ botId: bot.id, name: next });
+		ops.update({ name: next });
 	};
 	return (
 		<div className="flex w-full min-w-0 flex-col items-center gap-1">
@@ -55,7 +57,7 @@ function NameField({ bot }: { bot: Bot }) {
 				aria-label={t("bots.name")}
 				value={name}
 				maxLength={64}
-				disabled={update.isPending}
+				disabled={ops.updating}
 				// An inline edit: plain text at rest, the field's focus ring while editing.
 				data-field="inline"
 				onChange={(event) => setName(event.target.value)}
@@ -70,19 +72,54 @@ function NameField({ bot }: { bot: Bot }) {
 				}}
 				className="h-8 max-w-full rounded-md border-0 bg-transparent text-center text-lg font-semibold shadow-none focus-visible:ring-1"
 			/>
-			<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
+			<ErrorText error={ops.updateError ? apiErrorMessage(ops.updateError, t("bots.saveFailed")) : undefined} />
 		</div>
+	);
+}
+
+/** The objective a project's orchestrator works toward: saved when the field loses focus, Escape restores it. */
+function ObjectiveField({ objective, onSave }: { objective: string; onSave: (objective: string) => void }) {
+	const { t } = useTranslation();
+	const ops = useBotOps();
+	const [draft, setDraft] = useState(objective);
+	const cancelled = useRef(false);
+	useEffect(() => setDraft(objective), [objective]);
+	return (
+		<Textarea
+			aria-label={t("projectBots.objective.title")}
+			placeholder={t("projectBots.objective.placeholder")}
+			value={draft}
+			maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+			rows={4}
+			disabled={ops.updating}
+			onChange={(event) => setDraft(event.target.value)}
+			onBlur={() => {
+				const next = draft.trim();
+				if (cancelled.current || next === objective.trim()) {
+					cancelled.current = false;
+					setDraft(objective);
+					return;
+				}
+				onSave(next);
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Escape") {
+					cancelled.current = true;
+					setDraft(objective);
+					event.currentTarget.blur();
+				}
+			}}
+		/>
 	);
 }
 
 /** A bot's repos as a card: each with its branch and remove, then Add repo. `hideTitle` drops the heading where the page already names it (bot settings). */
 /** `grouped` draws the list as a settings group (the bot settings dialog) instead of the panel's card. */
-export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTitle?: boolean; grouped?: boolean }) {
+export function BotReposSection({ bot, hideTitle, grouped }: { bot: BotView; hideTitle?: boolean; grouped?: boolean }) {
 	const { t } = useTranslation();
-	const replace = useReplaceBotRepos();
-	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
+	const ops = useBotOps();
 	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
-	const adding = useBotRepoAdd(bot, setRepos);
+	const adding = useBotRepoAdd(bot, ops.saveRepos);
 	return (
 		<Section id="bot-panel-repos" title={t("bots.repos.title")} hideTitle={hideTitle}>
 			<ul className={grouped ? "settings-grouped-rows flex flex-col" : cn(CARD, "divide-y divide-border")}>
@@ -97,8 +134,8 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 							className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
 							aria-label={t("bots.repos.remove", { name: repo.name })}
 							title={t("bots.repos.remove", { name: repo.name })}
-							disabled={replace.isPending}
-							onClick={() => void setRepos(botRepoInputs(bot.repos.filter((item) => item.id !== repo.id))).catch(() => undefined)}
+							disabled={ops.savingRepos}
+							onClick={() => void ops.saveRepos(bot.repos.filter((item) => item.id !== repo.id).map((item) => item.path)).catch(() => undefined)}
 						>
 							<X aria-hidden="true" />
 						</Button>
@@ -106,7 +143,8 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 				))}
 				<li>
 					<BotRepoAdder
-						disabled={replace.isPending || adding.settingUp}
+						orchestrator={bot.orchestrator}
+						disabled={ops.savingRepos || adding.settingUp}
 						existingPaths={bot.repos.map((repo) => repo.path)}
 						onAdd={adding.add}
 						trigger={
@@ -119,7 +157,7 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 				</li>
 			</ul>
 			{adding.element}
-			<ErrorText error={replace.error ? apiErrorMessage(replace.error, t("bots.saveFailed")) : undefined} />
+			<ErrorText error={ops.reposError ? apiErrorMessage(ops.reposError, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);
 }
@@ -131,16 +169,12 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
  * sessions it started and its repos, each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot }: { bot: Bot }) {
+export function BotPanel({ bot, className }: { bot: BotView; className?: string }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
-	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
-	const sessions = sessionsQuery.data ?? [];
-	// A retry of a failed first read goes back to pending; still failed until a list arrives, so the
-	// list below (which reads the same query) stays mounted instead of retrying on every mount.
-	const sessionsFailed = sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0);
+	const ops = useBotOps();
+	const sessions = ops.sessions;
 	return (
-		<div className="flex flex-col gap-6 p-4">
+		<div className={cn("flex flex-col gap-6 p-4", className)}>
 			<div className="flex flex-col items-center gap-1 text-center">
 				<BotLookPopover
 					name={bot.name}
@@ -148,15 +182,20 @@ export function BotPanel({ bot }: { bot: Bot }) {
 					size="lg"
 					mascotClassName="size-16"
 					shadow
-					disabled={update.isPending}
-					onChange={(color) => update.mutate({ botId: bot.id, color })}
+					disabled={ops.updating}
+					onChange={(color) => ops.update({ color })}
 				/>
 				<NameField bot={bot} />
 			</div>
+			{ops.setObjective && bot.objective !== undefined ? (
+				<Section id="bot-panel-objective" title={t("projectBots.objective.title")}>
+					<ObjectiveField objective={bot.objective} onSave={ops.setObjective} />
+				</Section>
+			) : null}
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
-			{sessions.length || sessionsFailed ? (
+			{sessions.data?.length || sessions.failed ? (
 				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
-					<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
+					<BotSessionList />
 				</Section>
 			) : null}
 			<BotReposSection bot={bot} />

@@ -8,10 +8,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { forgetBotSetup } from "../lib/bot-setup";
-import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 import { clearBotDeleting, isBotDeleting, markBotDeleting } from "../stores/bot-pending-store";
 
 export type Bot = components["schemas"]["BotResponse"];
@@ -29,11 +27,6 @@ export const botSessionsQueryKey = (botId: string, parentSessionId?: string) =>
 
 const BOTS_REFETCH_MS = 15_000;
 const BOT_SESSIONS_REFETCH_MS = 5_000;
-const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
-/** Enough of the chat's tail that hidden reports rarely push every shown message out. */
-const BOT_LAST_MESSAGE_TAIL = 20;
-/** The daemon's smallest command-output cap: the preview reads messages, never tool output. */
-const BOT_LAST_MESSAGE_OUTPUT_LIMIT = 64;
 
 async function listBots(signal?: AbortSignal): Promise<Bot[]> {
 	const { data, error } = await apiClient.GET("/api/v1/bots", { signal });
@@ -101,28 +94,7 @@ export function useBotSessions(botId: string | undefined, parentSessionId?: stri
 	});
 }
 
-export const botLastMessageQueryKey = (homeSessionId: string) => ["bots", "last-message", homeSessionId] as const;
-
-/**
- * The newest message a bot's chat shows, for its sidebar row: a short tail of
- * the home session's conversation reduced by {@link latestBotMessagePreview}.
- * Null while the chat has nothing to show.
- */
-export function useBotLastMessage(homeSessionId: string | undefined) {
-	return useQuery({
-		queryKey: botLastMessageQueryKey(homeSessionId ?? ""),
-		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation", {
-				params: { path: { sessionId: homeSessionId as string }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
-				signal,
-			});
-			if (error) throw error;
-			return latestBotMessagePreview(data?.messages ?? []) ?? null;
-		},
-		enabled: Boolean(homeSessionId),
-		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
-	});
-}
+export { botLastMessageQueryKey, useBotLastMessage } from "./useBotLastMessage";
 
 function useBotMutation<TInput>(mutationFn: (input: TInput) => Promise<Bot>) {
 	const queryClient = useQueryClient();
@@ -247,79 +219,14 @@ export function botRepoInputs(repos: readonly BotRepo[]): BotRepoInput[] {
 	return repos.map((repo) => ({ name: repo.name, path: repo.path, setup: repo.setup }));
 }
 
-export type BotRepoCheck = components["schemas"]["BotRepoCheck"];
-export type BotRepoPlan = components["schemas"]["BotRepoPlan"];
-export type BotRepoSetupInput = components["schemas"]["BotRepoSetupInput"];
-export type BotRepoSetupResult = components["schemas"]["BotRepoSetupResult"];
-
-/**
- * Whether a picked folder can join a bot as it is: a Git repo with an origin.
- * One that isn't comes with its gaps and the ways to fix them; one that never
- * can (inside another repo, holding repos) is an error.
- */
-export async function checkBotRepo(path: string): Promise<BotRepoCheck> {
-	const { data, error } = await apiClient.POST("/api/v1/bots/repos/check", { body: { path } });
-	if (error) throw error;
-	return data.check;
-}
-
-/** Previews a setup option for a folder (the first commit, what it leaves out). Changes nothing. */
-export function useBotRepoPlan(input: BotRepoSetupInput, enabled: boolean) {
-	return useQuery({
-		queryKey: ["bots", "repo-plan", input] as const,
-		queryFn: async ({ signal }) => {
-			const { data, error } = await apiClient.POST("/api/v1/bots/repos/plan", { body: input, signal });
-			if (error) throw error;
-			return data.plan;
-		},
-		enabled,
-		retry: false,
-		placeholderData: (previous) => previous,
-	});
-}
-
-export type BotRepoSetupProgress = components["schemas"]["BotRepoSetupProgress"];
-type BotRepoSetupStreamEvent = components["schemas"]["BotRepoSetupStreamEvent"];
-
-/**
- * Runs a setup option (git init, first commit, GitHub repo, push) and checks
- * the folder again, calling `onProgress` as each step starts and finishes.
- * A daemon without the streaming route runs it in one call, with no progress.
- */
-export async function applyBotRepoSetup(
-	input: BotRepoSetupInput,
-	onProgress: (progress: BotRepoSetupProgress) => void,
-): Promise<BotRepoSetupResult> {
-	const { data: stream, error, response } = await apiClient.POST("/api/v1/bots/repos/apply/stream", { body: input, parseAs: "stream" });
-	if (!response || response.status === 404 || response.status === 405 || !(stream instanceof ReadableStream)) {
-		if (error && response && response.status !== 404 && response.status !== 405) throw error;
-		const { data, error: applyError } = await apiClient.POST("/api/v1/bots/repos/apply", { body: input });
-		if (applyError) throw applyError;
-		return data.result;
-	}
-	if (error) throw error;
-	const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
-	let buffered = "";
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffered += value;
-			let boundary = buffered.indexOf("\n\n");
-			while (boundary >= 0) {
-				const frame = buffered.slice(0, boundary);
-				buffered = buffered.slice(boundary + 2);
-				boundary = buffered.indexOf("\n\n");
-				const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
-				if (!data) continue;
-				const event = JSON.parse(data) as BotRepoSetupStreamEvent;
-				if (event.error) throw event.error;
-				if (event.result) return event.result;
-				if (event.progress) onProgress(event.progress);
-			}
-		}
-	} finally {
-		void reader.cancel().catch(() => undefined);
-	}
-	throw new AoError("BOT_REPO_SETUP_NO_RESULT", "The setup ended without a result");
-}
+// Folder setup is shared with projects (hooks/useRepoSetup); bots use it under their old names.
+export {
+	applyRepoSetup as applyBotRepoSetup,
+	checkRepo as checkBotRepo,
+	useRepoPlan as useBotRepoPlan,
+	type RepoCheck as BotRepoCheck,
+	type RepoPlan as BotRepoPlan,
+	type RepoSetupInput as BotRepoSetupInput,
+	type RepoSetupProgress as BotRepoSetupProgress,
+	type RepoSetupResult as BotRepoSetupResult,
+} from "./useRepoSetup";

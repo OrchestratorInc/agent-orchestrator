@@ -2,6 +2,10 @@ package session
 
 import (
 	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 
@@ -43,6 +47,26 @@ type chatHarnessChecker interface {
 	CanRunInChat(ctx context.Context, harness domain.AgentHarness) bool
 }
 
+// chatDriverChecker reports whether an agent has a Chat driver at all.
+type chatDriverChecker interface {
+	SupportsChat(harness domain.AgentHarness) bool
+}
+
+// hasChatDriver reports whether harness has a Chat driver; a manager that
+// cannot tell counts every agent as having one.
+func (s *Service) hasChatDriver(harness domain.AgentHarness) bool {
+	checker, ok := s.manager.(chatDriverChecker)
+	return !ok || checker.SupportsChat(harness)
+}
+
+// chatUnsupported is ensure-chat's answer for an orchestrator whose agent has
+// no Chat driver: Orchestrator V2 shows that project as a project, so nothing
+// is replaced and the project's agent is never changed for it.
+func chatUnsupported(old *domain.Session, harness domain.AgentHarness) EnsureChatResult {
+	return EnsureChatResult{State: EnsureChatFailed, Session: old, ReasonCode: "CHAT_UNSUPPORTED",
+		Reason: string(harness) + " does not support Chat UI, so this project stays a project in Orchestrator V2."}
+}
+
 // idleRetirer retires an orchestrator only while no turn runs in it.
 type idleRetirer interface {
 	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
@@ -79,11 +103,67 @@ func (s *Service) ensureOrchestratorID(ctx context.Context, projectID string) {
 }
 
 // EnsureChatOrchestrator makes sure a project has one orchestrator and that it
-// runs in Chat, starting or switching it as needed. It never interrupts a
+// runs in Chat, restoring, starting or switching it as needed. It never interrupts a
 // turn and never falls back to a terminal. The whole decision holds the
 // project's orchestrator lock, so a second caller sees what the first did and
 // joins it.
 func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
+	result, err := s.ensureChatOrchestrator(ctx, projectID)
+	if err == nil && result.State == EnsureChatReady && result.Session != nil {
+		s.markOrchestratorV2(ctx, projectID, result.Session.ID)
+	}
+	return result, err
+}
+
+// orchestratorV2Marker writes a conversation's "V1 → V2" marker and records
+// that the project has it.
+type orchestratorV2Marker interface {
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
+	MarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error)
+}
+
+// markOrchestratorV2 marks, once per project, where its orchestrator's
+// conversation moved to V2: the first time its orchestrator is ready in Chat
+// here, a "V1 → V2" line follows the V1 history. With no history there is
+// nothing to mark, and that is recorded too. A failure is retried on the next
+// call.
+func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if !ok {
+		return
+	}
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil || (project.Config.Identity != nil && project.Config.Identity.V2Marked) {
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, sessionID)
+	if err != nil {
+		// Not written yet (the orchestrator is still starting); ask again next time.
+		return
+	}
+	if conversation.LatestSequence > 0 {
+		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV2Event})
+		if err := marker.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+			ID:             uuid.NewString(),
+			Kind:           domain.ActivityKindSystem,
+			Status:         domain.ActivityStatusCompleted,
+			Summary:        "V1 → V2",
+			Detail:         detail,
+			ProviderItemID: domain.OrchestratorV2ProviderItemID,
+		}, s.now()); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("ensure-chat: write the V1 → V2 marker", "project", projectID, "err", err)
+			}
+			return
+		}
+	}
+	if _, err := marker.MarkProjectOrchestratorV2(ctx, project.ID); err != nil && s.logger != nil {
+		s.logger.Warn("ensure-chat: record the V1 → V2 marker", "project", projectID, "err", err)
+	}
+}
+
+func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
 		return EnsureChatResult{}, err
@@ -99,7 +179,13 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 		return EnsureChatResult{}, err
 	}
 	if len(existing) == 0 {
-		return s.startChatOrchestrator(ctx, project, nil)
+		// The orchestrator keeps its conversation: an ended one comes back
+		// before a new one starts.
+		restored, ok := s.restoreEndedOrchestrator(ctx, project, "", true)
+		if !ok {
+			return s.startChatOrchestrator(ctx, project, nil)
+		}
+		existing = []domain.Session{restored}
 	}
 	home := newestSession(existing)
 	if domain.NormalizeSessionMode(home.Mode) == domain.SessionModeChat {
@@ -116,7 +202,9 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	}
 	if !status.Supported {
 		switch {
-		case status.ReasonCode == "CHAT_UNSUPPORTED" || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
+		case status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED":
+			// Its agent runs Chat but cannot take a live session over: a new
+			// orchestrator replaces it on the same agent.
 			return s.startChatOrchestrator(ctx, project, &home)
 		case busyReasonCodes[status.ReasonCode]:
 			result.State = EnsureChatWaiting
@@ -148,6 +236,39 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	return result, nil
 }
 
+// restoreEndedOrchestrator brings back the project's most recently ended
+// orchestrator, with its conversation, so a project keeps its orchestrator's
+// conversation across a stop. It does so only when that orchestrator is what
+// a new one would be: on the project's saved agent and, when mode is set, in
+// that mode; with needChat, only on an agent that can run in Chat here. It
+// reports false when there is none or it cannot come back, so a new
+// orchestrator starts instead.
+func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.ProjectRecord, mode domain.SessionMode, needChat bool) (domain.Session, bool) {
+	ended := false
+	sessions, err := s.List(ctx, ListFilter{ProjectID: domain.ProjectID(project.ID), Active: &ended, OrchestratorOnly: true})
+	if err != nil || len(sessions) == 0 {
+		return domain.Session{}, false
+	}
+	last := newestSession(sessions)
+	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved {
+		return domain.Session{}, false
+	}
+	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {
+		return domain.Session{}, false
+	}
+	if needChat && !s.canRunInChat(ctx, last.Harness) {
+		return domain.Session{}, false
+	}
+	outcome, err := s.Restore(ctx, last.ID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("restore the ended orchestrator", "project", project.ID, "session", last.ID, "err", err)
+		}
+		return domain.Session{}, false
+	}
+	return outcome.Session, true
+}
+
 // startChatOrchestrator starts a Chat orchestrator. It keeps the saved agent
 // when that agent can run in Chat here, even one that cannot hand a live
 // session over (old is then replaced on the same agent). Otherwise it picks an
@@ -160,6 +281,9 @@ func (s *Service) startChatOrchestrator(ctx context.Context, project domain.Proj
 	current := harness
 	if current == "" && old != nil {
 		current = old.Harness
+	}
+	if current != "" && !s.hasChatDriver(current) {
+		return chatUnsupported(old, current), nil
 	}
 	switchAgent := current != "" && !s.canRunInChat(ctx, current)
 	if switchAgent {

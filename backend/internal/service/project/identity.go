@@ -34,6 +34,10 @@ type IdentityView struct {
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
+	// ChatUnsupported is set when the orchestrator's agent has no Chat
+	// driver. Orchestrator V2 shows such a project as a project, not as an
+	// orchestrator: its orchestrator view is a chat, and the agent cannot run in one.
+	ChatUnsupported bool `json:"chatUnsupported,omitempty"`
 }
 
 // SetIdentity edits a project's orchestrator identity. Names are unique on this
@@ -118,6 +122,56 @@ func explicitOrDefaultIdentityName(row domain.ProjectRecord) string {
 	return projectDisplayName(row)
 }
 
+// defaultIdentityColors gives each orchestrator without a chosen color its own,
+// in registration order: first the palette colors none chose, then the palette
+// again from the start.
+func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
+	chosen := map[string]bool{}
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		}
+	}
+	var free []string
+	for _, color := range domain.OrchestratorDefaultColors {
+		if !chosen[color] {
+			free = append(free, color)
+		}
+	}
+	out := make(map[string]string, len(ordered))
+	next := 0
+	for _, row := range ordered {
+		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
+			continue
+		}
+		if next < len(free) {
+			out[row.ID] = free[next]
+		} else {
+			out[row.ID] = domain.OrchestratorDefaultColors[(next-len(free))%len(domain.OrchestratorDefaultColors)]
+		}
+		next++
+	}
+	return out
+}
+
+// identities is the package's identities, with each one marked when its
+// orchestrator's agent cannot run in Chat.
+func (m *Service) identities(rows []domain.ProjectRecord) map[string]IdentityView {
+	out := identities(rows)
+	if m.supportsChat == nil {
+		return out
+	}
+	for _, row := range rows {
+		harness := row.Config.Orchestrator.Harness
+		if view, ok := out[row.ID]; ok && harness != "" && !m.supportsChat(harness) {
+			view.ChatUnsupported = true
+			out[row.ID] = view
+		}
+	}
+	return out
+}
+
 // identities resolves every project's orchestrator identity. Chosen names are
 // taken first; a project showing its own name gets a "-2", "-3" suffix when
 // that name is already taken, in registration order.
@@ -131,8 +185,9 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 			taken[strings.ToLower(row.Config.Identity.Name)] = true
 		}
 	}
+	defaults := defaultIdentityColors(ordered)
 	for _, row := range ordered {
-		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: domain.DefaultOrchestratorColor}
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: defaults[row.ID]}
 		if stored := row.Config.Identity; stored != nil {
 			view.Objective, view.SetUp = stored.Objective, stored.SetUp
 			if stored.Color != "" {

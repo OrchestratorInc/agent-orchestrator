@@ -1,4 +1,4 @@
-import { isUserQueuePrompt, type ConversationItem } from "../types/conversation";
+import { isOrchestratorV2Marker, isUserQueuePrompt, type ConversationItem } from "../types/conversation";
 
 /**
  * What a bot's chat shows: the user's own messages and everything the bot
@@ -11,4 +11,12 @@ import { isUserQueuePrompt, type ConversationItem } from "../types/conversation"
 export function isBotChatItemVisible(item: ConversationItem): boolean {
 	if (item.kind !== "message" || item.role !== "user") return true;
 	return isUserQueuePrompt(item);
+}
+
+/** A bot's chat: above the line where it became a bot, the V1 chat as V1 showed it; below it, only what isBotChatItemVisible keeps. */
+export function botChatItems(items: ConversationItem[]): ConversationItem[] {
+	const line = items.findLastIndex(isOrchestratorV2Marker);
+	const before = items[line - 1];
+	const reset = before?.kind === "activity" && before.detail?.event === "context.reset" ? before : undefined;
+	return items.filter((item, index) => item !== reset && (index < line || isBotChatItemVisible(item)));
 }

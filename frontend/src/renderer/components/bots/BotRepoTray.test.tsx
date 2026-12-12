@@ -8,7 +8,13 @@ const { replace, checkRepo } = vi.hoisted(() => ({ replace: vi.fn(), checkRepo: 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false }),
-	checkBotRepo: checkRepo,
+	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+	useBotSessions: () => ({ data: [] }),
+	useBots: () => ({ data: [] }),
+}));
+vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
+	checkRepo,
 }));
 vi.mock("./BotRepoAdder", () => ({
 	BotRepoAdder: ({ onAdd, disabled }: { onAdd: (path: string) => Promise<unknown>; disabled?: boolean }) => (
@@ -17,6 +23,7 @@ vi.mock("./BotRepoAdder", () => ({
 }));
 
 import { BotRepoTray } from "./BotRepoTray";
+import { StandaloneBotOpsProvider } from "./bot-ops";
 
 const bot: Bot = {
 	id: "b1",
@@ -39,14 +46,14 @@ describe("BotRepoTray", () => {
 
 	it("adds a ready folder at once", async () => {
 		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: true });
-		render(<BotRepoTray bot={bot} />);
+		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
 		expect(replace).toHaveBeenCalledWith({ botId: "b1", repos: [{ name: "gritgirl", path: "/src/gritgirl", setup: {} }, { path: "/src/test" }] });
 	});
 
 	it("shows the setup card under the tray for a folder that isn't a Git repo, adding nothing", async () => {
 		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: false, gaps: [{ id: "not_git", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] });
-		render(<BotRepoTray bot={bot} />);
+		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
 		const card = await screen.findByRole("group", { name: "test isn't a Git repo yet, and it isn't on GitHub." });
 		expect(replace).not.toHaveBeenCalled();

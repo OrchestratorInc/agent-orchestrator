@@ -648,6 +648,7 @@ export interface SystemEventDetail {
 		| "steer"
 		| "plan"
 		| "context.reset"
+		| "orchestrator.v2"
 		| "context.boundary"
 		| "provider_switch"
 		| "render"
@@ -793,6 +794,11 @@ export function isCompaction(item: ConversationItem): boolean {
  */
 export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
+}
+
+/** Whether a timeline item is the line where a project's orchestrator became a bot (Orchestrator V2). */
+export function isOrchestratorV2Marker(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" && item.detail?.event === "orchestrator.v2";
 }
 
 /** The structured changed files on a `file_change`, or none. */

@@ -157,6 +157,7 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	CompactionMarker,
+	OrchestratorV2Marker,
 	ProviderSwitchMarker,
 	ContinuedMarker,
 	HumanMessage,
@@ -264,6 +265,7 @@ import {
 	brokenMcpServers,
 	can,
 	isCompaction,
+	isOrchestratorV2Marker,
 	isSteer,
 	fullQueuedTurnOrder,
 	hiddenTimelineTurnIds,
@@ -5544,6 +5546,10 @@ export function Timeline({
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
 	const latestForkTurnId = useMemo(() => groups.flatMap(turnsIn).findLast(forkableGroup)?.turnId, [groups]);
+	// A bot's chat draws bubbles only below the line where its orchestrator became a
+	// bot (Orchestrator V2): the turns above keep the look they had in V1.
+	const bubbleReplies = useContext(BubbleReplies);
+	const v2GroupIndex = useMemo(() => groups.findLastIndex((group) => group.items.some(isOrchestratorV2Marker)), [groups]);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
 		: groups.map((group, index) => ({ group, row: undefined, index }));
@@ -6979,6 +6985,7 @@ export function Timeline({
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
+								<BubbleReplies.Provider value={bubbleReplies && index >= v2GroupIndex}>
 								{group.folded ? (
 									<FoldedTurns
 										group={group}
@@ -6987,6 +6994,7 @@ export function Timeline({
 										renderTurn={renderTurn}
 									/>
 								) : renderTurn(group)}
+								</BubbleReplies.Provider>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
@@ -8076,6 +8084,9 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.detail?.event === "provider_switch") {
 		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
+	if (item.activityKind === "system" && item.detail?.event === "orchestrator.v2") {
+		return <OrchestratorV2Marker activity={item} />;
+	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
 	// but it is the user speaking and the timeline shows it that way.
@@ -9150,8 +9161,9 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			// adjacent activities, so a wall of tool calls stopped collapsing and the
 			// conversation turned back into a log. Grouping must not depend on
 			// correlation succeeding.
+			// The V2 line starts a group of its own, so V1 rows before it keep their look.
 			const last = groups.at(-1);
-			if (last && last.turnId === undefined) {
+			if (last && last.turnId === undefined && !isOrchestratorV2Marker(item)) {
 				last.items.push(item);
 				continue;
 			}

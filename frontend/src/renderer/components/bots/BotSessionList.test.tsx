@@ -2,46 +2,41 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { navigate, query, calls } = vi.hoisted(() => ({
-	navigate: vi.fn(),
-	query: { data: undefined as unknown[] | undefined, isLoading: false, error: null as unknown },
-	calls: [] as unknown[][],
-}));
+const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
-vi.mock("../../hooks/useBots", () => ({
-	useBotSessions: (...args: unknown[]) => {
-		calls.push(args);
-		return query;
-	},
-}));
 
+import type { WorkspaceSession } from "../../types/workspace";
 import { BotSessionList } from "./BotSessionList";
+import { type BotOps, BotOpsProvider } from "./bot-ops";
 
-const session = (over: object) => ({
+const session = (over: Partial<WorkspaceSession>) => ({
 	id: "w1",
+	workspaceId: "p",
+	workspaceName: "p",
 	kind: "worker",
-	displayName: "Fix login",
+	title: "Fix login",
 	displayStatus: "Working",
 	status: "working",
-	activity: { state: "active" },
-	isTerminated: false,
+	provider: "claude-code",
+	updatedAt: "2026-12-09T00:00:00Z",
+	prs: [],
 	...over,
-});
+}) as WorkspaceSession;
+
+/** The list reads its sessions from the bot's operations, whatever the bot is. */
+function show(sessions: WorkspaceSession[] | undefined) {
+	const ops = { sessions: { data: sessions, isLoading: false, failed: false } } as unknown as BotOps;
+	render(<BotOpsProvider ops={ops}><BotSessionList /></BotOpsProvider>);
+}
 
 describe("BotSessionList", () => {
 	beforeEach(() => {
 		navigate.mockReset();
-		calls.length = 0;
-		query.data = undefined;
-		query.isLoading = false;
-		query.error = null;
 	});
 
-	it("reads the sessions the home session started and shows each one's derived status", async () => {
-		query.data = [session({}), session({ id: "w2", displayName: "Bump deps", displayStatus: "Mergeable", status: "mergeable" })];
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
-		expect(calls[0]).toEqual(["b1", "home-1"]);
+	it("shows each session the bot started with its derived status", async () => {
+		show([session({}), session({ id: "w2", title: "Bump deps", displayStatus: "Mergeable", status: "mergeable" })]);
 		expect(screen.getByText("Fix login")).toBeInTheDocument();
 		expect(screen.getByText("Working")).toBeInTheDocument();
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
@@ -50,8 +45,7 @@ describe("BotSessionList", () => {
 	});
 
 	it("says when there are none", () => {
-		query.data = [];
-		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		show([]);
 		expect(screen.getByText("No sessions yet.")).toBeInTheDocument();
 	});
 });

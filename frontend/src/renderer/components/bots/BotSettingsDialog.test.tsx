@@ -10,6 +10,9 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null }),
 	useSetBotObjective: () => ({ mutate: setObjective, isPending: false, error: null }),
+	useReplaceBotRepos: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
+	useBotSessions: () => ({ data: [] }),
+	useBots: () => ({ data: [] }),
 }));
 vi.mock("./BotPanel", () => ({ BotReposSection: () => <p>repos card</p> }));
 vi.mock("./DeleteBotDialog", () => ({
