@@ -13614,8 +13614,10 @@ components:
             partial reply, and records the message with continuation true. Refused with
             409 CONTINUATION_UNAVAILABLE, appending nothing, unless the
             session is in Chat and its latest turn that ran was interrupted
-            and nothing came after it (withdrawn and never-started messages
-            do not count). A retry with the same Idempotency-Key returns the
+            and nothing came after it. Messages deleted from the queue or
+            steered into another turn, and messages a Stop or a switch ended
+            before any worker took them, do not count; a queued or running
+            message does, so it blocks a Continue. A retry with the same Idempotency-Key returns the
             message. It carries no attachments or mentions. Send it only
             when offering.features lists turn-continue.
     MessageAttachment:
