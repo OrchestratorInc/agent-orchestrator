@@ -1036,6 +1036,9 @@ retryProjection:
 		s.Timestamp.Before(rec.Activity.LastActivityAt) {
 		s.Valid, lateSignal = false, true
 	}
+	if !s.Valid && rec.Harness == domain.HarnessCopilot && s.Event == copilotPermissionPendingEvent && s.ToolName != "" {
+		m.noteCopilotPermissionPendingLocked(id, s.ToolName)
+	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
@@ -1373,6 +1376,9 @@ type toolFlight struct {
 	kimiApprovals        map[string]bool
 	kimiApprovalOrder    []string
 	kimiApprovalOverflow bool
+	// copilotPending counts Copilot permissionRequest tool names whose call has
+	// not finished. See copilot_permissions.go.
+	copilotPending map[string]int
 }
 
 func cloneToolFlight(flight *toolFlight) *toolFlight {
@@ -1389,6 +1395,12 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	}
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
+	}
+	for name, count := range flight.copilotPending {
+		if clone.copilotPending == nil {
+			clone.copilotPending = make(map[string]int, len(flight.copilotPending))
+		}
+		clone.copilotPending[name] = count
 	}
 	for id := range flight.blockedCandidates {
 		if clone.blockedCandidates == nil {
@@ -1541,6 +1553,9 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 	case "post-tool-use", "post-tool-use-failure", "post-tool-use-fail":
 		if fl != nil {
 			delete(fl.inflight, s.ToolUseID)
+			if harness == domain.HarnessCopilot {
+				fl.settleCopilotPending(s.ToolName)
+			}
 		}
 	}
 
@@ -1575,6 +1590,15 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		// prevent.
 		f := ensure()
 		f.cursorPending = nil
+		if harness == domain.HarnessCopilot && s.ToolUseID == "" && s.ToolName == "" {
+			if name, ok := f.takeCopilotPendingName(); ok {
+				s.ToolName = name
+			} else if len(f.copilotPending) > 0 {
+				// Several tools await a decision and this prompt is one of
+				// them: an earlier prompt's tool must not lift it on its post.
+				f.blockedCandidates = nil
+			}
+		}
 		isOpenCode := harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2
 		accumulate := isOpenCode && s.Event == "permission-blocked"
 		if cur != domain.ActivityBlocked || !isOpenCode {

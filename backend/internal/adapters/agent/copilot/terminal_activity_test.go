@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -104,15 +105,44 @@ func TestInspectTerminalSurfaceNarrowIdle(t *testing.T) {
 	}
 }
 
-// Message delivery and the activity observer feed these capabilities the raw
-// output stream, which never shows Copilot's composer. Declaring them would
-// stall delivery to a Copilot terminal.
-func TestPluginDoesNotDeclareRawOutputDetectors(t *testing.T) {
+// A raw-output detector would stall delivery to Copilot.
+func TestPluginReadsTerminalActivityFromTheRenderedScreen(t *testing.T) {
 	var plugin any = New()
-	if _, ok := plugin.(ports.TerminalActivityDetector); ok {
-		t.Error("Copilot must not implement TerminalActivityDetector")
+	if _, ok := plugin.(ports.TerminalActivityDetector); !ok {
+		t.Fatal("Copilot must detect terminal activity: its approval dialogs fire no hook")
 	}
-	if _, ok := plugin.(ports.EmptyComposerDetector); ok {
-		t.Error("Copilot must not implement EmptyComposerDetector")
+	rendered, ok := plugin.(interface{ RequiresRenderedActivity() bool })
+	if !ok || !rendered.RequiresRenderedActivity() {
+		t.Fatal("Copilot's terminal detectors must read the rendered screen")
+	}
+	continuous, ok := plugin.(ports.ContinuousTerminalActivityDetector)
+	if !ok || !continuous.ContinuouslyDetectTerminalActivity() {
+		t.Fatal("Copilot must read the screen on every pass to see an approval dialog appear")
+	}
+}
+
+func TestDetectTerminalActivityReadsApprovalDialogsAsNeedingInput(t *testing.T) {
+	p := New()
+	for _, tc := range []struct {
+		name   string
+		frame  string
+		want   domain.ActivityState
+		wantOK bool
+	}{
+		{"approval dialog", fixtureApproval, domain.ActivityBlocked, true},
+		{"working", fixtureWorking, domain.ActivityActive, true},
+		{"block-style working", fixtureBlockWorking, domain.ActivityActive, true},
+		{"idle", fixtureIdle, domain.ActivityIdle, true},
+		{"block-style idle", fixtureBlock, domain.ActivityIdle, true},
+		{"draft", fixtureDraft, "", false},
+		{"unrecognized", "plain shell output\n$ ", "", false},
+	} {
+		got, ok := p.DetectTerminalActivity(tc.frame)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("%s: DetectTerminalActivity = (%q, %v), want (%q, %v)", tc.name, got, ok, tc.want, tc.wantOK)
+		}
+	}
+	if !p.ComposerIsEmpty(fixtureIdle) || p.ComposerIsEmpty(fixtureDraft) || p.ComposerIsEmpty(fixtureApproval) {
+		t.Error("ComposerIsEmpty must hold only for an empty recognized composer")
 	}
 }
