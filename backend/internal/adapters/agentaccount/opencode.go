@@ -99,6 +99,13 @@ func (o *Opencode) Limits(ctx context.Context, home string) (domain.AgentAccount
 // the sign-in state and the plan windows from the answer. A null data object
 // means the login is not signed in to a Console workspace, so there is no plan
 // to report rather than a failed check.
+//
+// One answer gives both the login and its limits, so a failure leaves the login
+// unread. Only a missing or mismatched OpenCode 2 is an identity problem: once
+// the binary resolved, the CLI answered for this computer's login, and its
+// failure is a limits problem, so a transient upstream fault (an HTTP 503 from
+// the usage route) keeps the last good limits and problem text instead of
+// reading as signed out.
 func (o *Opencode) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
 	if strings.TrimSpace(home) != "" {
 		return ports.AgentAccountProbe{IdentityErr: ports.ErrAgentAccountProviderMismatch}
@@ -115,18 +122,18 @@ func (o *Opencode) ReadAccount(ctx context.Context, home string) ports.AgentAcco
 	defer cancel()
 	stdout, stderr, runErr := runOpencodeUsage(runCtx, bin)
 	if runErr != nil && runCtx.Err() != nil {
-		return ports.AgentAccountProbe{IdentityErr: runCtx.Err()}
+		return opencodeLimitsProblem(runCtx.Err())
 	}
 	if runErr != nil {
 		if detail := opencodeStderrDetail(stderr); detail != "" {
-			return ports.AgentAccountProbe{IdentityErr: errors.Errorf("opencode usage: %s", detail)}
+			return opencodeLimitsProblem(errors.Errorf("opencode usage: %s", detail))
 		}
-		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("opencode usage: %w", runErr)}
+		return opencodeLimitsProblem(errors.Errorf("opencode usage: %w", runErr))
 	}
 
 	var payload opencodeUsagePayload
 	if err := json.Unmarshal(bytes.TrimSpace(stdout), &payload); err != nil {
-		return ports.AgentAccountProbe{IdentityErr: errors.Errorf("read opencode usage: %w", err)}
+		return opencodeLimitsProblem(errors.Errorf("read opencode usage: %w", err))
 	}
 	if payload.Data == nil {
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{}}
@@ -139,6 +146,18 @@ func (o *Opencode) ReadAccount(ctx context.Context, home string) ports.AgentAcco
 	}
 	limits := payload.Data.limits(opencodeNow().UTC())
 	return ports.AgentAccountProbe{Identity: identity, Limits: &limits}
+}
+
+// opencodeLimitsProblem classifies a failure OpenCode hit after its binary
+// resolved: the plan's limits are unknown, but the login is still the one the
+// harness launches with. Reporting it as an identity problem would drop the
+// sign-in on a first reading and hide the limits problem behind an account one,
+// so it stays a limits problem on a signed-in identity.
+func opencodeLimitsProblem(err error) ports.AgentAccountProbe {
+	return ports.AgentAccountProbe{
+		Identity:  domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true},
+		LimitsErr: err,
+	}
 }
 
 // opencodeBinaryProblem explains a missing OpenCode 2. A version mismatch is

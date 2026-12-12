@@ -270,21 +270,48 @@ func TestOpencodeReadAccountCLIExecution(t *testing.T) {
 		}
 	})
 
-	t.Run("a CLI failure quotes its stderr", func(t *testing.T) {
+	t.Run("a CLI failure is a limits problem that quotes its stderr", func(t *testing.T) {
 		bin := writeStub(t, `echo "error: not signed in to a Console workspace" >&2; exit 1`)
 		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
 		probe := o.ReadAccount(context.Background(), "")
-		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "not signed in to a Console workspace") {
-			t.Fatalf("IdentityErr = %v, want the CLI's stderr quoted", probe.IdentityErr)
+		if probe.IdentityErr != nil {
+			t.Fatalf("IdentityErr = %v, want none: the binary resolved", probe.IdentityErr)
+		}
+		if probe.LimitsErr == nil || !strings.Contains(probe.LimitsErr.Error(), "not signed in to a Console workspace") {
+			t.Fatalf("LimitsErr = %v, want the CLI's stderr quoted", probe.LimitsErr)
+		}
+		if probe.Limits != nil {
+			t.Fatalf("Limits = %+v, want nil after a failed read", probe.Limits)
 		}
 	})
 
-	t.Run("unparseable output is an error, not a signed-out account", func(t *testing.T) {
+	t.Run("an upstream fault is a limits problem and keeps the account signed in", func(t *testing.T) {
+		bin := writeStub(t, `echo "error: HTTP 503 Service Unavailable" >&2; exit 1`)
+		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := o.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil {
+			t.Fatalf("IdentityErr = %v, want none: a transient upstream fault says nothing about the login", probe.IdentityErr)
+		}
+		if probe.LimitsErr == nil || !strings.Contains(probe.LimitsErr.Error(), "503") {
+			t.Fatalf("LimitsErr = %v, want the upstream status", probe.LimitsErr)
+		}
+		if !probe.Identity.SignedIn || !probe.Identity.LoggedIn {
+			t.Fatalf("Identity = %+v, want signed in so the account stays launchable", probe.Identity)
+		}
+	})
+
+	t.Run("unparseable output is a limits problem, not a signed-out account", func(t *testing.T) {
 		bin := writeStub(t, `printf '%s\n' 'not json'`)
 		o := &Opencode{Binary: func(context.Context) (string, error) { return bin, nil }}
 		probe := o.ReadAccount(context.Background(), "")
-		if probe.IdentityErr == nil {
-			t.Fatal("IdentityErr = nil, want a parse error")
+		if probe.IdentityErr != nil {
+			t.Fatalf("IdentityErr = %v, want none", probe.IdentityErr)
+		}
+		if probe.LimitsErr == nil {
+			t.Fatal("LimitsErr = nil, want a parse error")
+		}
+		if !probe.Identity.SignedIn {
+			t.Fatalf("Identity = %+v, want signed in", probe.Identity)
 		}
 	})
 
