@@ -41,7 +41,7 @@ import {
 	normalizeBrowserProfileName,
 	type BrowserProfile,
 } from "../shared/browser-profiles";
-import { BrowserHistoryStore, type BrowserHistoryEntry } from "./browser-history-store";
+import { BrowserHistoryStore, normalizeHistoryTitle, type BrowserHistoryEntry } from "./browser-history-store";
 import { BrowserProfileStore } from "./browser-profile-store";
 
 const execFileAsync = promisify(execFile);
@@ -1604,7 +1604,7 @@ function normalizeHistoryRow(
 	try {
 		const url = new URL(stringValue(rawURL));
 		if (url.protocol !== "http:" && url.protocol !== "https:") return [];
-		const title = stringValue(rawTitle).trim().slice(0, 512);
+		const title = normalizeHistoryTitle(rawTitle);
 		const lastVisited = Number.isFinite(timestampMs) && timestampMs > 0 ? new Date(timestampMs).toISOString() : new Date(0).toISOString();
 		return [{
 			url: url.href,

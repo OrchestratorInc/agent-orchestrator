@@ -35,6 +35,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function normalizeHistoryTitle(value: unknown): string {
+	if (typeof value !== "string") return "";
+	return value.trimStart().slice(0, HISTORY_MAX_TITLE_LENGTH).replace(/\p{Surrogate}/gu, "").trim();
+}
+
 function normalizeEntry(value: unknown): BrowserHistoryEntry | null {
 	if (!isRecord(value) || typeof value.url !== "string" || value.url.length > HISTORY_MAX_URL_LENGTH) return null;
 	let parsed: URL;
@@ -53,10 +58,7 @@ function normalizeEntry(value: unknown): BrowserHistoryEntry | null {
 	) {
 		return null;
 	}
-	const title =
-		typeof value.title === "string" && value.title.trim().length > 0
-			? value.title.trim().slice(0, HISTORY_MAX_TITLE_LENGTH)
-			: undefined;
+	const title = normalizeHistoryTitle(value.title);
 	return {
 		url: parsed.href,
 		...(title ? { title } : {}),
