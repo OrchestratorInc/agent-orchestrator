@@ -54,5 +54,5 @@ behavior, accept-edits allows edits only, and auto/bypass use MiMo's documented
 denies and also opts into irreversible-delete approval; MiMo currently exposes
 no separate startup switch for AO's narrower auto mode.
 
-This integration is TUI-only. It does not register MiMo Code for Chat,
-reviewers, interface handoff, or first-class nested-agent sessions.
+Chat uses MiMo Code's native `mimo acp` server; see [acp-bindings.md](acp-bindings.md). Reviewers,
+interface handoff, and first-class nested-agent sessions are not registered.
