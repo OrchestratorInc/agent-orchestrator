@@ -2390,6 +2390,11 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
+		// OpenCode keeps a single login, so its account is the computer's own
+		// and its usage comes from OpenCode 2's own CLI.
+		&agentaccount.Opencode{Binary: func(ctx context.Context) (string, error) {
+			return opencode.ResolveBinaryForMajor(ctx, 2)
+		}},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

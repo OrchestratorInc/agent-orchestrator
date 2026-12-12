@@ -320,9 +320,10 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude],
-		Codex:  accounts[domain.AgentAccountProviderCodex],
-		Agy:    accounts[domain.AgentAccountProviderAgy],
+		Claude:   accounts[domain.AgentAccountProviderClaude],
+		Codex:    accounts[domain.AgentAccountProviderCodex],
+		Agy:      accounts[domain.AgentAccountProviderAgy],
+		Opencode: accounts[domain.AgentAccountProviderOpencode],
 	})
 }
 
