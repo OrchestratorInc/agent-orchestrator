@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 var (
 	kimiAPIKeyLineRE     = regexp.MustCompile(`(?m)^\s*api_key\s*=\s*("([^"]*)"|'([^']*)'|([^\s#]+))`)
 	kimiProviderAssignRE = regexp.MustCompile(`(?m)^[ \t]*providers[ \t]*=`)
+	kimiProviderHeaderRE = regexp.MustCompile(`^\s*\[+\s*providers\s*\.\s*(?:"([^"]*)"|'([^']*)'|([^\s.\]]+))`)
 )
 
 // kimiConfigMu serializes the read-modify-write of AO's managed Kimi config.
@@ -376,7 +378,17 @@ func mergeKimiProviderConfig(existing string, providers map[string]any) (string,
 	if err != nil {
 		return "", errors.Errorf("encode Kimi providers: %w", err)
 	}
-	return joinKimiConfigParts(stripKimiProviderSections(existing, providers), string(block), ""), nil
+	return joinKimiConfigParts(stripKimiProviderSections(existing, providers), kimiRemoveProvidersParent(string(block)), ""), nil
+}
+
+// kimiRemoveProvidersParent drops the parent [providers] header so appending
+// the block cannot define a table the existing config already declares.
+func kimiRemoveProvidersParent(block string) string {
+	lines := strings.Split(block, "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "[providers]" {
+		return strings.Join(lines[1:], "\n")
+	}
+	return block
 }
 
 // kimiProvidersAlreadySeeded reports whether every shared provider is already
@@ -391,22 +403,12 @@ func kimiProvidersAlreadySeeded(existing string, providers map[string]any) bool 
 		return false
 	}
 	for id, value := range providers {
-		table, ok := value.(map[string]any)
-		if !ok {
-			return false
-		}
-		seeded, ok := current[id].(map[string]any)
-		if !ok || kimiProviderOAuthKey(seeded) != kimiProviderOAuthKey(table) {
+		seeded, ok := current[id]
+		if !ok || !reflect.DeepEqual(seeded, value) {
 			return false
 		}
 	}
 	return true
-}
-
-func kimiProviderOAuthKey(table map[string]any) string {
-	oauth, _ := table["oauth"].(map[string]any)
-	key, _ := oauth["key"].(string)
-	return key
 }
 
 // mergeKimiInlineProviderConfig handles a config that declares providers as an
@@ -417,7 +419,7 @@ func mergeKimiInlineProviderConfig(existing string, providers map[string]any) (s
 	config := map[string]any{}
 	if strings.TrimSpace(text) != "" {
 		if err := toml.Unmarshal([]byte(text), &config); err != nil {
-			return existing, nil
+			return existing, nil //nolint:nilerr // Leave an invalid AO config for terminal seeding to replace.
 		}
 	}
 	current, _ := config["providers"].(map[string]any)
@@ -462,18 +464,25 @@ func stripKimiProviderSections(existing string, providers map[string]any) string
 }
 
 func isManagedProviderHeader(header string, providers map[string]any) bool {
-	for id := range providers {
-		for _, prefix := range []string{
-			`[providers."` + id + `"`,
-			`[providers.'` + id + `'`,
-			"[providers." + id,
-		} {
-			if strings.HasPrefix(header, prefix) || strings.HasPrefix(header, "["+prefix) {
-				return true
-			}
+	id, ok := kimiProviderHeaderID(header)
+	if !ok {
+		return false
+	}
+	_, managed := providers[id]
+	return managed
+}
+
+func kimiProviderHeaderID(header string) (string, bool) {
+	match := kimiProviderHeaderRE.FindStringSubmatch(header)
+	if match == nil {
+		return "", false
+	}
+	for _, id := range match[1:] {
+		if id != "" {
+			return id, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func seedKimiCredential(sourcePath, targetPath string) error {
