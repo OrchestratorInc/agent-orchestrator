@@ -23,6 +23,7 @@ import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, typ
 import { boundToImage, doubleTapTo, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchTo, readingTopCentre, readingZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { emptyFrameLayers, frameFailed, frameLoaded, isLive, reconnected, withFrame, type FrameLayers } from "../frameLayers";
 import { LoadingBar } from "./LoadingBar";
+import { isBlankAddress } from "./browserAddress";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 import { StreamStats } from "./StreamStats";
 
@@ -688,7 +689,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 		</View>
 		{bottomBar}
 		{/* Starts on the page's own address, selected, as a browser's address bar does. */}
-		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} defaultValue={page && !blank ? page.url : undefined} />
+		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} defaultValue={page && !isBlankAddress(page.url) ? page.url : undefined} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;
 }
