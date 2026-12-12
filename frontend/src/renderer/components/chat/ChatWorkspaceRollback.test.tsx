@@ -222,6 +222,24 @@ describe("ChatWorkspace rollback", () => {
 		expect(screen.getByText(/no longer remembers it/)).toBeInTheDocument();
 	});
 
+	// A switch to another agent, even from another window, can take rollback away
+	// while the confirmation is open; Confirm must not then close on nothing.
+	it("closes the confirmation when the agent stops offering rollback", async () => {
+		const onRollback = vi.fn();
+		const snapshot = idleSnapshot();
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		await userEvent.click(screen.getAllByRole("button", { name: "Roll back to here" })[0]!);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+		rerender(<ChatWorkspace snapshot={snapshot} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		// Offered again later, it does not reopen on its own.
+		rerender(<ChatWorkspace snapshot={snapshot} onRollback={onRollback} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onRollback).not.toHaveBeenCalled();
+	});
+
 	it("surfaces a refusal inside the confirmation rather than closing on it", async () => {
 		render(
 			<ChatWorkspace
