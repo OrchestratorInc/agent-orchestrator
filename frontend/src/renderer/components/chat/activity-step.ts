@@ -1176,7 +1176,9 @@ function ghStep(args: string[]): CommandStep {
 			case "comment":
 				return { done: "Commented on PR", live: "Commenting on PR", target: ref, icon: "pr" };
 			case "merge":
-				return { done: "Merged PR", live: "Merging PR", target: ref, icon: "pr" };
+				if (setsFlag(args, "--disable-auto", GH_MERGE_VALUE_FLAGS)) return { done: "Turned off auto-merge for PR", live: "Turning off auto-merge for PR", target: ref, icon: "pr" };
+				// Success may only queue the PR or turn on auto-merge, so the label never claims it merged.
+				return { done: "Requested merge of PR", live: "Merging PR", target: ref, icon: "pr" };
 			case "checkout":
 				return { done: "Checked out PR", live: "Checking out PR", target: ref, icon: "pr" };
 			case "edit":
@@ -1250,7 +1252,7 @@ function glabStep(args: string[]): CommandStep {
 			case "create":
 				return { done: "Opened a merge request", live: "Opening a merge request", icon: "pr" };
 			case "merge":
-				return { done: "Merged MR", live: "Merging MR", target: ref, icon: "pr" };
+				return { done: "Requested merge of MR", live: "Merging MR", target: ref, icon: "pr" };
 		}
 	}
 	if (area === "issue") {
@@ -2179,6 +2181,25 @@ function positionals(args: string[], valueFlags: ReadonlySet<string> = EMPTY): s
 	return values;
 }
 
+/** Whether boolean `flag` ends up on: its last `--flag` or `--flag=value` wins, skipping the values of flags known to take one. */
+function setsFlag(args: string[], flag: string, valueFlags: ReadonlySet<string>): boolean {
+	let on = false;
+	let isValue = false;
+	for (const arg of args) {
+		if (isValue) {
+			isValue = false;
+			continue;
+		}
+		if (arg === "--") break;
+		if (arg === flag) on = true;
+		else if (arg.startsWith(`${flag}=`)) on = TRUE_VALUES.has(arg.slice(flag.length + 1));
+		else isValue = !arg.includes("=") && valueFlags.has(arg);
+	}
+	return on;
+}
+
+const TRUE_VALUES: ReadonlySet<string> = new Set(["1", "t", "T", "true", "TRUE", "True"]);
+
 /** The value of the first of `flags` present, as `-f value` or `--flag=value`. */
 function flagValue(args: string[], flags: string[]): string | undefined {
 	for (let i = 0; i < args.length; i += 1) {
@@ -2356,5 +2377,6 @@ const GIT_WORKTREE_VALUE_FLAGS = new Set(["-b", "-B", "--reason"]);
 const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
 const UV_RUN_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--directory", "-C", "--project", "--group", "--extra", "--env-file", "-r", "--requirement"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
+const GH_MERGE_VALUE_FLAGS = new Set(["-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
 const INTERPRETER_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "-W", "-X"]);
