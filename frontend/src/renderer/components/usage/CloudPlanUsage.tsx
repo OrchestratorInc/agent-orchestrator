@@ -79,6 +79,10 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 	const shownBanner = banner && !(dismissKey && dismissed.includes(dismissKey)) ? banner : null;
 	const weeklyFull = banner?.kind === "weeklyReached";
 	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
+	// Admins may spend a manual reset any time there is usage to clear. At the weekly
+	// limit the red banner offers it instead; a failed payment comes first.
+	const headerReset = canManage && metered && resetsLeft > 0 && Boolean(usage && (usage.weeklyUsedMinutes > 0 || usage.windowUsedMinutes > 0))
+		&& banner?.kind !== "weeklyReached" && banner?.kind !== "payment";
 
 	const openUpgrade = () => useUiStore.getState().openGlobalSettings("billing");
 	const run = async (name: string, action: () => Promise<void>) => {
@@ -107,8 +111,17 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 		<section aria-label={t("usage.plan.region")} className={className}>
 			<div className="mb-4 flex min-h-control-md items-center gap-2">
 				<span className="truncate rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">{planPill(summary, t, locale)}</span>
-				{shownBanner === null ? (
-					<Button type="button" size="sm" variant="outline" className="ms-auto" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+				{headerReset || shownBanner === null ? (
+					<div className="ms-auto flex items-center gap-2">
+						{headerReset ? (
+							<Button type="button" size="sm" variant="ghost" disabled={pending !== null} onClick={() => setConfirmReset(true)}>
+								{t("usage.plan.resetNow", { left: resetsLeft })}
+							</Button>
+						) : null}
+						{shownBanner === null ? (
+							<Button type="button" size="sm" variant="outline" onClick={openUpgrade}>{t("settings.billing.upgrade")}</Button>
+						) : null}
+					</div>
 				) : null}
 			</div>
 			{shownBanner ? (
