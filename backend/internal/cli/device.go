@@ -25,6 +25,7 @@ type devicePlatformDTO struct {
 	Platform  string `json:"platform"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	Phones    bool   `json:"phones,omitempty"`
 }
 
 type deviceSummaryDTO struct {
@@ -33,6 +34,12 @@ type deviceSummaryDTO struct {
 	Platform string `json:"platform"`
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
+	// Physical is a phone connected to this machine, not a simulator or
+	// emulator.
+	Physical bool `json:"physical,omitempty"`
+	// Problem is why a connected phone cannot be used right now
+	// (unauthorized, offline, disconnected).
+	Problem string `json:"problem,omitempty"`
 }
 
 type deviceLeaseDTO struct {
@@ -149,7 +156,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			return writeDeviceLease(cmd.OutOrStdout(), out, jsonOutput, true)
 		},
 	}
-	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator serial, or device name")
+	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator or connected phone serial, or device name")
 	cmd.AddCommand(open)
 
 	cmd.AddCommand(&cobra.Command{
@@ -293,6 +300,12 @@ func writeDeviceLease(w io.Writer, out sessionDeviceDTO, jsonOutput, howTo bool)
 	if _, err := fmt.Fprintf(w, "Opened %s%s via %s: %s.\nThe user is watching it in the Device tab.\n", l.Device.Name, version, l.Provider, l.Reason); err != nil {
 		return err
 	}
+	if l.Device.Physical {
+		// Not a throwaway emulator: the user's own phone, with their apps and data.
+		if _, err := fmt.Fprintln(w, "This is the user's own phone, connected to this machine. Install and test your app on it, but do not uninstall other apps, clear their data, or change its settings."); err != nil {
+			return err
+		}
+	}
 	// Builds must aim at this device: other sessions' devices may be running.
 	aim := "--device " + l.Device.ID + " or -destination id=" + l.Device.ID
 	if l.Device.Platform == "android" {
@@ -338,7 +351,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, p := range s.Platforms {
 		line := "available"
-		if !p.Available {
+		switch {
+		case !p.Available && p.Phones:
+			line = "connected phones only (open one with --device <serial>): " + p.Reason
+		case !p.Available:
 			line = "unavailable: " + p.Reason
 		}
 		if _, err := fmt.Fprintf(w, "  %-8s %s\n", p.Platform, line); err != nil {
@@ -361,7 +377,10 @@ func writeDeviceStatus(w io.Writer, s deviceStatusDTO, jsonOutput bool) error {
 	}
 	for _, d := range s.Devices {
 		state := "off"
-		if d.Booted {
+		switch {
+		case d.Problem != "":
+			state = d.Problem
+		case d.Booted:
 			state = "booted"
 		}
 		l, ok := held[d.ID]

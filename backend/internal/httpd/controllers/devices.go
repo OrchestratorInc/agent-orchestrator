@@ -480,7 +480,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 		Leases:    make([]DeviceLease, 0, len(s.Leases)),
 	}
 	for _, p := range s.Platforms {
-		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason})
+		out.Platforms = append(out.Platforms, DevicePlatformStatus{Platform: string(p.Platform), Available: p.Available, Reason: p.Reason, Phones: p.Phones})
 	}
 	for _, d := range s.Devices {
 		out.Devices = append(out.Devices, deviceSummaryView(d))
@@ -492,7 +492,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 }
 
 func deviceSummaryView(d ports.DeviceInfo) DeviceSummary {
-	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted}
+	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted, Physical: d.Physical, Problem: string(d.Problem)}
 }
 
 func deviceLeaseView(l devices.Lease) DeviceLease {

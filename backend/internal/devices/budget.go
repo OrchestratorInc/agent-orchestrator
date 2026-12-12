@@ -104,6 +104,14 @@ func platformOfKey(key string) ports.DevicePlatform {
 	return ports.DevicePlatform(platform)
 }
 
+// reservation is an open's claim on a device before its lease is written.
+type reservation struct {
+	slot
+	// physical is a connected phone: held exclusively, but it runs on its own
+	// memory, not this machine's.
+	physical bool
+}
+
 // runningDevice is one device counted against the budget.
 type runningDevice struct {
 	key     string
@@ -142,7 +150,8 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 	for _, l := range s.sortedLeasesLocked() {
 		// One being put to sleep still runs until its shutdown ends: counted
 		// until then (it is not evictable, being marked asleep already).
-		if (!l.Suspended || s.suspending[deviceKey(l.Device)] != nil) && on(l.Device) {
+		// A connected phone runs on its own memory, not this machine's.
+		if (!l.Suspended || s.suspending[deviceKey(l.Device)] != nil) && on(l.Device) && !l.Device.Physical {
 			add(deviceKey(l.Device), l.Device.Name, l.SessionID, true)
 		}
 	}
@@ -152,7 +161,10 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 		}
 	}
 	for key, owner := range s.reserved {
-		add(key, "", owner.session, false)
+		// A phone being opened runs on its own memory, like a leased one.
+		if !owner.physical {
+			add(key, "", owner.session, false)
+		}
 	}
 	for key := range s.booting {
 		add(key, "", "", false)
