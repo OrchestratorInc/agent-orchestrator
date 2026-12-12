@@ -1,28 +1,39 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudGate } from "../../hooks/useCloudGate";
 import { useNotificationPreferences } from "../../hooks/useNotificationPreferences";
 import type { CloudCpNotificationPreferences } from "../../lib/cloud-cp/types";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { ManageNotificationsPage, NotificationsSettingsSection } from "./NotificationSettings";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 /**
- * Settings › Notifications, on a control plane with mentions: a switch for
- * mentions of you, one for mentions of a team you're in, and, once the
- * control plane has asides, one for new replies in asides you're in. Off
- * stops the desktop alert and the phone push; the bell lists them anyway.
+ * Settings › Notifications: this computer's notifications (the master switch,
+ * sound, and Manage notifications, which opens in place of the page), then,
+ * signed in to a control plane with mentions, the mention switches: one for
+ * mentions of you, one for mentions of a team you're in, and, once the control
+ * plane has asides, one for new replies in asides you're in. Those stop the
+ * desktop alert and the phone push; the bell lists them anyway.
  */
 export function NotificationsSection(_props: { titleHidden: boolean }) {
 	const { t } = useTranslation();
-	const preferences = useNotificationPreferences();
+	const { cloudEnabled } = useCloudGate();
+	const preferences = useNotificationPreferences(cloudEnabled);
 	const [saveFailed, setSaveFailed] = useState(false);
+	// Manage notifications opens in place of the page; back returns to its row.
+	const [managePage, setManagePage] = useState<"closed" | "open" | "returned">("closed");
 	const current = preferences.preferences;
 
 	const save = (change: Partial<CloudCpNotificationPreferences>) => {
 		setSaveFailed(false);
 		void preferences.save(change).catch(() => setSaveFailed(true));
 	};
+
+	if (managePage === "open") {
+		return <ManageNotificationsPage onBack={() => setManagePage("returned")} />;
+	}
 
 	// A control plane with asides answers the third switch; one without leaves it out.
 	const asides = current?.asideReplies !== undefined;
@@ -32,25 +43,36 @@ export function NotificationsSection(_props: { titleHidden: boolean }) {
 		...(asides ? [{ key: "asideReplies" as const, label: t("settings.notifications.asideReplies") }] : []),
 	];
 
+	// Mentions show once the control plane answered with them (or failed to);
+	// without AO Cloud, or before mentions, the page is this computer's alone.
+	const mentions = preferences.available || preferences.isError;
+
 	return (
 		<>
-			<SettingsSection title={asides ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")} sectionId="notifications" grouped>
-				{preferences.isError ? (
-					<SettingsRow label={<span className="text-error" role="alert">{t("settings.notifications.loadFailed")}</span>}>
-						<Button onClick={() => void preferences.refetch()} size="sm" type="button" variant="ghost">{t("settings.notifications.retry")}</Button>
-					</SettingsRow>
-				) : current ? rows.map((row) => (
-					<SettingsRow data-notification-preference={row.key} description={t("settings.notifications.alertTargets")} key={row.key} label={row.label}>
-						<Switch
-							aria-label={row.label}
-							checked={current[row.key] !== false}
-							onCheckedChange={(checked) => save({ [row.key]: checked })}
-						/>
-					</SettingsRow>
-				)) : null}
-			</SettingsSection>
-			{saveFailed ? <p className="px-(--settings-row-inset) text-control text-error" role="alert">{t("settings.notifications.saveFailed")}</p> : null}
-			{current ? <p className="px-(--settings-row-inset) text-control text-settings-muted">{asides ? t("settings.notifications.bellNoteAll") : t("settings.notifications.bellNote")}</p> : null}
+			<NotificationsSettingsSection
+				onManage={() => setManagePage("open")}
+				focusManage={managePage === "returned"}
+			/>
+			<p className="px-(--settings-row-inset) text-control text-settings-muted">{t("settings.notifications.deviceNote")}</p>
+			{mentions ? (
+				<SettingsSection title={asides ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")} sectionId="notifications" grouped>
+					{preferences.isError ? (
+						<SettingsRow label={<span className="text-error" role="alert">{t("settings.notifications.loadFailed")}</span>}>
+							<Button onClick={() => void preferences.refetch()} size="sm" type="button" variant="ghost">{t("settings.notifications.retry")}</Button>
+						</SettingsRow>
+					) : current ? rows.map((row) => (
+						<SettingsRow data-notification-preference={row.key} description={t("settings.notifications.alertTargets")} key={row.key} label={row.label}>
+							<Switch
+								aria-label={row.label}
+								checked={current[row.key] !== false}
+								onCheckedChange={(checked) => save({ [row.key]: checked })}
+							/>
+						</SettingsRow>
+					)) : null}
+				</SettingsSection>
+			) : null}
+			{mentions && saveFailed ? <p className="px-(--settings-row-inset) text-control text-error" role="alert">{t("settings.notifications.saveFailed")}</p> : null}
+			{mentions && current ? <p className="px-(--settings-row-inset) text-control text-settings-muted">{asides ? t("settings.notifications.bellNoteAll") : t("settings.notifications.bellNote")}</p> : null}
 		</>
 	);
 }

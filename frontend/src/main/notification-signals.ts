@@ -65,6 +65,14 @@ export function showsWhileLooking(type: string | undefined): boolean {
 }
 
 /**
+ * Whether a notification may alert at all. The Notifications switch silences
+ * everything except a safety notice such as another computer using this one.
+ */
+export function allowedWhileNotificationsOff(type: string | undefined, notificationsEnabled: boolean): boolean {
+	return notificationsEnabled || showsWhileLooking(type);
+}
+
+/**
  * Whether to fire an OS toast. Deliberately independent of the type list: every
  * backend notification type gets a toast, so adding a new type in
  * `notification.go` can never silently drop its toast (the bug this replaced).
@@ -87,6 +95,33 @@ export function osToastChimeControllable(platform: NodeJS.Platform): boolean {
 }
 
 /**
+ * Whether AO plays its own notification sound (the bundled asset, through the
+ * renderer) for this notification. Only the actionable types get it, and only
+ * with sound notifications on.
+ *
+ * On Linux it plays even while AO looks focused: Wayland gives apps no
+ * reliable visibility, so a window parked on another workspace still reports
+ * focused and would otherwise stay silent. macOS and Windows report focus
+ * accurately and stay quiet while the person is looking.
+ *
+ * On macOS a notification that shows a toast lets the toast chime instead
+ * (see toastSilent), so Focus, Do Not Disturb and the app's sound setting in
+ * System Settings › Notifications can silence it: AO's own audio would play
+ * straight through Focus, and macOS gives apps no way to read Focus. Without
+ * a toast there is nothing for Focus to hold back, so AO's sound plays.
+ */
+export function playsOwnSound(
+	platform: NodeJS.Platform,
+	notification: { type?: string; looking: boolean; toasts: boolean },
+	soundNotificationsEnabled: boolean,
+): boolean {
+	if (!shouldSignalAttention(notification.type) || !soundNotificationsEnabled) return false;
+	if (platform === "linux") return true;
+	if (notification.looking) return false;
+	return !(platform === "darwin" && notification.toasts);
+}
+
+/**
  * The `silent` value for the OS toast, or `undefined` where the platform
  * ignores it (see osToastChimeControllable) so the call site cannot read a
  * muted toast into a value the presenter drops on the floor.
@@ -94,8 +129,9 @@ export function osToastChimeControllable(platform: NodeJS.Platform): boolean {
  * Where it is honoured, two reasons mute: the user turned sound notifications
  * off (the preference has to silence every chime, not just ours), or AO is
  * about to play its own sound and must not layer the system chime on top of
- * it. Otherwise (sound on, informational type) the toast keeps its native
- * chime, which is the only sound that type gets.
+ * it. Otherwise the toast keeps its native chime: the only sound an
+ * informational type gets, and on macOS every type's, so Focus applies to it
+ * (see playsOwnSound).
  */
 export function toastSilent(
 	platform: NodeJS.Platform,

@@ -321,8 +321,10 @@ import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants
 import { watchSettingsWindow } from "./main/settings-window-watch";
 import {
 	alreadyLooking,
+	allowedWhileNotificationsOff,
 	createTaggedToasts,
 	dockBounceType,
+	playsOwnSound,
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
@@ -731,6 +733,9 @@ let desktopAttention: DesktopAttention | null = null;
 // Live mirror of the persisted `soundNotificationsEnabled` UI setting, kept in sync by the
 // uiSettings:set handler so a toggle flip takes effect without an app restart.
 let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
+// Live mirror of `notificationsEnabled`. The renderer already drops notifications
+// while it is off; main checks too so no alert, sound or bounce slips through.
+let notificationsEnabled = DEFAULT_UI_SETTINGS.notificationsEnabled;
 
 // Plays the bundled notification sound through the renderer (main has no
 // audio output). `shell.beep()` is only the fallback for when no shell is
@@ -4775,6 +4780,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
 	cachedUiLocale = result.locale;
+	notificationsEnabled = result.notificationsEnabled;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -4858,7 +4864,7 @@ ipcMain.handle(
 	"notifications:show",
 	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
 		const none: NotificationShowResult = { toasted: false, heldOut: false };
-		if (!notification.id || !mainWindow) return none;
+		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
 		// A cloud mention or aside reply about a session not on screen alerts
@@ -4868,20 +4874,16 @@ ipcMain.handle(
 		// or bounce, only the in-app row. Decided where a toast would show.
 		const wouldToast = (!looking || showsWhileLooking(notification.type)) && shouldToast(notification, ElectronNotification.isSupported());
 		if (wouldToast && notificationHeldOut(notification.type, lastTelemetryBootstrap?.experimentCohort)) return { toasted: false, heldOut: true };
-		// On Linux the sound ignores that guess: Wayland gives apps no reliable
-		// visibility, so a window parked on another workspace still reports
-		// focused/visible and would otherwise stay silent. macOS and Windows
-		// report focus accurately and keep the quieter behaviour.
-		const playsSound =
-			shouldSignalAttention(notification.type) &&
-			soundNotificationsEnabled &&
-			(process.platform === "linux" || !looking);
+		// AO's own sound: on Linux even while "looking" (Wayland misreports
+		// focus); on macOS the toast chimes instead, so Focus can hold it back
+		// (see playsOwnSound).
+		const playsSound = playsOwnSound(process.platform, { type: notification.type, looking, toasts: wouldToast }, soundNotificationsEnabled);
 		if (playsSound) playNotificationSound();
 		if (looking && !showsWhileLooking(notification.type)) return none;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
-		if (shouldToast(notification, ElectronNotification.isSupported())) {
+		if (wouldToast) {
 			const toast = new ElectronNotification({
 				title: notification.title,
 				body: notification.body,
@@ -5703,6 +5705,7 @@ app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
+	notificationsEnabled = initialUiSettings.notificationsEnabled;
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;

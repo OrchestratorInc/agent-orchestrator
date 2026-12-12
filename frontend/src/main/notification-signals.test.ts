@@ -5,10 +5,12 @@ import {
 	createTaggedToasts,
 	dockBounceType,
 	osToastChimeControllable,
+	playsOwnSound,
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
 	showsWhileLooking,
+	allowedWhileNotificationsOff,
 	toastSilent,
 	type NotificationType,
 } from "./notification-signals";
@@ -84,6 +86,41 @@ describe("osToastChimeControllable", () => {
 	});
 });
 
+describe("playsOwnSound", () => {
+	const away = { type: "needs_input", looking: false, toasts: true };
+
+	it("plays only for the actionable types, with sound notifications on", () => {
+		expect(playsOwnSound("win32", away, true)).toBe(true);
+		expect(playsOwnSound("win32", { ...away, type: "ready_to_merge" }, true)).toBe(true);
+		expect(playsOwnSound("win32", { ...away, type: "pr_merged" }, true)).toBe(false);
+		expect(playsOwnSound("win32", away, false)).toBe(false);
+		expect(playsOwnSound("linux", away, false)).toBe(false);
+	});
+
+	it("stays quiet while the person is looking, except on Linux, where focus is unreliable", () => {
+		expect(playsOwnSound("win32", { ...away, looking: true, toasts: false }, true)).toBe(false);
+		expect(playsOwnSound("darwin", { ...away, looking: true, toasts: false }, true)).toBe(false);
+		expect(playsOwnSound("linux", { ...away, looking: true, toasts: false }, true)).toBe(true);
+	});
+
+	it("on macOS lets the toast chime instead, so Focus can silence it", () => {
+		expect(playsOwnSound("darwin", away, true)).toBe(false);
+		// The toast then keeps its chime: macOS holds it back under Focus.
+		expect(toastSilent("darwin", true, playsOwnSound("darwin", away, true))).toBe(false);
+		// Still muted with sound notifications off.
+		expect(toastSilent("darwin", false, playsOwnSound("darwin", away, false))).toBe(true);
+	});
+
+	it("on macOS plays AO's sound when no toast shows, as there is nothing for Focus to hold back", () => {
+		expect(playsOwnSound("darwin", { ...away, toasts: false }, true)).toBe(true);
+	});
+
+	it("keeps AO's sound, with a silent toast, on Windows", () => {
+		expect(playsOwnSound("win32", away, true)).toBe(true);
+		expect(toastSilent("win32", true, playsOwnSound("win32", away, true))).toBe(true);
+	});
+});
+
 describe("toastSilent", () => {
 	const HONOURING: NodeJS.Platform[] = ["darwin", "win32"];
 
@@ -125,6 +162,20 @@ describe("dockBounceType", () => {
 	it("bounces once for unknown or missing types", () => {
 		expect(dockBounceType("some_future_type")).toBe("informational");
 		expect(dockBounceType(undefined)).toBe("informational");
+	});
+});
+
+describe("allowedWhileNotificationsOff", () => {
+	it("still tells the person when another computer uses this one with notifications off", () => {
+		expect(allowedWhileNotificationsOff("computer_use_remote", false)).toBe(true);
+	});
+
+	it("silences every other type with notifications off", () => {
+		for (const type of ALL_TYPES) {
+			expect(allowedWhileNotificationsOff(type, false)).toBe(false);
+			expect(allowedWhileNotificationsOff(type, true)).toBe(true);
+		}
+		expect(allowedWhileNotificationsOff(undefined, false)).toBe(false);
 	});
 });
 

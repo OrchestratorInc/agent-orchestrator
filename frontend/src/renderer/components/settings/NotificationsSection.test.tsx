@@ -14,6 +14,7 @@ const client = vi.hoisted(() => ({
 	setMyNotificationPreferences: vi.fn(),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, client, baseUrl: "https://cp.test", userId: "u-1" }) }));
+vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
 // Mentions and comment threads are offered unless a test says they are not.
 const offered = vi.hoisted(() => ({ mentions: true }));
 vi.mock("../../hooks/useMentionsOffered", () => ({ useMentionsOffered: () => offered.mentions }));
@@ -21,6 +22,11 @@ vi.mock("../../hooks/useMentionsOffered", () => ({ useMentionsOffered: () => off
 function renderSection() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(<QueryClientProvider client={queryClient}><NotificationsSection titleHidden={false} /></QueryClientProvider>);
+}
+
+// The mention switches, apart from this computer's (Notifications, Sound).
+function mentionSwitches() {
+	return Array.from(document.querySelectorAll("[data-notification-preference] [role='switch']"));
 }
 
 // The control plane keeps what a save sent and reads it back, as the real one does.
@@ -49,7 +55,7 @@ describe("Settings › Notifications", () => {
 		expect(me).toBeChecked();
 		expect(team).toBeChecked();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(2);
-		expect(screen.getByText("Mentions always show in the bell. Turning a switch off only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("Mentions show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves one switch at a time", async () => {
@@ -76,10 +82,10 @@ describe("Settings › Notifications with asides", () => {
 		renderSection();
 		const replies = await screen.findByRole("switch", { name: "New replies to comments I'm in" });
 		expect(replies).toBeChecked();
-		expect(screen.getAllByRole("switch")).toHaveLength(3);
+		expect(mentionSwitches()).toHaveLength(3);
 		expect(screen.getByText("Mentions and comments")).toBeInTheDocument();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(3);
-		expect(screen.getByText("These always show in the bell. Turning a switch off only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("These show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves the replies switch on its own", async () => {
@@ -94,7 +100,7 @@ describe("Settings › Notifications with asides", () => {
 		client.getMyNotificationPreferences.mockReset().mockResolvedValue({ mentions: true, teamMentions: true });
 		renderSection();
 		await screen.findByRole("switch", { name: "Someone mentions me" });
-		expect(screen.getAllByRole("switch")).toHaveLength(2);
+		expect(mentionSwitches()).toHaveLength(2);
 		expect(screen.queryByText("Mentions and comments")).toBeNull();
 	});
 });
@@ -102,10 +108,10 @@ describe("Settings › Notifications with asides", () => {
 describe("the Notifications page in the rail", () => {
 	const context = { cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false };
 
-	it("shows only once the control plane answered with the preferences", () => {
+	it("is always listed, since this computer's notifications live there", () => {
 		expect(visibleGlobalSettings({ ...context, notifications: true }).some((item) => item.id === "notifications")).toBe(true);
-		expect(visibleGlobalSettings({ ...context, notifications: false }).some((item) => item.id === "notifications")).toBe(false);
-		expect(visibleGlobalSettings({ ...context, cloudEnabled: false, notifications: true }).some((item) => item.id === "notifications")).toBe(false);
+		expect(visibleGlobalSettings({ ...context, notifications: false }).some((item) => item.id === "notifications")).toBe(true);
+		expect(visibleGlobalSettings({ ...context, cloudEnabled: false, notifications: false }).some((item) => item.id === "notifications")).toBe(true);
 	});
 
 	it("never asks a control plane without mentions for preferences", async () => {
@@ -114,7 +120,9 @@ describe("the Notifications page in the rail", () => {
 		renderSection();
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(client.getMyNotificationPreferences).not.toHaveBeenCalled();
-		expect(screen.queryByRole("switch")).toBeNull();
+		expect(mentionSwitches()).toHaveLength(0);
+		// This computer's switches are there all the same.
+		expect(screen.getByRole("switch", { name: "Notifications" })).toBeInTheDocument();
 	});
 });
 
