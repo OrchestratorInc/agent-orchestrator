@@ -171,11 +171,7 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 	if conn != l.conn {
 		return
 	}
-	var record Record
-	if len(rows) > 0 {
-		record = recordFor(l.curMac, rows)
-	}
-	if err := l.commit(record); err != nil {
+	if err := l.commit(recordFor(l.curMac, rows)); err != nil {
 		l.log.Error("lend: save record; refusing the change", "err", err)
 		go func(ws *websocket.Conn) {
 			_ = ws.Close(websocket.StatusInternalError, "could not save the lending record")
@@ -200,19 +196,12 @@ func (l *Lender) commit(record Record) error {
 	if record == l.record && !l.damaged {
 		return nil
 	}
-	var err error
-	if record == (Record{}) {
-		if err = os.Remove(l.path); errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-	} else {
-		data, _ := json.Marshal(record)
-		tmp := l.path + ".tmp"
-		if err = os.WriteFile(tmp, data, 0o600); err == nil {
-			err = os.Rename(tmp, l.path)
-		}
+	data, _ := json.Marshal(record)
+	tmp := l.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
 	}
-	if err != nil {
+	if err := os.Rename(tmp, l.path); err != nil {
 		return err
 	}
 	l.record, l.damaged = record, false

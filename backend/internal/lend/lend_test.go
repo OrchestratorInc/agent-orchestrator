@@ -236,11 +236,14 @@ func TestSameMacReconnectReplaces(t *testing.T) {
 	}
 }
 
-func TestEmptyRowsClearsRecord(t *testing.T) {
+func TestStoppedLenderKeepsDisplacedMacOffAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	l := New(dir, nil)
 	server := httptest.NewServer(l)
 	defer server.Close()
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	air.hello(t, KindScreen)
+	_ = air.conn.Close()
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
 	pro.hello(t, KindBrowser, KindScreen)
 	waitServing(t, l, KindScreen, "MacBook Pro")
@@ -251,19 +254,23 @@ func TestEmptyRowsClearsRecord(t *testing.T) {
 	if code, reason := closed(); code != CloseStopped || reason != "stopped" {
 		t.Fatalf("closed with %d %q; want the stopped acknowledgement", code, reason)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		_, browserOn := l.Serving(KindBrowser)
-		_, screenOn := l.Serving(KindScreen)
-		_, statErr := os.Stat(filepath.Join(dir, "lend.json"))
-		if !browserOn && !screenOn && os.IsNotExist(statErr) {
-			return
+	restarted := New(dir, nil)
+	for _, lender := range []*Lender{l, restarted} {
+		for _, kind := range []string{KindBrowser, KindScreen} {
+			if _, on := lender.Serving(kind); on {
+				t.Fatalf("%s still on after stop", kind)
+			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("record not cleared: browser=%v screen=%v stat=%v", browserOn, screenOn, statErr)
-		}
-		time.Sleep(time.Millisecond)
 	}
+	again := httptest.NewServer(restarted)
+	defer again.Close()
+	stale := dialMac(t, again, "h-air", "MacBook Air", "0")
+	_ = stale.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": []string{KindScreen}})
+	if code, _ := stale.closeStatus(t); code != CloseMoved {
+		t.Fatalf("automatic reconnect closed with %d, want moved", code)
+	}
+	dialMac(t, again, "h-air", "MacBook Air", "1").hello(t, KindScreen)
+	waitServing(t, restarted, KindScreen, "MacBook Air")
 }
 
 func TestExecuteNotConnected(t *testing.T) {
@@ -389,7 +396,7 @@ func TestUnreadableRecordKeepsStepsOffThisComputer(t *testing.T) {
 	}
 }
 
-func TestTurnOffThatCannotRemoveTheRecordIsRetried(t *testing.T) {
+func TestTurnOffThatCannotSaveTheRecordIsRetried(t *testing.T) {
 	dir := t.TempDir()
 	l := New(dir, nil)
 	server := httptest.NewServer(l)

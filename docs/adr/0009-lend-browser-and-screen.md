@@ -54,6 +54,9 @@ The Mac connects out to the computer that uses it (approach A).
 - **One Mac per computer.** A second Mac turning its row on takes the
   computer over. The first Mac's connection closes with code 4001 and reason
   `moved:<Mac>`, and its row turns off and shows "Moved to <Mac> · <time>".
+  With both rows off, the agent computer keeps the last Mac's ID and name
+  in `lend.json`. A displaced Mac that missed the move while offline needs
+  an explicit switch-on to take over again.
 - **#8810 carry-over.** A used Mac with #8810's "Let agents on your other
   computers use this computer" on gets a hidden carry-over flag. The first
   request from each paired device adds a row for it, turned on. The gate on
