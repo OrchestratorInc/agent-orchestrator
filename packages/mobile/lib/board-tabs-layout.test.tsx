@@ -36,7 +36,10 @@ vi.mock("expo-router/unstable-native-tabs", () => {
 	return { NativeTabs };
 });
 vi.mock("expo-router", () => ({ useRouter: () => fixtures.router, usePathname: () => fixtures.pathname }));
-vi.mock("./store", () => ({ useApp: () => ({ allSessions: fixtures.sessions }) }));
+vi.mock("./store", () => ({ useApp: () => ({ allSessions: fixtures.sessions, hostStates: [], notificationsUnread: 0, cloud: null, configured: true }) }));
+vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ notificationsUnread: 0 }) }));
+// The sidebar wraps the board; it stands aside here so the tabs are what is tested.
+vi.mock("./BoardSidebar", () => ({ BoardSidebar: ({ children }: { children?: unknown }) => children }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
 
 import BoardTabsLayout from "../app/(tabs)/_layout";

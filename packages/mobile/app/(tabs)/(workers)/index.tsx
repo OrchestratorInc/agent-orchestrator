@@ -1,8 +1,11 @@
-import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import { Stack, useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
+import { useBoardSidebar } from "../../../lib/BoardSidebar";
+import { WorkerSearchField } from "../../../lib/WorkerSearchField";
+import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
@@ -20,7 +23,6 @@ import { AccountExpiredBanner } from "../../../lib/AccountExpiredBanner";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { useHeaderOverlap } from "../../../lib/useHeaderOverlap";
-import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { setNewTaskHandler } from "../../../lib/newTaskAction";
 import { useScrollToTopOnReselect } from "../../../lib/boardTabReselect";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -34,6 +36,7 @@ import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey } from "../../../lib/hostedRows";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
+import { workerProjectMenu } from "../../../lib/worker-project-menu";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
 import { WorkerMachineState } from "../../../lib/worker-machine-state";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
@@ -45,6 +48,7 @@ import {
 	showsEnvironmentFilter,
 	sortWorkerEnvironments,
 	spawnProjectParam,
+	workerBoardTitle,
 	workerProjectForEnvironment,
 	workerProjectLabel,
 	workerProjectOptions,
@@ -194,10 +198,23 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
+	// The board's sidebar, around the tabs: the menu button opens it.
+	const sidebar = useBoardSidebar();
+	// Search narrows the board (and its archive) to what is typed. On iOS it is
+	// the system's own: a glass button in the bar that opens into a field. On
+	// Android the header's button opens a field over the rows.
+	const nativeSearch = Platform.OS === "ios";
+	const [searching, setSearching] = useState(false);
+	const [query, setQuery] = useState("");
+	const openSearch = useCallback(() => setSearching(true), []);
+	const closeSearch = useCallback(() => { setSearching(false); setQuery(""); }, []);
 	// The header's filter is the projects alone; machines are the chip row's. One
 	// project leaves nothing for it to narrow the board to.
 	const filterable = allProjects.length > 1;
-	const filterMenu = useMemo(() => filterable ? workerFilterMenu({
+	// The projects as one native menu. iOS sets it beside the system's search,
+	// where iOS 26 joins the two in one glass capsule (./worker-project-menu);
+	// Android's is its Compose dropdown in the bar.
+	const filterMenu = useMemo(() => filterable ? (Platform.OS === "ios" ? workerProjectMenu : workerFilterMenu)({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
@@ -294,50 +311,28 @@ export default function FleetScreen() {
 		? null
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
 	// Experiment: with the orchestrator strip up, the strip is the page's
-	// header and the board has no title at rest ("Workers" over the squares read
-	// as if orchestrators were workers; the tab bar already names the page). The
-	// title comes into the bar once the strip has scrolled under it, when only
-	// workers are on screen.
-	const navigation = useNavigation();
+	// header and Android's board has no title at rest ("Workers" over the
+	// squares read as if orchestrators were workers; the tab bar already names
+	// the page). The title comes into the bar once the strip has scrolled under
+	// it, when only workers are on screen. iOS's bar is centred and names only
+	// the project the board is narrowed to.
 	const barHeight = useHeaderHeight();
 	const stripShown = !unpaired && orchestratorRows.length >= (projectPicked ? 1 : 2);
 	// Where the strip ends in the list's content, measured.
 	const [stripEnd, setStripEnd] = useState(0);
-	const [pastStrip, setPastStrip] = useState(false);
-	const stripRef = useRef<View>(null);
 	const measureStrip = useCallback((event: LayoutChangeEvent) => {
 		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
 		setStripEnd((previous) => (previous === end ? previous : end));
-		// iOS, at rest: where the strip is on screen settles it, as the list's first
-		// scroll events (offset 0, before iOS insets it by the bar) can't.
-		if (Platform.OS !== "ios") return;
-		stripRef.current?.measureInWindow((_x, y, _width, height) => {
-			if (height > 0) setPastStrip(y + height <= headerOverlap);
-		});
-	}, [headerOverlap]);
-	const onBoardScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-		if (Platform.OS !== "ios" || !stripShown || stripEnd === 0) return;
-		// Under the clear glass bar (iOS 26) the list is inset by the bar, so its
-		// top is at -headerOverlap; under an opaque one it starts below the bar, at 0.
-		const listTop = SYSTEM_GLASS_HEADER ? headerOverlap : 0;
-		const past = event.nativeEvent.contentOffset.y + listTop > stripEnd;
-		setPastStrip((previous) => (previous === past ? previous : past));
-	}, [headerOverlap, stripEnd, stripShown]);
-	useLayoutEffect(() => {
-		if (Platform.OS !== "ios") return;
-		// An empty title view: the native bar ignores an empty `title` and keeps
-		// the one it had.
-		// Without the large title the bar is the clear glass one other pages use
-		// on iOS 26, not an opaque band over the strip.
-		navigation.setOptions({
-			headerLargeTitleEnabled: !stripShown,
-			headerTransparent: stripShown && SYSTEM_GLASS_HEADER,
-			headerTitle: stripShown && !pastStrip ? emptyTitle : undefined,
-		});
-	}, [navigation, pastStrip, stripShown]);
+	}, []);
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
-	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
+	// The project the board is narrowed to, if any. iOS centres it in the bar,
+	// in place of the large title, with the project menu beside the search, and
+	// leaves the bar bare for the whole board; Android's large title is the
+	// bar's own ("Workers" for the whole board), and its filter the bar's menu.
+	const projectTitle = unpaired ? undefined : workerBoardTitle(projectOptions, workerProjectId);
+	const titleText = projectTitle ?? boardTitle("(workers)");
+	const largeTitle = useLargeTitle(titleText, undefined, {
 		accessory: unpaired ? null : freshnessLine,
 		resetKey: boardIdentityKey,
 		titleAtRest: !stripShown,
@@ -345,11 +340,25 @@ export default function FleetScreen() {
 		// the bar once it has scrolled the bar's height short of its end.
 		...(stripShown && stripEnd > 0 ? { collapseAt: Math.max(0, stripEnd - barHeight) } : null),
 	});
+	const navigation = useNavigation();
+	useLayoutEffect(() => {
+		if (Platform.OS !== "ios") return;
+		navigation.setOptions({
+			headerLargeTitleEnabled: false,
+			headerTitleAlign: "center",
+			// The rows still scroll up under iOS 26's clear glass bar.
+			...(SYSTEM_GLASS_HEADER ? { headerTransparent: true, headerStyle: undefined } : null),
+			// An empty title view, as the native bar ignores an empty `title` and
+			// keeps the one it had.
+			headerTitle: projectTitle ?? (unpaired ? titleText : emptyTitle),
+		});
+	}, [navigation, projectTitle, titleText, unpaired]);
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
+			{searching ? <WorkerSearchField query={query} onQuery={setQuery} onCancel={closeSearch} /> : null}
 			{largeTitle.accessory}
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
@@ -359,7 +368,7 @@ export default function FleetScreen() {
 					onSelectEnvironment={selectEnvironment}
 				/>
 			) : null}
-			<View ref={stripRef} collapsable={false} onLayout={measureStrip}>
+			<View collapsable={false} onLayout={measureStrip}>
 				<OrchestratorStrip
 					rows={orchestratorRows}
 					busyProjects={busyProjects}
@@ -380,13 +389,13 @@ export default function FleetScreen() {
 			    tracking a view that was gone, so it stayed expanded over the rows. */}
 			<WorkerBoardList
 				onScroll={largeTitle.onScroll}
-				onScrollEnd={onBoardScroll}
 				// Not keyed by the filters: rows on both boards stay as they are,
 				// and the board starts over for a new identity (see identityKey).
 				// Held here so the rows a new filter adds start at the width the
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				query={query}
 				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
@@ -470,13 +479,24 @@ export default function FleetScreen() {
 			{unpaired ? (
 				// Settings is where pairing starts; there is nothing yet to filter
 				// or spawn.
-				<BoardHeaderItems unread={0} notifications={false} />
+				<BoardHeaderItems unread={0} notifications={false} onMenu={sidebar.open} />
 			) : (
 				// New task is the round button beside the tab bar (see
 				// app/(tabs)/_layout), which starts it on this page's filters through
 				// `setNewTaskHandler`; the header keeps settings and alerts.
-				<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
+				<BoardHeaderItems unread={unreadCount} filter={filterMenu} onMenu={sidebar.open} menuBadge={unreadCount} onSearch={nativeSearch || searching ? undefined : openSearch} />
 			)}
+			{nativeSearch && !unpaired ? (
+				// Kept in the bar beside the menu, not moved to the bottom toolbar.
+				<Stack.SearchBar
+					placement="integratedButton"
+					allowToolbarIntegration={false}
+					placeholder="Search workers"
+					hideWhenScrolling={false}
+					onChangeText={(event) => setQuery(event.nativeEvent.text)}
+					onCancelButtonPress={closeSearch}
+				/>
+			) : null}
 		</View>
 	);
 }
