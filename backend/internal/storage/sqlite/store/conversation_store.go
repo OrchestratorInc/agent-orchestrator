@@ -1962,9 +1962,9 @@ func finalizeCompletedTurnPlan(
 	if err := json.Unmarshal([]byte(turn.PlanJson), &plan); err != nil {
 		return errors.Errorf("decode plan for completed turn %s: %w", turn.ID, err)
 	}
-	if plan.SpansTurns {
-		// The agent keeps this list across turns, so its open steps are still open
-		// work: the turn ending is not the list ending.
+	if plan.SpansTurns || plan.PreserveStepStatuses {
+		// Completing a turn does not close a shared list or override a provider
+		// that explicitly owns its per-step statuses.
 		return nil
 	}
 	changed := false

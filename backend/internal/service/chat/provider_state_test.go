@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -282,6 +283,49 @@ func TestSuccessfulCompletionFinalizesPlanWhenProviderOmitsTerminalPlan(t *testi
 		if step.Status != domain.PlanStepCompleted {
 			t.Errorf("plan activity step %d status = %q, want completed", i, step.Status)
 		}
+	}
+}
+
+func TestSuccessfulCompletionKeepsProviderPlanStepStatuses(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.svc.Send(t.Context(), testSession, ports.ChatUserMessage{
+		Text: "report a partial plan", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	plan := domain.ConversationPlan{
+		PreserveStepStatuses: true,
+		Steps: []domain.ConversationPlanStep{
+			{Text: "Alfa", Status: domain.PlanStepCompleted},
+			{Text: "Beta", Status: domain.PlanStepPending},
+			{Text: "Gama", Status: domain.PlanStepInProgress},
+			{Text: "Delta", Status: domain.PlanStepPending},
+		},
+	}
+	const providerID = "provider-turn-1"
+	const summary = "Plan 1/4: Gama"
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: providerID, Plan: &plan, Summary: summary})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].Plan != nil
+	})
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerID, TurnState: domain.TurnStateCompleted})
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+	})
+	got := snapshot.Turns[0].Plan
+	if got == nil || got.SpansTurns || !slices.Equal(got.Steps, plan.Steps) {
+		t.Fatalf("settled turn plan = %#v, want the last turn-scoped provider plan", got)
+	}
+
+	activity := firstActivityOfKind(snapshot, domain.ActivityKindPlan)
+	var detail struct {
+		Steps []domain.ConversationPlanStep `json:"steps"`
+	}
+	if err := json.Unmarshal(activity.Detail, &detail); err != nil {
+		t.Fatalf("decode plan activity: %v", err)
+	}
+	if activity.Summary != summary || !slices.Equal(detail.Steps, plan.Steps) {
+		t.Fatalf("settled activity = %q / %s, want the same provider plan", activity.Summary, activity.Detail)
 	}
 }
 
