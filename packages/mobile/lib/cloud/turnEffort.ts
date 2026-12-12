@@ -3,7 +3,7 @@ import { cloudSessionModel } from "./conversation";
 import type { CloudChatModel, CloudSession } from "./types";
 
 type SessionEffort = Pick<CloudSession, "model" | "currentModel" | "currentReasoningEffort">;
-type TurnPick = { model?: string; reasoningEffort?: string };
+type TurnPick = { model?: string; reasoningEffort?: string; fastMode?: boolean };
 
 /** The level the session's turns run at, its owner's Chat pick else the one it launched with; none for the model's default. */
 function sessionEffort(session: SessionEffort): string | undefined {
@@ -34,8 +34,13 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 	return models.map((model) => model === target ? { ...model, defaultEffort: effort } : model);
 }
 
+/** Whether the model a turn on `settings` runs has a faster tier (Claude Code's Fast mode). */
+export function cloudTurnOffersFast(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): boolean {
+	return Boolean(listedModel(models, settings.model ?? cloudSessionModel(session))?.supportsFast);
+}
+
 /**
- * The model and effort a cloud chat turn carries: the ones its composer
+ * The model, effort and Fast mode a cloud chat turn carries: the ones its composer
  * shows, as the desktop's chat sends. A turn without them runs whatever the
  * worker's Claude session holds, which after a wake is Claude Code's default.
  * `models` are withSessionEffort's.
@@ -47,5 +52,9 @@ export function cloudTurnSettings(models: readonly CloudChatModel[], session: Se
 	const shown = settings.reasoningEffort
 		?? (!listed ? (model === cloudSessionModel(session) ? sessionEffort(session) : undefined)
 			: levels.length ? listed.defaultEffort ?? levels[fallbackEffortIndex(levels)] : undefined);
-	return { ...(model ? { model } : {}), ...(shown ? { reasoningEffort: shown } : {}) };
+	return {
+		...(model ? { model } : {}),
+		...(shown ? { reasoningEffort: shown } : {}),
+		...(settings.fastMode && listed?.supportsFast ? { fastMode: true } : {}),
+	};
 }

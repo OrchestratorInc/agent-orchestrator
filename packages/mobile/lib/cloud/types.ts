@@ -453,6 +453,8 @@ export type CloudSendMessageInput = {
 	attachmentIds?: string[];
 	model?: string;
 	reasoningEffort?: string;
+	/** Runs the turn on the model's faster tier; sent only for a model with supportsFast. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
@@ -467,6 +469,8 @@ export type CloudChatModel = {
 	efforts?: string[];
 	defaultEffort?: string;
 	approvalModes?: CloudApprovalMode[];
+	/** The model has a faster tier (Claude Code's Fast mode). */
+	supportsFast?: boolean;
 };
 
 export type CloudChatModels = {
@@ -691,6 +695,8 @@ export type CloudSessionViewer = {
 export type CloudSessionChatSettings = {
 	model?: string;
 	reasoningEffort?: string;
+	/** Sent only when on: a control plane that predates it refuses the field. */
+	fastMode?: boolean;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
 };

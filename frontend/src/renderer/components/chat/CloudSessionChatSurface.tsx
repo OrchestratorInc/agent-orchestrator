@@ -254,6 +254,7 @@ export function readCloudTurnSettings(key: string): CloudTurnSettings {
 			executionMode: saved.executionMode === "plan" || saved.executionMode === "agent" ? saved.executionMode : undefined,
 			model: typeof saved.model === "string" ? saved.model : undefined,
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
+			fastMode: saved.fastMode === true || undefined,
 			approvalMode: saved.approvalModeChosen === true ? savedApprovalMode(saved.approvalMode) : undefined,
 		};
 	} catch {
@@ -1042,6 +1043,7 @@ export function fromSessionChatSettings(shared: CloudCpSessionChatSettings | und
 	return {
 		...(shared?.model ? { model: shared.model } : {}),
 		...(shared?.reasoningEffort ? { reasoningEffort: shared.reasoningEffort } : {}),
+		...(shared?.fastMode ? { fastMode: true } : {}),
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { executionMode: "plan" as const } : {}),
 	};
@@ -1052,6 +1054,7 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudCpSessi
 	return {
 		...(settings.model ? { model: settings.model } : {}),
 		...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(settings.fastMode ? { fastMode: true } : {}),
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.executionMode === "plan" ? { mode: "read-only" as const } : {}),
 	};
@@ -2159,6 +2162,9 @@ export function CloudSessionChatSurface({
 			...(native.model ? { model: native.model } : {}),
 			...(native.model || native.reasoningEffort ? { reasoningEffort: native.reasoningEffort || undefined } : {}),
 		};
+		// Fast mode stays on only where the model the worker moved to offers it,
+		// as picking that model from the list would leave it.
+		if (next.fastMode && !catalog.find((model) => model.id === next.model)?.supportsFast) next.fastMode = undefined;
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		// The owner's window shares the worker's model with the session, so the
@@ -2249,6 +2255,7 @@ export function CloudSessionChatSurface({
 				...(attachmentIds?.length ? { attachmentIds } : {}),
 				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
 				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
 				...(composerEpoch !== undefined ? { composerEpoch } : {}),
@@ -2733,6 +2740,9 @@ export function CloudSessionChatSurface({
 		...(selectedModel?.efforts?.length
 			? [{ id: "effort", name: "Effort", category: "thought_level", type: "select" as const, currentValue: shownSettings.reasoningEffort ?? selectedModel.defaultEffort, choices: selectedModel.efforts.map((value) => ({ value, name: formatEffortLabel(value, appI18n.t) })) }]
 			: []),
+		...(selectedModel?.supportsFast
+			? [{ id: "fast", name: "Fast mode", category: "model_config", type: "boolean" as const, currentBoolean: Boolean(shownSettings.fastMode), choices: [] }]
+			: []),
 	] : [];
 	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
@@ -3082,8 +3092,16 @@ export function CloudSessionChatSurface({
 			models={models}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
+				if (id === "fast" && "enabled" in choice) {
+					updateSettings({ ...settingsRef.current.settings, fastMode: choice.enabled || undefined });
+					return;
+				}
 				if (!("value" in choice)) return;
-				if (id === "model") updateSettings({ ...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined });
+				// Fast mode is kept only where the newly picked model offers it.
+				if (id === "model") updateSettings({
+					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
+					fastMode: listedModels.find((model) => model.id === choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
+				});
 				else if (id === "effort") updateSettings({ ...settingsRef.current.settings, reasoningEffort: choice.value });
 				else if (id === "mode" && planOptions?.[0].choices.some((option) => option.value === choice.value)) {
 					updateSettings({ ...settingsRef.current.settings, executionMode: choice.value === "plan" ? "plan" : "agent" });
