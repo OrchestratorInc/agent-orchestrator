@@ -2101,15 +2101,20 @@ describe("Sidebar", () => {
 		const own: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [{ ...session, cloud: { orgId: "org-mine", createdByUserId: "user-me" } }] };
 		renderSidebar({ workspaces: [own], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(await screen.findByRole("menuitem", { name: "Move to this computer…" })).toBeTruthy();
-		expect(screen.queryByRole("menuitem", { name: "Move to cloud…" })).toBeNull();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("menuitem", { name: "Move to" }));
+		const here = await screen.findByRole("menuitem", { name: "This computer" });
+		expect(screen.queryByRole("menuitem", { name: "Orchestrator Cloud" })).toBeNull();
+		fireEvent.click(here);
+		expect(useUiStore.getState().moveSessionTarget?.id).toBe(session.id);
+		useUiStore.getState().closeMoveSession();
 		cleanup();
 		// A teammate's session in the same organization is theirs to move.
 		const teammates: WorkspaceSummary = { ...own, sessions: [{ ...session, cloud: { orgId: "org-mine", createdByUserId: "user-other" } }] };
 		renderSidebar({ workspaces: [teammates], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 		expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
-		expect(screen.queryByRole("menuitem", { name: "Move to this computer…" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Move to" })).toBeNull();
 		cleanup();
 		// A Cloud that cannot push a session's branch cannot move it out.
 		cloudMove.features = [];
@@ -2117,7 +2122,7 @@ describe("Sidebar", () => {
 			renderSidebar({ workspaces: [own], expandedProjectIds: ["proj-1"] });
 			fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
-			expect(screen.queryByRole("menuitem", { name: "Move to this computer…" })).toBeNull();
+			expect(screen.queryByRole("menuitem", { name: "Move to" })).toBeNull();
 		} finally {
 			cloudMove.features = ["session.branch"];
 		}
@@ -2125,7 +2130,7 @@ describe("Sidebar", () => {
 		const shared: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-elsewhere", shared: {}, sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }] };
 		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(screen.queryByRole("menuitem", { name: "Move to this computer…" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Move to" })).toBeNull();
 	});
 
 	it("offers Leave project on a project shared as a whole, from its ⋯ menu and right-click", async () => {
@@ -3130,7 +3135,7 @@ describe("Sidebar", () => {
 			["Rename", "R"],
 			["Pin session", "P"],
 			["Fork session", "F"],
-			["Move to cloud…", null],
+			["Move to", null],
 			["Copy session link", null],
 			["Archive session", "A"],
 		]);

@@ -156,6 +156,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		workspaceSubscriptionMock(options);
 		return { data: ctx.workspaces };
 	},
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
 }));
 
@@ -390,7 +391,7 @@ describe("CommandPalette gating", () => {
 		expect(workspaceSubscriptionMock).not.toHaveBeenCalled();
 
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
+		expect(workspaceSubscriptionMock).toHaveBeenCalledWith({ subscribed: true });
 	});
 
 	it("opens the root command palette on Cmd+K after Quick Open closes and unmounts", async () => {

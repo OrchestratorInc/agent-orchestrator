@@ -680,13 +680,12 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
-	/**
-	 * A Cloud project's main repository URL. Local projects leave it unset:
-	 * their origin comes from the daemon's project details.
-	 */
-	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
+	/** Identifies the repository across machines; absent for workspace, scratch and Cloud projects. */
+	repoKey?: string;
+	/** The repository URL: a Cloud project's main repository, or a local checkout's origin for cloning it elsewhere. */
+	repo?: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
