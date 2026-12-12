@@ -1709,6 +1709,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		Settings:                         turnSettingsPayload(s.Conversation.Settings),
 		Usage:                            usagePayload(s.Usage),
 		RateLimits:                       rateLimitsPayload(s.RateLimits),
+		LastRequest:                      lastRequestPayload(s.LastRequest),
 		CompactedAt:                      optionalTimestamp(s.Conversation.CompactedAt),
 		Title:                            s.Conversation.ProviderTitle,
 		ModelReroute:                     modelReroutePayload(s.Conversation.ModelReroute),
@@ -1872,6 +1873,32 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		summaries = append(summaries, summary)
 	}
 	return summaries, true
+}
+
+func lastRequestPayload(request *domain.ConversationLastRequest) *ConversationLastRequestResponse {
+	if request == nil {
+		return nil
+	}
+	out := &ConversationLastRequestResponse{Requests: make([]ConversationRequestItemResponse, 0, len(request.Requests)), Opening: request.Opening}
+	for _, item := range request.Requests {
+		out.Requests = append(out.Requests, requestItemPayload(item))
+	}
+	if request.RepliedTo != nil {
+		reply := requestItemPayload(*request.RepliedTo)
+		out.RepliedTo = &reply
+	}
+	return out
+}
+
+func requestItemPayload(item domain.ConversationRequestItem) ConversationRequestItemResponse {
+	return ConversationRequestItemResponse{
+		ID:        item.ID,
+		Kind:      item.Kind,
+		Sequence:  item.Sequence,
+		Text:      item.Text,
+		Truncated: item.Truncated,
+		CreatedAt: item.CreatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 // usagePayload maps the conversation's token position onto the wire shape. A nil

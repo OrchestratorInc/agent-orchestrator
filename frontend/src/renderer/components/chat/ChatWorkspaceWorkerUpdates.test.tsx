@@ -1299,7 +1299,7 @@ describe("agent messages around the user's turns", () => {
 			steer("v1", 30, "[via Slack #c1] Is the shop live?\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[checkpoint] [Menus](ao://sessions/proj/proj-285)\nMenus render.\n</ao-worker-reports>\n"),
 		], { h: "running" }));
 		expect(screen.getByText("Please continue")).toBeInTheDocument();
-		expect(screen.getByText(/Is the shop live\?/)).toBeInTheDocument();
+		expect(within(screen.getByRole("log")).getByText(/Is the shop live\?/)).toBeInTheDocument();
 		expect(screen.queryByText(/ao-worker-reports/)).not.toBeInTheDocument();
 	});
 });

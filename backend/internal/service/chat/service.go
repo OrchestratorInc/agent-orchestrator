@@ -2385,8 +2385,9 @@ type Snapshot struct {
 	// already polls, rather than timeline entries or a second request. Both are nil
 	// until the provider has reported, so a client can tell "not known yet" from a
 	// real zero.
-	Usage      *domain.ConversationUsage
-	RateLimits *domain.ConversationRateLimits
+	Usage       *domain.ConversationUsage
+	RateLimits  *domain.ConversationRateLimits
+	LastRequest *domain.ConversationLastRequest
 	// Capabilities is what this session's provider can actually do, so a client can
 	// decide what to offer BEFORE offering it. Without this the only way to find out
 	// is to try: a session whose harness cannot steer would still draw "Steer this
@@ -2429,6 +2430,7 @@ type ConversationRows struct {
 	AfterSequence                    int64
 	// BatchedDeliveries links queued turns AO batched into another turn's input.
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	LastRequest       *domain.ConversationLastRequest
 }
 
 // idleControllerState is what a session with no live controller reports. A
@@ -2541,6 +2543,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		Capabilities:                     caps,
 		Usage:                            rows.Conversation.Usage,
 		RateLimits:                       rows.Conversation.RateLimits,
+		LastRequest:                      rows.LastRequest,
 	}, nil
 }
 
@@ -2664,6 +2667,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		Capabilities:                     caps,
 		Usage:                            rows.Conversation.Usage,
 		RateLimits:                       rows.Conversation.RateLimits,
+		LastRequest:                      rows.LastRequest,
 	}, nil
 }
 

@@ -4620,6 +4620,9 @@ type ConversationSnapshotResponse struct {
 	Usage *ConversationUsagePayload `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Omitted until the provider reports.
 	RateLimits *ConversationRateLimitsPayload `json:"rateLimits,omitempty"`
+	// LastRequest is the newest message the user typed, wherever it sits in history.
+	// Omitted when the user has typed nothing in this conversation.
+	LastRequest *ConversationLastRequestResponse `json:"lastRequest,omitempty"`
 	// CompactedAt is when history was last summarized to reclaim context, or absent
 	// if never. On the snapshot rather than derived from the timeline so a client can
 	// label the control without scanning every activity.
@@ -4755,6 +4758,30 @@ type ConversationMCPSignInResponse struct {
 type FinishConversationMCPSignInRequest struct {
 	Server      string `json:"server" maxLength:"128"`
 	CallbackURL string `json:"callbackUrl" maxLength:"4096"`
+}
+
+// ConversationLastRequestResponse is the user's latest run of messages and steers and
+// the agent reply they answered, so a client can show it without paging back through
+// history to find it.
+type ConversationLastRequestResponse struct {
+	// Requests is the run, oldest first: what the user sent since the agent last replied.
+	Requests []ConversationRequestItemResponse `json:"requests"`
+	// RepliedTo is the agent's last reply before the run, absent when there was none.
+	RepliedTo *ConversationRequestItemResponse `json:"repliedTo,omitempty"`
+	// Opening means the run is the only thing the user typed: the brief the session started with.
+	Opening bool `json:"opening,omitempty"`
+}
+
+// ConversationRequestItemResponse is one message of the pinned exchange.
+type ConversationRequestItemResponse struct {
+	// ID is the message's id, or the steer activity's when Kind is steer.
+	ID       string `json:"id"`
+	Kind     string `json:"kind" enum:"message,steer"`
+	Sequence int64  `json:"sequence"`
+	// Text is cut at a bound: a request keeps its start, the reply its end.
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated,omitempty"`
+	CreatedAt string `json:"createdAt" format:"date-time"`
 }
 
 // ConversationUsagePayload is the conversation's token position.

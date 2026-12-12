@@ -10132,6 +10132,11 @@ export interface components {
             data: string;
             mimeType: string;
         };
+        ConversationLastRequestResponse: {
+            opening?: boolean;
+            repliedTo?: components["schemas"]["ConversationRequestItemResponse"];
+            requests: components["schemas"]["ConversationRequestItemResponse"][];
+        };
         ConversationMCPServerPayload: {
             error?: string;
             failureReason?: string;
@@ -10221,6 +10226,17 @@ export interface components {
             secondaryUsedPercent: number;
             title?: string;
         };
+        ConversationRequestItemResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            /** @enum {string} */
+            kind: "message" | "steer";
+            /** Format: int64 */
+            sequence: number;
+            text: string;
+            truncated?: boolean;
+        };
         ConversationResourceContentRequest: {
             mimeType?: string;
             name: string;
@@ -10267,6 +10283,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            lastRequest?: components["schemas"]["ConversationLastRequestResponse"];
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];

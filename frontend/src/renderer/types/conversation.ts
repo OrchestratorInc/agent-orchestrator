@@ -714,6 +714,7 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	continuation?: boolean;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
@@ -1053,6 +1054,21 @@ export interface McpServer {
 	failureReason?: string;
 }
 
+export interface ConversationRequestItem {
+	id: string;
+	kind: "message" | "steer";
+	sequence: number;
+	text: string;
+	truncated?: boolean;
+	createdAt: string;
+}
+
+export interface ConversationLastRequest {
+	requests: ConversationRequestItem[];
+	repliedTo?: ConversationRequestItem;
+	opening?: boolean;
+}
+
 export interface ConversationSnapshot {
 	supportsFileReferences?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
@@ -1083,6 +1099,7 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
+	lastRequest?: ConversationLastRequest;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *

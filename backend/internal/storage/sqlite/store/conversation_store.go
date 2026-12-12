@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -3190,7 +3191,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, Continuation: row.Continuation != 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
 	}, nil
@@ -4417,6 +4418,72 @@ type ConversationSnapshot struct {
 	// AfterSequence is the floor a range read applied, or zero.
 	AfterSequence     int64
 	BatchedDeliveries []domain.ConversationBatchedDelivery
+	LastRequest       *domain.ConversationLastRequest
+}
+
+const (
+	conversationLastRequestTextLimit  = 4000
+	conversationLastRequestCandidates = 8
+	conversationLastRequestRunLimit   = 5
+)
+
+func (s *Store) conversationLastUserRequest(ctx context.Context, conversationID string, visibleAfterSequence int64) (*domain.ConversationLastRequest, error) {
+	rows, err := s.qr.SelectConversationLastUserRequests(ctx, gen.SelectConversationLastUserRequestsParams{
+		ConversationID: conversationID, VisibleAfterSequence: visibleAfterSequence, CandidateLimit: conversationLastRequestCandidates,
+	})
+	if err != nil {
+		return nil, errors.Errorf("select last user requests: %w", err)
+	}
+	var newestFirst []domain.ConversationRequestItem
+	var reply *domain.ConversationRequestItem
+	for _, row := range rows {
+		if reply != nil && row.Sequence < reply.Sequence {
+			break
+		}
+		text := domain.UserVisibleText(row.Text)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if len(newestFirst) == 0 {
+			if reply, err = s.conversationReplyBefore(ctx, conversationID, visibleAfterSequence, row.Sequence); err != nil {
+				return nil, err
+			}
+		}
+		item := domain.ConversationRequestItem{ID: row.ID, Kind: row.Kind, Sequence: row.Sequence, Text: text, CreatedAt: row.CreatedAt}
+		if runes := []rune(text); len(runes) > conversationLastRequestTextLimit {
+			item.Text, item.Truncated = string(runes[:conversationLastRequestTextLimit]), true
+		}
+		newestFirst = append(newestFirst, item)
+		if len(newestFirst) == conversationLastRequestRunLimit {
+			break
+		}
+	}
+	if len(newestFirst) == 0 {
+		return nil, nil
+	}
+	allRead := rows[0].Total <= int64(len(rows))
+	request := &domain.ConversationLastRequest{RepliedTo: reply, Opening: reply == nil && allRead && len(newestFirst) == 1}
+	for i := len(newestFirst) - 1; i >= 0; i-- {
+		request.Requests = append(request.Requests, newestFirst[i])
+	}
+	return request, nil
+}
+
+func (s *Store) conversationReplyBefore(ctx context.Context, conversationID string, visibleAfterSequence, beforeSequence int64) (*domain.ConversationRequestItem, error) {
+	row, err := s.qr.SelectConversationLastReplyBefore(ctx, gen.SelectConversationLastReplyBeforeParams{
+		ConversationID: conversationID, VisibleAfterSequence: visibleAfterSequence, BeforeSequence: beforeSequence,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Errorf("select reply before last request: %w", err)
+	}
+	reply := &domain.ConversationRequestItem{ID: row.ID, Kind: "message", Sequence: row.Sequence, Text: row.Text, CreatedAt: row.CreatedAt}
+	if runes := []rune(row.Text); len(runes) > conversationLastRequestTextLimit {
+		reply.Text, reply.Truncated = string(runes[len(runes)-conversationLastRequestTextLimit:]), true
+	}
+	return reply, nil
 }
 
 // DefaultConversationPageSize is the standard number of messages in a conversation page.
@@ -4762,6 +4829,10 @@ func (s *Store) loadConversationSnapshotRange(
 		floor = afterSequence
 	}
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
+	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID, visibleAfterSequence)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
 	if beforeSequence <= floor {
 		snapshot := ConversationSnapshot{
 			Conversation:                     conversationToDomain(conv),
@@ -4773,6 +4844,7 @@ func (s *Store) loadConversationSnapshotRange(
 			OldestSequence:                   floor,
 			HasMoreBefore:                    false,
 			AfterSequence:                    afterSequence,
+			LastRequest:                      lastRequest,
 		}
 		return snapshot, nil
 	}
@@ -4803,6 +4875,7 @@ func (s *Store) loadConversationSnapshotRange(
 		HasMoreBefore:                    hasMore,
 		AfterSequence:                    afterSequence,
 		BatchedDeliveries:                batchedDeliveries,
+		LastRequest:                      lastRequest,
 	}
 	for _, row := range turnRows {
 		if !conversationTurnVisibleAfterSequence(row.ConversationTurn, conv, visibleAfterSequence) {
@@ -4967,6 +5040,10 @@ func (s *Store) LoadConversationSnapshot(
 	batchedDeliveries := s.conversationBatchedDeliveries(ctx, conversationID)
 
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
+	lastRequest, err := s.conversationLastUserRequest(ctx, conversationID, 0)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
 	snapshot := ConversationSnapshot{
 		Conversation:                     conversationToDomain(conv),
 		ActiveBranch:                     presentation.activeBranch,
@@ -4975,6 +5052,7 @@ func (s *Store) LoadConversationSnapshot(
 		BranchPoints:                     presentation.branchPoints,
 		BranchedFromEarlierMessage:       presentation.branchedFromEarlierMessage,
 		BatchedDeliveries:                batchedDeliveries,
+		LastRequest:                      lastRequest,
 	}
 	for _, row := range turnRows {
 		turn := turnToDomain(row)

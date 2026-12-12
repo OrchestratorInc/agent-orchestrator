@@ -641,6 +641,168 @@ describe("Chat message timestamps", () => {
 	});
 });
 
+describe("Last request header", () => {
+	const message = (id: string, sequence: number, turnId: string, role: "user" | "assistant", origin: ConversationMessage["origin"], text: string): ConversationMessage => ({
+		kind: "message", id, sequence, revision: 1, role, origin, text, streaming: false, turnId, createdAt: `2026-09-01T10:0${sequence}:00Z`,
+	});
+	const snapshotOf = (items: ConversationItem[], extra: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
+		...chatFixtureEmpty,
+		items,
+		turns: [...new Set(items.map((item) => item.turnId!))].map((id) => ({ id, state: "completed", requestedAt: "2026-09-01T10:00:00Z", completedAt: "2026-09-01T10:00:00Z" })),
+		latestSequence: items.at(-1)?.sequence ?? 0,
+		...extra,
+	});
+	const daemonRequest = (id: string, sequence: number, text: string, extra: { truncated?: boolean } = {}) =>
+		({ id, kind: "message" as const, sequence, text, createdAt: `2026-09-01T10:0${sequence}:00Z`, ...extra });
+	const automated = [
+		message("ci", 5, "turn-ci", "user", "automation", "CI failed on #42: lint"),
+		message("ci-reply", 6, "turn-ci", "assistant", "provider", "Fixed the lint error."),
+		message("review", 7, "turn-review", "user", "daemon", "Review comments arrived on #42"),
+		message("review-reply", 8, "turn-review", "assistant", "provider", "Addressed the review."),
+	];
+	const header = () => screen.getByTestId("last-request");
+	const lines = () => within(header()).getAllByTestId("last-request-line").map((line) => line.textContent);
+	const reply = () => within(header()).queryByTestId("last-request-reply")?.textContent;
+	const newest = (text: string) => expect.stringMatching(new RegExp(`^You · .+: ${text}$`));
+
+	it("shows the agent's question with every answer the user sent since, and jumps to the question", async () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 1, "turn-1", "user", "human", "Add retries to the uploader"),
+			message("question", 2, "turn-1", "assistant", "provider", "Done. Would you like me to also cap the backoff?"),
+			message("yes", 3, "turn-2", "user", "human", "Yes"),
+			message("only", 4, "turn-3", "user", "human", "But only for uploads"),
+			...automated,
+		])} />);
+		expect(reply()).toBe("Codex: Done. Would you like me to also cap the backoff?");
+		expect(lines()).toEqual(["You: Yes", newest("But only for uploads")]);
+		expect(header()).not.toHaveTextContent("CI failed");
+
+		await userEvent.click(within(header()).getByRole("button", { name: "Show in chat" }));
+		const log = screen.getByRole("log", { name: "Conversation" });
+		await waitFor(() => expect(log.querySelector(".chat-annotation-target")?.closest("[data-chat-message-id]")).toHaveAttribute("data-chat-message-id", "question"));
+	});
+
+	it("skips a notice that landed between the agent's reply and the user's answer", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 1, "turn-1", "user", "human", "Fix the docs build"),
+			message("question", 2, "turn-1", "assistant", "provider", "Fixed. Should I update the changelog too?"),
+			message("ci", 3, "turn-ci", "user", "automation", "CI failed on #42: lint"),
+			message("yes", 4, "turn-2", "user", "human", "Yes, the changelog too"),
+		])} />);
+		expect(reply()).toBe("Codex: Fixed. Should I update the changelog too?");
+		expect(lines()).toEqual([newest("Yes, the changelog too")]);
+	});
+
+	it("shows only the user's messages before the agent has replied", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("hi", 1, "turn-1", "user", "human", "Hi"),
+			message("plan", 2, "turn-2", "user", "human", "Plan the uploader work"),
+		])} />);
+		expect(reply()).toBeUndefined();
+		expect(lines()).toEqual(["You: Hi", newest("Plan the uploader work")]);
+	});
+
+	it("trims a long reply from its start and shows it in full when opened", async () => {
+		const long = `${"Context about the change.\n".repeat(30)}Here is what I found.\nShould I ship it?`;
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 1, "turn-1", "user", "human", "Check the logs"),
+			message("long", 2, "turn-1", "assistant", "provider", long),
+			message("ship", 3, "turn-2", "user", "human", "Ship it"),
+		])} />);
+		expect(reply()).toBe("Codex: …Here is what I found.\nShould I ship it?");
+		expect(within(header()).getByTestId("last-request-reply")).toHaveClass("line-clamp-2");
+
+		await userEvent.click(within(header()).getByRole("button", { expanded: false }));
+		expect(reply()).toBe(`Codex: ${long}`);
+		expect(within(header()).getByTestId("last-request-text")).toHaveClass("max-h-64", "overflow-y-auto");
+	});
+
+	it("shows a steer in the chat from the strip", async () => {
+		const steer: ConversationActivity = {
+			kind: "activity", id: "steer-1", turnId: "turn-1", sequence: 2, revision: 1, activityKind: "system", status: "completed",
+			summary: "Also cover the logout flow", detail: { event: "steer", text: "Also cover the logout flow", origin: "human" }, createdAt: "2026-09-01T10:02:00Z",
+		};
+		render(<ChatWorkspace snapshot={snapshotOf([message("notice", 1, "turn-1", "user", "automation", "CI failed on #42: lint"), steer, ...automated])} />);
+		expect(lines()).toEqual([newest("Also cover the logout flow")]);
+		await userEvent.click(within(header()).getByRole("button", { name: "Show in chat" }));
+		const log = screen.getByRole("log", { name: "Conversation" });
+		await waitFor(() => expect(log.querySelector('[data-chat-focus-id="steer-1"]')).toHaveClass("chat-annotation-target"));
+		expect(screen.queryByText("The referenced message is no longer available in this chat.")).not.toBeInTheDocument();
+	});
+
+	it("leaves out a message another session sent as a new turn", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 1, "turn-1", "user", "human", "Fix the flaky login test"),
+			{ ...message("peer", 3, "turn-2", "user", "human", "Rebased #42 for you"), senderSessionId: "peer-session" },
+			...automated,
+		])} />);
+		expect(lines()).toEqual([expect.stringMatching(/: Fix the flaky login test$/)]);
+	});
+
+	it("keeps the typed request over a newer one that is only attachments", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("ask", 3, "turn-2", "user", "human", "Fix the flaky login test"),
+			...automated,
+		], {
+			lastRequest: { requests: [daemonRequest("files", 9, "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-a1.png")] },
+		})} />);
+		expect(lines()).toEqual([expect.stringMatching(/: Fix the flaky login test$/)]);
+	});
+
+	it("falls back to the brief the session started with, loaded or not", () => {
+		const view = render(<ChatWorkspace snapshot={snapshotOf([message("brief", 1, "turn-brief", "user", "human", "Build the pinned header"), ...automated])} />);
+		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);
+
+		view.rerender(<ChatWorkspace snapshot={snapshotOf(automated, {
+			hasMoreBefore: true,
+			oldestSequence: 5,
+			lastRequest: { requests: [daemonRequest("brief", 1, "Build the pinned header")], opening: true },
+		})} />);
+		expect(header()).toHaveTextContent(/^Started with · .+: Build the pinned header$/);
+	});
+
+	it("shows a message the moment it is sent, answering the agent's latest reply", () => {
+		const snapshot = snapshotOf([message("brief", 1, "turn-brief", "user", "human", "Build the pinned header"), ...automated]);
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const localEchos = [{ clientMessageId: "send-next", text: "Now make it collapsible", createdAt: "2026-09-01T11:00:00Z" }];
+		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+		expect(reply()).toBe("Codex: Addressed the review.");
+		expect(lines()).toEqual([newest("Now make it collapsible")]);
+	});
+
+	it("takes the agent's reply and the start of the run from the daemon when they are not loaded", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([automated[2]!, message("more", 9, "turn-9", "user", "human", "Keep the cap at 30s")], {
+			hasMoreBefore: true,
+			oldestSequence: 7,
+			lastRequest: {
+				requests: [daemonRequest("yes", 3, "Yes"), daemonRequest("more", 9, "Keep the cap at 30s")],
+				repliedTo: daemonRequest("question", 2, "Would you like me to also cap the backoff?"),
+			},
+		})} />);
+		expect(reply()).toBe("Codex: Would you like me to also cap the backoff?");
+		expect(lines()).toEqual(["You: Yes", newest("Keep the cap at 30s")]);
+	});
+
+	it("clamps a long request to two lines and opens it in full", async () => {
+		const text = `Build the pinned header. ${"Keep it compact. ".repeat(40)}`.trim();
+		render(<ChatWorkspace snapshot={snapshotOf(automated, {
+			hasMoreBefore: true,
+			oldestSequence: 5,
+			lastRequest: { requests: [daemonRequest("brief", 1, text, { truncated: true })] },
+		})} />);
+		const toggle = within(header()).getByRole("button", { expanded: false });
+		const line = within(header()).getByTestId("last-request-line");
+		expect(line).toHaveClass("line-clamp-2");
+		expect(line.textContent?.endsWith("Keep it compact.…")).toBe(true);
+		expect(within(header()).getByRole("button", { name: "Show in chat" })).toBeInTheDocument();
+
+		await userEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(line).not.toHaveClass("line-clamp-2");
+		expect(within(header()).getByTestId("last-request-text")).toHaveClass("max-h-64", "overflow-y-auto");
+	});
+});
+
 describe("ChatWorkspace timeline", () => {
 	it("brings the reader to their prompt when they send after scrolling away", () => {
 		const snapshot = chatFixtureLongHistory(8);
