@@ -1,7 +1,8 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { SessionsResponse } from "./api";
+import { ApiError, type SessionsResponse } from "./api";
 import type { ServerConfig } from "./config";
+import { DIRECT_POLL_MS } from "./pollInterval";
 
 // The selected machine going away while the app is open, end to end through
 // the real store: the failed poll races, the race finds nothing, and the
@@ -22,10 +23,15 @@ vi.mock("expo-network", () => ({
 	getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true, type: "WIFI" }),
 	addNetworkStateListener: () => ({ remove: () => {} }),
 }));
-vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications }));
+vi.mock("./api", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./api")>()),
+	getSessions: state.sessions, getNotifications: state.notifications,
+}));
 vi.mock("./resolveConfig", () => ({ resolveActiveConfig: state.resolve, runtimeResolveDeps: () => ({}) }));
 vi.mock("./race", () => ({ IncompatibleHostVersionError: class extends Error {} }));
-vi.mock("./connectRuntime", () => ({ endpointStillAnswers: async () => false, rejectedEndpointNeedsRace: () => false }));
+vi.mock("./connectRuntime", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./connectRuntime")>()), endpointStillAnswers: async () => false,
+}));
 vi.mock("./hosts", () => ({
 	activeHost: async () => ({ id: "a", name: "A", endpoints: [], token: "secret" }),
 	loadHosts: async () => [], sameHostConnections: (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y),
@@ -46,8 +52,11 @@ const board: SessionsResponse = { projects: [], orchestrators: [], orchestratorI
 
 let renderer: ReactTestRenderer | undefined;
 let connected = false;
+let connection: ReturnType<typeof useApp>["connection"];
 function Probe() {
-	connected = useApp().config !== null;
+	const app = useApp();
+	connected = app.config !== null;
+	connection = app.connection;
 	return null;
 }
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -57,7 +66,7 @@ let up = true;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	vi.useFakeTimers(); vi.clearAllMocks(); up = true;
-	state.resolve.mockImplementation(async () => up ? lan : null);
+	state.resolve.mockImplementation(async () => up ? { ...lan } : null);
 	state.sessions.mockImplementation(async () => {
 		if (!up) throw new TypeError("Network request failed");
 		return board;
@@ -87,6 +96,30 @@ it("reconnects within 2 s to a machine that comes back 25 s into an outage", asy
 	up = true;
 	await advance(2_000);
 	expect(connected).toBe(true);
+});
+
+it("replaces a rejected route immediately, then backs off until the board answers", async () => {
+	const mismatch = new ApiError(421, "Host mismatch");
+	state.sessions.mockRejectedValueOnce(mismatch).mockRejectedValueOnce(mismatch).mockRejectedValueOnce(mismatch);
+	await act(async () => { renderer = create(<AppProvider><Probe /></AppProvider>); });
+	await flush();
+	expect(state.sessions).toHaveBeenCalledTimes(2);
+	expect(connected).toBe(false);
+	await advance(1_999);
+	expect(state.resolve).toHaveBeenCalledTimes(2);
+	vi.setSystemTime(Date.now() + 60_000);
+	await advance(1);
+	expect(state.sessions).toHaveBeenCalledTimes(3);
+	expect(connected).toBe(false);
+	await advance(4_999);
+	expect(state.resolve).toHaveBeenCalledTimes(3);
+	await advance(1);
+	expect(connection).toBe("open");
+
+	state.sessions.mockRejectedValueOnce(mismatch);
+	await advance(DIRECT_POLL_MS);
+	expect(state.sessions).toHaveBeenCalledTimes(6);
+	expect(connection).toBe("open");
 });
 
 it("tries a machine that stays off less often as the outage goes on", async () => {
