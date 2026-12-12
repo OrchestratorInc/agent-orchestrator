@@ -30,6 +30,24 @@ type reactionState struct {
 	mu       sync.Mutex
 	seen     map[string]string
 	attempts map[string]int
+	// sentAt is when each key's nudge was last sent, so the board can tell a
+	// conflict the agent was told about a while ago from a fresh one, and
+	// sentHead the PR head it was sent on.
+	sentAt   map[string]time.Time
+	sentHead map[string]string
+	// followUps counts the "still outstanding" reminders per key and head
+	// (see SweepPRFollowUps).
+	followUps map[string]domain.FollowUp
+	// resumes counts the sweep's starts of a stopped agent per key and head,
+	// persisted so a restart does not hand the work a fresh budget.
+	resumes map[string]domain.FollowUp
+	// inherited names, per CI key, the check a PR failed only because its
+	// base branch does. No longer written: the verdict is judged afresh each
+	// time (see judgeAgainstBase); kept so older records still load and clear.
+	inherited map[string]string
+	// unpersisted marks PR URLs whose last nudge-record write failed; the PR
+	// follow-up sweep writes them again (see retryUnpersistedNudges).
+	unpersisted map[string]bool
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -53,7 +71,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, resumes: map[string]domain.FollowUp{}, inherited: map[string]string{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -72,10 +90,7 @@ func (r *reactionState) lockKey(key string) func() {
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
-type reactionPayload struct {
-	Seen     map[string]string `json:"seen,omitempty"`
-	Attempts map[string]int    `json:"attempts,omitempty"`
-}
+type reactionPayload = domain.NudgeLog
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
 // each condition's nudge (instead of sending inline and returning) keeps the
@@ -250,6 +265,14 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				ciPolicyErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
 			case pr.AutoInjectCI:
 				checks := failedPRChecks(o.Checks)
+				// Checks its base branch fails too are not the PR's to fix:
+				// each rerun or rebase onto that broken base would otherwise
+				// nudge the agent again.
+				if len(checks) > 0 {
+					if verdict, _ := m.judgeAgainstBase(ctx, pr, nil); verdict == baseInherited || verdict == baseWaiting {
+						checks = nil
+					}
+				}
 				if len(checks) > 0 {
 					msg := formatCIFailureMessage(checks)
 					if ident != "your PR" {
@@ -316,47 +339,36 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return buildErr
 	}
 
-	// Only the merge-conflict nudge needs a store read (the parent-stack check).
-	// A read error there must NOT discard the CI/review nudges already queued
-	// above — returning early here would re-introduce the "one condition
-	// suppresses the others" coupling this queue was built to remove. So on error
-	// we skip only the merge-conflict nudge (it self-heals on the next poll) and
-	// defer the error past the send loop, still surfacing it so the observer logs
-	// and re-polls.
+	// Only the merge-conflict nudge needs a store read (its switch). A read
+	// error there must NOT discard the CI/review nudges already queued above —
+	// returning early here would re-introduce the "one condition suppresses the
+	// others" coupling this queue was built to remove. So on error we skip only
+	// the merge-conflict nudge (it self-heals on the next poll) and defer the
+	// error past the send loop, still surfacing it so the observer logs and
+	// re-polls.
 	var blockedCheckErr error
 	if o.Mergeability == domain.MergeConflicting {
 		// The session's "Automatically fix CI failures" switch also covers merge
 		// conflicts, so a session reviewing someone else's PR with the switch off
 		// is never told to rebase it. Fail closed: an unreadable policy skips
-		// this nudge and is surfaced below, like the parent-stack check.
+		// this nudge and is surfaced below.
+		//
+		// A PR stacked on another open PR is nudged too. The provider judges
+		// it against its base, the parent's branch, so a conflict there is one
+		// with the parent's current head (usually after the parent rebased),
+		// and the parent landing never clears it: rebasing onto that branch
+		// does, and the agent can do it now.
 		pr, prFound, prErr := m.store.GetPR(ctx, o.URL)
-		var skip bool
-		var err error
 		switch {
 		case prErr != nil:
-			err = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
+			blockedCheckErr = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
 		case !prFound:
-			err = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
-		case !pr.AutoInjectCI:
-			skip = true
-		default:
-			// Only the bottom of a stack is eligible for the rebase nudge. A PR
-			// stacked on an open parent is expected to report conflicts against
-			// its parent branch until the parent merges and it retargets, so
-			// nudging the agent to rebase it now would be noise. Mergeability
-			// UNKNOWN (the brief post-retarget recompute window) never reaches
-			// here.
-			skip, err = m.prBlockedByOpenParent(ctx, id, o.URL)
-		}
-		switch {
-		case err != nil:
-			blockedCheckErr = err
-		case !skip:
-			msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
-			if o.URL != "" {
-				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true,
+			blockedCheckErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
+		case pr.AutoInjectCI && m.stackParentMoving(ctx, o.URL):
+			// Stacked on a parent still moving: rebasing now would have to be
+			// done again. The follow-up sweep tells it once the parent settles.
+		case pr.AutoInjectCI:
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.TargetBranch, o.URL), maxAttempts: 0, urgent: true,
 				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}
 	}
@@ -523,8 +535,33 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 }
 
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
-// The send path and the re-arm path share it so the two cannot drift.
-func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
+// The send path, the re-arm path and the board's reading of the record share
+// it (domain.MergeConflictNudgeKey) so they cannot drift.
+func mergeConflictKey(prURL string) string { return domain.MergeConflictNudgeKey(prURL) }
+
+// mergeConflictMessage asks the agent to rebase the PR named ident onto its
+// base branch, named when known: for a PR stacked on another, that is the
+// parent's branch.
+func mergeConflictMessage(ident, base, prURL string) string {
+	onto := "the base branch"
+	if base != "" {
+		onto = "its base branch, " + domain.SanitizeControlChars(base) + ","
+	}
+	msg := "There are merge conflicts on " + ident + ". Rebase onto " + onto + " and resolve them."
+	if prURL != "" {
+		msg += "\nPR: " + domain.SanitizeControlChars(prURL)
+	}
+	return msg
+}
+
+// mergeConflictSignature is the conflict on the PR's current head: a conflict
+// on a head the agent was never told about is nudged even if the PR was never
+// seen mergeable in between, which re-arming alone needs. In a repository that
+// requires a review, a clean PR waiting on approval reads blocked, so a rebased
+// PR the base then moved under again stayed conflicting with its agent idle.
+func mergeConflictSignature(state domain.Mergeability, headSHA string) string {
+	return domain.MergeConflictNudgeSignature(state, headSHA)
+}
 
 // mergeabilityClearsConflict reports whether an observation positively
 // establishes that a PR is no longer conflicting, which is what re-arms its
@@ -573,7 +610,13 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	_, seen := m.react.seen[key]
 	_, attempted := m.react.attempts[key]
-	if !seen && !attempted && !m.react.pendingRearm[prURL] {
+	// The follow-up sweep may have given up on a conflict it never got to
+	// raise (the agent would not stay up); that record goes with it too, and
+	// so does its resume budget: a conflict that comes back gets a fresh one.
+	// Other work on the PR, failing CI included, keeps its budget.
+	_, followedUp := m.react.followUps[key]
+	_, resumed := m.react.resumes[key]
+	if !seen && !attempted && !followedUp && !resumed && !m.react.pendingRearm[prURL] {
 		// Nothing is armed and no earlier re-arm is still owed a durable write,
 		// so skip the store write: a steadily mergeable PR must not re-persist
 		// an unchanged payload on every poll.
@@ -581,6 +624,10 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
+	delete(m.react.sentAt, key)
+	delete(m.react.sentHead, key)
+	delete(m.react.followUps, key)
+	delete(m.react.resumes, key)
 	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 		// The in-memory delete deliberately stands: a conflict returning later
 		// in this process must still nudge. But disk still holds the stale
@@ -593,30 +640,6 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	delete(m.react.pendingRearm, prURL)
 	return nil
-}
-
-// prBlockedByOpenParent reports whether the PR at prURL is stacked on top of
-// another still-open PR in the same session — i.e. its target branch is the
-// source branch of a sibling open PR. Such a PR is not the bottom of its stack
-// and is exempt from merge-conflict nudges. Branch facts are read from the
-// store, which the observer has already updated for this observation.
-func (m *Manager) prBlockedByOpenParent(ctx context.Context, id domain.SessionID, prURL string) (bool, error) {
-	prs, err := m.store.ListPRsBySession(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	openSources := make(map[string]bool, len(prs))
-	for _, pr := range prs {
-		if !pr.Merged && !pr.Closed && pr.SourceBranch != "" {
-			openSources[pr.SourceBranch] = true
-		}
-	}
-	for _, pr := range prs {
-		if pr.URL == prURL {
-			return pr.TargetBranch != "" && openSources[pr.TargetBranch], nil
-		}
-	}
-	return false, nil
 }
 
 // ApplySCMObservation is the provider-neutral lifecycle entrypoint used by the
@@ -733,7 +756,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 		return false, errors.Errorf("list persisted comments for %s: %w", prURL, err)
 	}
 	for _, comment := range comments {
-		if contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			return false, nil
 		}
 	}
@@ -743,7 +766,7 @@ func (m *Manager) scmObservationReadyToMerge(ctx context.Context, o ports.SCMObs
 func hasUnresolvedSCMComments(threads []ports.SCMReviewThreadObservation) bool {
 	for _, th := range threads {
 		for _, c := range th.Comments {
-			if contract.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path, th.Line) {
+			if contract.IsActionableReviewComment(th.Resolved, c.IsBot, th.Path) {
 				return true
 			}
 		}
@@ -834,7 +857,7 @@ func normalizeCommentAuthor(login string) string {
 func prCommentObservations(comments []domain.PullRequestComment) []ports.PRCommentObservation {
 	out := make([]ports.PRCommentObservation, 0, len(comments))
 	for _, comment := range comments {
-		if !contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
+		if !contract.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File) {
 			continue
 		}
 		out = append(out, ports.PRCommentObservation{
@@ -1198,6 +1221,14 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		return sendOnceAccounted, nil
 	}
 	defer m.react.lockKey(key)()
+	// The head the nudge is checked against is the one recorded with it: a
+	// push during the send must not be credited with an earlier nudge.
+	head := m.prHead(ctx, prURL)
+	// A conflict nudge built from an older read of the PR (the sweep's) must
+	// not replace the record of the head the PR is on now.
+	if key == mergeConflictKey(prURL) && head != "" && sig != mergeConflictSignature(domain.MergeConflicting, head) {
+		return sendOnceAccounted, nil
+	}
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {
 		return sendOnceAccounted, err
@@ -1273,6 +1304,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
+	m.recordSentLocked(key, head)
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
@@ -1321,7 +1353,53 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.attempts[k] = v
 		}
 	}
+	for k, v := range p.SentAt {
+		if cur, ok := m.react.sentAt[k]; !ok || v.After(cur) {
+			m.react.sentAt[k] = v
+		}
+	}
+	for k, v := range p.SentHead {
+		if _, ok := m.react.sentHead[k]; !ok {
+			m.react.sentHead[k] = v
+		}
+	}
+	for k, v := range p.FollowUps {
+		if cur, ok := m.react.followUps[k]; !ok || v.At.After(cur.At) {
+			m.react.followUps[k] = v
+		}
+	}
+	for k, v := range p.Resumes {
+		if _, ok := m.react.resumes[k]; !ok {
+			m.react.resumes[k] = v
+		}
+	}
+	for k, v := range p.Inherited {
+		if _, ok := m.react.inherited[k]; !ok {
+			m.react.inherited[k] = v
+		}
+	}
 	return nil
+}
+
+// recordSentLocked notes when key's nudge went out and on which head. Caller
+// holds m.react.mu.
+func (m *Manager) recordSentLocked(key, head string) {
+	m.react.sentAt[key] = m.clock().UTC()
+	if head != "" {
+		m.react.sentHead[key] = head
+	}
+}
+
+// prHead is the PR's stored head commit, or "" when it cannot be read.
+func (m *Manager) prHead(ctx context.Context, prURL string) string {
+	if prURL == "" {
+		return ""
+	}
+	pr, ok, err := m.store.GetPR(ctx, prURL)
+	if err != nil || !ok {
+		return ""
+	}
+	return pr.HeadSHA
 }
 
 // persistPRSignaturesLocked serialises every reaction-dedup entry whose key
@@ -1329,7 +1407,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}, Resumes: map[string]domain.FollowUp{}, Inherited: map[string]string{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1340,24 +1418,43 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 			payload.Attempts[k] = v
 		}
 	}
+	for k, v := range m.react.sentAt {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.SentAt[k] = v
+		}
+	}
+	for k, v := range m.react.sentHead {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.SentHead[k] = v
+		}
+	}
+	for k, v := range m.react.followUps {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.FollowUps[k] = v
+		}
+	}
+	for k, v := range m.react.resumes {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Resumes[k] = v
+		}
+	}
+	for k, v := range m.react.inherited {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Inherited[k] = v
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	return m.store.UpdatePRLastNudgeSignature(ctx, prURL, string(raw))
+	if err := m.store.UpdatePRLastNudgeSignature(ctx, prURL, string(raw)); err != nil {
+		m.react.unpersisted[prURL] = true
+		return err
+	}
+	delete(m.react.unpersisted, prURL)
+	return nil
 }
 
 // reactionKeyTargetsPR matches the "<type>:<url>[:<extra>]" reaction keys used
-// by ApplyPRObservation. Anchoring on the second colon-delimited segment keeps
-// PR-specific keys grouped with the row that survives a restart.
-func reactionKeyTargetsPR(key, prURL string) bool {
-	if prURL == "" {
-		return false
-	}
-	parts := strings.SplitN(key, ":", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	rest := parts[1]
-	return rest == prURL || strings.HasPrefix(rest, prURL+":")
-}
+// by ApplyPRObservation (see domain.NudgeKeyTargetsPR).
+func reactionKeyTargetsPR(key, prURL string) bool { return domain.NudgeKeyTargetsPR(key, prURL) }

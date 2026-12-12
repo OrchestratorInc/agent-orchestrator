@@ -105,6 +105,32 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	}
 }
 
+// nodeterm's reports from Oct 28 had no orchestrator to go to, and every
+// later report of every project waited behind them: immybot's orchestrator
+// saw none of 71 reports, questions among them, for half a day. A project with
+// no orchestrator waits, and the others' reports go out.
+func TestCoordinatorProjectWithoutOrchestratorDoesNotHoldUpOtherProjects(t *testing.T) {
+	now := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "immybot-434", ProjectID: "q", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	question := reportAt("q-1", "worker-q", now, now, "A or B?")
+	question.ProjectID, question.State = "q", domain.ReportNeedsInput
+	store.add(reportAt("p-1", "worker-p", now.Add(-24*time.Hour), now.Add(-24*time.Hour), "p finished"), question)
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatalf("RunDue: %v", err)
+	}
+	if len(delivery.submissions) != 1 || delivery.submissions[0].target != "immybot-434" {
+		t.Fatalf("submissions = %#v, want q's question delivered past p's orphaned reports", delivery.submissions)
+	}
+	for _, rec := range store.reports {
+		if rec.ID == "p-1" && rec.DeliveryState != domain.ReportPending {
+			t.Fatalf("p's report = %s, want it left pending", rec.DeliveryState)
+		}
+	}
+}
+
 func TestCoordinatorBusyOrchestratorDoesNotHoldUpOtherProjects(t *testing.T) {
 	// Project p's orchestrator composer holds the operator's unsent draft, so its
 	// earliest-due batch is refused. It must back off instead of staying first in
@@ -1328,5 +1354,49 @@ func TestCoordinatorKeepsAReportPendingWhenTheParentCannotTakeItAndNoOrchestrato
 	}
 	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now) {
 		t.Fatalf("report = %+v, want it pending until an orchestrator starts", rec)
+	}
+}
+
+// The orchestrator sees which questions ask it, and how to answer or hand one
+// on; a question for the user says so.
+func TestRenderTellsTheOrchestratorWhichQuestionsAskIt(t *testing.T) {
+	batch := PreparedBatch{Reports: []domain.ReportRecord{
+		{ID: "a", SessionID: "immybot-470", ProjectID: "immybot", State: domain.ReportNeedsInput, Note: "Wait for master's fix?", RepeatCount: 1, Audience: domain.ReportForOrchestrator, AudienceSessionID: "immybot-434"},
+		{ID: "b", SessionID: "immybot-268", ProjectID: "immybot", State: domain.ReportNeedsInput, Note: "Darren, A, B, or C?", RepeatCount: 1, Audience: domain.ReportForUser},
+	}}
+	got := batch.Render()
+	for _, want := range []string{"This asks you.", "ao send --session immybot-470", "ao session escalate immybot-470", "This asks the user"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("render = %q, want %q", got, want)
+		}
+	}
+}
+
+// ai-stack-3's chat had no running agent; its reports, days old, failed for
+// good on their first attempt. A sleeping orchestrator's reports stay pending
+// however old while the delivery wakes it, and go out once it is awake.
+func TestCoordinatorKeepsReportsForASleepingOrchestrator(t *testing.T) {
+	now := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "ai-stack-3", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+	old := now.Add(-26 * 24 * time.Hour)
+	store.add(reportAt("p-1", "worker-p", old, old, "finished the eval"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{
+		"ai-stack-3": fmt.Errorf("%w: send ai-stack-3: no live chat controller for session", ErrOrchestratorAsleep),
+	}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatalf("RunDue: %v", err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.Equal(now.Add(OrchestratorBusyRetry)) {
+		t.Fatalf("report = %s available %s, want pending, retried at %s", rec.DeliveryState, rec.AvailableAt, now.Add(OrchestratorBusyRetry))
+	}
+	now = now.Add(OrchestratorBusyRetry)
+	delete(delivery.submitErrFor, "ai-stack-3")
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatalf("RunDue once awake: %v", err)
+	}
+	if got := delivery.submitted(); len(got) != 1 || got[0].target != "ai-stack-3" || store.reports[0].DeliveryState != domain.ReportAcknowledged {
+		t.Fatalf("submissions = %#v, state = %s; want the report delivered once awake", got, store.reports[0].DeliveryState)
 	}
 }

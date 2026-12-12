@@ -55,7 +55,8 @@ export type DashboardPR = {
  * discarded it and re-derived its own grouping, which is how the two boards
  * came to disagree about the same session.
  */
-export const KANBAN_COLUMNS = ["building", "validating", "needs_review", "ready", "archive"] as const;
+// needs_review is only sent by daemons from before Ready to merge absorbed it.
+export const KANBAN_COLUMNS = ["building", "validating", "needs_attention", "needs_review", "ready", "finished", "archive"] as const;
 export type KanbanColumn = (typeof KANBAN_COLUMNS)[number];
 
 export function isKanbanColumn(value: string | null | undefined): value is KanbanColumn {
@@ -83,6 +84,12 @@ export type DashboardSession = {
 	 * wire so clients print it without a mapping table.
 	 */
 	displayStatus?: string | null;
+	/**
+	 * What happens next to the session's open PR work while its agent is not
+	 * working, and when ("Follow-up due 11:16", "Reminded 3 times, needs you").
+	 * Daemon-derived and renderable as-is.
+	 */
+	nextStep?: string | null;
 	attentionLevel?: AttentionLevel | string | null;
 	activity?: string | null;
 	// Which agent CLI drives this session (claude-code, codex, …). Parsed off the
@@ -302,6 +309,7 @@ type WireSession = {
 	status?: string | null;
 	kanbanColumn?: string | null;
 	displayStatus?: string | null;
+	nextStep?: string | null;
 	branch?: string;
 	createdAt?: string;
 	updatedAt?: string;
@@ -384,6 +392,7 @@ function mapSession(s: WireSession): DashboardSession {
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
 		displayStatus: s.displayStatus?.trim() || null,
+		nextStep: s.nextStep?.trim() || null,
 		activity: activityString(s.activity),
 		harness: s.harness ?? null,
 		reviewerHarness: s.reviewerHarness ?? null,

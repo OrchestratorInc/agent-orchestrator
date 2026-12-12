@@ -109,17 +109,48 @@ describe("session presentation", () => {
 	});
 
 	it.each([
-		["Draft", null],
 		["Waiting on base PR", null],
-		["Awaiting review", "review"],
+		["Needs approval", "review"],
+		["Review failed", "review"],
+		["Review cancelled", "review"],
+		// A worker phrase says nothing about the PR.
+		["Exited", null],
+		["Approved", "ready"],
+		["Mergeable", "ready"],
 		["Merge conflicts", "attention"],
-	] as const)("maps in-review sessions with %s to marker %s", (displayStatus, marker) => {
+	] as const)("maps ready-to-merge sessions with %s to marker %s", (displayStatus, marker) => {
 		expect(getSessionRowMarker(sessionWith({
 			status: "pr_open",
 			scmStatus: "pr_open",
-			kanbanColumn: "needs_review",
+			kanbanColumn: "ready",
 			displayStatus,
 		}))).toBe(marker);
+	});
+
+	it.each([
+		["needs_attention", "Exited", "attention"],
+		["finished", "Merged", "merged"],
+		// An older daemon's needs_review: a person-action status needs attention.
+		["needs_review", "Exited", "attention"],
+	] as const)("maps a %s session with a PR showing %s to marker %s", (kanbanColumn, displayStatus, marker) => {
+		expect(getSessionRowMarker(sessionWith({
+			status: "ci_failed",
+			scmStatus: "ci_failed",
+			kanbanColumn,
+			displayStatus,
+			prs: [openPr],
+		}))).toBe(marker);
+	});
+
+	it("keeps a stopped agent with no PR quiet in Needs attention unless it asked something", () => {
+		const stopped = (overrides: Partial<WorkspaceSession>) =>
+			getSessionRowMarker(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", ...overrides }));
+		expect(stopped({})).toBeNull();
+		expect(stopped({ displayStatus: "Exited" })).toBeNull();
+		// Merged PRs are history: a session prompted again after they landed
+		// and then stopped is as quiet as one with no PR.
+		expect(stopped({ prs: [{ ...openPr, state: "merged" }] })).toBeNull();
+		expect(stopped({ displayStatus: "Needs input", activity: { state: "waiting_input", lastActivityAt: "" } })).toBe("input");
 	});
 
 	it.each([
@@ -230,18 +261,29 @@ describe("session presentation", () => {
 	it.each([
 		["building", "bg-status-working"],
 		["validating", "bg-status-validating"],
-		["needs_review", "bg-status-in-review"],
+		["needs_attention", "bg-status-needs-you"],
 		["ready", "bg-status-ready"],
+		["finished", "bg-status-merged"],
 		["archive", "bg-status-terminated"],
 	] as const)("paints a session in the %s lane with the card's lane tone", (kanbanColumn, dotClassName) => {
-		expect(getSessionStatusDotView(sessionWith({ status: "working", kanbanColumn }))).toMatchObject({
+		expect(getSessionStatusDotView(sessionWith({ status: "working", kanbanColumn, prs: [openPr] }))).toMatchObject({
 			className: dotClassName,
 		});
 	});
 
+	it("keeps the dot quiet for a stopped agent with no PR in Needs attention", () => {
+		expect(getSessionStatusDotView(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle" }))).toEqual({
+			className: "bg-passive",
+			breathe: false,
+		});
+			expect(getSessionStatusDotView(sessionWith({
+			status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", prs: [{ ...openPr, state: "merged" }],
+		}))).toEqual({ className: "bg-passive", breathe: false });
+	});
+
 	it("lets a session that needs the user override its lane tone", () => {
 		const needsYou = (overrides: Partial<WorkspaceSession>) =>
-			getSessionStatusDotView(sessionWith({ kanbanColumn: "needs_review", scmStatus: "pr_open", ...overrides }));
+			getSessionStatusDotView(sessionWith({ kanbanColumn: "ready", scmStatus: "pr_open", ...overrides }));
 
 		expect(needsYou({ status: "needs_input" }).className).toBe("bg-status-needs-you");
 		expect(needsYou({ status: "working", activity: { state: "waiting_input", lastActivityAt: "" } }).className).toBe(
@@ -254,7 +296,7 @@ describe("session presentation", () => {
 			expect(needsYou({ status: "working", displayStatus }).className).toBe("bg-status-needs-you");
 		}
 		// A calm display phrase keeps the lane tone.
-		expect(needsYou({ status: "working", displayStatus: "Awaiting review" }).className).toBe("bg-status-in-review");
+		expect(needsYou({ status: "working", displayStatus: "Needs approval" }).className).toBe("bg-status-ready");
 	});
 
 	it("prefers SCM state over runtime status for the dot tone", () => {
@@ -275,7 +317,7 @@ describe("session presentation", () => {
 		expect(flagged({ status: "needs_input" })).toBe(true);
 		expect(flagged({ status: "working", activity: { state: "waiting_input", lastActivityAt: "" } })).toBe(true);
 		expect(flagged({ status: "working", activity: { state: "blocked", lastActivityAt: "" } })).toBe(true);
-		expect(flagged({ status: "working", kanbanColumn: "needs_review", scmStatus: "pr_open", displayStatus: "Blocked" })).toBe(true);
+		expect(flagged({ status: "working", kanbanColumn: "ready", scmStatus: "pr_open", displayStatus: "Blocked" })).toBe(true);
 		// Needs attention, but not waiting on input: keeps the orange-red dot.
 		expect(flagged({ status: "ci_failed", displayStatus: "CI failing" })).toBeUndefined();
 		expect(flagged({ status: "working" })).toBeUndefined();

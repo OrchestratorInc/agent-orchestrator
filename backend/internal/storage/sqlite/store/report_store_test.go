@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -488,5 +489,227 @@ func TestReportStoreClaimsEachTargetSessionsReportsSeparately(t *testing.T) {
 	orchestrator, err := s.ClaimPendingReportBatch(ctx, domain.ReportLane{ProjectID: "ao"}, "token-orch", now)
 	if err != nil || len(orchestrator) != 1 || orchestrator[0].ID != "to-orchestrator" {
 		t.Fatalf("orchestrator claim = %+v, err = %v", orchestrator, err)
+	}
+}
+
+// The board reads each session's newest claim and newest question: a later
+// message-only report hides neither, and a session that never reported is
+// absent.
+func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, rec := range []domain.ReportRecord{
+		{State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: now.Add(-4 * time.Hour)},
+		{State: domain.ReportCheckpoint, Note: "half way", CreatedAt: now.Add(-3 * time.Hour)},
+		{State: domain.ReportDone, Note: "shipped it", CreatedAt: now.Add(-2 * time.Hour), SettlementDeadline: now},
+		{Message: "fyi", CreatedAt: now.Add(-time.Hour)},
+	} {
+		rec.ID = fmt.Sprintf("rpt_claim_%d", i)
+		rec.SessionID, rec.ProjectID = sess.ID, sess.ProjectID
+		rec.DeliveryState, rec.AvailableAt, rec.RepeatCount = domain.ReportPending, now, 1
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID, quiet.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim := got[sess.ID].Latest; claim.State != domain.ReportDone || claim.Note != "shipped it" || !claim.CreatedAt.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("latest claim = %+v, want the done report", claim)
+	}
+	if hold := got[sess.ID].Hold; hold.State != domain.ReportNeedsInput || hold.Note != "A or B?" {
+		t.Fatalf("hold = %+v, want the question", hold)
+	}
+	if _, ok := got[quiet.ID]; ok || len(got) != 1 {
+		t.Fatalf("claims = %+v, want only the reporting session", got)
+	}
+}
+
+// A question is answered once a person or another session messages the
+// session after it. AO's own nudges and follow-ups (automation with no sender
+// session) do not answer it, nor does the session's own message.
+func TestReportStoreMarksAQuestionAnsweredByAPersonOrAnotherSession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	record := sampleRecord("ao")
+	record.Mode = domain.SessionModeChat
+	record.Metadata.ControllerGeneration = "gen-1"
+	sess, err := s.CreateSession(ctx, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := time.Now().UTC().Truncate(time.Second).Add(-4 * time.Hour)
+	conv, err := s.CreateConversation(ctx, "conversation-ask", domain.ConversationScopeSession, sess.ProjectID, sess.ID, asked.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(id, note string, at time.Time) {
+		t.Helper()
+		rec := domain.ReportRecord{ID: id, SessionID: sess.ID, ProjectID: sess.ProjectID, State: domain.ReportNeedsInput, Note: note,
+			CreatedAt: at, DeliveryState: domain.ReportPending, AvailableAt: at, RepeatCount: 1}
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := 0
+	send := func(msg domain.ConversationMessage, at time.Time) {
+		t.Helper()
+		sent++
+		msg.ID, msg.Text = fmt.Sprintf("msg-%d", sent), "a message"
+		if created, err := s.AppendUserMessage(ctx, conv.ID, sess.ID, "gen-1", msg, fmt.Sprintf("turn-%d", sent), at); err != nil || !created {
+			t.Fatalf("append message: created=%v err=%v", created, err)
+		}
+	}
+	answered := func(step string, want bool) {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[sess.ID].Answered != want {
+			t.Fatalf("%s: answered = %v, want %v (claims %+v)", step, got[sess.ID].Answered, want, got[sess.ID])
+		}
+	}
+	send(domain.ConversationMessage{Origin: domain.MessageOriginHuman}, asked.Add(-time.Hour))
+	report("rpt_ask_1", "A or B?", asked)
+	answered("a person's message before the question", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation}, asked.Add(time.Minute))
+	answered("AO's nudge", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: string(sess.ID)}, asked.Add(2*time.Minute))
+	answered("the session's own message", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-orchestrator"}, asked.Add(3*time.Minute))
+	answered("its orchestrator's message", true)
+
+	report("rpt_ask_2", "C or D?", asked.Add(time.Hour))
+	answered("a new question", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginHuman}, asked.Add(2*time.Hour))
+	answered("a person's message", true)
+
+	// Its orchestrator's message was queued while the agent was busy, and the
+	// agent asked before it was delivered: the message answers it once it
+	// reaches the agent.
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-orchestrator"}, asked.Add(3*time.Hour-time.Minute))
+	report("rpt_ask_3", "E or F?", asked.Add(3*time.Hour))
+	answered("a message still queued from before the question", false)
+	if err := s.SettleTurnByID(ctx, fmt.Sprintf("turn-%d", sent), domain.TurnStateCompleted, "", asked.Add(3*time.Hour+time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	answered("the queued message delivered after the question", true)
+}
+
+// immybot-268 asked Darren to choose A, B or C. Two weeks later its
+// coordinator, restarting, nudged all 51 agents in the same minute; that
+// broadcast answered nothing, so the question stays open. A message the
+// coordinator then sends 268 alone answers it.
+func TestReportStoreLeavesAQuestionABroadcastDidNotAnswer(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	asked := time.Now().UTC().Truncate(time.Second).Add(-4 * time.Hour)
+	chat := func(i int) (domain.SessionID, string) {
+		t.Helper()
+		record := sampleRecord("ao")
+		record.Mode = domain.SessionModeChat
+		record.Metadata.ControllerGeneration = "gen-1"
+		sess, err := s.CreateSession(ctx, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv, err := s.CreateConversation(ctx, fmt.Sprintf("conversation-%d", i), domain.ConversationScopeSession, sess.ProjectID, sess.ID, asked.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID, conv.ID
+	}
+	asking, askingConv := chat(0)
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_268", SessionID: asking, ProjectID: "ao", State: domain.ReportNeedsInput,
+		Note: "Darren, use A, B, or C for this folder?", CreatedAt: asked, DeliveryState: domain.ReportPending, AvailableAt: asked, RepeatCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	send := func(conv string, id domain.SessionID, at time.Time) {
+		t.Helper()
+		sent++
+		msg := domain.ConversationMessage{ID: fmt.Sprintf("msg-%d", sent), Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-coordinator", Text: "a message"}
+		if created, err := s.AppendUserMessage(ctx, conv, id, "gen-1", msg, fmt.Sprintf("turn-%d", sent), at); err != nil || !created {
+			t.Fatalf("append message: created=%v err=%v", created, err)
+		}
+	}
+	answered := func(step string, want bool) {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{asking})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[asking].Answered != want {
+			t.Fatalf("%s: answered = %v, want %v", step, got[asking].Answered, want)
+		}
+	}
+	nudged := asked.Add(time.Hour)
+	send(askingConv, asking, nudged)
+	for i := 1; i <= 5; i++ {
+		id, conv := chat(i)
+		send(conv, id, nudged.Add(time.Duration(i)*7*time.Second))
+	}
+	answered("the coordinator's broadcast to six sessions", false)
+	send(askingConv, asking, nudged.Add(time.Hour))
+	answered("the coordinator's message to it alone", true)
+}
+
+// A question for the orchestrator keeps who it asked, and escalating it hands
+// it to the user once; a session that never asked has nothing to escalate.
+func TestReportStoreEscalatesAQuestionForTheOrchestrator(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_q", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportNeedsInput, Note: "A or B?",
+		CreatedAt: asked, DeliveryState: domain.ReportPending, AvailableAt: asked, RepeatCount: 1,
+		Audience: domain.ReportForOrchestrator, AudienceSessionID: "ao-orch"}); err != nil {
+		t.Fatal(err)
+	}
+	hold := func() domain.ReportRecord {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[sess.ID].Hold
+	}
+	if h := hold(); h.Audience != domain.ReportForOrchestrator || h.AudienceSessionID != "ao-orch" || !h.EscalatedAt.IsZero() {
+		t.Fatalf("hold = %+v, want a question for ao-orch, not escalated", h)
+	}
+	escalated := asked.Add(5 * time.Minute)
+	if ok, err := s.EscalateQuestion(ctx, sess.ID, escalated); err != nil || !ok {
+		t.Fatalf("escalate = %v, %v", ok, err)
+	}
+	if ok, err := s.EscalateQuestion(ctx, sess.ID, escalated.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("escalate again = %v, %v", ok, err)
+	}
+	if h := hold(); !h.EscalatedAt.Equal(escalated) {
+		t.Fatalf("escalated at %v, want the first escalation %v", h.EscalatedAt, escalated)
+	}
+	if ok, err := s.EscalateQuestion(ctx, quiet.ID, escalated); err != nil || ok {
+		t.Fatalf("escalate a session that never asked = %v, %v; want false", ok, err)
 	}
 }

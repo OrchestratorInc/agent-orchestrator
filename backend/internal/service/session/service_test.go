@@ -87,6 +87,7 @@ type fakeStore struct {
 	commentsErr         error
 	reviewRuns          map[domain.SessionID][]domain.CurrentHeadReviewRun
 	interrupted         map[domain.SessionID]bool
+	claims              map[domain.SessionID]domain.ReportClaims
 	listPRFactsCalls    int
 	listReviewRunsCalls int
 	num                 int
@@ -232,8 +233,8 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	}
 	want := map[domain.SessionID]domain.DisplayStatus{"mer-1": "Interrupted", "mer-2": "Idle"}
 	for _, sess := range list {
-		if sess.KanbanColumn != "building" || sess.DisplayStatus != want[sess.ID] {
-			t.Fatalf("list %s = %q/%q, want building/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
+		if sess.KanbanColumn != "needs_attention" || sess.DisplayStatus != want[sess.ID] {
+			t.Fatalf("list %s = %q/%q, want needs_attention/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
 		}
 	}
 	sess, err := svc.Get(context.Background(), "mer-1")
@@ -757,6 +758,16 @@ func (f *fakeStore) ListInterruptedSessions(_ context.Context, ids []domain.Sess
 	for _, id := range ids {
 		if f.interrupted[id] {
 			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ListReportClaims(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := make(map[domain.SessionID]domain.ReportClaims, len(ids))
+	for _, id := range ids {
+		if claim, ok := f.claims[id]; ok {
+			out[id] = claim
 		}
 	}
 	return out, nil
@@ -6164,7 +6175,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6222,15 +6233,15 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, nil, domain.SessionCleanupRecord{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.KanbanColumn != "needs_review" {
-		t.Fatalf("column = %q, want needs_review", sess.KanbanColumn)
+	if sess.KanbanColumn != "ready" {
+		t.Fatalf("column = %q, want ready", sess.KanbanColumn)
 	}
-	if sess.DisplayStatus != "Awaiting review" {
-		t.Fatalf("displayStatus = %q, want Awaiting review", sess.DisplayStatus)
+	if sess.DisplayStatus != "Needs approval" {
+		t.Fatalf("displayStatus = %q, want Needs approval", sess.DisplayStatus)
 	}
 }
 

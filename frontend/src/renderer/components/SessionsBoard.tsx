@@ -208,9 +208,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const [shareTarget, setShareTarget] = useState<WorkspaceSession | null>(null);
 	const [shareOpen, setShareOpen] = useState(false);
 	const shareTargetWorkspace = shareTarget ? workspaces.find((candidate) => candidate.id === shareTarget.workspaceId) : undefined;
+	// A silent agent is not working: it waits with the stopped ones for a
+	// person. The daemon's column already says so; this only places a silent
+	// session an older daemon sent without one.
 	const boardSessions = activeSessions.map((session) =>
-		session.status === "no_signal" || session.displayStatus === "No signal"
-			? { ...session, kanbanColumn: "building" as const }
+		!session.kanbanColumn && (session.status === "no_signal" || session.displayStatus === "No signal")
+			? { ...session, kanbanColumn: "needs_attention" as const }
 			: session,
 	);
 	// Search narrows the cards already loaded for this board; lanes and their
@@ -296,6 +299,16 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
 	}, [navigate, hostId]);
+	// A card's next step can name the session that owns a PR it waits on; open
+	// it like any card, when it is one of these workspaces' sessions.
+	const sessionsById = useMemo(
+		() => new Map(workspaces.flatMap((workspace) => workspace.sessions).map((session) => [session.id, session])),
+		[workspaces],
+	);
+	const openSessionFor = useCallback((sessionId: string) => {
+		const target = sessionsById.get(sessionId);
+		return target ? () => openSession(target) : undefined;
+	}, [sessionsById, openSession]);
 	const openSessionArtifact = useCallback((session: WorkspaceSession, path: string) => {
 		useUiStore.getState().requestWorkspaceFileOpen(session.id, path, hostId, "artifact");
 		openSession(session);
@@ -454,6 +467,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 								memory={memoryBySession?.get(session.id)}
 								memoryTone={chipToneOf(session)}
 								onOpen={() => openSession(session)}
+								openSessionFor={openSessionFor}
 								onOpenArtifact={(path) => openSessionArtifact(session, path)}
 								onOpenArtifacts={() => openSessionArtifacts(session)}
 								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}

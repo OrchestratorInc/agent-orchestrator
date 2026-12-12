@@ -38,8 +38,12 @@ export type SessionActivity = {
 export const KANBAN_COLUMNS = [
 	"building",
 	"validating",
+	"needs_attention",
+	// Sent only by daemons from before the Ready to merge lane absorbed it;
+	// toKanbanColumn moves it onto a current lane.
 	"needs_review",
 	"ready",
+	"finished",
 	"archive",
 ] as const;
 
@@ -68,6 +72,7 @@ export const DISPLAY_STATUSES = [
 	"Reviewing",
 	"Retrying review",
 	"Draft",
+	"Waiting on CI",
 	"Awaiting review",
 	"Review failed",
 	"Review cancelled",
@@ -76,9 +81,12 @@ export const DISPLAY_STATUSES = [
 	"Commented",
 	"Changes requested",
 	"Waiting on base PR",
+	"Waiting on orchestrator",
+	"Needs approval",
 	"Mergeable",
 	"Approved",
 	"Merged",
+	"Done",
 	"Closed without merge",
 	"Terminated",
 ] as const;

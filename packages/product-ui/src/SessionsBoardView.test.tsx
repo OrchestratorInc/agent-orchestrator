@@ -74,6 +74,22 @@ describe("SessionsBoardView", () => {
 				status: "mergeable",
 				title: "ready task",
 			},
+			{
+				...baseSession,
+				id: "attention",
+				kanbanColumn: "needs_attention",
+				status: "ci_failed",
+				displayStatus: "CI failing",
+				title: "attention task",
+			},
+			{
+				...baseSession,
+				id: "finished",
+				kanbanColumn: "finished",
+				status: "merged",
+				displayStatus: "Merged",
+				title: "finished task",
+			},
 		];
 		render(
 			<SessionsBoardGridView
@@ -84,13 +100,13 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		const buildingLane = screen.getByRole("region", { name: "Building sessions" });
+		const buildingLane = screen.getByRole("region", { name: "Working sessions" });
 		const buildingHeader = buildingLane.firstElementChild as HTMLElement;
 		expect(buildingHeader).not.toHaveAttribute("style");
 		const swatch = within(buildingLane).getByTestId("board-column-swatch");
 		expect(swatch).toHaveClass("size-[var(--size-swatch)]", "rounded-full");
 		expect(swatch.style.boxShadow).toBe("");
-		const title = within(buildingLane).getByText("Building");
+		const title = within(buildingLane).getByText("Working");
 		expect(title).toHaveClass("text-xs", "font-medium");
 		expect(title).not.toHaveClass("font-mono", "uppercase", "tracking-wide-sm");
 		const count = within(buildingLane).getByText("2");
@@ -103,11 +119,24 @@ describe("SessionsBoardView", () => {
 		).toEqual(["later task", "portable task"]);
 		expect(buildingLane.querySelectorAll(".overflow-y-auto")).toHaveLength(1);
 
-		expect(within(screen.getByRole("region", { name: "Ready sessions" })).getByTestId("card-ready")).toBeInTheDocument();
-		// Empty lanes still render, so the four-column grid never collapses.
+		expect(within(screen.getByRole("region", { name: "Ready to merge sessions" })).getByTestId("card-ready")).toBeInTheDocument();
+		expect(within(screen.getByRole("region", { name: "Needs attention sessions" })).getByTestId("card-attention")).toBeInTheDocument();
+		// Nothing automated picks up a card in Needs attention, and only that lane
+		// says so, once, under its header.
+		expect(within(screen.getByRole("region", { name: "Needs attention sessions" })).getByTestId("board-column-hint")).toHaveTextContent(
+			"Nothing here is picked up automatically. Each card says what it needs from you.",
+		);
+		expect(screen.getAllByTestId("board-column-hint")).toHaveLength(1);
+		expect(within(screen.getByRole("region", { name: "Finished sessions" })).getByTestId("card-finished")).toBeInTheDocument();
+		// Empty lanes still render, so the five-column grid never collapses.
 		expect(screen.getByRole("region", { name: "Validating sessions" })).toBeInTheDocument();
-		expect(screen.getByRole("region", { name: "In review sessions" })).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "In review sessions" })).not.toBeInTheDocument();
 		expect(screen.getByTestId("board-horizontal-scroll")).toHaveClass("board-horizontal-scrollbar");
+		// Every lane sits in one row, however many there are: a fixed column
+		// count wrapped the fifth lane onto a second row and halved every lane.
+		const grid = screen.getByRole("region", { name: "Working sessions" }).parentElement!;
+		expect(grid).toHaveClass("grid-flow-col", "auto-cols-fr");
+		expect(grid.className).not.toMatch(/\bgrid-cols-\d/);
 	});
 
 	it("pins attention-required sessions first inside every lane without changing lanes", () => {
@@ -160,7 +189,7 @@ describe("SessionsBoardView", () => {
 					{
 						...baseSession,
 						id: "newer-neutral",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "validating",
 						status: "idle",
 						title: "newer neutral",
 						updatedAt: "2026-08-09T12:00:00Z",
@@ -169,7 +198,7 @@ describe("SessionsBoardView", () => {
 						...baseSession,
 						id: "older-attention",
 						displayStatus: "Changes requested",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "validating",
 						status: "idle",
 						title: "older attention",
 						updatedAt: "2026-08-08T09:00:00Z",
@@ -178,7 +207,7 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		const lane = screen.getByRole("region", { name: "In review sessions" });
+		const lane = screen.getByRole("region", { name: "Validating sessions" });
 		expect(
 			within(lane)
 				.getAllByTestId(/^card-/)
@@ -780,8 +809,8 @@ describe("SessionsBoardView", () => {
 		};
 		const session: BoardSessionPresentation = {
 			...baseSession,
-			displayStatus: "Awaiting review",
-			kanbanColumn: "needs_review",
+			displayStatus: "Needs approval",
+			kanbanColumn: "ready",
 			prMix: { lead: "2 awaiting review", detail: "1 waiting on #8277" },
 			status: "review_pending",
 		};
@@ -794,7 +823,40 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 		expect(screen.getByTestId("session-status")).toHaveTextContent("2 awaiting review · 1 waiting on #8277");
-		expect(screen.queryByText("Awaiting review")).not.toBeInTheDocument();
+		expect(screen.queryByText("Needs approval")).not.toBeInTheDocument();
+
+		// What happens next gets its own muted line under the status, so a loop
+		// that will pick the work up reads differently from a stall, and a narrow
+		// lane cannot cut it off.
+		rerender(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{ ...baseSession, displayStatus: "Merge conflicts", kanbanColumn: "validating", nextStep: "Follow-up due 11:16 (reminded 1 of 3)", status: "idle" }}
+			/>,
+		);
+		expect(screen.getByTestId("session-status")).toHaveTextContent(/^Merge conflicts$/);
+		expect(screen.getByTestId("session-next-step")).toHaveTextContent("Follow-up due 11:16 (reminded 1 of 3)");
+
+		// A PR another waits on is named by number, and the number opens it.
+		rerender(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{
+					...baseSession,
+					displayStatus: "Draft",
+					kanbanColumn: "needs_attention",
+					nextStep: "Waiting on #11855 (immybot-459), which needs your approval",
+					nextStepLinks: [{ text: "#11855", url: "https://github.com/immense/immybot/pull/11855" }],
+					status: "idle",
+				}}
+			/>,
+		);
+		expect(screen.getByTestId("session-next-step")).toHaveTextContent("Waiting on #11855 (immybot-459), which needs your approval");
+		expect(within(screen.getByTestId("session-next-step")).getByRole("link", { name: "#11855" })).toHaveAttribute("href", "https://github.com/immense/immybot/pull/11855");
 
 		// The daemon's phrase decides the tone even where the older derived status still reads mergeable.
 		rerender(
@@ -802,7 +864,7 @@ describe("SessionsBoardView", () => {
 				externalLink={ExternalLink}
 				labels={labels}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, displayStatus: "Waiting on base PR", kanbanColumn: "needs_review", status: "mergeable" }}
+				session={{ ...baseSession, displayStatus: "Waiting on base PR", kanbanColumn: "ready", status: "mergeable" }}
 			/>,
 		);
 		expect(screen.getByTestId("session-status")).toHaveTextContent("Waiting on base PR");
@@ -901,7 +963,8 @@ describe("SessionsBoardView", () => {
 		expect(status?.querySelector(".rounded-full")).toBeNull();
 	});
 
-	it("paints a merged PR purple inside the Ready lane", () => {
+	// An older daemon leaves a merged PR in "ready"; it shows in Finished, purple.
+	it("paints an older daemon's merged Ready card purple, in Finished", () => {
 		const { container } = render(
 			<SessionCardView
 				externalLink={ExternalLink}
@@ -924,7 +987,7 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		const status = container.querySelector('[data-kanban-column="ready"]');
+		const status = container.querySelector('[data-kanban-column="finished"]');
 		expect(status).toHaveClass("text-status-merged");
 		expect(status).not.toHaveClass("text-status-ready");
 	});
@@ -1058,5 +1121,65 @@ describe("limitBoardPullRequests", () => {
 		const result = limitBoardPullRequests(prs);
 		expect(result.hiddenCount).toBe(2);
 		expect(result.visible.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 12]);
+	});
+});
+
+// immybot-485 waits on #11991, which immybot-497 owns: the card links the PR
+// (opened outside the app) and the session (opened in it), on the full card
+// and the compact one, and neither click opens the card itself.
+describe("SessionCardView next-step links", () => {
+	const labels = { formatTime: () => "now", intakeIssue: (id: string) => id, pr: progressLabels, updatedAt: (at: string) => at };
+	const waiting: BoardSessionPresentation = {
+		...baseSession,
+		displayStatus: "Waiting on base PR",
+		kanbanColumn: "ready",
+		nextStep: "Waiting on #11991 (immybot-497) to land",
+		nextStepLinks: [
+			{ text: "#11991", url: "https://github.com/immense/immybot/pull/11991" },
+			{ text: "immybot-497", session: "immybot-497" },
+		],
+		prMix: { detail: "1 waiting on #11991" },
+		status: "idle",
+	};
+
+	it.each([false, true])("links the base PR and its session (compact: %s)", (compact) => {
+		const onOpen = vi.fn();
+		const openOwner = vi.fn();
+		const openSessionFor = vi.fn((id: string) => (id === "immybot-497" ? openOwner : undefined));
+		render(
+			<SessionCardView
+				compact={compact}
+				externalLink={ExternalLink}
+				labels={labels}
+				onOpen={onOpen}
+				openSessionFor={openSessionFor}
+				renderAvatar={() => null}
+				session={waiting}
+			/>,
+		);
+		const card = screen.getByTestId("board-session-card");
+		for (const link of within(card).getAllByRole("link", { name: "#11991" })) {
+			expect(link).toHaveAttribute("href", "https://github.com/immense/immybot/pull/11991");
+			fireEvent.click(link);
+		}
+		fireEvent.click(within(card).getByRole("button", { name: "immybot-497" }));
+		expect(openOwner).toHaveBeenCalledTimes(1);
+		expect(onOpen).not.toHaveBeenCalled();
+	});
+
+	it("leaves a session it cannot open, and a longer number, as text", () => {
+		render(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				openSessionFor={() => undefined}
+				renderAvatar={() => null}
+				session={{ ...waiting, nextStep: "Follow-up due now · blocks #11991", nextStepLinks: [{ text: "#1199", url: "https://example.com/1199" }, { text: "immybot-497", session: "immybot-497" }] }}
+			/>,
+		);
+		const step = screen.getByTestId("session-next-step");
+		expect(step).toHaveTextContent("Follow-up due now · blocks #11991");
+		expect(within(step).queryByRole("link")).toBeNull();
+		expect(within(step).queryByRole("button")).toBeNull();
 	});
 });
