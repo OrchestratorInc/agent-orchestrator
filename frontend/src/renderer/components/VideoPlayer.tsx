@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
+import { Check, LoaderCircle, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { cn } from "../lib/utils";
+import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { Button } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+import { VideoSeekBar } from "./VideoSeekBar";
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const SKIP_SECONDS = 5;
@@ -25,22 +27,53 @@ export function formatMediaTime(seconds: number): string {
 	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
-/** Where `amount` sits on a 0–`max` track, as a CSS percentage. */
-function trackPercent(amount: number, max: number): string {
-	return `${max > 0 ? Math.min(Math.max(amount / max, 0), 1) * 100 : 0}%`;
+/**
+ * The player keys both players share, beyond play, mute and full screen:
+ * ←/→ skip 5 s, `,`/`.` step one frame back or on (pausing first), Home and
+ * End go to either end, and 0–9 jump to that tenth of the video. Returns
+ * whether the key was one of them.
+ */
+export function handleSeekKey(key: string, video: HTMLVideoElement, duration: number, seek: (to: number) => void): boolean {
+	const at = seekTarget(video);
+	if (key === "arrowleft") seek(at - SKIP_SECONDS);
+	else if (key === "arrowright") seek(at + SKIP_SECONDS);
+	else if (key === "," || key === ".") {
+		if (!video.paused) video.pause();
+		seek(at + (key === "," ? -FRAME_STEP_SECONDS : FRAME_STEP_SECONDS));
+	} else if (key === "home") seek(0);
+	else if (key === "end" && duration > 0) seek(duration);
+	else if (/^[0-9]$/.test(key) && duration > 0) seek((Number(key) / 10) * duration);
+	else return false;
+	return true;
 }
 
-/** How far the file has loaded past the playhead, in seconds. */
-function bufferedEnd(video: HTMLVideoElement): number {
-	const ranges = video.buffered;
-	for (let index = 0; index < ranges.length; index++) {
-		if (ranges.start(index) <= video.currentTime && video.currentTime <= ranges.end(index)) return ranges.end(index);
-	}
-	return 0;
+/**
+ * Drawn over the middle of the frame: a play mark while the video is paused,
+ * and a spinner while it loads or playback waits for data. It is the same box
+ * as the buttons drawn on a chat photo or video (Button's `media` variant at
+ * `icon-sm`), and it appears and goes at once.
+ * A click goes through to the video, which plays or pauses. The play mark is
+ * decorative; the spinner is announced with `loadingLabel`.
+ */
+export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLabel: string; paused: boolean; waiting: boolean }) {
+	if (!waiting && !paused) return null;
+	return (
+		<div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+			<div
+				aria-hidden={waiting ? undefined : true}
+				aria-label={waiting ? loadingLabel : undefined}
+				className="flex size-control-md items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
+				data-video-status={waiting ? "waiting" : "paused"}
+				role={waiting ? "status" : undefined}
+			>
+				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-sm" />}
+			</div>
+		</div>
+	);
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, controlsClassName, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -55,15 +88,25 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	onError?: () => void;
 	className?: string;
 	videoClassName?: string;
+	/** Extra classes for the seek bar and buttons under the video, such as an inset when the video runs edge to edge. */
+	controlsClassName?: string;
+	/**
+	 * "auto" for a file on this machine or the daemon, which loads fast and then
+	 * plays and seeks without waiting; chat threads with several videos keep
+	 * "metadata" so only the one played loads.
+	 */
+	preload?: "auto" | "metadata";
 }) {
 	const { t } = useTranslation();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const seekTrackRef = useRef<HTMLDivElement>(null);
 	const [playing, setPlaying] = useState(false);
+	const [started, setStarted] = useState(false);
+	const [waiting, setWaiting] = useState(false);
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
-	const [buffered, setBuffered] = useState(0);
+	const [buffered, setBuffered] = useState<readonly BufferedRange[]>([]);
 	const [muted, setMuted] = useState(false);
 	const [volume, setVolume] = useState(DEFAULT_VOLUME);
 	const [loop, setLoop] = useState(false);
@@ -79,11 +122,19 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	if (shownSrc !== src) {
 		setShownSrc(src);
 		setPlaying(false);
+		setStarted(false);
+		setWaiting(false);
 		setTime(0);
 		setDuration(0);
-		setBuffered(0);
+		setBuffered([]);
 	}
 	const seekable = Number.isFinite(duration) && duration > 0;
+	// Whether an event comes from the element showing the current file version.
+	// Compared by its source, not videoRef: a hidden <Activity> detaches refs, and
+	// the pause that hiding makes must still reach the controls.
+	const srcRef = useRef(src);
+	srcRef.current = src;
+	const isCurrent = (element: HTMLVideoElement) => element.getAttribute("src") === srcRef.current;
 	// Menus and tooltips portal to <body>, which a fullscreen element hides.
 	const portal = fullscreen ? rootRef.current : undefined;
 
@@ -95,25 +146,34 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		video.playbackRate = speed;
 	}, [speed, src]);
 
-	// Hidden panes, and the main view behind global Settings or the maximized
-	// Browser, stay mounted, so only a visible player may play: pause when it is
-	// hidden, and give a video that has never played its autoplay the first time
-	// it is shown. One the person paused stays paused.
+	// Hidden panes, the main view behind global Settings or the maximized
+	// Browser, and a whole session kept in a hidden <Activity> while another is
+	// shown all stay mounted, so only a visible player may play. Hiding pauses it
+	// (the cleanup below, which a hidden <Activity> runs too); showing gives a
+	// video that has never played its autoplay, and repaints a paused one's
+	// frame. One the person paused stays paused.
 	const mainViewVisible = useMainViewVisible();
 	const visible = active && mainViewVisible;
 	const wasVisible = useRef(visible);
-	// Read through a ref so this effect runs only when visibility changes.
+	// A pause the player made because it was hidden, not the person's.
+	const hidePause = useRef(false);
+	// Read through a ref so this effect runs only when visibility or the file changes.
 	const autoplayRef = useRef(autoplay);
 	autoplayRef.current = autoplay;
 	useEffect(() => {
 		const shown = visible && !wasVisible.current;
 		wasVisible.current = visible;
 		const video = videoRef.current;
-		if (!video) return;
-		if (!visible) {
-			if (!video.paused) video.pause();
-		} else if (shown && autoplayRef.current && video.paused && (video.played?.length ?? 0) === 0) void Promise.resolve(video.play()).catch(() => {});
-	}, [visible]);
+		if (!video || !visible) return;
+		if (shown && autoplayRef.current && video.paused && (video.played?.length ?? 0) === 0) void Promise.resolve(video.play()).catch(() => {});
+		else repaintPausedFrame(video);
+		return () => {
+			if (video.paused) return;
+			// A replaced file version's element is already gone; its pause is not this player's.
+			if (videoRef.current === video || videoRef.current === null) hidePause.current = true;
+			video.pause();
+		};
+	}, [visible, src]);
 
 	useEffect(() => {
 		const video = videoRef.current;
@@ -121,6 +181,14 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		video.volume = volume;
 		video.muted = muted;
 	}, [muted, volume, src]);
+
+	// Each file version's element stops downloading once it leaves the page.
+	useEffect(() => {
+		const video = videoRef.current;
+		return () => {
+			if (video) releaseDetachedVideo(video);
+		};
+	}, [src]);
 
 	// timeupdate fires a few times a second, which is enough for the time label
 	// but makes the scrubber step. While playing, follow the frame clock and move
@@ -132,7 +200,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const tick = () => {
 			const video = videoRef.current;
 			const track = seekTrackRef.current;
-			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(video.currentTime, video.duration));
+			// A seek queued behind one still decoding keeps the fill where it's going.
+			if (video && track && Number.isFinite(video.duration)) track.style.setProperty("--slider-value", trackPercent(seekTarget(video), video.duration));
 			frame = requestAnimationFrame(tick);
 		};
 		frame = requestAnimationFrame(tick);
@@ -157,14 +226,15 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const video = videoRef.current;
 		if (!video || !Number.isFinite(video.duration)) return;
 		const next = Math.min(Math.max(to, 0), video.duration);
-		video.currentTime = next;
+		seekVideo(video, next);
 		setTime(next);
+		seekTrackRef.current?.style.setProperty("--slider-value", trackPercent(next, video.duration));
 	}, []);
 
-	const skip = useCallback((by: number) => {
-		const video = videoRef.current;
-		if (video) seek(video.currentTime + by);
-	}, [seek]);
+	const syncBuffered = (video: HTMLVideoElement) => {
+		const next = bufferedRanges(video);
+		setBuffered((known) => (sameRanges(known, next) ? known : next));
+	};
 
 	const setLevel = useCallback((level: number) => {
 		const video = videoRef.current;
@@ -200,16 +270,16 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const onButton = target.closest("button") !== null;
 		const onVolume = target.dataset.videoVolume !== undefined;
 		const key = event.key.toLowerCase();
+		const video = videoRef.current;
 		if ((key === " " && !onButton) || key === "k") togglePlay();
-		else if (key === "arrowleft" && !onVolume) skip(-SKIP_SECONDS);
-		else if (key === "arrowright" && !onVolume) skip(SKIP_SECONDS);
 		else if (key === "m") toggleMute();
 		else if (key === "f") toggleFullscreen();
-		else return;
+		else if (onVolume || !video || !handleSeekKey(key, video, duration, seek)) return;
 		event.preventDefault();
 	};
 
 	const level = muted ? 0 : volume;
+	const timeText = t("files.video.time", { current: formatMediaTime(time), duration: formatMediaTime(duration) });
 	return (
 		<div
 			ref={rootRef}
@@ -217,74 +287,91 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 			onKeyDown={onKeyDown}
 			className={cn("@container flex size-full min-h-0 min-w-0 flex-col [&:fullscreen]:bg-background [&:fullscreen]:p-3", className)}
 		>
-			<video
-				ref={videoRef}
-				aria-label={label}
-				autoPlay={visible && autoplay}
-				className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
-				crossOrigin={crossOrigin}
-				data-pointer-control=""
-				key={src}
-				loop={loop}
-				onClick={(event) => {
-					// Later clicks of a double-click are ignored, so it toggles playback once
-					// rather than stopping and restarting it. Fullscreen has its own button
-					// and the F key: a click cannot wait for a double-click without either
-					// lagging or still interrupting a slow one.
-					if (event.detail > 1) return;
-					togglePlay();
-				}}
-				onDurationChange={(event) => setDuration(event.currentTarget.duration)}
-				onEnded={(event) => {
-					if (event.currentTarget !== videoRef.current) return;
-					setPlaying(false);
-					setAutoplay(false);
-				}}
-				onError={onError}
-				onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-				onPause={(event) => {
-					// The element a new file version replaced can still report its pause.
-					if (event.currentTarget !== videoRef.current) return;
-					setPlaying(false);
-					// Only a pause while the player is visible is the person's: hiding it
-					// pauses it for them, and its next version should still play when shown.
-					if (wasVisible.current) setAutoplay(false);
-				}}
-				onPlay={(event) => {
-					if (event.currentTarget !== videoRef.current) return;
-					setPlaying(true);
-					setAutoplay(true);
-				}}
-				onProgress={(event) => setBuffered(bufferedEnd(event.currentTarget))}
-				onTimeUpdate={(event) => {
-					setTime(event.currentTarget.currentTime);
-					setBuffered(bufferedEnd(event.currentTarget));
-				}}
-				onVolumeChange={(event) => {
-					setMuted(event.currentTarget.muted);
-					setVolume(event.currentTarget.volume);
-				}}
-				playsInline
-				preload="metadata"
-				src={src}
-				tabIndex={0}
-			/>
+			<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<video
+					ref={videoRef}
+					aria-label={label}
+					autoPlay={visible && autoplay}
+					className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
+					crossOrigin={crossOrigin}
+					data-pointer-control=""
+					key={src}
+					loop={loop}
+					onClick={(event) => {
+						// Later clicks of a double-click are ignored, so it toggles playback once
+						// rather than stopping and restarting it. Fullscreen has its own button
+						// and the F key: a click cannot wait for a double-click without either
+						// lagging or still interrupting a slow one.
+						if (event.detail > 1) return;
+						togglePlay();
+					}}
+					onDurationChange={(event) => setDuration(event.currentTarget.duration)}
+					onEnded={(event) => {
+						if (!isCurrent(event.currentTarget)) return;
+						setPlaying(false);
+						setAutoplay(false);
+					}}
+					onError={onError}
+					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+					onPause={(event) => {
+						// The element a new file version replaced can still report its pause.
+						if (!isCurrent(event.currentTarget)) return;
+						setPlaying(false);
+						setWaiting(false);
+						// Only a pause while the player is visible is the person's: hiding it
+						// pauses it for them, and its next version should still play when shown.
+						if (hidePause.current) hidePause.current = false;
+						else if (wasVisible.current) setAutoplay(false);
+					}}
+					onPlay={(event) => {
+						if (!isCurrent(event.currentTarget)) return;
+						hidePause.current = false;
+						setPlaying(true);
+						setStarted(true);
+						setAutoplay(true);
+					}}
+					onPlaying={() => setWaiting(false)}
+					onProgress={(event) => syncBuffered(event.currentTarget)}
+					onSeeked={() => setWaiting(false)}
+					onTimeUpdate={(event) => {
+						setTime(seekTarget(event.currentTarget));
+						syncBuffered(event.currentTarget);
+					}}
+					onVolumeChange={(event) => {
+						setMuted(event.currentTarget.muted);
+						setVolume(event.currentTarget.volume);
+					}}
+					onWaiting={(event) => {
+						if (!event.currentTarget.paused) setWaiting(true);
+					}}
+					playsInline
+					// A hidden pane only needs the length; it loads the rest once shown.
+					preload={visible ? preload : "metadata"}
+					src={src}
+					tabIndex={0}
+				/>
+				{/* A video about to autoplay shows no mark before it starts. */}
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
+			</div>
 			<TooltipProvider>
-				<div className="flex shrink-0 flex-col gap-1 pt-2">
-					<MediaSlider
+				<div className={cn("flex shrink-0 flex-col gap-1 pt-2", controlsClassName)}>
+					<VideoSeekBar
+						buffered={buffered}
+						crossOrigin={crossOrigin}
 						disabled={!seekable}
+						duration={seekable ? duration : 0}
+						formatTime={formatMediaTime}
 						label={t("files.video.seek")}
-						max={seekable ? duration : 0}
-						onChange={seek}
-						secondary={seekable ? buffered : 0}
-						step="any"
+						onSeek={seek}
+						src={src}
 						trackRef={seekTrackRef}
 						value={seekable ? Math.min(time, duration) : 0}
-						valueText={t("files.video.time", { current: formatMediaTime(time), duration: formatMediaTime(duration) })}
+						valueText={timeText}
 					/>
 					{/* Narrow previews, such as a 300 px inspector, drop the volume
 					    slider (mute still covers it); the row wraps rather than clip if it
-					    is narrower still. ←/→ skip 5 s; there are no skip buttons. */}
+					    is narrower still. ←/→ skip 5 s and , . step a frame; there are no
+					    skip buttons. */}
 					<div className="flex min-w-0 flex-wrap items-center gap-1">
 						<ControlButton label={playing ? t("files.video.pause") : t("files.video.play")} onClick={togglePlay} portal={portal}>
 							{playing ? <Pause /> : <Play />}
@@ -302,9 +389,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 							valueText={`${Math.round(level * 100)}%`}
 							volume
 						/>
-						<span className="ml-auto min-w-0 truncate pr-1 text-caption text-muted-foreground tabular-nums">
-							{t("files.video.time", { current: formatMediaTime(time), duration: formatMediaTime(duration) })}
-						</span>
+						<span className="ml-auto min-w-0 truncate pr-1 text-caption text-muted-foreground tabular-nums">{timeText}</span>
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
@@ -366,20 +451,13 @@ export function ControlButton({ children, className, disabled, label, onClick, p
  * and keyboard focus show the thumb through --slider-thumb rather than a
  * group-has variant, which would restyle the whole app on DOM changes.
  */
-export function MediaSlider({ className, disabled, label, max, onChange, secondary = 0, step, trackRef, value, valueText, volume }: {
+export function MediaSlider({ className, disabled, label, max, onChange, step, value, valueText, volume }: {
 	className?: string;
 	disabled?: boolean;
 	label: string;
 	max: number;
 	onChange: (value: number) => void;
-	/** A lighter fill behind the value, such as how much has loaded. */
-	secondary?: number;
 	step: number | "any";
-	/**
-	 * The drawn track, whose --slider-value sets the fill and thumb. A caller may
-	 * move them more often than it renders by writing that variable directly.
-	 */
-	trackRef?: Ref<HTMLDivElement>;
 	value: number;
 	valueText: string;
 	/** Arrow keys adjust this slider natively instead of skipping through the video. */
@@ -395,10 +473,8 @@ export function MediaSlider({ className, disabled, label, max, onChange, seconda
 		>
 			<div
 				className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-interactive-active"
-				ref={trackRef}
 				style={{ "--slider-value": trackPercent(value, max) } as CSSProperties}
 			>
-				{secondary > 0 ? <div className="absolute inset-y-0 left-0 rounded-full bg-passive/40" style={{ width: trackPercent(secondary, max) }} /> : null}
 				<div className="absolute inset-y-0 left-0 w-(--slider-value) rounded-full bg-foreground" />
 				<div
 					className="absolute top-1/2 left-(--slider-value) size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] transition-opacity duration-(--duration-fast) motion-reduce:transition-none"

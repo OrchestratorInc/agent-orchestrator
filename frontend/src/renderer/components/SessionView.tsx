@@ -83,7 +83,7 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
-import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
+import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
@@ -220,7 +220,6 @@ import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } fro
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -973,10 +972,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useLayoutEffect(() => {
 		setBrowserPanelVisible(inspectorView === "browser" && inspectorPanelVisibleRef.current);
 	}, [inspectorView]);
-	// The rail itself runs SHELL_SPRING (SessionInspectorRail); these timings are
-	// for the top bar chrome that follows it in CSS, on Interface v2 the left
-	// sidebar's drawer.
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
@@ -3767,8 +3762,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
-						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
+						"--session-inspector-motion-duration": "var(--duration-shell)",
+						"--session-inspector-motion-easing": "var(--ease-drawer)",
 					} as CSSProperties
 				}
 			>

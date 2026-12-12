@@ -1,4 +1,5 @@
 import { app } from "electron";
+import { isLinuxAppImage } from "./linux-url-handler";
 import { artifactLink, parseArtifactLink, parseSessionLink, sessionLink } from "../renderer/lib/session-links";
 
 // ao://sessions/{project}/{session} opens a session from outside the app. The
@@ -54,8 +55,12 @@ export function classifySessionDeepLink(raw: string): SessionDeepLinkVerdict {
  * the scheme from the installed app (macOS binds it to the stock Electron.app,
  * Windows to a worktree script), so unpackaged builds leave it alone.
  */
-export function registerSessionProtocol(isPackaged: boolean = app.isPackaged): boolean {
+export function registerSessionProtocol(
+	isPackaged: boolean = app.isPackaged,
+	ownLinuxHandler: boolean = isLinuxAppImage(process.platform, isPackaged),
+): boolean {
 	if (!isPackaged) return false;
-	app.setAsDefaultProtocolClient("ao");
+	// An AppImage claims ao:// through its own desktop entry (linux-url-handler.ts).
+	if (!ownLinuxHandler) app.setAsDefaultProtocolClient("ao");
 	return true;
 }
