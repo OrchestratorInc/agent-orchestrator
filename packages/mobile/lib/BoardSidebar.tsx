@@ -10,6 +10,7 @@ import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, radius, space, type } from "./tokens";
 import { useReducedMotion } from "./useReducedMotion";
+import { Feather } from "./icons";
 // The app's own pull-request glyph, as the header drew it (see BoardHeaderItems).
 import PULL_REQUEST_GLYPH from "../assets/icons/pull-request.png";
 import MASCOT from "../assets/mascot.png";
@@ -38,8 +39,8 @@ export function useBoardSidebar(): SidebarControl {
  * The board's sidebar, around the tabs: the whole board, header and tab bar
  * included, slides aside with rounded corners to show the panel under it, as
  * ChatGPT's and Claude's apps do. The panel is headed by Orchestrator's
- * mascot and name, and holds Pull requests and Notifications, with Settings
- * at its foot. A tap on the board, or dragging it back, slides it home; a
+ * mascot and name, and holds Pull requests, Artifacts and Notifications, with
+ * Settings at its foot. A tap on the board, or dragging it back, slides it home; a
  * destination opens over everything as the board slides home under it.
  *
  * Pull requests and notifications come from a paired machine, so a board with
@@ -140,6 +141,7 @@ export function BoardSidebar({ unread = 0, paired = true, children }: {
 							<Text style={styles.brandName}>Orchestrator</Text>
 						</View>
 						{paired ? row("prs", "Pull requests", "/prs", <Image source={PULL_REQUEST_GLYPH} style={[styles.glyph, { tintColor: t.textPrimary }]} />) : null}
+						{paired ? row("artifacts", "Artifacts", "/artifacts", <Feather name="file-text" size={iconSize.lg} color={t.textPrimary} strokeWidth={1.75} />) : null}
 						{paired ? row("notifications", "Notifications", "/notifications", <AppSymbol name="notifications" size={iconSize.lg} color={t.textPrimary} />, unread) : null}
 					</View>
 					<View style={styles.group}>

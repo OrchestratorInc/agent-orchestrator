@@ -13,7 +13,7 @@ const ROUTE_WORDS = new Set([
 	"browser", "button", "cancel", "chat", "chat-view", "cleanup", "clone", "close", "codex", "comments",
 	"compact", "config-options", "conversation", "decision", "delegate", "details", "device", "devices", "diffs", "dirs",
 	"edit", "endpoints", "file", "files", "fork", "fork-options", "fs", "github-availability", "github-owners",
-	"history", "identity", "imports", "initialize", "inputs", "interface-transition", "interrupt", "kill",
+	"history", "identity", "imports", "initialize", "inputs", "interface-transition", "interrupt", "kept-artifacts", "kill",
 	"live", "manifest", "mcp", "merge", "messages", "models", "notice-acknowledgement", "notifications", "open",
 	"orchestrators", "pairings", "part-hashes", "pin", "pr", "prepare", "prepare-git", "preview", "prewarm", "projects",
 	"provider-switch", "prs", "push", "quality", "read-all", "refresh", "released", "reload", "remote-host",
