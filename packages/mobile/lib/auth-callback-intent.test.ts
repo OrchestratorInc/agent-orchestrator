@@ -6,6 +6,7 @@ vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
 import { redirectSystemPath } from "./auth-callback-intent";
+import { holdNewTaskPage, onShareWaiting, takeSharesHere } from "./shareLink";
 
 beforeEach(() => openedBy.mockClear());
 
@@ -49,6 +50,22 @@ describe("redirectSystemPath", () => {
 		redirectSystemPath({ path: "aomobile:///session/abc?hostId=h", initial: false });
 		redirectSystemPath({ path: "/session/abc", initial: false });
 		expect(openedBy).toHaveBeenCalledTimes(2);
+	});
+
+	it("opens a share in the Share to sheet, or the one already open", () => {
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: true })).toBe("/share");
+		// An open New task page no longer keeps the sheet from opening.
+		const releasePage = holdNewTaskPage();
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
+		releasePage();
+		const release = takeSharesHere();
+		const waiting = vi.fn();
+		const stop = onShareWaiting(waiting);
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBeNull();
+		expect(waiting).toHaveBeenCalledTimes(1);
+		stop();
+		release();
+		expect(redirectSystemPath({ path: "aomobile://expo-sharing", initial: false })).toBe("/share");
 	});
 
 	it("drops a coding-agent sign-in's return link the same way", () => {

@@ -16,6 +16,7 @@ import { KeyboardResumeResync } from "../lib/KeyboardResumeResync";
 import { OnboardingGate } from "../lib/OnboardingGate";
 import { RouteRestorer } from "../lib/RouteRestorer";
 import { startReviewPersistence } from "../lib/files/reviewPersistence";
+import { sweepSharedFiles } from "../lib/incomingShare";
 import { TelemetryManager } from "../lib/TelemetryManager";
 import { rootTouchStart } from "../lib/touchOutside";
 import { PushManager } from "../lib/PushManager";
@@ -169,6 +170,10 @@ export default function RootLayout() {
 function Shell() {
 	// Unsent review comments survive the phone closing the app (see reviewPersistence).
 	useEffect(() => { void startReviewPersistence(); }, []);
+	useEffect(() => {
+		const timer = setTimeout(sweepSharedFiles, 3000);
+		return () => clearTimeout(timer);
+	}, []);
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const navigationTheme = useMemo(
@@ -292,6 +297,8 @@ function Shell() {
 				    starting the task replaces it with that conversation. */}
 				{/* Android: the chat's pill bar over its frost, as Settings has. */}
 				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
+				{/* Share to: its own sheet over what was open, so it can grow into a composer. */}
+				<Stack.Screen name="share" options={{ presentation: "transparentModal", animation: "none", headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: "transparent" } }} />
 				{/* A page pushed over the board, like Settings. */}
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
 				{/* The page renames itself to the project once it loads. */}

@@ -78,15 +78,16 @@ export function pillFrostStops(barHeight: number, tail = FROST_TAIL): FrostStop[
  * the safe-area insets arrived stopped short of the screen's bottom edge and
  * left the rows behind the navigation bar uncovered.
  */
-export function Frost({ stops, from, style }: { stops: readonly FrostStop[]; from: "top" | "bottom"; style?: StyleProp<ViewStyle> }) {
-	const color = useTheme().bgBase;
+export function Frost({ stops, from, style, color }: { stops: readonly FrostStop[]; from: "top" | "bottom"; style?: StyleProp<ViewStyle>; /** The surface it sits on, when that is not the page (a sheet). */ color?: string }) {
+	const page = useTheme().bgBase;
+	const fill = color ?? page;
 	const id = `frost${useId().replace(/:/g, "")}`;
 	return (
 		<View pointerEvents="none" style={style}>
 			<Svg width="100%" height="100%" viewBox="0 0 1 1" preserveAspectRatio="none">
 				<Defs>
 					<LinearGradient id={id} x1="0" y1={from === "top" ? "0" : "1"} x2="0" y2={from === "top" ? "1" : "0"}>
-						{stops.map(([offset, opacity]) => <Stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />)}
+						{stops.map(([offset, opacity]) => <Stop key={offset} offset={offset} stopColor={fill} stopOpacity={opacity} />)}
 					</LinearGradient>
 				</Defs>
 				<Rect x="0" y="0" width="1" height="1" fill={`url(#${id})`} />

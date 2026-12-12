@@ -9,6 +9,8 @@ export const SURFACES = [
 	"project",
 	"compose",
 	"spawn",
+	// The Share to sheet a system share opens.
+	"share_to",
 	"prs",
 	"notifications",
 	// The session route, before its screen knows whether it is a chat or a terminal.
@@ -67,6 +69,7 @@ const ROUTES: Record<string, Surface> = {
 	compose: "compose",
 	"project/[id]": "project",
 	spawn: "spawn",
+	share: "share_to",
 	prs: "prs",
 	notifications: "notifications",
 	"session/[id]": "session",
