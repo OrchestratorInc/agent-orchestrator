@@ -254,6 +254,7 @@ describe("SessionQuickDetailsPanel", () => {
 			dirty,
 		);
 		const diffStats = screen.getByTestId("quick-details-diff-stats");
+		expect(screen.getByTestId("quick-details-changes-row")).toHaveAccessibleName(/^Changes\s*1 file\s*4 lines added, 1 line deleted$/);
 		expect(within(diffStats).getByText("+4")).toBeInTheDocument();
 		expect(within(diffStats).getByText("-1")).toBeInTheDocument();
 	});
