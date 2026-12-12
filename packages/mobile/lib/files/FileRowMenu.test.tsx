@@ -25,6 +25,7 @@ vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: 
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({ textPrimary: "#textPrimary", textSecondary: "#textSecondary" }), useThemeState: () => ({ scheme: "dark" }) }));
 vi.mock("../haptics", () => ({ haptics: { press: fixtures.press } }));
 vi.mock("./fileIcons", () => ({ fileIcon: (name: string) => `drawable:${name}` }));
+vi.mock("../LayoutMetricsProvider", () => ({ useContentWidth: () => 390 }));
 
 import { FileRowMenu } from "./FileRowMenu";
 import { FileRowMenu as AndroidFileRowMenu } from "./FileRowMenu.android";

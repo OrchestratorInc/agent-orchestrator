@@ -10,6 +10,9 @@
 			"distribution": "internal",
 			"android": {
 				"buildType": "apk"
+			},
+			"ios": {
+				"image": "macos-tahoe-26.6-xcode-27.1"
 			}
 		},
 		"preview": {
@@ -21,12 +24,18 @@
 					"ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
 				}
 			},
+			"ios": {
+				"image": "macos-tahoe-26.6-xcode-27.1"
+			},
 			"channel": "preview"
 		},
 		"production": {
 			"environment": "production",
 			"env": { "SENTRY_DISABLE_AUTO_UPLOAD": "true" },
 			"autoIncrement": true,
+			"ios": {
+				"image": "macos-tahoe-26.6-xcode-27.1"
+			},
 			"channel": "production"
 		}
 	},

@@ -1,5 +1,6 @@
 import { Stack, useIsFocused, useRoute } from "expo-router";
 import { useNavigationState } from "expo-router/react-navigation";
+import { duoScreenLayout } from "./LayoutMetricsProvider";
 import { ScreenActiveContext } from "./screenActivity";
 import { largeTitleScreenOptions, stackScreenOptions } from "./stackScreenOptions";
 import { FrozenAppScope } from "./store";
@@ -30,7 +31,7 @@ export function TabStack({ screen, title }: { screen: string; title: string }) {
 	return (
 		<FrozenAppScope frozen={!live} background={!focused}>
 			<ScreenActiveContext.Provider value={focused}>
-				<Stack screenOptions={{ ...stackScreenOptions(t), ...largeTitleScreenOptions() }}>
+				<Stack screenOptions={{ ...stackScreenOptions(t), ...largeTitleScreenOptions() }} screenLayout={duoScreenLayout}>
 					<Stack.Screen name={screen} options={{ title }} />
 				</Stack>
 			</ScreenActiveContext.Provider>

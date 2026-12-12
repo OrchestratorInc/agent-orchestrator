@@ -187,12 +187,14 @@ export function ComposerEditor({
 	const [page, setPage] = useState<{ width: number; height: number } | null>(null);
 	const cardTop = insets.top + space.xs;
 	const restBottom = Math.max(insets.bottom, space.sm);
+	const cardLeft = insets.left + space.sm;
+	const cardRight = insets.right + space.sm;
 	const cardBottom = useDerivedValue(() => Math.max(restBottom, -keyboard.height.value + KEYBOARD_DOCK_GAP));
 	// The pill's edges as distances from the page's, to grow from and shrink to.
 	const pillTop = useSharedValue(cardTop);
 	const pillBottom = useSharedValue(restBottom);
-	const pillLeft = useSharedValue<number>(space.sm);
-	const pillRight = useSharedValue<number>(space.sm);
+	const pillLeft = useSharedValue<number>(cardLeft);
+	const pillRight = useSharedValue<number>(cardRight);
 	// Where the card's own bottom was when the pill was measured. The dock rides
 	// the keyboard as the card's bottom does, so a keyboard rising (or falling)
 	// as it grows or shrinks moves the pill by as much: its frame follows.
@@ -208,8 +210,8 @@ export function ComposerEditor({
 		if (!frame) {
 			pillTop.value = cardTop;
 			pillBottom.value = cardBottom.value;
-			pillLeft.value = space.sm;
-			pillRight.value = space.sm;
+			pillLeft.value = cardLeft;
+			pillRight.value = cardRight;
 			return;
 		}
 		pillTop.value = frame.y;
@@ -295,8 +297,8 @@ export function ComposerEditor({
 		return {
 			top: interpolate(morph.value, [0, 1], [pillTop.value - lift, cardTop]),
 			bottom: interpolate(morph.value, [0, 1], [pillBottom.value + lift, cardBottom.value]),
-			left: interpolate(morph.value, [0, 1], [pillLeft.value, space.sm]),
-			right: interpolate(morph.value, [0, 1], [pillRight.value, space.sm]),
+			left: interpolate(morph.value, [0, 1], [pillLeft.value, cardLeft]),
+			right: interpolate(morph.value, [0, 1], [pillRight.value, cardRight]),
 			opacity: fill.value * interpolate(morph.value, [0, LAND_FADE], [0, 1], "clamp"),
 		};
 	});
@@ -333,7 +335,7 @@ export function ComposerEditor({
 			{/* The draft and its controls stay at the card's full size throughout,
 			    so nothing lays out again while the card grows; they show once it
 			    is nearly there. A tap in the card's margins lands in the draft. */}
-			<Animated.View pointerEvents={page ? "box-none" : "none"} style={[styles.card, { top: cardTop }, content]}>
+			<Animated.View pointerEvents={page ? "box-none" : "none"} style={[styles.card, { top: cardTop, left: cardLeft, right: cardRight }, content]}>
 				<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={styles.cardPress}>
 					<TextInput
 						ref={inputRef}
@@ -495,8 +497,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// inside the rim, so the fades never paint over it.
 	card: {
 		position: "absolute",
-		left: space.sm,
-		right: space.sm,
 		borderRadius: COMPOSER_RADIUS,
 		borderCurve: "continuous",
 		overflow: "hidden",
