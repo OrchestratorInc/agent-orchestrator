@@ -201,7 +201,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum results (1-100)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Skip this many results")
 	cmd.Flags().BoolVar(&perMessage, "per-message", false, "List every matching message instead of each session once")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	cmd.Flags().BoolVar(&indexStatus, "index-status", false, "Report what the index covers instead of searching")
 	cmd.Flags().BoolVar(&reindex, "reindex", false, "Empty the index and rebuild it from scratch (session data is untouched)")
 	cmd.MarkFlagsMutuallyExclusive("reindex", "index-status")

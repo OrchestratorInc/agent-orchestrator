@@ -3,13 +3,12 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -216,7 +215,7 @@ func hostMatchesRESTBase(restBase, host string) bool {
 // ErrHostNotAllowed is returned when a remote's host is neither gitlab.com nor
 // in the configured allowlist. The provider rejects such hosts before
 // attaching any credential.
-var ErrHostNotAllowed = fmt.Errorf("gitlab scm: host not in allowlist")
+var ErrHostNotAllowed = errors.Errorf("gitlab scm: host not in allowlist")
 
 // clientForRepoErr returns the client for a repo's host, or an error if the
 // host is not allowed. This is the guarded variant of clientForHost for use in
@@ -224,7 +223,7 @@ var ErrHostNotAllowed = fmt.Errorf("gitlab scm: host not in allowlist")
 func (p *Provider) clientForRepoErr(repo ports.SCMRepo) (*Client, error) {
 	c := p.clientForHost(repo.Host)
 	if c == nil {
-		return nil, fmt.Errorf("gitlab scm: host %q not in allowlist: %w", repo.Host, ErrHostNotAllowed)
+		return nil, errors.Errorf("gitlab scm: host %q not in allowlist: %w", repo.Host, ErrHostNotAllowed)
 	}
 	return c, nil
 }
@@ -259,7 +258,7 @@ func (p *Provider) AuthenticatedIdentityForHost(ctx context.Context, host string
 
 	client := p.clientForHost(host)
 	if client == nil {
-		return ports.SCMIdentity{}, fmt.Errorf("gitlab scm: host %q not in allowlist: %w", host, ErrHostNotAllowed)
+		return ports.SCMIdentity{}, errors.Errorf("gitlab scm: host %q not in allowlist: %w", host, ErrHostNotAllowed)
 	}
 
 	resp, err := client.doGET(ctx, "/user", nil)
@@ -271,7 +270,7 @@ func (p *Provider) AuthenticatedIdentityForHost(ctx context.Context, host string
 		Username string `json:"username"`
 	}
 	if err := json.Unmarshal(resp.Body, &user); err != nil {
-		return ports.SCMIdentity{}, fmt.Errorf("gitlab scm: decode authenticated user: %w", err)
+		return ports.SCMIdentity{}, errors.Errorf("gitlab scm: decode authenticated user: %w", err)
 	}
 
 	login := strings.TrimSpace(user.Username)
