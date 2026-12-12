@@ -1662,8 +1662,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				open={archiveTarget !== null}
 				session={archiveTarget ?? undefined}
 				onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
-				onConfirm={({ deleteArtifacts }) => {
-					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts });
+				onConfirm={({ deleteArtifacts, children }) => {
+					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts, children });
 					setArchiveTarget(null);
 				}}
 			/>

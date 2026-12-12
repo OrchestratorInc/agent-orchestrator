@@ -164,11 +164,13 @@ vi.mock("../lib/platform", async (importOriginal) => {
 
 import { isMacPlatform } from "../lib/platform";
 import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { latestSessionArtifacts, toBoardSessionPresentation } from "./SessionsBoardAdapters";
 import { TooltipProvider } from "./ui/tooltip";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 function renderBoard(projectId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -328,6 +330,20 @@ describe("SessionsBoard", () => {
 		} finally {
 			useUiStore.getState().setProjectProvisioning("p1", false);
 		}
+	});
+
+	it("copies a session's id from its card's context menu, for pasting into an orchestrator", async () => {
+		const user = userEvent.setup();
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "s1", title: "Fix login", status: "working" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+
+		vi.mocked(aoBridge.clipboard.writeText).mockResolvedValue(undefined);
+		fireEvent.contextMenu(await screen.findByText("Fix login"));
+		await user.click(await screen.findByRole("menuitem", { name: "Copy session ID" }));
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("s1");
 	});
 
 	it("renames a session from its card's context menu", async () => {
@@ -2570,3 +2586,110 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 		...overrides,
 	};
 }
+
+describe("SessionsBoard graph view", () => {
+	it("shows a project whose only live session is its orchestrator, not the empty board", async () => {
+		act(() => useViewPreferencesStore.getState().setBoardView("graph"));
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "working", kind: "orchestrator" })])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		expect(within(await screen.findByTestId("session-graph")).getByText("the orchestrator")).toBeInTheDocument();
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("shows each session's board card under the session that started it, and opens a session from its card", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "terminated", kind: "orchestrator", isTerminated: true, kanbanColumn: "archive" }),
+				boardSession({
+					id: "s-child",
+					title: "child worker",
+					status: "working",
+					kind: "worker",
+					parentSessionId: "p1-orchestrator",
+					prs: [{ url: "https://github.com/acme/repo/pull/42", number: 42, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
+				}),
+				// A bot's session stays in the Bots section, as in the lanes.
+				boardSession({ id: "s-bot", title: "bot worker", status: "working", kind: "worker", botId: "bot-1", parentSessionId: "p1-orchestrator" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Board");
+		await userEvent.click(screen.getByRole("button", { name: "Graph" }));
+		const graph = await screen.findByTestId("session-graph");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Graph");
+		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		// The terminated parent is shown because it links the live child to its root.
+		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(2);
+		expect(cardOf("the orchestrator").closest("li")?.contains(cardOf("child worker"))).toBe(true);
+		expect(within(graph).queryByText("bot worker")).not.toBeInTheDocument();
+		// The daemon does not rename an orchestrator, so its card offers no rename.
+		fireEvent.contextMenu(cardOf("the orchestrator"));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		await userEvent.keyboard("{Escape}");
+		// The lanes' card, with its PR.
+		expect(within(cardOf("child worker")).getByText("#42")).toBeInTheDocument();
+		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+
+		// Zoom: the controls step and reset it, and Cmd + scroll zooms by the wheel's factor.
+		const chart = within(graph).getByRole("list", { name: "Graph" });
+		await userEvent.click(within(graph).getByRole("button", { name: "Zoom in" }));
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		expect(chart.style.zoom).toBe("1.1");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+		expect(chart.style.zoom).toBe("1");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100, metaKey: true });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100 });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+
+		await userEvent.click(within(graph).getByText("child worker"));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "p1", sessionId: "s-child" },
+		});
+		// The choice is kept for the next visit; put the default back for other tests.
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("lists each session's card under its parent in the Gantt view, as wide as its PRs' cached sizes", async () => {
+		const pr = (number: number, size: { additions: number; deletions: number }, state: "open" | "closed" = "open") =>
+			({ url: `https://github.com/acme/repo/pull/${number}`, number, state, ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z", ...size }) as WorkspaceSession["prs"][number];
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z", prs: [pr(1, { additions: 10, deletions: 0 })] }),
+				boardSession({
+					id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "s-parent", createdAt: "2026-01-01T00:01:00Z",
+					// A closed, unmerged PR is abandoned work and does not count.
+					prs: [pr(2, { additions: 100, deletions: 30 }), pr(3, { additions: 20, deletions: 0 }), pr(4, { additions: 999, deletions: 999 }, "closed")],
+				}),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		await userEvent.click(screen.getByRole("button", { name: "Gantt" }));
+		const gantt = await screen.findByTestId("session-gantt");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Gantt");
+		expect(within(gantt).getByText("+120")).toBeInTheDocument();
+		expect(within(gantt).getByText("−30")).toBeInTheDocument();
+		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
+		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.width);
+		// The child sits a level in, and its 150 changed lines make it the widest card.
+		expect(row("s-child").style.paddingInlineStart).toBe("24px");
+		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
+		// Sizes come from the cached PR facts: nothing is diffed per card.
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+});

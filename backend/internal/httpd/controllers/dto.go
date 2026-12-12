@@ -1409,6 +1409,13 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
+// SetSessionParentRequest records which session started this one, for a
+// session created before spawns recorded it. An empty parentSessionId clears
+// the link.
+type SetSessionParentRequest struct {
+	ParentSessionID domain.SessionID `json:"parentSessionId"`
+}
+
 // SetSessionAutoInjectCIRequest updates automatic CI delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {
@@ -1521,6 +1528,11 @@ type InterfaceTransitionNoticeAckResponse struct {
 // terminated. Only the archive dialog sets it; the CLI and the reaper never do.
 type KillSessionRequest struct {
 	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
+	// Children says what happens to the live sessions this one started:
+	// "reparent" moves them up to its parent (a session with no parent keeps
+	// them), "archive" archives every live descendant too. Omitted leaves them
+	// linked to it.
+	Children string `json:"children,omitempty" enum:"reparent,archive"`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.
@@ -1534,6 +1546,10 @@ type KillSessionResponse struct {
 	Freed            bool             `json:"freed,omitempty"`
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
+	// ChildrenError is set when the session was archived but some of the live
+	// sessions it started could not be archived or moved up as asked: why. Those
+	// sessions stay as they were.
+	ChildrenError string `json:"childrenError,omitempty" description:"Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.
@@ -1695,6 +1711,10 @@ type SessionPRFacts struct {
 	// Absent when the PR's base branch has no open PR in a live session, e.g.
 	// the default branch.
 	StackParent int `json:"stackParent,omitempty"`
+	// Additions and Deletions are the PR's size from the SCM poller's last
+	// observation, so lists can size a PR without asking the provider.
+	Additions int `json:"additions,omitempty"`
+	Deletions int `json:"deletions,omitempty"`
 }
 
 // SessionPRSummary is the concise desktop SCM read model returned by GET

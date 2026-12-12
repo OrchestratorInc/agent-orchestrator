@@ -29,6 +29,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
@@ -102,6 +103,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
+	SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error
 	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
@@ -112,6 +114,7 @@ type SessionService interface {
 	SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool) (domain.Session, error)
 	SetAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
 	SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
+	SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error)
 	SetReviewerHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (domain.Session, error)
 	SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error)
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
@@ -313,6 +316,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/merge-policy", c.setMergePolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-review", c.setAutoInjectReviewPolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-ci", c.setAutoInjectCIPolicy)
+	r.Patch("/sessions/{sessionId}/parent", c.setParent)
 	r.Put("/sessions/{sessionId}/reviewer", c.setReviewer)
 	r.Put("/sessions/{sessionId}/auto-review", c.setAutoReview)
 	r.Post("/sessions/{sessionId}/restore", c.restore)
@@ -2386,6 +2390,54 @@ func (c *SessionsController) setAutoInjectCIPolicy(w http.ResponseWriter, r *htt
 	})
 }
 
+func (c *SessionsController) setParent(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/parent")
+		return
+	}
+	// Decode through a pointer so an omitted field is an error, while an
+	// explicit "" clears the link.
+	var in struct {
+		ParentSessionID *domain.SessionID `json:"parentSessionId"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.ParentSessionID == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PARENT_SESSION_ID_REQUIRED", "parentSessionId is required; send \"\" to clear it", nil)
+		return
+	}
+	parent := domain.SessionID(strings.TrimSpace(string(*in.ParentSessionID)))
+	if parentOutOfReach(r.Context(), parent, c.Svc.GetRecord) {
+		envelope.WriteError(w, r, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session"))
+		return
+	}
+	sess, err := c.Svc.SetParent(r.Context(), sessionID(r), parent)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, sess)})
+}
+
+// parentOutOfReach reports whether a caller with a grant names a parent in a
+// project the grant does not reach. The access gate checked only the session
+// in the path, so the parent is checked here, before SetParent's own checks
+// could tell a missing session from an orchestrator or a session elsewhere.
+// An unknown parent answers the same, so the refusal reveals nothing about
+// sessions out of reach. Clearing the parent, and callers without a grant,
+// are never refused here.
+func parentOutOfReach(ctx context.Context, parent domain.SessionID, record func(context.Context, domain.SessionID) (domain.SessionRecord, error)) bool {
+	grant := access.CallerFrom(ctx).Grant
+	if grant == nil || parent == "" {
+		return false
+	}
+	action, _ := access.ActionByID("session.set-parent")
+	rec, err := record(ctx, parent)
+	return err != nil || grant.Check(action, string(rec.ProjectID), true) != nil
+}
+
 func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/reviewer")
@@ -2523,10 +2575,26 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	result, err := c.Svc.RequestKill(sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID), sessionID(r))
+	ctx := sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID)
+	// The children choice is checked first and applied only once the session
+	// itself is archived, so a refused archive changes none of the sessions it
+	// started.
+	if err := sessionsvc.CheckArchiveChildren(in.Children); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	result, err := c.Svc.RequestKill(ctx, sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	// As with the artifacts below, the session is already archived, so a
+	// failure here must not fail the request. The response names it instead, so
+	// the caller can say which of the sessions it started were left as they were.
+	childrenError := ""
+	if err := c.Svc.SettleChildrenForArchive(ctx, sessionID(r), in.Children); err != nil {
+		slog.WarnContext(r.Context(), "settle the sessions an archived session started", "session", sessionID(r), "children", in.Children, "err", err)
+		childrenError = err.Error()
 	}
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
@@ -2539,7 +2607,7 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, ChildrenError: childrenError})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in
@@ -3652,7 +3720,7 @@ func artifactRawURL(r *http.Request, id domain.SessionID, filePath string) (stri
 func sessionPRFacts(prs []domain.PRFacts) []SessionPRFacts {
 	out := make([]SessionPRFacts, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent})
+		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent, Additions: pr.Additions, Deletions: pr.Deletions})
 	}
 	return out
 }

@@ -58,6 +58,9 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Lines added and removed, as the daemon's PR poller last saw them. */
+	additions?: number;
+	deletions?: number;
 };
 
 /** What kind of durable output a session has produced, when known. */
@@ -797,30 +800,50 @@ export type NextSessionNavigation =
 	| { target: "project" };
 
 /**
+ * The sessions an archive takes: the session itself, and with
+ * `archivesDescendants` every session under it, through archived ones too, as
+ * the daemon walks them. `sessions` is one project's: the daemon settles only
+ * the archived session's own project.
+ */
+export function sessionsArchivedWith(sessions: readonly WorkspaceSession[], id: string, archivesDescendants: boolean): Set<string> {
+	const gone = new Set([id]);
+	for (let grew = archivesDescendants; grew;) {
+		grew = false;
+		for (const s of sessions) {
+			if (s.parentSessionId && gone.has(s.parentSessionId) && !gone.has(s.id)) {
+				gone.add(s.id);
+				grew = true;
+			}
+		}
+	}
+	return gone;
+}
+
+/**
  * Resolves where to navigate after an active session is killed.
  * Prioritizes:
  * 1. Adjacent remaining worker session (previous if available, else first remaining).
  * 2. Active non-terminated orchestrator if no worker sessions remain.
  * 3. Project board if no alive sessions remain.
+ * With `archivesDescendants`, the sessions it started go with it and are
+ * skipped too.
  */
 export function resolveNextNavigationAfterSessionKill(
 	workspace: WorkspaceSummary | undefined,
 	killedSessionId: string,
 	sessionsInDisplayOrder?: WorkspaceSession[],
+	archivesDescendants = false,
 ): NextSessionNavigation {
 	if (!workspace) return { target: "project" };
 
+	const gone = sessionsArchivedWith(workspace.sessions, killedSessionId, archivesDescendants);
 	const workerList = (sessionsInDisplayOrder ?? sortedWorkerSessions(workspace.sessions)).filter(
 		(s) => s.isTerminated !== true,
 	);
 	const currentIndex = workerList.findIndex((s) => s.id === killedSessionId);
-	const remaining = workerList.filter((s) => s.id !== killedSessionId);
-
-	if (remaining.length > 0) {
-		const nextIndex = currentIndex > 0 ? currentIndex - 1 : 0;
-		const nextSession = remaining[nextIndex] ?? remaining[0];
-		return { target: "session", sessionId: nextSession.id };
-	}
+	const previous = workerList.slice(0, Math.max(currentIndex, 0)).findLast((s) => !gone.has(s.id));
+	const nextSession = previous ?? workerList.find((s) => !gone.has(s.id));
+	if (nextSession) return { target: "session", sessionId: nextSession.id };
 
 	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	if (orchestrator && orchestrator.id !== killedSessionId && orchestrator.isTerminated !== true) {

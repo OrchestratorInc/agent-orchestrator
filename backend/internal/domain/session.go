@@ -461,7 +461,8 @@ type SessionRecord struct {
 	// BotRepoID is which of the bot's repos the session works in. Empty for
 	// the home session, a scratch session, or after the repo was removed.
 	BotRepoID BotRepoID `json:"-"`
-	// ParentSessionID is the session that started this one.
+	// ParentSessionID is the session that started this one. Empty for a
+	// session a person started, or after the parent was deleted.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	OwnerID         string    `json:"-"`
 	OwnerName       string    `json:"ownerName,omitempty"`
