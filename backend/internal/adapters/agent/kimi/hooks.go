@@ -381,6 +381,9 @@ func stripKimiProviderSections(existing string) string {
 		if strings.HasPrefix(trimmed, "[") {
 			skip = strings.HasPrefix(trimmed, "[providers") || strings.HasPrefix(trimmed, "[[providers")
 		}
+		if trimmed == kimiHooksSentinelStart {
+			skip = false
+		}
 		if skip {
 			continue
 		}
