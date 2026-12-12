@@ -1,4 +1,3 @@
-import WhisperWorker from "../workers/whisper.worker?worker";
 import type { WhisperRequest, WhisperResponse } from "./whisper-protocol";
 
 export type DownloadProgress = { loaded: number; total: number };
@@ -14,40 +13,60 @@ let worker: Worker | null = null;
 let nextId = 0;
 const pending = new Map<number, Pending>();
 
-function getWorker(): Worker {
-	if (worker) return worker;
-	worker = new WhisperWorker();
-	worker.onmessage = (event: MessageEvent<WhisperResponse>) => {
-		const message = event.data;
-		const entry = pending.get(message.id);
-		if (!entry) return;
-		switch (message.type) {
-			case "progress":
-				entry.onProgress?.({ loaded: message.loaded, total: message.total });
-				return;
-			case "ready":
-				pending.delete(message.id);
-				entry.resolve("");
-				return;
-			case "result":
-				pending.delete(message.id);
-				entry.resolve(message.text);
-				return;
-			case "error":
-				pending.delete(message.id);
-				entry.reject(new Error(message.message));
-				return;
-		}
-	};
-	worker.onerror = (event) => {
-		// The worker itself failed (a bad bundle, out of memory): fail everything waiting on it.
-		const error = new Error(event.message || "The voice model stopped unexpectedly.");
-		for (const entry of pending.values()) entry.reject(error);
-		pending.clear();
-		worker?.terminate();
-		worker = null;
-	};
-	return worker;
+/**
+ * The worker module (and the speech runtime inside it) loads on first use, so
+ * the composer and Settings do not pay for it until someone dictates or downloads.
+ */
+let starting: Promise<Worker> | null = null;
+
+function getWorker(): Promise<Worker> {
+	if (worker) return Promise.resolve(worker);
+	starting ??= import("../workers/whisper.worker?worker").then(
+		({ default: WhisperWorker }) => {
+			starting = null;
+			worker = new WhisperWorker();
+			worker.onmessage = onMessage;
+			worker.onerror = onError;
+			return worker;
+		},
+		(error: unknown) => {
+			starting = null;
+			throw error;
+		},
+	);
+	return starting;
+}
+
+function onMessage(event: MessageEvent<WhisperResponse>) {
+	const message = event.data;
+	const entry = pending.get(message.id);
+	if (!entry) return;
+	switch (message.type) {
+		case "progress":
+			entry.onProgress?.({ loaded: message.loaded, total: message.total });
+			return;
+		case "ready":
+			pending.delete(message.id);
+			entry.resolve("");
+			return;
+		case "result":
+			pending.delete(message.id);
+			entry.resolve(message.text);
+			return;
+		case "error":
+			pending.delete(message.id);
+			entry.reject(new Error(message.message));
+			return;
+	}
+}
+
+function onError(event: ErrorEvent) {
+	// The worker itself failed (a bad bundle, out of memory): fail everything waiting on it.
+	const error = new Error(event.message || "The voice model stopped unexpectedly.");
+	for (const entry of pending.values()) entry.reject(error);
+	pending.clear();
+	worker?.terminate();
+	worker = null;
 }
 
 type RequestBody = WhisperRequest extends infer R ? (R extends WhisperRequest ? Omit<R, "id"> : never) : never;
@@ -56,7 +75,13 @@ function send(body: RequestBody, onProgress?: (progress: DownloadProgress) => vo
 	const id = ++nextId;
 	return new Promise<string>((resolve, reject) => {
 		pending.set(id, { resolve, reject, ...(onProgress ? { onProgress } : {}) });
-		getWorker().postMessage({ ...body, id } as WhisperRequest, transfer);
+		getWorker().then(
+			(target) => target.postMessage({ ...body, id } as WhisperRequest, transfer),
+			(error: unknown) => {
+				pending.delete(id);
+				reject(error instanceof Error ? error : new Error(String(error)));
+			},
+		);
 	});
 }
 

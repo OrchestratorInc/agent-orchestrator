@@ -26,13 +26,18 @@ import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { SettingsSection } from "./SettingsSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
-import { VoiceSettingsSection } from "./VoiceSettingsSection";
 
 /** The memory window's own blocks, loaded only when the page is opened: it
  * samples the machine every two seconds while it is on screen. */
 const MemoryDiagnostics = lazy(async () => {
 	const module = await import("../SessionMemoryPanel");
 	return { default: module.MemoryDiagnostics };
+});
+
+/** Loaded when opened: it brings the speech-to-text worker and model cache code. */
+const VoiceSettingsSection = lazy(async () => {
+	const module = await import("./VoiceSettingsSection");
+	return { default: module.VoiceSettingsSection };
 });
 
 const UpdatesSection = lazy(async () => {

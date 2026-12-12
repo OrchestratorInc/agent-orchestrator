@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "../lib/bridge";
-import type { VoiceSettings } from "../../shared/voice-settings";
+import { DEFAULT_VOICE_SETTINGS, type VoiceSettings } from "../../shared/voice-settings";
 
 /**
  * The device's voice settings as the renderer sees them: read once from main,
@@ -16,9 +16,16 @@ function publish(next: VoiceSettings) {
 	for (const listener of listeners) listener();
 }
 
+/** A bridge from a build without voice settings (or a partial test bridge) reads as defaults. */
+function voiceBridge() {
+	return (aoBridge as Partial<typeof aoBridge>).voice ?? null;
+}
+
 export function getVoiceSettings(): Promise<VoiceSettings> {
 	if (current) return Promise.resolve(current);
-	loading ??= aoBridge.voice.getSettings().then(
+	const bridge = voiceBridge();
+	if (!bridge) return Promise.resolve({ ...DEFAULT_VOICE_SETTINGS });
+	loading ??= bridge.getSettings().then(
 		(settings) => {
 			publish(settings);
 			return settings;
@@ -32,7 +39,9 @@ export function getVoiceSettings(): Promise<VoiceSettings> {
 }
 
 export async function setVoiceSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings> {
-	const next = await aoBridge.voice.setSettings(patch);
+	const bridge = voiceBridge();
+	if (!bridge) throw new Error("Voice settings need the desktop app.");
+	const next = await bridge.setSettings(patch);
 	publish(next);
 	return next;
 }
