@@ -1585,6 +1585,7 @@ func Run(buildVersion string) (retErr error) {
 		ClaudeInChrome:     chromeStatus,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
+		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
 		CreatedPRs:         createdPRs,

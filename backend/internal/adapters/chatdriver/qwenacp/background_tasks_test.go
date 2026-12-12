@@ -128,7 +128,11 @@ func TestQwenBackgroundTasksWithoutTheMethods(t *testing.T) {
 			}
 		})
 	}
-	conn := taskConn(t, taskAgent{replies: map[string]any{taskListMethod: acpsdk.NewInternalError(nil)}})
+	conn := taskConn(t, taskAgent{replies: map[string]any{taskListMethod: acpsdk.NewInvalidParams(nil)}})
+	if _, err := backgroundTasks(context.Background(), conn, "native-session"); err == nil || errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
+		t.Fatalf("generic invalid params must remain retryable, got %v", err)
+	}
+	conn = taskConn(t, taskAgent{replies: map[string]any{taskListMethod: acpsdk.NewInternalError(nil)}})
 	if _, err := backgroundTasks(context.Background(), conn, "native-session"); err == nil || errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
 		t.Fatalf("err = %v; want the failure reported", err)
 	}

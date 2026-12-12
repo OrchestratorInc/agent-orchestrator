@@ -108,6 +108,36 @@ func TestBackgroundTasksACPNativeReadFailureDoesNotPretendEmpty(t *testing.T) {
 	}
 }
 
+func TestBackgroundTasksACPNativeUnsupportedIsAskedOnce(t *testing.T) {
+	calls := 0
+	nativeErr := ports.ErrBackgroundTasksPartial
+	c := &conversation{
+		announcedSubagents: &AnnouncedSubagents{},
+		backgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			calls++
+			return nil, nativeErr
+		},
+	}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "shell", Kind: "shell", State: "running"}, now)
+	read := func(wantTasks, wantCalls int) {
+		t.Helper()
+		tasks, err := c.BackgroundTasks(t.Context())
+		if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != wantTasks || calls != wantCalls {
+			t.Fatalf("tasks=%+v err=%v calls=%d; want %d observed tasks, %d calls", tasks, err, calls, wantTasks, wantCalls)
+		}
+	}
+	// An inventory that is not ready yet is asked again.
+	read(1, 1)
+	read(1, 2)
+	nativeErr = ports.ErrBackgroundTasksUnsupported
+	read(1, 3)
+	// Observed tasks and announced subagents still show once native reads stop.
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child"), Kind: "agent", State: "running"}, now)
+	read(2, 3)
+	read(2, 3)
+}
+
 func TestBackgroundTasksNativeListKeepsAnnouncedSubagentRuns(t *testing.T) {
 	native := func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
 		return []ports.ChatBackgroundTask{{ID: "dev", Kind: "shell", State: "running", Stoppable: true}}, nil
@@ -670,5 +700,36 @@ func TestBackgroundTasksACPReplayWithoutStoredTimeDoesNotSetNow(t *testing.T) {
 	}
 	if tasks[0].StartedAt != nil {
 		t.Fatalf("expected StartedAt to remain nil when no start time was known, got %v", tasks[0].StartedAt)
+	}
+}
+
+func TestBackgroundTasksObservedLaunchBeforeNativeSnapshot(t *testing.T) {
+	c := &conversation{}
+	changes := 0
+	c.SetBackgroundTasksChanged(func() { changes++ })
+	c.backgroundTasks = func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		c.backgroundWatching.Store(true)
+		c.awaitingNativeTasks.Store(true)
+		return nil, ports.ErrBackgroundTasksPartial
+	}
+	_, _ = c.BackgroundTasks(t.Context())
+	c.observeBackgroundTool(&toolState{id: "shell", status: acpsdk.ToolCallStatusInProgress, rawInput: map[string]any{"run_in_background": true}})
+	tasks, err := c.BackgroundTasks(t.Context())
+	if changes != 1 || c.WatchesBackgroundTasks() || !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 {
+		t.Fatalf("changes=%d tasks=%v err=%v", changes, tasks, err)
+	}
+}
+
+func TestBackgroundTasksOnlyWatchCurrentSession(t *testing.T) {
+	c := &conversation{sessionID: "live"}
+	changes := 0
+	c.SetBackgroundTasksChanged(func() { changes++ })
+	notify := func(params string) { c.handleNotification("_ao/session/background_tasks_changed", []byte(params)) }
+	notify(`{"sessionId":"other"}`)
+	notify(`{"sessionId":"live"}`)
+	c.closed = true
+	notify(`{"sessionId":"live"}`)
+	if changes != 1 {
+		t.Fatalf("changes=%d", changes)
 	}
 }

@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
+import { isLocal, sessionUiKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 
 export type BackgroundTaskReading = components["schemas"]["BackgroundTasksResponse"];
@@ -50,9 +51,10 @@ export function useBackgroundTaskReadings(enabled: boolean, projectId?: string) 
 
 /**
  * Only attached providers are inspected; this read never wakes an agent.
- * `fast` reads every 2 s, for the side panel's Background tasks tab.
+ * A missed change must be recovered before completed tasks expire at 30 s.
  */
 export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = false, hostId?: string) {
+	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
 	return useQuery({
 		queryKey: [...backgroundTasksQueryRoot, sessionUiKey(sessionId, hostId)],
 		enabled,
@@ -65,7 +67,13 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 			if (!isTaskReading(data)) throw new Error("Invalid background task response");
 			return data;
 		},
-		refetchInterval: (query) => query.state.error === missingTaskRoute ? 60_000 : fast ? 2_000 : 5_000,
+		refetchInterval: (query) => {
+			if (query.state.error === missingTaskRoute) return 60_000;
+			const reading = query.state.data;
+			if (connection === "connected" && (!hostId || isLocal(hostId)) && !query.state.error && reading?.watching
+				&& reading.tasks.every(task => task.state === "running" || task.state === "paused")) return 20_000;
+			return fast ? 2_000 : 5_000;
+		},
 		staleTime: 1_000,
 		retry: false,
 	});

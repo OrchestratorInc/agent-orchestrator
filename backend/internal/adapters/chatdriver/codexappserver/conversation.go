@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,6 +92,7 @@ type conversation struct {
 	backgroundCommands map[string]backgroundCommand
 	// A surviving host reconnect needs launch evidence without transcript replay.
 	backgroundHistoryPending bool
+	terminalsUnsupported     atomic.Bool
 	// backgroundRuns maps a terminal's process ID to the exec item its output
 	// streams on, oldest first in backgroundRunOrder.
 	backgroundRuns     map[string]string

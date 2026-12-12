@@ -301,7 +301,9 @@ type Config struct {
 	// Nil for agents without them. See announced_subagents.go.
 	AnnouncedSubagents *AnnouncedSubagents
 	// BackgroundTasks reads native background work without issuing a prompt.
-	BackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	// ErrBackgroundTasksUnsupported is final; ErrBackgroundTasksPartial means not ready yet.
+	BackgroundTasks      func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	WatchBackgroundTasks func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, bool, error)
 	// StopBackgroundTask stops one native background task. Nil when the
 	// provider has no stop control; tasks are then never reported stoppable.
 	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
@@ -1138,6 +1140,14 @@ func (d *Driver) initialize(
 		})
 	}
 	conv.backgroundTasks = d.cfg.BackgroundTasks
+	if watch := d.cfg.WatchBackgroundTasks; watch != nil {
+		conv.backgroundTasks = func(ctx context.Context, conn *acpsdk.ClientSideConnection, id acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			tasks, watching, err := watch(ctx, conn, id)
+			conv.awaitingNativeTasks.Store(watching && errors.Is(err, ports.ErrBackgroundTasksPartial))
+			conv.backgroundWatching.Store(watching)
+			return tasks, err
+		}
+	}
 	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
 		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
 	}

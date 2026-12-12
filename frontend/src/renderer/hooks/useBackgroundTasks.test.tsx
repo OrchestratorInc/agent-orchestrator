@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setEventsConnectionState } from "../lib/events-connection";
 import { useBackgroundTaskOutput, useBackgroundTaskReadings, useBackgroundTasks, useReleaseTaskOutputs, useStopBackgroundTask } from "./useBackgroundTasks";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
@@ -65,6 +66,39 @@ describe("background task queries", () => {
 		expect(await screen.findByText("claude:none,codex:npm run dev")).toBeVisible();
 		view.unmount();
 		client.clear();
+	});
+
+	it("slows the inspector only while task notifications are available", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		setEventsConnectionState("connected");
+		const reading = { sessionId: "s", availability: "partial", tasks: [] };
+		getMock.mockResolvedValue({ data: { ...reading, watching: true } });
+		function Consumer() {
+			const query = useBackgroundTasks("s", true, true);
+			return <span>{query.data?.watching ? "watching" : "polling"}</span>;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Consumer /></QueryClientProvider>);
+		try {
+			await waitFor(() => expect(screen.getByText("watching")).toBeVisible());
+			await vi.advanceTimersByTimeAsync(59_000);
+			expect(getMock).toHaveBeenCalledTimes(3);
+			act(() => setEventsConnectionState("disconnected"));
+			getMock.mockClear();
+			await vi.advanceTimersByTimeAsync(59_000);
+			expect(getMock).toHaveBeenCalledTimes(29);
+			getMock.mockResolvedValue({ data: reading });
+			await vi.advanceTimersByTimeAsync(2_000);
+			act(() => setEventsConnectionState("connected"));
+			getMock.mockClear();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(getMock).toHaveBeenCalledTimes(30);
+		} finally {
+			view.unmount();
+			client.clear();
+			setEventsConnectionState("idle");
+			vi.useRealTimers();
+		}
 	});
 
 	it("rechecks a host that has no background task endpoint once a minute", async () => {

@@ -1237,6 +1237,10 @@ describe("id-only session updates", () => {
 		const disconnect = createEventTransport(client).connect();
 		const taskRefreshes = () => vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["background-tasks"]').length;
 		const initialTasks = taskRefreshes();
+		cdcSources()[0].emit("background_tasks_changed", JSON.stringify("busy"));
+		await vi.advanceTimersByTimeAsync(150);
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["background-tasks", "busy"] }, { cancelRefetch: false });
+		expect(taskRefreshes()).toBe(initialTasks);
 		idOnly("busy");
 		await vi.advanceTimersByTimeAsync(1_000);
 		idOnly("busy");
