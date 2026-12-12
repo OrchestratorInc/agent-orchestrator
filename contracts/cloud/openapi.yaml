@@ -4221,6 +4221,19 @@ paths:
                 properties:
                   event:
                     $ref: "#/components/schemas/UserMessageEvent"
+        "402":
+          description: >-
+            PLAN_REQUIRED, FREE_CLOUD_USED or CREDITS_REQUIRED when the
+            session's organization cannot run it, or SEAT_REQUIRED when the
+            caller is a guest whose editor share needs a seat from the
+            organization, or a plan of their own (details:
+            SeatRequiredDetails). SEAT_REQUIRED answers every write in the
+            session the same way (steer, cancel, composer, approvals, resume,
+            terminal with wake, startup retry); reading stays open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: >-
             SESSION_MOVING: the session's work is moving to another machine.
@@ -7635,6 +7648,132 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/seats:
+    get:
+      operationId: listBillingSeats
+      tags: [Billing]
+      description: >-
+        The organization's collaborator seats: how many it pays for, and who
+        holds or asked for one. A seat lets someone a session or project was
+        shared with (a guest, not a member of the organization) do what an
+        editor share allows (send messages, take the composer, approve tool
+        calls, wake the session, write in its terminal) without a plan of
+        their own. A seat carries no usage credits: their work runs on this
+        organization's plan, as it always did. The organization's owners and
+        admins; 404 SEATS_DISABLED where the server does not sell seats.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      responses:
+        "200":
+          description: The seats.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: assignBillingSeat
+      tags: [Billing]
+      description: >-
+        Gives a guest of the organization a seat, by userId or by email (for
+        someone added to a team by email who has no AO account yet). An unused
+        paid seat is used first. Otherwise one more seat is bought on the
+        organization's seat subscription: charged at once for the rest of the
+        billing period, and the seat is given only once that charge succeeds.
+        Without a seat subscription yet, the answer carries checkoutUrl, a
+        Stripe Checkout page for the first seat, and the seat is
+        pending_payment until it is paid. 402 PLAN_REQUIRED when the
+        organization has no active plan (seats extend a plan), 409
+        SEAT_NOT_NEEDED for a member of the organization, 409
+        SEAT_ALREADY_ASSIGNED, 402 SEAT_PAYMENT_FAILED when the card was
+        refused. The organization's owners and admins.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeatAssignInput"
+      responses:
+        "200":
+          description: The seat, and the Checkout page to open when the first seat must be paid there.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatAssignResult"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/seats/{seatId}:
+    delete:
+      operationId: releaseBillingSeat
+      tags: [Billing]
+      description: >-
+        Takes a seat back (or declines a request). The person can still watch
+        what was shared with them, but no longer write there. The paid seat
+        stays with the organization until the end of the billing period and
+        can be given to someone else; reduce the seat count
+        (setBillingSeatQuantity) to stop paying for it. The organization's
+        owners and admins.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: seatId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Released.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/seats/quantity:
+    put:
+      operationId: setBillingSeatQuantity
+      tags: [Billing]
+      description: >-
+        Sets how many seats the organization pays for. More seats are charged
+        at once for the rest of the billing period. Fewer seats take effect
+        from the next invoice, with no refund for the current period; 409
+        SEATS_IN_USE when fewer than the seats given out (release seats
+        first). 0 cancels the seat subscription at the end of the period. The
+        organization's owners and admins.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeatQuantityInput"
+      responses:
+        "200":
+          description: The seats now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeatSummary"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/seats/request:
+    post:
+      operationId: requestBillingSeat
+      tags: [Billing]
+      description: >-
+        A guest of the organization asks its owners and admins for a seat.
+        It shows in their seat list as requested until they give one or
+        decline it. Asking again is a no-op. 404 when nothing of the
+        organization is shared with the caller, 409 SEAT_NOT_NEEDED when
+        they need none.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      responses:
+        "204":
+          description: Asked.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
     get:
       operationId: listCloudNotifications
@@ -8847,6 +8986,157 @@ components:
               description: When one of the organization's cloud sessions last started, was written to or had an agent working. Absent when it never ran one.
         credits:
           $ref: "#/components/schemas/CreditSummary"
+        seats:
+          $ref: "#/components/schemas/SeatSummary"
+    SeatSummary:
+      type: object
+      additionalProperties: false
+      required: [enabled, purchased, assigned, canBuy]
+      description: >-
+        Collaborator seats: what lets a guest of the organization (someone a
+        session or project was shared with who is not a member) use an editor
+        share without a plan of their own.
+      properties:
+        enabled:
+          type: boolean
+          description: The server sells seats and enforces them for this organization.
+        unitAmount:
+          type: integer
+          description: One seat's price per interval, in the currency's smallest unit. Absent when it could not be read.
+        currency:
+          type: string
+        interval:
+          type: string
+          enum: [month, year]
+        purchased:
+          type: integer
+          minimum: 0
+          description: Seats the organization pays for now.
+        assigned:
+          type: integer
+          minimum: 0
+          description: Seats given to someone (active or pending payment).
+        subscriptionStatus:
+          type: string
+          description: Stripe's status for the seat subscription; absent before the first seat.
+        renewsAt:
+          type: string
+          format: date-time
+          description: When the seat subscription next bills.
+        cancelAt:
+          type: string
+          format: date-time
+          description: When a seat subscription set to cancel ends (it follows the plan's cancellation).
+        canBuy:
+          type: boolean
+          description: The organization may buy seats now (it has an active plan and the caller may manage billing).
+        enforcedFrom:
+          type: string
+          format: date-time
+          description: While in the future, guests keep editing without a seat until then; absent once seats apply.
+    SeatAssignment:
+      type: object
+      additionalProperties: false
+      required: [id, status, redundant, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+          description: Absent for a seat given to an email without an AO account yet.
+        email:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [requested, pending_payment, active]
+          description: requested is a guest's request no seat was given for yet.
+        redundant:
+          type: boolean
+          description: The person has their own plan now, so the seat does nothing until that plan ends.
+        hasAccess:
+          type: boolean
+          description: Something of the organization is shared with the person to edit; false for a seat that covers nothing now.
+        createdAt:
+          type: string
+          format: date-time
+    SeatList:
+      type: object
+      additionalProperties: false
+      required: [seats, items]
+      properties:
+        seats:
+          $ref: "#/components/schemas/SeatSummary"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SeatAssignment"
+    SeatAssignInput:
+      type: object
+      additionalProperties: false
+      description: Who gets the seat; exactly one of userId and email.
+      properties:
+        userId:
+          type: string
+          format: uuid
+        email:
+          type: string
+    SeatAssignResult:
+      type: object
+      additionalProperties: false
+      required: [seat]
+      properties:
+        seat:
+          $ref: "#/components/schemas/SeatAssignment"
+        checkoutUrl:
+          type: string
+          description: The Stripe Checkout page that pays for the first seat; the seat is pending_payment until it is paid.
+    SeatQuantityInput:
+      type: object
+      additionalProperties: false
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          minimum: 0
+          maximum: 1000
+    SeatRequiredDetails:
+      type: object
+      description: >-
+        ErrorEnvelope.details of 402 SEAT_REQUIRED: the session's organization
+        needs the caller to have a seat, or a plan of their own, to do this.
+        They can still watch.
+      properties:
+        orgId:
+          type: string
+          format: uuid
+        orgName:
+          type: string
+        requested:
+          type: boolean
+          description: The caller already asked this organization for a seat.
+    SharedProjectSeat:
+      type: object
+      additionalProperties: false
+      required: [required, coveredBy]
+      description: Whether the caller can use an editor share of this organization.
+      properties:
+        required:
+          type: boolean
+          description: The caller needs a seat or their own plan to edit here; they can still watch.
+        coveredBy:
+          type: string
+          enum: [own_plan, seat, not_needed, none]
+          description: >-
+            own_plan when the caller's own plan covers it, seat when the
+            organization gave them one, not_needed when this organization
+            needs no seats (or seats do not apply yet), none otherwise.
+        requested:
+          type: boolean
+          description: The caller asked this organization for a seat and has not been given one yet.
     CreditSummary:
       type: object
       additionalProperties: false
@@ -10023,7 +10313,11 @@ components:
             usage credits (the credit operations under Billing,
             BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
             operations answer 404 CREDITS_DISABLED and a client shows no
-            credits. Empty when none apply.
+            credits. seats when the control plane sells collaborator seats
+            and enforces them (the seat operations under Billing,
+            BillingSummary.seats, SharedProject.seat, SessionViewer.seatRequired
+            and 402 SEAT_REQUIRED); without it those operations answer 404
+            SEATS_DISABLED and a client shows no seats. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -12546,6 +12840,8 @@ components:
           type: string
           enum: [link, direct, team]
           description: How the caller got it. Absent when member is true.
+        seat:
+          $ref: "#/components/schemas/SharedProjectSeat"
     SharedProjectEnvelope:
       type: object
       additionalProperties: false
@@ -17515,6 +17811,12 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
+        seatRequired:
+          type: boolean
+          description: >-
+            The person's share lets them edit, but the organization needs them
+            to have a seat (or their own plan) first, so role is viewer until
+            they do. Absent or false otherwise.
     SessionLiveState:
       type: object
       additionalProperties: false
@@ -17535,6 +17837,9 @@ components:
           type: string
           format: uuid
           description: The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
+        youSeatRequired:
+          type: boolean
+          description: The reader needs a seat (or their own plan) to write in this session; they can watch. Absent or false otherwise.
         canTakeOver:
           type: boolean
           description: Whether the person reading this stream may take the composer lease from its holder (composerTakeOver).

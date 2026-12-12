@@ -11,6 +11,9 @@ import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./erro
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
+	CloudCpSeatAssignResult,
+	CloudCpSeatList,
+	CloudCpSeatSummary,
 	CloudCpArtifactShareView,
 	CloudCpArtifactComment,
 	CloudCpArtifactCommentEditRequest,
@@ -493,6 +496,16 @@ export interface CloudCpClient {
 	createCreditCheckout(orgId: string, credits: number, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
 	/** Turns running on credits past the plan's usage limits on or off (owners and admins; 403 otherwise). */
 	setCreditOverflow(orgId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<{ enabled: boolean }>;
+	/** The workspace's collaborator seats and requests (owners and admins; 404 SEATS_DISABLED without seats). */
+	listBillingSeats(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSeatList>;
+	/** Gives a guest a seat: an unused one, one more charged now, or for the first a Checkout to pay. */
+	assignBillingSeat(orgId: string, target: { userId?: string; email?: string }, options?: CloudCpRequestOptions): Promise<CloudCpSeatAssignResult>;
+	/** Takes a seat back, or declines a request; the paid seat stays for someone else. */
+	releaseBillingSeat(orgId: string, seatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Sets how many seats the workspace pays for (0 ends them at the period's end). */
+	setBillingSeatQuantity(orgId: string, quantity: number, options?: CloudCpRequestOptions): Promise<CloudCpSeatSummary>;
+	/** A guest asks the workspace for a seat. */
+	requestBillingSeat(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/**
 	 * Whether the deployment offers the free first hour, and how long it is.
 	 * Public: it needs no sign-in (main reads it without a token).
@@ -1449,6 +1462,17 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		// stale org, so it does not re-resolve the org.
 		setCreditOverflow: (orgId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/billing/credits/overflow`, { body: { enabled }, signal: o?.signal, resourceForbidden: true }),
+		// Seat refusals (ORG_ADMIN_REQUIRED and the like) are the role's, not a stale org.
+		listBillingSeats: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/billing/seats`, { signal: o?.signal, resourceForbidden: true }),
+		assignBillingSeat: (orgId, target, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/seats`, { body: target, signal: o?.signal, resourceForbidden: true }),
+		releaseBillingSeat: (orgId, seatId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/billing/seats/${seg(seatId)}`, { signal: o?.signal, resourceForbidden: true }),
+		setBillingSeatQuantity: (orgId, quantity, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/billing/seats/quantity`, { body: { quantity }, signal: o?.signal, resourceForbidden: true }),
+		requestBillingSeat: (orgId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/billing/seats/request`, { signal: o?.signal, resourceForbidden: true }),
 		getPublicFreeCloud: (o) => requestJson("GET", "/public/free-cloud", { signal: o?.signal }),
 		getPublicPlans: (o) => requestJson("GET", "/public/plans", { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
