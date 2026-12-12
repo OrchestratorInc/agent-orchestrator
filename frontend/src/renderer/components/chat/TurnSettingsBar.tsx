@@ -705,7 +705,9 @@ function agyApprovalMode(option: ChatConfigOption, approvalMode: ApprovalMode | 
 		choices = [...choices, auto];
 	}
 	const echoed = choices.find((choice) => choice.value === option.currentValue)?.permissionMode === "accept-edits";
-	return { ...option, choices, currentValue: aoTier && echoed && auto ? auto.value : option.currentValue };
+	if (!aoTier || !echoed || !auto) return { ...option, choices };
+	const shown = { ...auto, permissionMode: approvalMode };
+	return { ...option, choices: choices.map((choice) => choice === auto ? shown : choice), currentValue: shown.value };
 }
 
 function agyComposerOptions(options: ChatConfigOption[], approvalMode?: ApprovalMode): ChatConfigOption[] {

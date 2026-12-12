@@ -3686,7 +3686,7 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 		return domain.PermissionModeDefault, "Use agent permissions", true
 	case "accept-edits", "auto_edit":
 		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo":
+	case "yolo", "auto":
 		return domain.PermissionModeAuto, "Auto-approve", true
 	default:
 		return "", "", false

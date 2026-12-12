@@ -2209,6 +2209,21 @@ describe("agy acp approval under AO's auto tiers", () => {
 		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toHaveTextContent("Auto-approve");
 	});
 
+	it.each(["auto", "bypass-permissions"] as const)("lists agy acp's own auto once, as the %s session's tier", async (approvalMode) => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const option = agyACPMode("accept-edits");
+		option.choices = [...option.choices, { value: "auto", name: "Auto-approve", permissionMode: "auto" }, { value: "plan", name: "Plan" }];
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }} configOptions={[option]}
+			onChange={vi.fn()} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		const picker = screen.getByRole("button", { name: "Approval policy for the next turn" });
+		expect(picker).toHaveTextContent("Auto-approve");
+		await user.click(picker);
+		expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Ask for approval", "Accept edits", "Auto-approve"]);
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith(approvalMode);
+	});
+
 	it("sets AO's auto approval when Auto-approve is picked, and the provider mode for the others", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
