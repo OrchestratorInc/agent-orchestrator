@@ -843,6 +843,29 @@ describe("shell workspace startup", () => {
 		expect(useUiStore.getState().provisioningProjectIds.has("proj-1")).toBe(false);
 	});
 
+	it("opens the running orchestrator when a repeated clone recovery finds one already active", async () => {
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+		shellMocks.state.routeParams = { projectId: "proj-1" };
+		vi.mocked(apiClient.POST)
+			.mockReset()
+			.mockResolvedValueOnce({ error: {
+				code: "PATH_ALREADY_REGISTERED", message: "Already registered", details: { existingProjectId: "proj-1" },
+			} })
+			.mockResolvedValueOnce({ error: {
+				code: "ORCHESTRATOR_ALREADY_EXISTS", message: "Project proj-1 already has an active orchestrator (orch-running)",
+				details: { projectId: "proj-1", sessionId: "orch-running" },
+			}, response: { status: 409 } });
+		await renderShell();
+		const input = { path: "/one", workerAgent: "codex", orchestratorAgent: "codex", clonePreparationId: "prepared" };
+		await expect(shellMocks.state.shellValue?.createProject?.(input)).resolves.toBeUndefined();
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "orch-running" },
+		}));
+		await waitFor(() => expect(useUiStore.getState().provisioningProjectIds.has("proj-1")).toBe(false));
+		expect(Object.values(useUiStore.getState().orchestratorStartupErrors).filter((message) => message.includes("orch-running"))).toEqual([]);
+	});
+
 	it("uses the daemon project identity when an imported path is an alias", async () => {
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
 		vi.mocked(apiClient.POST).mockResolvedValueOnce({ error: {

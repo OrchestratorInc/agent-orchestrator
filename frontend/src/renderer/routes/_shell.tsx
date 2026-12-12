@@ -885,24 +885,41 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					async: true,
 				},
 			});
-			if (spawnError || !spawnData?.session?.id) {
-				const message = spawnError
-					? apiErrorMessage(spawnError, `Failed to spawn orchestrator (${spawnResponse.status})`)
-					: `Failed to spawn orchestrator (${spawnResponse.status})`;
-				throw new Error(message);
+			// The project already has an active orchestrator (for example a
+			// repeated clone recovery after an earlier one started it): the daemon
+			// refuses a second one and names it, so open that one instead.
+			const existingDetails = spawnError && apiErrorCode(spawnError) === "ORCHESTRATOR_ALREADY_EXISTS"
+				? apiErrorDetails(spawnError)
+				: undefined;
+			const existingSessionId = typeof existingDetails?.sessionId === "string" && existingDetails.sessionId !== ""
+				? existingDetails.sessionId
+				: undefined;
+			let sessionId: string;
+			if (existingSessionId) {
+				sessionId = existingSessionId;
+				// Only the id is known here; let the list refresh bring the session in.
+				void queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
+			} else {
+				if (spawnError || !spawnData?.session?.id) {
+					const message = spawnError
+						? apiErrorMessage(spawnError, `Failed to spawn orchestrator (${spawnResponse.status})`)
+						: `Failed to spawn orchestrator (${spawnResponse.status})`;
+					throw new Error(message);
+				}
+				void captureRendererEvent("ao.orchestrators.spawned", {
+					project_id: workspace.id,
+					source,
+				});
+				const spawned = spawnData.session;
+				sessionId = spawned.id;
+				// Publish before navigating so Chat does not wait for a list refresh.
+				await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
+				queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKey, (current = []) =>
+					current.map((item) => item.id === workspace.id
+						? { ...item, sessions: [toWorkspaceSession(spawned, { id: workspace.id, name: workspace.name }), ...item.sessions.filter((session) => session.id !== sessionId)] }
+						: item),
+				);
 			}
-			void captureRendererEvent("ao.orchestrators.spawned", {
-				project_id: workspace.id,
-				source,
-			});
-			const sessionId = spawnData.session.id;
-			// Publish before navigating so Chat does not wait for a list refresh.
-			await queryClient.cancelQueries({ queryKey: workspaceQueryKey });
-			queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKey, (current = []) =>
-				current.map((item) => item.id === workspace.id
-					? { ...item, sessions: [toWorkspaceSession(spawnData.session, { id: workspace.id, name: workspace.name }), ...item.sessions.filter((session) => session.id !== sessionId)] }
-					: item),
-			);
 			// Follow the new orchestrator only if the user is still waiting on
 			// this project's board; do not pull them back from another page.
 			// The provisioning gate stays up until the session route has landed,
@@ -1042,7 +1059,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							setProjectProvisioning(registeredWorkspace.id, true);
 							await navigate({ to: "/projects/$projectId", params: { projectId: registeredWorkspace.id } });
 							// Registration may have committed before its response was lost.
-							// The daemon reuses an active orchestrator under its project lock.
+							// If an earlier recovery already started its orchestrator, the
+							// daemon answers ORCHESTRATOR_ALREADY_EXISTS and provisioning
+							// opens that orchestrator.
 							void provisionOrchestrator(registeredWorkspace, input, "project_add");
 							return;
 						}
