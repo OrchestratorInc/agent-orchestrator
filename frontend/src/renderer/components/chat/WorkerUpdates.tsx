@@ -935,7 +935,7 @@ export function SpawnedAgentsBubble({ spawns }: { spawns: readonly SpawnedWorker
 	if (face === undefined) return cards;
 	return (
 		<div className="flex items-start gap-2">
-			<span className="flex w-5 shrink-0 justify-center self-end pb-2.5">{leadReply === undefined ? face : null}</span>
+			<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
 			{cards}
 		</div>
 	);

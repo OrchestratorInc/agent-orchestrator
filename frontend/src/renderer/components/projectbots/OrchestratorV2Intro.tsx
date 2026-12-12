@@ -163,7 +163,7 @@ function BotPagePreview() {
 						<div className={humanBubbleClass()}>{t("projectBots.intro.demo.ask")}</div>
 					</Appear>
 					<Appear show={beat >= 2} reduce={reduce} className="flex items-start gap-2">
-						<span className="flex w-5 shrink-0 justify-center self-end pb-2.5">
+						<span className="flex w-5 shrink-0 justify-center self-end">
 							<BotMascot color={SAMPLE.look} size="sm" />
 						</span>
 						<div className="flex min-w-0 flex-1 flex-col gap-1.5">

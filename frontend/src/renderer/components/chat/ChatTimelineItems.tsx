@@ -2128,7 +2128,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
 			{faceSlot ? (
-				<span className="flex w-5 shrink-0 justify-center self-end pb-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
+				<span className="flex w-5 shrink-0 justify-center self-end" data-bubble-face={leadReply === message.id ? "" : undefined}>
 					{leadReply === message.id ? face : null}
 				</span>
 			) : null}
