@@ -33,8 +33,14 @@ describe("pageFileReferences", () => {
 	});
 
 	it("skips comments, scripts and a stylesheet link", () => {
-		const html = `<!-- <img src="hidden.png"> --><script>const s = '<img src="script.png">';</script><link rel="stylesheet" href="a.css"><img src="shown.png">`;
-		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
+		const html = `<!-- <img src="hidden.png"> -->
+<script>const s = '<img src="script.png">';</script>
+<link rel="stylesheet" href="a.css">
+<!-- <img src="draft.png"> --!>
+<img src="shown.png">
+<img alt="<!-- example" src="quoted.png">
+<!-- <img src="unfinished.png">`;
+		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }, { url: "quoted.png" }]);
 	});
 });
 
