@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveError } from "../lib/host-move";
 import { useMoveStore, type MoveState } from "../lib/move-runner";
@@ -45,13 +45,16 @@ describe("MoveBanner", () => {
 		expect(useMoveStore.getState().shown["local:web-3"]).toBe(0);
 	});
 
-	it("offers Keep it here and Retry when the destination stopped answering", () => {
+	it("offers Keep it here and Retry when the destination stopped answering", async () => {
 		setMove({ phase: "failed", error: new MoveError("MacBook B is not reachable", "receive", false, "RECEIVE_UNCONFIRMED", "tr1") });
 		render(<MoveBanner session={session} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("MacBook B stopped answering");
 		fireEvent.click(screen.getByRole("button", { name: "Keep it here" }));
 		expect(actions.keepHere).toHaveBeenCalledWith("tr1");
-		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const retry = screen.getByRole("button", { name: "Retry" });
+		expect(retry).toBeDisabled();
+		await waitFor(() => expect(retry).toBeEnabled());
+		fireEvent.click(retry);
 		expect(actions.retry).toHaveBeenCalled();
 	});
 
