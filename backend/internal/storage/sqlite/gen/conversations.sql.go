@@ -2647,6 +2647,9 @@ SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversa
     updated_at = ?1
 WHERE conversation_activities.conversation_id = ?2
   AND conversation_activities.provider_item_id <> ''
+  -- An AO action's key names a durable AO operation, such as a child session
+  -- spawned in the turn, which outlives the rollback and is looked up by it.
+  AND conversation_activities.kind <> 'ao_action'
   AND instr(conversation_activities.provider_item_id, char(0) || 'rolled-back:') = 0
   AND conversation_activities.turn_id IN (
       SELECT turns.id FROM conversation_turns AS turns
