@@ -1,0 +1,537 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// HostMoveRequest starts a move to another computer that this daemon runs.
+type HostMoveRequest struct {
+	// Destination is the computer and a token it accepts. It is kept in memory
+	// for this move only and never returned.
+	Destination hostcall.Host
+	// ProjectID is the destination's project for this repository.
+	ProjectID domain.ProjectID
+	// TransferID names the move; empty picks one. Repeating an unfinished
+	// move's ID, or moving again to the same computer, finishes that move.
+	TransferID string
+	// StopTurn ends a turn in progress; AfterTurn waits for it to end.
+	StopTurn  bool
+	AfterTurn bool
+}
+
+// HostMoveStatus is where a daemon-run move stands.
+type HostMoveStatus struct {
+	State      string `json:"state" enum:"waiting,moving,done,failed"`
+	Step       string `json:"step,omitempty" enum:"prepare,copy,receive,commit"`
+	TransferID string `json:"transferId,omitempty"`
+	// Destination gains the new session's ID, and whether it resumed its conversation, once received.
+	Destination domain.SessionTransferDestination `json:"destination"`
+	Warnings    []string                          `json:"warnings,omitempty"`
+	// CommitError is set when the session runs there but could not be marked moved here.
+	CommitError string `json:"commitError,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Code        string `json:"code,omitempty"`
+	// SourceRunning is set after a failure when the agent runs here again.
+	SourceRunning bool `json:"sourceRunning,omitempty"`
+}
+
+type hostMoveRun struct {
+	mu     sync.Mutex
+	status HostMoveStatus
+	cancel chan struct{}
+}
+
+func (r *hostMoveRun) get() HostMoveStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status
+}
+
+func (r *hostMoveRun) set(change func(*HostMoveStatus)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	change(&r.status)
+}
+
+// receiveRetries are the waits between receive attempts that got no answer.
+// Receive is idempotent per transfer, so asking again cannot start a second
+// session; giving up leaves the move pending instead of resuming it here.
+var receiveRetries = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, time.Minute}
+
+// turnPoll is how often a move waiting for a turn checks again.
+var turnPoll = 2 * time.Second
+
+// StartHostMove moves a session to another computer in the background and
+// returns at once. The move keeps going after the caller disconnects.
+func (s *Service) StartHostMove(ctx context.Context, id domain.SessionID, in HostMoveRequest) (HostMoveStatus, error) {
+	if in.Destination.HostID == "" || in.Destination.URL == "" || in.Destination.Token == "" || in.ProjectID == "" {
+		return HostMoveStatus{}, apierr.Invalid("INVALID_MOVE", "destination.hostId, destination.url, destination.token and projectId are required", nil)
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return HostMoveStatus{}, err
+	}
+	if in.TransferID == "" {
+		in.TransferID = newTransferID()
+	}
+	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{
+		State:       "moving",
+		Step:        "prepare",
+		TransferID:  in.TransferID,
+		Destination: domain.SessionTransferDestination{HostID: in.Destination.HostID, Label: in.Destination.Label, ProjectID: in.ProjectID},
+	}}
+	if in.AfterTurn {
+		run.status.State, run.status.Step = "waiting", ""
+	}
+	for {
+		old, loaded := s.hostMoves.LoadOrStore(id, run)
+		if !loaded {
+			break
+		}
+		oldRun, _ := old.(*hostMoveRun)
+		if state := oldRun.get().State; state == "waiting" || state == "moving" {
+			return HostMoveStatus{}, apierr.Conflict("SESSION_MOVING", "This session is already moving.", nil)
+		}
+		if s.hostMoves.CompareAndSwap(id, old, run) {
+			break
+		}
+	}
+	go s.runHostMove(context.WithoutCancel(ctx), id, in, run)
+	return run.get(), nil
+}
+
+// HostMove reports the last daemon-run move of a session.
+func (s *Service) HostMove(id domain.SessionID) (HostMoveStatus, bool) {
+	run, ok := s.hostMoves.Load(id)
+	if !ok {
+		return HostMoveStatus{}, false
+	}
+	r, _ := run.(*hostMoveRun)
+	return r.get(), true
+}
+
+// CancelHostMove stops a move still waiting for its turn, or forgets an
+// unfinished one and resumes the agent here.
+func (s *Service) CancelHostMove(ctx context.Context, id domain.SessionID) error {
+	if value, ok := s.hostMoves.Load(id); ok {
+		run, _ := value.(*hostMoveRun)
+		run.mu.Lock()
+		waiting := run.status.State == "waiting"
+		if waiting {
+			run.status.State, run.status.Error, run.status.Code = "failed", "Cancelled.", "MOVE_CANCELLED"
+			close(run.cancel)
+		}
+		moving := run.status.State == "moving"
+		run.mu.Unlock()
+		if waiting {
+			return nil
+		}
+		if moving {
+			return apierr.Conflict("SESSION_MOVING", "The move is under way and can no longer be cancelled.", nil)
+		}
+	}
+	moved, found, err := s.SessionMovedTo(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found || !moved.Pending() {
+		return apierr.NotFound("NO_MOVE", "This session has no unfinished move.")
+	}
+	if err := s.CancelTransfer(ctx, id, moved.TransferID); err != nil {
+		return err
+	}
+	if _, err := s.ResumeAgent(ctx, id); err != nil && apiCode(err) != "AGENT_NOT_EXITED" {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) runHostMove(ctx context.Context, id domain.SessionID, in HostMoveRequest, run *hostMoveRun) {
+	runHostMove(ctx, s, s.logger, id, in, run)
+}
+
+func runHostMove(ctx context.Context, s moveSource, logger *slog.Logger, id domain.SessionID, in HostMoveRequest, run *hostMoveRun) {
+	m := hostMover{s: s, id: id, in: in, run: run, client: hostcall.NewClient(http.DefaultClient, 0)}
+	fail := func(err error) {
+		message, code := err.Error(), apiCode(err)
+		run.set(func(st *HostMoveStatus) { st.State, st.Error, st.Code = "failed", message, code })
+		logger.Warn("host move failed", "session", id, "destination", in.Destination.Label, "code", code, "error", message)
+	}
+	for {
+		if in.AfterTurn {
+			if !m.waitForTurn(ctx) {
+				return
+			}
+			run.set(func(st *HostMoveStatus) { st.State, st.Step = "moving", "prepare" })
+		}
+		err := m.move(ctx)
+		// The user started another turn while this one waited: wait for that too.
+		if in.AfterTurn && apiCode(err) == "TRANSFER_AGENT_BUSY" {
+			continue
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
+		run.set(func(st *HostMoveStatus) { st.State = "done" })
+		return
+	}
+}
+
+// moveSource is the part of Service a move runs on; tests stand in for it.
+type moveSource interface {
+	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
+	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID, sourceLabel string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
+	TransferArchivePath(id domain.SessionID, transferID string) (string, error)
+	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
+	ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error)
+	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
+}
+
+type hostMover struct {
+	s      moveSource
+	id     domain.SessionID
+	in     HostMoveRequest
+	run    *hostMoveRun
+	client *http.Client
+}
+
+func (m *hostMover) label() string { return m.in.Destination.Label }
+
+func (m *hostMover) step(step string) { m.run.set(func(st *HostMoveStatus) { st.Step = step }) }
+
+// waitForTurn returns false when the move was cancelled while it waited.
+func (m *hostMover) waitForTurn(ctx context.Context) bool {
+	for {
+		sess, err := m.s.Get(ctx, m.id)
+		if err == nil && sess.Activity.State != domain.ActivityActive && sess.Activity.State != domain.ActivityBlocked {
+			return true
+		}
+		select {
+		case <-m.run.cancel:
+			return false
+		case <-time.After(turnPoll):
+		}
+	}
+}
+
+// move follows the app's move: refuse early while nothing has stopped, prepare
+// here, copy the work there, receive there, then mark this session moved.
+func (m *hostMover) move(ctx context.Context) error {
+	dest := domain.SessionTransferDestination{HostID: m.in.Destination.HostID, Label: m.label(), ProjectID: m.in.ProjectID}
+	// Refused before anything stopped: the agent keeps running here.
+	untouched := func(err error) error {
+		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
+		return err
+	}
+	if err := m.checkDestination(ctx); err != nil {
+		return untouched(err)
+	}
+	sess, err := m.s.Get(ctx, m.id)
+	if err != nil {
+		return untouched(err)
+	}
+	agentName, err := m.checkAgent(ctx, string(sess.Harness))
+	if err != nil {
+		return untouched(err)
+	}
+	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
+	if err != nil {
+		return m.cancelAndResume(ctx, m.in.TransferID, err)
+	}
+	// An unfinished earlier move to this computer comes back instead of a new one.
+	earlier := t.TransferID != m.in.TransferID
+	m.run.set(func(st *HostMoveStatus) { st.TransferID = t.TransferID })
+	var received *receiveResult
+	if earlier {
+		received, err = m.receiveUnlessNotCopied(ctx, t)
+	}
+	if err == nil && received == nil {
+		if t.Archive != nil {
+			m.step("copy")
+			if err = m.copyArchive(ctx, t.TransferID); err != nil {
+				// Another app moving this session may have delivered it while this copy failed.
+				var recoveryErr error
+				received, recoveryErr = m.receiveUnlessNotCopied(ctx, t)
+				if recoveryErr != nil {
+					return apierr.Unavailable("RECEIVE_UNCONFIRMED", recoveryErr.Error())
+				}
+			}
+		}
+		if received == nil && err == nil {
+			m.step("receive")
+			received, err = m.receive(ctx, t)
+		}
+	}
+	if received == nil {
+		if apiCode(err) == "RECEIVE_UNCONFIRMED" {
+			return err
+		}
+		return m.cancelAndResume(ctx, t.TransferID, m.describe(err, agentName))
+	}
+	m.step("commit")
+	dest.SessionID, dest.Resumed = domain.SessionID(received.Session.ID), received.Resumed
+	_, commitErr := m.s.CommitTransfer(ctx, m.id, t.TransferID, dest)
+	m.run.set(func(st *HostMoveStatus) {
+		st.Destination, st.Warnings = dest, received.Warnings
+		if commitErr != nil {
+			st.CommitError = commitErr.Error()
+		}
+	})
+	return nil
+}
+
+// describe turns a refusal from the other computer into what the user reads.
+func (m *hostMover) describe(err error, agentName string) error {
+	switch apiCode(err) {
+	case "AGENT_AUTH_REQUIRED":
+		return apierr.Conflict("AGENT_AUTH_REQUIRED", notSignedIn(agentName, m.label()), nil)
+	case "TRANSFER_INCOMPLETE":
+		return apierr.Conflict("TRANSFER_INCOMPLETE", m.label()+" runs an AO version that cannot receive this session; update AO there first", nil)
+	}
+	if isUnreachable(err) {
+		return apierr.Unavailable("HOST_UNREACHABLE", m.label()+" is not reachable")
+	}
+	return err
+}
+
+func notSignedIn(agent, host string) string {
+	return agent + " isn't signed in on " + host + ". Sign in there, then move the session."
+}
+
+// cancelAndResume forgets the move here and resumes the agent, so nothing is lost.
+func (m *hostMover) cancelAndResume(ctx context.Context, transferID string, cause error) error {
+	_ = m.s.CancelTransfer(ctx, m.id, transferID)
+	_, err := m.s.ResumeAgent(ctx, m.id)
+	running := err == nil || apiCode(err) == "AGENT_NOT_EXITED"
+	m.run.set(func(st *HostMoveStatus) { st.SourceRunning = running })
+	return cause
+}
+
+// checkDestination refuses a computer whose AO has no receive route, before the agent here stops.
+func (m *hostMover) checkDestination(ctx context.Context) error {
+	err := m.call(ctx, http.MethodPost, "/api/v1/sessions/transfer/receive", struct{}{}, nil, time.Minute)
+	var refused *apierr.Error
+	switch code := apiCode(err); {
+	case code == "TRANSFER_INCOMPLETE":
+		return nil
+	case errors.Is(err, hostcall.ErrOtherMachine):
+		return apierr.Conflict("HOST_MISMATCH", m.label()+"'s address now reaches another machine", nil)
+	case errors.As(err, &refused) && refused.Kind == apierr.KindForbidden:
+		return apierr.Forbidden("HOST_REFUSED", m.label()+" did not accept the credential for it: "+refused.Message)
+	case code != "" || errors.Is(err, hostcall.ErrIncompatible):
+		return apierr.Conflict("TRANSFER_UNSUPPORTED", m.label()+" runs an AO version that cannot receive sessions; update AO there first", nil)
+	}
+	return apierr.Unavailable("HOST_UNREACHABLE", m.label()+" is not reachable")
+}
+
+// checkAgent refuses before the agent here stops when the other computer lacks
+// the agent or its sign-in. It returns the agent's name.
+func (m *hostMover) checkAgent(ctx context.Context, agent string) (string, error) {
+	if agent == "" {
+		return "The agent", nil
+	}
+	var out struct {
+		Agents []struct {
+			ID             string                 `json:"id"`
+			Label          string                 `json:"label"`
+			Installation   struct{ State string } `json:"installation"`
+			Authentication struct{ State string } `json:"authentication"`
+		} `json:"agents"`
+	}
+	body := map[string]any{"purpose": "launch", "agentIds": []string{agent}}
+	// An older AO without this check still gets the move; receive refuses an agent it cannot run.
+	if err := m.call(ctx, http.MethodPost, "/api/v1/agents/readiness/ensure", body, &out, time.Minute); err != nil {
+		return agent, nil //nolint:nilerr // the check is best effort, as in the app
+	}
+	for _, ready := range out.Agents {
+		if ready.ID != agent {
+			continue
+		}
+		name := ready.Label
+		if name == "" {
+			name = agent
+		}
+		switch {
+		case ready.Installation.State == "not_installed":
+			return name, apierr.Conflict("AGENT_NOT_INSTALLED", name+" is not installed on "+m.label()+". Install it there, then move the session.", nil)
+		case ready.Authentication.State == "unauthorized":
+			return name, apierr.Conflict("AGENT_AUTH_REQUIRED", notSignedIn(name, m.label()), nil)
+		}
+		return name, nil
+	}
+	return agent, nil
+}
+
+func (m *hostMover) copyArchive(ctx context.Context, transferID string) error {
+	path, err := m.s.TransferArchivePath(m.id, transferID)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path) // #nosec G304 -- the transfer's own archive in the daemon's data dir.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	header := http.Header{"Content-Type": {"application/octet-stream"}}
+	resp, err := m.do(ctx, http.MethodPut, "/api/v1/sessions/transfer/"+transferID+"/archive", f, header, 15*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return readAnswer(resp, nil)
+}
+
+type receiveResult struct {
+	Session struct {
+		ID string `json:"id"`
+	} `json:"session"`
+	Warnings []string `json:"warnings"`
+	Resumed  bool     `json:"resumed"`
+}
+
+// receive asks the other computer to start the session. Without an answer it
+// asks again, then leaves the move pending: the session may run there already.
+func (m *hostMover) receive(ctx context.Context, t domain.SessionTransfer) (*receiveResult, error) {
+	body := map[string]any{"projectId": m.in.ProjectID, "transfer": t}
+	for attempt := 0; ; attempt++ {
+		var out receiveResult
+		err := m.call(ctx, http.MethodPost, "/api/v1/sessions/transfer/receive", body, &out, (10+domain.MaxScriptStepTimeoutMinutes)*time.Minute)
+		if err == nil && out.Session.ID != "" {
+			return &out, nil
+		}
+		if err == nil {
+			err = &hostcall.UnreachableError{Err: errors.New("missing destination session")}
+		}
+		if !isUnreachable(err) && apiCode(err) != "TRANSFER_UNCONFIRMED" {
+			return nil, err
+		}
+		if attempt >= len(receiveRetries) {
+			return nil, apierr.Unavailable("RECEIVE_UNCONFIRMED", m.label()+" did not confirm it started the session. Run the move again to finish it, or keep the session here.")
+		}
+		time.Sleep(receiveRetries[attempt])
+	}
+}
+
+// receiveUnlessNotCopied is nil when the other computer has neither the session nor the copied file.
+func (m *hostMover) receiveUnlessNotCopied(ctx context.Context, t domain.SessionTransfer) (*receiveResult, error) {
+	out, err := m.receive(ctx, t)
+	if apiCode(err) == "TRANSFER_ARCHIVE_INVALID" {
+		return nil, nil
+	}
+	return out, err
+}
+
+// call sends a JSON body and decodes the answer into out.
+func (m *hostMover) call(ctx context.Context, method, path string, body, out any, timeout time.Duration) error {
+	var payload io.Reader
+	header := http.Header{}
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload, header = bytes.NewReader(data), http.Header{"Content-Type": {"application/json"}}
+	}
+	resp, err := m.do(ctx, method, path, payload, header, timeout)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return readAnswer(resp, out)
+}
+
+func (m *hostMover) do(ctx context.Context, method, path string, body io.Reader, header http.Header, timeout time.Duration) (*http.Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	resp, err := hostcall.Do(ctx, m.client, m.in.Destination, method, path, body, header)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = cancelOnClose{resp.Body, cancel}
+	return resp, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	defer c.cancel()
+	return c.ReadCloser.Close()
+}
+
+// readAnswer decodes a success into out, and an error into an apierr with the
+// other daemon's code. An answer that is not the daemon's own, such as a
+// tunnel's error page, says nothing about the request.
+func readAnswer(resp *http.Response, out any) error {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return &hostcall.UnreachableError{Err: err}
+	}
+	if resp.StatusCode < http.StatusBadRequest {
+		if out == nil || len(data) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			return &hostcall.UnreachableError{Err: err}
+		}
+		return nil
+	}
+	var remote struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(data, &remote) != nil || remote.Code == "" {
+		return &hostcall.UnreachableError{Err: errors.Errorf("HTTP %d", resp.StatusCode)}
+	}
+	return apierr.New(kindFor(resp.StatusCode), remote.Code, remote.Message, nil)
+}
+
+func kindFor(status int) apierr.Kind {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return apierr.KindForbidden
+	case http.StatusNotFound:
+		return apierr.KindNotFound
+	case http.StatusConflict:
+		return apierr.KindConflict
+	case http.StatusServiceUnavailable:
+		return apierr.KindUnavailable
+	}
+	return apierr.KindInvalid
+}
+
+func apiCode(err error) string {
+	var e *apierr.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+func isUnreachable(err error) bool {
+	var e *hostcall.UnreachableError
+	return errors.As(err, &e)
+}
+
+func newTransferID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return "tr" + hex.EncodeToString(b[:])
+}

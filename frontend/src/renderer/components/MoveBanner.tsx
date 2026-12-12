@@ -1,10 +1,14 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRightLeft, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { useHarnessUpdateNoticeClearance } from "../hooks/useHarnessUpdateNoticeClearance";
-import { useMoveSession } from "../hooks/useMoveSession";
-import { cancelWaitingMove, moveKey, showMove, useMoveStore, type MoveState } from "../lib/move-runner";
-import type { WorkspaceSession } from "../types/workspace";
+import { useMoveProject, useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
+import { clientForSessionHost } from "../lib/host-clients";
+import { LOCAL_HOST } from "../lib/hosts";
+import { cancelWaitingMove, moveKey, showMove, useMoveStore, type MoveState, type MoveTarget } from "../lib/move-runner";
+import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 
@@ -27,7 +31,8 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	const [busy, setBusy] = useState(false);
 	const stepText = useMoveStepText(move);
 	useEffect(() => showMove(key), [key]);
-	if (!move || !actions || (move.phase === "done" && !move.result?.commitError)) return null;
+	if (!actions) return null;
+	if (!move || (move.phase === "done" && !move.result?.commitError)) return <MoveRequestRow session={session} start={actions.start} />;
 
 	const host = move.targetLabel;
 	const run = (work: () => Promise<void>) => {
@@ -74,6 +79,66 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 		<Row alert icon={alert} title={t("moveSession.failed", { host, message: error?.message ?? "" })} detail={error?.resumedSource ? t("moveSession.resumed") : t("moveSession.notResumed")}>
 			{error?.code && FINAL_REFUSALS.has(error.code) ? null : <Button size="sm" variant="secondary" onClick={() => actions.retry()}>{t("moveSession.retry")}</Button>}
 			{dismiss}
+		</Row>
+	);
+}
+
+/** The agent's ask to move its session, read while its turn runs and once more as the turn ends. */
+function MoveRequestRow({ session, start }: { session: WorkspaceSession; start: (target: MoveTarget, options: { afterTurn: boolean }) => void }) {
+	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const request = useQuery({
+		queryKey: [...moveRequestKey(session), working],
+		queryFn: async () => {
+			const res = await clientForSessionHost(session.hostId).GET("/api/v1/sessions/{sessionId}/move-request", { params: { path: { sessionId: session.id } } });
+			return res.data?.request ?? null;
+		},
+		enabled: !session.cloud && sessionIsActive(session),
+		refetchInterval: working ? 3000 : false,
+	}).data;
+	return request ? <MoveRequestCard session={session} request={request} start={start} /> : null;
+}
+
+const moveRequestKey = (session: WorkspaceSession) => ["move-request", session.hostId ?? LOCAL_HOST, session.id];
+
+/** Pick the computer, then Move or Not now. */
+function MoveRequestCard({ session, request, start }: { session: WorkspaceSession; request: { host?: string; reason?: string }; start: (target: MoveTarget, options: { afterTurn: boolean }) => void }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const moveProject = useMoveProject();
+	const [picked, setPicked] = useState<string>();
+	const { targets } = useMoveTargets(session);
+	const id = (target: MoveTarget) => `${target.hostId}:${target.projectId}`;
+	const twice = (target: MoveTarget) => targets.filter((other) => other.hostId === target.hostId).length > 1;
+	const choice = targets.find((target) => id(target) === picked)
+		?? targets.find((target) => target.label.toLowerCase() === request.host?.toLowerCase())
+		?? targets[0];
+	const orchestrator = isOrchestratorSession(session);
+	const answer = (move: boolean) => {
+		void clientForSessionHost(session.hostId).DELETE("/api/v1/sessions/{sessionId}/move-request", { params: { path: { sessionId: session.id } } }).catch(() => undefined);
+		queryClient.setQueriesData({ queryKey: moveRequestKey(session) }, null);
+		if (!move || !choice) return;
+		// An orchestrator moves only with its whole project.
+		if (orchestrator) void moveProject({ id: session.workspaceId, name: session.workspaceName, hostId: session.hostId } as WorkspaceSummary, choice);
+		else start(choice, { afterTurn: true });
+	};
+	return (
+		<Row
+			icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+			title={orchestrator ? t("moveRequest.titleProject", { project: session.workspaceName }) : t("moveRequest.title")}
+			detail={targets.length === 0 ? t("moveRequest.noTarget") : request.reason || undefined}
+		>
+			{targets.length > 1 && choice ? (
+				<SettingsOptionMenu<string>
+					aria-label={t("moveRequest.pick")}
+					value={id(choice)}
+					onChange={setPicked}
+					triggerVariant="ghost"
+					menuAlign="end"
+					options={targets.map((target) => ({ value: id(target), label: twice(target) ? `${target.label} · ${target.projectName}` : target.label }))}
+				/>
+			) : null}
+			<Button size="sm" variant="ghost" onClick={() => answer(false)}>{t("moveRequest.notNow")}</Button>
+			{choice ? <Button size="sm" variant="primary" onClick={() => answer(true)}>{t("moveRequest.moveTo", { host: choice.label })}</Button> : null}
 		</Row>
 	);
 }

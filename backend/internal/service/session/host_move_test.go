@@ -1,0 +1,334 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+)
+
+// moveFixture is a session here and another computer's daemon.
+type moveFixture struct {
+	t        *testing.T
+	mu       sync.Mutex
+	calls    []string
+	activity domain.ActivityState
+	archive  string
+
+	hostID   string // what the other computer answers as
+	signedIn bool
+	receive  func(attempt int) (int, string)
+	receives int
+	received []byte
+	auth     []string
+	server   *httptest.Server
+
+	// A project: its live sessions, issue intake here and there, and a log of intake writes.
+	live      []domain.Session
+	failOn    domain.SessionID
+	intake    domain.TrackerIntakeConfig
+	there     string // the destination project's trackerIntake JSON
+	putThere  string // "", "refused", or "lost"
+	intakeLog []string
+	intakeErr error
+	// joins starts once the orchestrator has moved, as an intake poll that read the setting before the pause would.
+	joins *domain.Session
+}
+
+func newMoveFixture(t *testing.T) *moveFixture {
+	f := &moveFixture{t: t, hostID: "host-b", signedIn: true, activity: domain.ActivityIdle}
+	f.archive = filepath.Join(t.TempDir(), "transfer.tar")
+	if err := os.WriteFile(f.archive, []byte("bundle and conversation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.receive = func(int) (int, string) {
+		return http.StatusOK, `{"session":{"id":"web-b-7"},"warnings":["Could not claim a PR"],"resumed":true}`
+	}
+	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.server.Close)
+	old, oldPoll := receiveRetries, turnPoll
+	receiveRetries, turnPoll = []time.Duration{time.Millisecond, time.Millisecond}, time.Millisecond
+	t.Cleanup(func() { receiveRetries, turnPoll = old, oldPoll })
+	return f
+}
+
+func (f *moveFixture) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path != "/api/v1/identity" {
+		f.auth = append(f.auth, r.Header.Get("Authorization")+" "+r.Header.Get("X-AO-Expected-Host-ID"))
+	}
+	switch {
+	case r.URL.Path == "/api/v1/identity":
+		_, _ = fmt.Fprintf(w, `{"hostId":%q,"apiVersion":1}`, f.hostID)
+	case r.URL.Path == "/api/v1/agents/readiness/ensure":
+		auth := "authorized"
+		if !f.signedIn {
+			auth = "unauthorized"
+		}
+		_, _ = fmt.Fprintf(w, `{"agents":[{"id":"claude-code","label":"Claude Code","installation":{"state":"installed"},"authentication":{"state":%q}}]}`, auth)
+	case strings.HasSuffix(r.URL.Path, "/archive") && r.Method == http.MethodPut:
+		f.received, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"status":"ok","project":{"name":"Web","config":{"trackerIntake":%s}}}`, cmpOr(f.there, `{"enabled":false}`))
+	case r.URL.Path == "/api/v1/projects/web-b" && r.Method == http.MethodPut:
+		var in struct {
+			Config struct {
+				TrackerIntake json.RawMessage `json:"trackerIntake"`
+			} `json:"config"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.intakeLog = append(f.intakeLog, "there "+string(in.Config.TrackerIntake))
+		if f.putThere != "refused" {
+			f.there = string(in.Config.TrackerIntake)
+		}
+		if f.putThere != "" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	case r.URL.Path == "/api/v1/sessions/transfer/receive":
+		var in struct {
+			ProjectID string `json:"projectId"`
+			Transfer  struct {
+				Source struct {
+					SessionID string `json:"sessionId"`
+				} `json:"source"`
+			} `json:"transfer"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.ProjectID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"bad_request","code":"TRANSFER_INCOMPLETE","message":"projectId is required"}`)
+			return
+		}
+		if domain.SessionID(in.Transfer.Source.SessionID) == f.failOn {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_AUTH_REQUIRED","message":"Claude isn't signed in on MacBook B."}`)
+			return
+		}
+		f.receives++
+		status, body := f.receive(f.receives)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *moveFixture) note(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return domain.Session{Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: f.activity}}, nil
+}
+
+func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
+	if f.live != nil {
+		f.note("move " + string(id))
+	} else {
+		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
+	}
+	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+}
+
+func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
+	return f.archive, nil
+}
+
+func (f *moveFixture) CancelTransfer(context.Context, domain.SessionID, string) error {
+	f.note("cancel")
+	return nil
+}
+
+func (f *moveFixture) ResumeAgent(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
+	f.note("resume")
+	return ResumeAgentOutcome{}, nil
+}
+
+func (f *moveFixture) CommitTransfer(_ context.Context, id domain.SessionID, _ string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error) {
+	if f.live == nil {
+		f.note(fmt.Sprintf("commit %s %s resumed=%v", dest.HostID, dest.SessionID, dest.Resumed))
+		return domain.SessionMovedTo{}, nil
+	}
+	// Committing ends the session here.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.live = slices.DeleteFunc(f.live, func(sess domain.Session) bool { return sess.ID == id })
+	if f.joins != nil && id == "web-orchestrator" {
+		f.live, f.joins = append(f.live, *f.joins), nil
+	}
+	return domain.SessionMovedTo{}, nil
+}
+
+func (f *moveFixture) List(context.Context, ListFilter) ([]domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.live), nil
+}
+
+func (f *moveFixture) TrackerIntake(context.Context, domain.ProjectID) (domain.TrackerIntakeConfig, error) {
+	return f.intake, nil
+}
+
+func (f *moveFixture) SetTrackerIntake(_ context.Context, _ domain.ProjectID, intake domain.TrackerIntakeConfig) error {
+	f.note(fmt.Sprintf("here enabled=%v", intake.Enabled))
+	if f.intakeErr != nil {
+		return f.intakeErr
+	}
+	f.intake = intake
+	return nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func (f *moveFixture) run(in HostMoveRequest) HostMoveStatus {
+	in.Destination = hostcall.Host{HostID: "host-b", Label: "MacBook B", URL: f.server.URL, Token: "tok"}
+	in.ProjectID, in.TransferID = "web-b", "tr0123456789"
+	run := &hostMoveRun{cancel: make(chan struct{})}
+	runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", in, run)
+	return run.get()
+}
+
+func TestHostMoveRunsTheAppsStepsWithTheTokenForThatComputer(t *testing.T) {
+	f := newMoveFixture(t)
+	st := f.run(HostMoveRequest{})
+
+	if st.State != "done" || st.Destination.SessionID != "web-b-7" || !st.Destination.Resumed || len(st.Warnings) != 1 {
+		t.Fatalf("status = %+v", st)
+	}
+	if want := []string{"prepare host-b web-b", "commit host-b web-b-7 resumed=true"}; strings.Join(f.calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls = %q, want %q", f.calls, want)
+	}
+	if string(f.received) != "bundle and conversation" {
+		t.Fatalf("archive there = %q", f.received)
+	}
+	for _, auth := range f.auth {
+		if auth != "Bearer tok host-b" {
+			t.Fatalf("a call carried %q", auth)
+		}
+	}
+}
+
+func TestHostMoveRefusesBeforeTheAgentHereStops(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, message string
+		setup               func(*moveFixture)
+	}{
+		{"another machine at the address", "HOST_MISMATCH", "MacBook B's address now reaches another machine", func(f *moveFixture) { f.hostID = "host-c" }},
+		{"agent not signed in there", "AGENT_AUTH_REQUIRED", "Claude Code isn't signed in on MacBook B. Sign in there, then move the session.", func(f *moveFixture) { f.signedIn = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMoveFixture(t)
+			tc.setup(f)
+			st := f.run(HostMoveRequest{})
+			if st.State != "failed" || st.Code != tc.code || st.Error != tc.message || !st.SourceRunning {
+				t.Fatalf("status = %+v", st)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("calls = %q, want none", f.calls)
+			}
+		})
+	}
+}
+
+func TestHostMoveResumesTheAgentHereWhenTheOtherComputerRefuses(t *testing.T) {
+	f := newMoveFixture(t)
+	f.receive = func(int) (int, string) {
+		return http.StatusConflict, `{"error":"conflict","code":"TRANSFER_BRANCH_DIVERGED","message":"ao/web-1 there has commits this one lacks"}`
+	}
+	st := f.run(HostMoveRequest{})
+
+	if st.State != "failed" || st.Code != "TRANSFER_BRANCH_DIVERGED" || !st.SourceRunning {
+		t.Fatalf("status = %+v", st)
+	}
+	if want := "prepare host-b web-b|cancel|resume"; strings.Join(f.calls, "|") != want {
+		t.Fatalf("calls = %q, want %q", f.calls, want)
+	}
+}
+
+func TestHostMoveAsksAgainBeforeLeavingTheMovePending(t *testing.T) {
+	f := newMoveFixture(t)
+	f.receive = func(attempt int) (int, string) {
+		if attempt < 3 {
+			return http.StatusBadGateway, "tunnel error page"
+		}
+		return http.StatusOK, `{"session":{"id":"web-b-7"},"resumed":false}`
+	}
+	if st := f.run(HostMoveRequest{}); st.State != "done" || f.receives != 3 {
+		t.Fatalf("status = %+v after %d receives", st, f.receives)
+	}
+
+	f = newMoveFixture(t)
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "tunnel error page" }
+	st := f.run(HostMoveRequest{})
+	// The session may run there already, so nothing here is cancelled or resumed.
+	if st.State != "failed" || st.Code != "RECEIVE_UNCONFIRMED" || strings.Join(f.calls, "|") != "prepare host-b web-b" {
+		t.Fatalf("status = %+v, calls = %q", st, f.calls)
+	}
+}
+
+func TestHostMoveKeepsSourceStoppedWhenCopyRecoveryIsUnconfirmed(t *testing.T) {
+	f := newMoveFixture(t)
+	f.archive = filepath.Join(t.TempDir(), "missing")
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "tunnel error page" }
+	st := f.run(HostMoveRequest{})
+	if st.Code != "RECEIVE_UNCONFIRMED" || strings.Join(f.calls, "|") != "prepare host-b web-b" {
+		t.Fatalf("status = %+v, calls = %q", st, f.calls)
+	}
+}
+
+func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
+	f := newMoveFixture(t)
+	f.activity = domain.ActivityActive
+	done := make(chan HostMoveStatus)
+	go func() { done <- f.run(HostMoveRequest{AfterTurn: true}) }()
+	time.Sleep(20 * time.Millisecond)
+	if len(f.calls) != 0 {
+		t.Fatalf("moved during the turn: %q", f.calls)
+	}
+	f.mu.Lock()
+	f.activity = domain.ActivityIdle
+	f.mu.Unlock()
+	if st := <-done; st.State != "done" {
+		t.Fatalf("status = %+v", st)
+	}
+
+	f = newMoveFixture(t)
+	f.activity = domain.ActivityActive
+	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
+	finished := make(chan struct{})
+	go func() {
+		runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: "host-b", URL: f.server.URL, Token: "tok"}, ProjectID: "web-b"}, run)
+		close(finished)
+	}()
+	close(run.cancel)
+	<-finished
+	if len(f.calls) != 0 {
+		t.Fatalf("calls = %q, want none", f.calls)
+	}
+}

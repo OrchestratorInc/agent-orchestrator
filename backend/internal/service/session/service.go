@@ -233,11 +233,18 @@ type Service struct {
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
-	prMoved             PRMovedNotifier
-	usageLimits         UsageLimitAdvisor
-	manager             commander
-	terminalTitles      terminalTitleSource
-	remoteHandoffNote   func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
+	prMoved           PRMovedNotifier
+	usageLimits       UsageLimitAdvisor
+	manager           commander
+	terminalTitles    terminalTitleSource
+	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
+	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
+	hostMoves sync.Map
+	// projectMoves holds each project's last move: domain.ProjectID -> *projectMoveRun.
+	projectMoves  sync.Map
+	projectIntake ProjectIntake
+	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
+	moveRequests        sync.Map
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider

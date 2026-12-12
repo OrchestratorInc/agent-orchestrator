@@ -1,4 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveError } from "../lib/host-move";
 import { useMoveStore, type MoveState } from "../lib/move-runner";
@@ -13,7 +15,32 @@ const actions = vi.hoisted(() => ({
 	keepHere: vi.fn(async (_transferId?: string) => {}),
 	dismiss: vi.fn(),
 }));
-vi.mock("../hooks/useMoveSession", () => ({ useMoveSession: () => actions }));
+const moves = vi.hoisted(() => ({
+	targets: [] as { hostId: string; projectId: string; label: string; projectName: string }[],
+	project: vi.fn(async () => {}),
+	request: null as null | { host?: string; reason?: string },
+	cleared: vi.fn(),
+}));
+vi.mock("../hooks/useMoveSession", () => ({
+	useMoveSession: () => actions,
+	useMoveTargets: () => ({ targets: moves.targets, settled: true }),
+	useMoveProject: () => moves.project,
+}));
+vi.mock("../lib/host-clients", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/host-clients")>(),
+	clientForSessionHost: () => ({
+		GET: async () => (moves.request ? { data: { request: moves.request } } : { error: { code: "NO_MOVE_REQUEST" } }),
+		DELETE: async () => {
+			moves.cleared();
+			return {};
+		},
+	}),
+}));
+
+const render = (view: ReactElement) => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return renderView(view, { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+};
 
 const session = { id: "web-3", title: "Osprey notes", workspaceId: "web" } as never;
 const base = { targetHostId: "host-b", targetProjectId: "web", targetLabel: "MacBook B", title: "Osprey notes" };
@@ -23,6 +50,45 @@ describe("MoveBanner", () => {
 	afterEach(() => {
 		useMoveStore.setState({ moves: {}, shown: {} });
 		vi.clearAllMocks();
+		moves.targets = [];
+		moves.request = null;
+	});
+
+	it("offers the agent's ask on the computer it named, and moves after the turn", async () => {
+		const studio = { hostId: "host-a", projectId: "web", label: "Studio", projectName: "Web" };
+		const macbook = { hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" };
+		moves.targets = [studio, macbook];
+		moves.request = { host: "macbook b", reason: "Leaving for the day" };
+		render(<MoveBanner session={{ id: "web-3", title: "Osprey notes", workspaceId: "web", activity: { state: "active" } } as never} />);
+
+		expect(await screen.findByText("The agent asks to move this session to another computer")).toBeInTheDocument();
+		expect(screen.getByText(/Leaving for the day/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Move to MacBook B" }));
+		expect(actions.start).toHaveBeenCalledWith(macbook, { afterTurn: true });
+		await waitFor(() => expect(moves.cleared).toHaveBeenCalled());
+		expect(screen.queryByText(/asks to move/)).not.toBeInTheDocument();
+	});
+
+	it("closes the agent's ask with Not now and moves nothing", async () => {
+		moves.targets = [{ hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" }];
+		moves.request = { reason: "" };
+		render(<MoveBanner session={session} />);
+
+		fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+		await waitFor(() => expect(moves.cleared).toHaveBeenCalled());
+		expect(actions.start).not.toHaveBeenCalled();
+	});
+
+	it("moves the whole project when the orchestrator asks", async () => {
+		const macbook = { hostId: "host-b", projectId: "web", label: "MacBook B", projectName: "Web" };
+		moves.targets = [macbook];
+		moves.request = {};
+		render(<MoveBanner session={{ id: "web-orchestrator", title: "Orchestrator", workspaceId: "web", kind: "orchestrator", workspaceName: "Web" } as never} />);
+
+		expect(await screen.findByText("The orchestrator asks to move Web to another computer")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Move to MacBook B" }));
+		expect(moves.project).toHaveBeenCalledWith(expect.objectContaining({ id: "web", name: "Web" }), macbook);
+		expect(actions.start).not.toHaveBeenCalled();
 	});
 
 	it("asks when to move a session that is mid-turn", () => {

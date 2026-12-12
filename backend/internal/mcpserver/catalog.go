@@ -658,6 +658,17 @@ var catalog = []catalogTool{
 		required: []string{"sessionId", "requestId"},
 		call:     callPendingRespond,
 	},
+	ownSession(routed("session_move", "Ask to move this session to another computer",
+		"Asks the user to move THIS session to another of their computers, with its branch, uncommitted work and conversation. "+
+			"The user picks the computer in a card and accepts; nothing moves until then, and the move waits for your turn to end. "+
+			"Call this instead of asking in chat, then end your turn. When the user is leaving, stop at a safe point first. "+
+			"To run a task on another computer and report back here, do not move: start a session there with ao task start --host.", true,
+		map[string]any{
+			"host":   stringProp("The computer the user named, if any."),
+			"reason": stringProp("One line the user reads on the card."),
+		}, nil,
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/move-request",
+			pick: func(map[string]any) any { return map[string]any{"state": "proposed"} }})),
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
 		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
 		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},

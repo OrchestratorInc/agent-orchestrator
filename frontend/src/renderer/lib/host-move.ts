@@ -57,6 +57,11 @@ export function newTransferId(): string {
  */
 export async function moveSession(input: MoveInput): Promise<MoveResult> {
 	const { source, target } = input;
+	// From this computer to a saved host, this computer's daemon runs the move, so it finishes if the app quits.
+	if (source.hostId === LOCAL_HOST && target.hostId !== LOCAL_HOST) {
+		const moved = await moveFromDaemon(input);
+		if (moved) return moved;
+	}
 	let transferId = input.transferId ?? newTransferId();
 	let step: MoveStep = "prepare";
 	let sessionId: string;
@@ -117,6 +122,43 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 	input.onStep?.("commit");
 	const commitError = await commitMove(source, destination, transferId, sessionId, resumed);
 	return { sessionId, warnings, committed: !commitError, commitError, transferId, destination, resumed };
+}
+
+type DaemonMove = components["schemas"]["HostMoveStatus"];
+
+/** Runs the move in this computer's daemon and follows it; undefined when the daemon cannot run moves. */
+async function moveFromDaemon(input: MoveInput): Promise<MoveResult | undefined> {
+	const { source, target } = input;
+	input.onStep?.("prepare");
+	const started = await aoBridge.remotes.startMove(target.hostId, source.sessionId, {
+		projectId: target.projectId,
+		...(input.transferId ? { transferId: input.transferId } : {}),
+		...(input.stopTurn ? { stopTurn: true } : {}),
+	});
+	if (!started.ok) {
+		const code = apiErrorCode(started.body);
+		if (started.status === 501 || (started.status === 404 && !code)) return undefined;
+		throw new MoveError(apiErrorMessage(started.body, "Could not start the move"), "prepare", true, code);
+	}
+	let move = (started.body as { move: DaemonMove }).move;
+	for (let step = move.step; move.state === "moving" || move.state === "waiting"; ) {
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		const { data, error } = await source.client.GET("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } });
+		// The daemon restarted and forgot the move: it may have finished there, so finish or keep it from the banner.
+		if (error || !data) throw new MoveError(`${target.label} did not confirm the move`, "receive", false, "RECEIVE_UNCONFIRMED", move.transferId);
+		move = data.move;
+		if (move.step && move.step !== step) input.onStep?.((step = move.step) as MoveStep);
+	}
+	if (move.state === "failed") throw new MoveError(move.error ?? "The move failed", (move.step ?? "prepare") as MoveStep, Boolean(move.sourceRunning), move.code, move.transferId);
+	return {
+		sessionId: move.destination.sessionId,
+		warnings: move.warnings ?? [],
+		committed: !move.commitError,
+		commitError: move.commitError || undefined,
+		transferId: move.transferId ?? "",
+		destination: { hostId: target.hostId, label: target.label, projectId: target.projectId },
+		resumed: move.destination.resumed ?? false,
+	};
 }
 
 const notSignedIn = (agent: string, host: string) => `${agent} isn't signed in on ${host}. Sign in there, then move the session.`;

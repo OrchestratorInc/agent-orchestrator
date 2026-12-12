@@ -1284,6 +1284,20 @@ func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
 	}
 }
 
+// The agent asks to move only its own session, and hears that the user decides.
+func TestSessionMoveAsksForTheCallersOwnSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/move-request": fixed(200, `{"request":{"host":"MacBook B","at":"2026-12-08T00:00:00Z"}}`),
+	})
+	text, isError := callTool(t, "session_move", map[string]any{"host": "MacBook B", "reason": "Leaving for the day", "sessionId": "ao-7"})
+	if isError || !strings.Contains(text, `"proposed"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/move-request").body; !strings.Contains(body, `"host":"MacBook B"`) || strings.Contains(body, "ao-7") {
+		t.Errorf("request body = %s", body)
+	}
+}
+
 func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 	for name, tc := range map[string]struct {
 		session, token string
@@ -1291,13 +1305,13 @@ func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 		hidden, listed []string
 	}{
 		"agent token": {token: "aoa_test",
-			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "pr_claim", "report", "connector_list", "connector_propose"},
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose"},
 			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
 		"terminal tab of a chat": {session: "aa-47", shell: true,
-			hidden: []string{"session_rename", "pr_claim", "report", "connector_propose"},
+			hidden: []string{"session_rename", "session_move", "pr_claim", "report", "connector_propose"},
 			listed: []string{"html_preview", "html_render", "media_post", "connector_list", "session_list"}},
 		"no session and no token": {
-			hidden: []string{"html_render", "media_post", "session_rename", "report", "connector_propose"},
+			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "report", "connector_propose"},
 			listed: []string{"connector_list", "session_list"}},
 	} {
 		t.Run(name, func(t *testing.T) {

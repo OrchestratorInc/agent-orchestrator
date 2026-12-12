@@ -340,6 +340,44 @@ describe("moveSession", () => {
 		expect(result.commitError).toContain("host offline");
 		expect(result.sessionId).toBe("web-9");
 	});
+
+	describe("run by this computer's daemon", () => {
+		const destination = { hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "" };
+		const run = (reads: Record<string, unknown>[]) => {
+			const source = fakeClient({ "GET /api/v1/sessions/{sessionId}/move": () => ({ data: { move: { transferId: "tr1", destination, ...reads.shift() } } }) });
+			const target = fakeClient({});
+			const start = vi.spyOn(aoBridge.remotes, "startMove").mockResolvedValue({ ok: true, status: 202, body: { move: { state: "moving", step: "prepare", destination } } });
+			const steps: string[] = [];
+			const moved = moveSession({
+				source: { client: source.client, hostId: "local", sessionId: "web-3", label: "This computer" },
+				target: { client: target.client, hostId: "host-b", label: "MacBook B", projectId: "web" },
+				stopTurn: true,
+				onStep: (step) => steps.push(step),
+			});
+			return { moved, start, steps, target };
+		};
+
+		it("hands the move to the daemon and follows its steps", async () => {
+			const { moved, start, steps, target } = run([
+				{ state: "moving", step: "copy" },
+				{ state: "done", step: "commit", warnings: ["Could not claim a PR"], destination: { ...destination, sessionId: "web-9", resumed: true } },
+			]);
+			expect(await moved).toMatchObject({ sessionId: "web-9", committed: true, resumed: true, warnings: ["Could not claim a PR"], transferId: "tr1" });
+			expect(start).toHaveBeenCalledWith("host-b", "web-3", { projectId: "web", stopTurn: true });
+			expect(steps).toEqual(["prepare", "copy", "commit"]);
+			// The app relays nothing to the other computer.
+			expect(target.calls).toEqual([]);
+			start.mockRestore();
+		});
+
+		it("reports the daemon's refusal with its code and whether the agent still runs here", async () => {
+			const { moved, start } = run([{ state: "failed", step: "prepare", code: "AGENT_AUTH_REQUIRED", error: "Claude Code isn't signed in on MacBook B.", sourceRunning: true }]);
+			const error = (await moved.catch((e: unknown) => e)) as MoveError;
+			expect(error).toBeInstanceOf(MoveError);
+			expect(error).toMatchObject({ message: "Claude Code isn't signed in on MacBook B.", code: "AGENT_AUTH_REQUIRED", resumedSource: true, step: "prepare" });
+			start.mockRestore();
+		});
+	});
 });
 
 describe("hostsWithRepo", () => {

@@ -8952,6 +8952,84 @@ paths:
       summary: Atomically update a project's standing worker and/or orchestrator instructions
       tags:
       - projects
+  /api/v1/projects/{id}/move:
+    get:
+      operationId: getProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the project's last move stands
+      tags:
+      - projects
+    post:
+      operationId: startProjectMove
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartProjectMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a project's live sessions to another computer, the orchestrator
+        first, and hand issue intake over; loopback only
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -16976,6 +17054,239 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Configure whether PR completion terminates the session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/move:
+    delete:
+      operationId: cancelHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop a move still waiting for its turn, or forget an unfinished move
+        and resume the agent here
+      tags:
+      - sessions
+    get:
+      operationId: getHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostMoveResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Where the session's last move run by this daemon stands
+      tags:
+      - sessions
+    post:
+      operationId: startHostMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartHostMoveRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostMoveResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a session to another computer, run by this daemon; loopback only,
+        since the body carries a token for that computer
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/move-request:
+    delete:
+      operationId: clearSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTransferResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Close the agent's ask to move its session, answered either way
+      tags:
+      - sessions
+    get:
+      operationId: getSessionMoveRequest
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: The agent's open ask to move its session
+      tags:
+      - sessions
+    post:
+      operationId: requestSessionMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestMoveBody'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveRequestResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Record the agent's ask to move its session to another computer; the
+        user picks the computer and accepts
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/move/abandon:
@@ -31416,6 +31727,65 @@ components:
           maxItems: 20000
           type: array
       type: object
+    HostMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/HostMoveStatus'
+      required:
+      - move
+      type: object
+    HostMoveStatus:
+      properties:
+        code:
+          type: string
+        commitError:
+          type: string
+        destination:
+          $ref: '#/components/schemas/SessionTransferDestination'
+        error:
+          type: string
+        sourceRunning:
+          type: boolean
+        state:
+          enum:
+          - waiting
+          - moving
+          - done
+          - failed
+          type: string
+        step:
+          enum:
+          - prepare
+          - copy
+          - receive
+          - commit
+          type: string
+        transferId:
+          type: string
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - state
+      - destination
+      type: object
+    HostTarget:
+      properties:
+        hostId:
+          type: string
+        label:
+          type: string
+        token:
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - label
+      - url
+      - token
+      type: object
     IdentityResponse:
       properties:
         apiVersion:
@@ -32831,6 +33201,27 @@ components:
       - changes
       - transcript
       type: object
+    MoveRequest:
+      properties:
+        at:
+          format: date-time
+          type: string
+        host:
+          maxLength: 200
+          type: string
+        reason:
+          maxLength: 2000
+          type: string
+      required:
+      - at
+      type: object
+    MoveRequestResponse:
+      properties:
+        request:
+          $ref: '#/components/schemas/MoveRequest'
+      required:
+      - request
+      type: object
     NotificationEnvelope:
       properties:
         notification:
@@ -33460,6 +33851,41 @@ components:
       required:
       - status
       - project
+      type: object
+    ProjectMoveResponse:
+      properties:
+        move:
+          $ref: '#/components/schemas/ProjectMoveStatus'
+      required:
+      - move
+      type: object
+    ProjectMoveStatus:
+      properties:
+        code:
+          type: string
+        current:
+          type: string
+        error:
+          type: string
+        intake:
+          enum:
+          - moved
+          - failed
+          type: string
+        moved:
+          type: integer
+        state:
+          enum:
+          - moving
+          - done
+          - failed
+          type: string
+        total:
+          type: integer
+      required:
+      - state
+      - moved
+      - total
       type: object
     ProjectOrDegraded:
       oneOf:
@@ -34283,6 +34709,17 @@ components:
       - projectId
       - createdAt
       - repeatCount
+      type: object
+    RequestMoveBody:
+      properties:
+        host:
+          description: The computer the agent suggests, by the name the user gave.
+          maxLength: 200
+          type: string
+        reason:
+          description: Why, in a line the user reads on the card.
+          maxLength: 2000
+          type: string
       type: object
     ResolveCanvasCommentsRequest:
       properties:
@@ -37522,12 +37959,53 @@ components:
       - targetAccountId
       - idempotencyKey
       type: object
+    StartHostMoveRequest:
+      properties:
+        afterTurn:
+          description: Wait for a turn in progress to end, then move.
+          type: boolean
+        destination:
+          $ref: '#/components/schemas/HostTarget'
+          description: 'The computer to move to: its host ID, name, address, and a
+            token it accepts. The token is kept for this move only and never returned.'
+        projectId:
+          description: The destination's project for this repository.
+          type: string
+        stopTurn:
+          description: End a turn in progress instead of refusing.
+          type: boolean
+        transferId:
+          description: Names the move; empty picks one. Moving again to the same computer
+            finishes an unfinished move.
+          maxLength: 64
+          type: string
+      required:
+      - destination
+      - projectId
+      type: object
     StartPreviewServerRequest:
       properties:
         configuration:
           description: Named preview configuration. Optional when exactly one configuration
             exists.
           type: string
+      type: object
+    StartProjectMoveRequest:
+      properties:
+        callerSessionId:
+          description: The session that asked, which moves when its turn ends instead
+            of being stopped.
+          type: string
+        destination:
+          $ref: '#/components/schemas/HostTarget'
+          description: 'The computer to move to: its host ID, name, address, and a
+            token it accepts. The token is kept for this move only and never returned.'
+        projectId:
+          description: The destination's project for this repository.
+          type: string
+      required:
+      - destination
+      - projectId
       type: object
     StartSessionInterfaceTransitionRequest:
       properties:
