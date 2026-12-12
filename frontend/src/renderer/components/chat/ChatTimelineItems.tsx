@@ -1,3 +1,4 @@
+import { formatFileSize } from "../../lib/file-size";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -4050,12 +4051,13 @@ function AOToolRow({ view }: { view: AOToolView }) {
 }
 
 function ToolContent({ value }: { value: unknown }) {
+	const { i18n } = useTranslation();
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
 	// plainly, with only the fields it kept shown and offered for copying, as
 	// JsonPayload does.
-	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
+	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value, i18n.language);
 	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
@@ -4162,7 +4164,8 @@ function toolContentText(value: unknown): string {
  * note that its long text was left out.
  */
 function JsonPayload({ label, value }: { label: string; value: unknown }) {
-	const { note, kept } = useMemo(() => payloadCap(value), [value]);
+	const { i18n } = useTranslation();
+	const { note, kept } = useMemo(() => payloadCap(value, i18n.language), [value, i18n.language]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
@@ -4200,22 +4203,16 @@ const PAYLOAD_CAP_KEYS = new Set(["truncated", "bytes", "note"]);
  * What to show of a payload: the payload, the daemon's stand-in for one past its
  * cap as a note, or the short fields an over-cap object kept with a note.
  */
-function payloadCap(value: unknown): { note?: string; kept?: unknown } {
+function payloadCap(value: unknown, locale: string): { note?: string; kept?: unknown } {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return { kept: value };
 	const record = value as Record<string, unknown>;
 	if (record.truncated !== true) return { kept: value };
-	const bytes = typeof record.bytes === "number" ? ` (${formatBytes(record.bytes)})` : "";
+	const bytes = typeof record.bytes === "number" ? ` (${formatFileSize(record.bytes, locale)})` : "";
 	const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !PAYLOAD_CAP_KEYS.has(key)));
 	if (Object.keys(rest).length === 0) {
 		return { note: `This payload${bytes} was larger than Orchestrator stores, so it was not kept.` };
 	}
 	return { note: `This payload${bytes} was larger than Orchestrator stores, so its long text was left out.`, kept: rest };
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatJson(value: unknown): string {

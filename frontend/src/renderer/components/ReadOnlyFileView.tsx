@@ -1,3 +1,4 @@
+import { formatFileSize } from "../lib/file-size";
 import { useLatestCallback } from "../hooks/useStable";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { mediaCrossOrigin } from "../lib/file-media";
@@ -27,12 +28,6 @@ import { Button } from "./ui/button";
 
 /** How long a revealed line stays marked, matching the chat and settings focus highlights. */
 export const REVEALED_LINE_HIGHLIGHT_MS = 2_000;
-
-export function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function workspaceRawImageUrl(sessionId: string, path: string, side: "before" | "after", hostId?: string, remoteBaseUrl?: string): string | undefined {
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
@@ -83,7 +78,7 @@ export function ReadOnlyFileView({
 	imageUrl?: string;
 	side?: "before" | "after";
 }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const { baseUrl: remoteBaseUrl } = useHostConnection(hostId);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -155,7 +150,7 @@ export function ReadOnlyFileView({
 			: <BinaryFilePreview key={`${sessionId}:${detail.path}`} path={detail.path} sessionId={sessionId} local={!hostId && (source.kind === "workspace" || source.kind === "local") && Boolean(window.ao?.localFile)} />;
 	}
 	if (detail.contentTruncated) {
-		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
+		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatFileSize(detail.size, i18n.language) })}</PanelMessage>;
 	}
 	const activeTargets = annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null);
 	const lineAnnotations: LineAnnotation<"feedback">[] | undefined = activeTargets.length > 0
