@@ -77,7 +77,7 @@ One short message with names only: no ids, addresses or session counts. Use this
 > • 3 computers, all online: MacBook Air, MacBook Pro, Mac mini
 > • 2 Cloud projects: api, web
 
-Name offline computers on their own line ("1 offline: Mac mini"), and add the one next step for any computer that isn't ready. Then: "Reply **yes** and I'll save these as your AO hosts." On yes, save the **AO hosts** note (ao-rules "AO hosts").
+If some computers are offline, count only the online ones on the computers line and add one more line that names the others, for example "• Offline: Office PC". Add the one next step for any computer that isn't ready. Then: "Reply **yes** and I'll save these as your AO hosts." On yes, save the **AO hosts** note (ao-rules "AO hosts").
 
 ## 6. Event webhook (optional)
 Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule. Ask: "Want Orchestrator to tell me the moment a session needs you, finishes or fails?" On yes, do all of it yourself:
