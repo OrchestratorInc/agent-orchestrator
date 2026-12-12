@@ -86,12 +86,13 @@ func newProjectRepoListCommand(ctx *commandContext) *cobra.Command {
 			return tw.Flush()
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output repos as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
 func newProjectRepoAddCommand(ctx *commandContext) *cobra.Command {
 	var path, name string
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "add <project-id>",
 		Short: "Add a git repo from anywhere on disk to a project",
@@ -114,16 +115,21 @@ func newProjectRepoAddCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/repos", addProjectRepoRequest{Path: path, Name: name}, &res); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "added %s to project %s\n", path, res.Project.ID)
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&path, "path", "", "Path to the git repo (required; with --host, a path on that machine)")
 	cmd.Flags().StringVar(&name, "name", "", "Folder name for the repo in each session (default: the repo folder's name)")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
 func newProjectRepoRemoveCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "rm <project-id> <repo-name>",
 		Aliases: []string{"remove"},
@@ -136,10 +142,14 @@ func newProjectRepoRemoveCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.deleteJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/repos/"+url.PathEscape(name), &res); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "removed %s from project %s\n", name, id)
 			return err
 		},
 	}
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
