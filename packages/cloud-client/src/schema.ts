@@ -2705,6 +2705,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/browser-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's agent browser actions waiting for the person's approval (pay, send, post, delete, account and security changes, page scripts). The worker holds each until it is decided or expires; a browser.approval_requested session event announces it and browser.approval_decided ends it. */
+        get: operations["listBrowserApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/browser-approvals/{approvalId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                approvalId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Allow the action once, always allow its kind of action on this site for the session, or deny it. Only the session's creator, or the person it was started for, may decide (BrowserApproval.canDecide); anyone else gets 403. A decision on an approval already decided otherwise, or expired, gets 409. */
+        post: operations["decideBrowserApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/browser-approvals/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The session's gated browser actions and how each was decided, newest first. */
+        get: operations["listBrowserApprovalAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events": {
         parameters: {
             query?: never;
@@ -6574,6 +6635,77 @@ export interface components {
         ChatApprovalDecisionInput: {
             decisionId: string;
         };
+        BrowserApproval: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** @description The agent-browser command (click, fill, press, eval, ...). Its arguments are never stored. */
+            action: string;
+            /** @enum {string} */
+            category: "pay" | "send" | "post" | "delete" | "account" | "script" | "unknown";
+            /** @description Why the action needs approval, for the person. */
+            reason: string;
+            /** @description The page's site (host without www.); empty when unknown. */
+            site: string;
+            /** @description The action in one line, for the approval card. */
+            summary: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When the worker stops waiting and the action is refused.
+             */
+            expiresAt: string;
+            /** @description Whether the caller may decide it: only the session's creator, or the person it was started for (a session from before creators were recorded: the organization's owners and admins). Absent from an older control plane, where any non-viewer could; treat it as true. */
+            canDecide?: boolean;
+            decider?: components["schemas"]["BrowserApprovalDecider"];
+        };
+        /** @description Who a session's browser approvals wait for. */
+        BrowserApprovalDecider: {
+            /** Format: uuid */
+            userId?: string;
+            /** @description The person's display name, else their email. */
+            name?: string;
+        };
+        BrowserApprovalList: {
+            pending: components["schemas"]["BrowserApproval"][];
+        };
+        BrowserApprovalDecisionInput: {
+            /** @enum {string} */
+            decision: "allow-once" | "allow-site" | "deny";
+        };
+        BrowserApprovalDecision: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            decision: "allow-once" | "allow-site" | "deny" | "timeout";
+        };
+        BrowserApprovalAuditEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            action: string;
+            category: string;
+            reason: string;
+            site: string;
+            summary: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            decision: "pending" | "allow-once" | "allow-site" | "deny" | "timeout";
+            /** Format: date-time */
+            decidedAt?: string;
+            /**
+             * Format: uuid
+             * @description The person who decided; absent for pending and timeout.
+             */
+            decidedBy?: string;
+        };
+        BrowserApprovalAudit: {
+            entries: components["schemas"]["BrowserApprovalAuditEntry"][];
+        };
         ChatModel: {
             id: string;
             displayName: string;
@@ -9010,7 +9142,52 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        /** @description A browser approval as its session events carry it: the request when it is made (decision pending), and its outcome when it is decided or expires. */
+        BrowserApprovalEventPayload: {
+            /** Format: uuid */
+            approvalId: string;
+            /** @description The agent-browser command (click, fill, press, eval, ...). Its arguments are never stored. */
+            action: string;
+            /** @enum {string} */
+            category: "pay" | "send" | "post" | "delete" | "account" | "script" | "unknown";
+            reason: string;
+            site: string;
+            summary: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @enum {string} */
+            decision: "pending" | "allow-once" | "allow-site" | "deny" | "timeout";
+            /**
+             * Format: date-time
+             * @description When it was decided or expired; absent while pending.
+             */
+            decidedAt?: string;
+        };
+        /** @description A risky agent browser action now waits for approval (listBrowserApprovals lists it). */
+        BrowserApprovalRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "browser.approval_requested";
+            payload: components["schemas"]["BrowserApprovalEventPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A browser approval was decided, or expired (decision timeout); it is no longer pending. */
+        BrowserApprovalDecidedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "browser.approval_decided";
+            payload: components["schemas"]["BrowserApprovalEventPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["BrowserApprovalRequestedEvent"] | components["schemas"]["BrowserApprovalDecidedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -14878,6 +15055,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerOKResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBrowserApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending browser approvals, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserApprovalList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideBrowserApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                approvalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserApprovalDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The approval's decision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserApprovalDecision"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBrowserApprovalAudit: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit entries, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserApprovalAudit"];
                 };
             };
             default: components["responses"]["Error"];
