@@ -21139,6 +21139,69 @@ paths:
       summary: Turn idle Chat hibernation on or off for this machine
       tags:
       - settings
+  /api/v1/settings/claude-in-chrome:
+    get:
+      operationId: getClaudeInChrome
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersClaudeInChromeStatusResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read Claude in Chrome: the choice, what it gives a chat, Claude''s
+        sign-in, restart progress and project overrides'
+      tags:
+      - settings
+    patch:
+      operationId: updateClaudeInChrome
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUpdateClaudeInChromeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Choose Claude in Chrome for Claude Code: follow Claude''s setting,
+        on, or off'
+      tags:
+      - settings
   /api/v1/settings/commit-attribution:
     patch:
       operationId: updateCommitAttribution
@@ -27777,6 +27840,78 @@ components:
       - hostPath
       - channels
       type: object
+    ControllersClaudeInChromeOverrideDTO:
+      properties:
+        name:
+          type: string
+        "on":
+          type: boolean
+        projectId:
+          type: string
+      required:
+      - projectId
+      - name
+      - "on"
+      type: object
+    ControllersClaudeInChromeProgressDTO:
+      properties:
+        open:
+          description: Open Claude Code chats as of the last check.
+          type: integer
+        restarted:
+          description: Chats restarted since the choice last changed.
+          type: integer
+        restarting:
+          description: Chats still to restart in the background, such as one in the
+            middle of a reply.
+          type: integer
+      required:
+      - open
+      - restarting
+      - restarted
+      type: object
+    ControllersClaudeInChromeStatusResponse:
+      properties:
+        claudeSetting:
+          description: Whether Claude's own setting (its Enabled by default, or CLAUDE_CODE_ENABLE_CFC
+            in the daemon's environment) turns Claude in Chrome on.
+          type: boolean
+        enabled:
+          description: Whether a Claude Code chat in a project that sets nothing gets
+            Claude in Chrome under the current choice.
+          type: boolean
+        mode:
+          description: 'The app''s choice: follow Claude''s own setting, or turn it
+            on or off for every Claude Code launch.'
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
+        overrides:
+          items:
+            $ref: '#/components/schemas/ControllersClaudeInChromeOverrideDTO'
+          type: array
+        progress:
+          $ref: '#/components/schemas/ControllersClaudeInChromeProgressDTO'
+        signIn:
+          description: How Claude Code is signed in. Claude in Chrome needs a Claude
+            plan (claude).
+          enum:
+          - claude
+          - api_key
+          - cloud_provider
+          - none
+          - unknown
+          type: string
+      required:
+      - mode
+      - claudeSetting
+      - enabled
+      - signIn
+      - progress
+      - overrides
+      type: object
     ControllersConversationTurnArtifactResponse:
       properties:
         path:
@@ -28814,6 +28949,17 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersUpdateClaudeInChromeRequest:
+      properties:
+        mode:
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
+      required:
+      - mode
       type: object
     ControllersUsageCloudHour:
       properties:
@@ -35936,6 +36082,15 @@ components:
           type: array
         chatHibernationEnabled:
           type: boolean
+        claudeInChrome:
+          description: 'Claude in Chrome for every Claude Code launch (Settings, Agents,
+            Claude Code): follow uses Claude''s own setting; on and off override it.
+            Open Claude chats restart in the background to apply a change.'
+          enum:
+          - follow
+          - "on"
+          - "off"
+          type: string
         client:
           type: string
         cloudControlPlaneUrl:
@@ -35986,6 +36141,7 @@ components:
       - versionRefresh
       - computerUse
       - accountHandoff
+      - claudeInChrome
       - commitAttribution
       - skillSharing
       - canvas
