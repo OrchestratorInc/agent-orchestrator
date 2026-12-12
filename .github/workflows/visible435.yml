@@ -1,0 +1,145 @@
+name: Session 435 production spinner comparison
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/sidebar-load']
+    paths: ['.github/workflows/visible435.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd ../packages/product-ui && npm ci
+      - run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci && npx playwright install chromium
+      - name: Measure production sidebar
+        run: |
+          cat >e2e/visible435.spec.ts <<'PROBE'
+          import {test} from "@playwright/test";
+          import {installFakeAgent} from "./support/fake-bridge";
+          test("sidebar workload",async({browser,baseURL})=>{
+           test.setTimeout(480000);
+           const run=async(side,round,capture)=>{
+           const url=baseURL.replace("5497",side==="base"?"5497":"5498");
+           const context=await browser.newContext({baseURL:url,viewport:{width:1440,height:900},...(capture?{recordVideo:{dir:"/tmp/recordings",size:{width:1440,height:900}}}: {})});
+           const page=await context.newPage();
+           await page.setViewportSize({width:1440,height:900});
+           await page.emulateMedia({reducedMotion:"no-preference"});
+           const count=Number(process.env.ROWS);
+           const busy=Number(process.env.BUSY);
+           const workers=Array.from({length:count},(_,i)=>({id:"bench-"+i,createdAt:new Date(1700000000000+i*10000).toISOString(),title:"Inspect request "+i+" for active project",mode:"chat" as const,provider:"codex",status:i<busy?"working":"idle",activity:i<busy?"active" as const:"idle" as const}));
+           await installFakeAgent(page,{workers,expandProject:true});
+           await page.goto("/#/projects/fake-proj");
+           await page.locator("[data-session-row]").first().waitFor({timeout:15000});
+           for(let i=0;i<6;i++){
+            const b=page.getByRole("button",{name:/show .*more (agents|sessions)/i}).first();
+            if(!await b.isVisible()) break;
+            await b.click();
+           }
+           await page.mouse.move(1100,800);
+           await page.waitForTimeout(2200);
+           const c=await page.context().newCDPSession(page);
+           await c.send("Performance.enable");
+           let layers=[];
+           c.on("LayerTree.layerTreeDidChange",e=>{if(e.layers)layers=e.layers});
+           await c.send("LayerTree.enable");
+           const report=await page.evaluate(()=>{
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            let el=rows[0].parentElement;
+            while(el&&!(el.scrollHeight>el.clientHeight+5&&/(auto|scroll)/.test(getComputedStyle(el).overflowY)))el=el.parentElement;
+            window.sc=el;
+            return {rows:rows.length,shimmer:document.querySelectorAll(".sidebar-working-shimmer").length,scroll:el?.scrollHeight,first:rows[0].clientHeight,buttons:[...document.querySelectorAll("button")].map(x=>x.innerText).filter(x=>x.includes("more")).slice(0,2),post:typeof scheduler.postTask,cv:CSS.supports("content-visibility","auto")};
+           });
+           console.log("SETUP",JSON.stringify(report));
+           if(report.rows<count||!report.scroll||report.shimmer!==busy)throw Error("not expanded");
+           const metrics=async()=>Object.fromEntries((await c.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+           const probe=()=>page.evaluate(()=>{
+            const spin=document.querySelector(".session-spinner");
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            const hit=[];
+            for(const row of rows.slice(0,8)){
+             const rect=row.getBoundingClientRect();
+             for(const x of [-24,-16,-8,-2,2,8,40,rect.width/2,rect.width-4]){
+              for(const y of [-3,-2,-1,0,1,15,rect.height-1,rect.height,rect.height+1,rect.height+2]){
+               const el=document.elementFromPoint(rect.left+x,rect.top+y);
+               hit.push([rows.indexOf(el?.closest("[data-session-row]")),el?.closest("button")?.getAttribute("aria-label")||""].join("/"));
+              }
+             }
+            }
+            return {hit,count:spin.getAnimations({subtree:true}).length};
+           });
+           const check=await probe();if(check.count!==(side==="base"?8:1))throw Error("wrong animation count "+check.count);
+           const alternate=await page.addStyleTag({content:side==="after"?".session-spinner{animation:none}.session-spinner {\n\tposition: relative;\n\tdisplay: inline-block;\n\tflex-shrink: 0;\n\tvertical-align: middle;\n}\n\n.session-spinner > span {\n\tposition: absolute;\n\ttop: 50%;\n\tleft: 50%;\n\twidth: 12.5%;\n\theight: 29%;\n\tmargin-left: -6.25%;\n\tmargin-top: -14.5%;\n\tborder-radius: 9999px;\n\tbackground-color: currentColor;\n\tanimation: session-spinner-fade 0.8s linear infinite;\n}\n\n.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); animation-delay: -0.8s; }\n.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); animation-delay: -0.7s; }\n.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); animation-delay: -0.6s; }\n.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); animation-delay: -0.5s; }\n.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); animation-delay: -0.4s; }\n.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); animation-delay: -0.3s; }\n.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); animation-delay: -0.2s; }\n.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); animation-delay: -0.1s; }\n\n@keyframes session-spinner-fade {\n\t0% { opacity: 1; }\n\t85%, 100% { opacity: 0.18; }\n}\n\n@media (prefers-reduced-motion: reduce) {\n\t.session-spinner > span {\n\t\tanimation: none;\n\t}\n\t.session-spinner > span:nth-child(1) { opacity: 1; }\n\t.session-spinner > span:nth-child(2) { opacity: 0.28; }\n\t.session-spinner > span:nth-child(3) { opacity: 0.38; }\n\t.session-spinner > span:nth-child(4) { opacity: 0.48; }\n\t.session-spinner > span:nth-child(5) { opacity: 0.58; }\n\t.session-spinner > span:nth-child(6) { opacity: 0.68; }\n\t.session-spinner > span:nth-child(7) { opacity: 0.78; }\n\t.session-spinner > span:nth-child(8) { opacity: 0.88; }\n}\n\n":".session-spinner>span{animation:none}.session-spinner {\n\tposition: relative;\n\tdisplay: inline-block;\n\tflex-shrink: 0;\n\tvertical-align: middle;\n\tanimation: session-spinner-rotate 0.8s steps(8) infinite;\n}\n\n.session-spinner > span {\n\tposition: absolute;\n\ttop: 50%;\n\tleft: 50%;\n\twidth: 12.5%;\n\theight: 29%;\n\tmargin-left: -6.25%;\n\tmargin-top: -14.5%;\n\tborder-radius: 9999px;\n\tbackground-color: currentColor;\n}\n\n.session-spinner > span:nth-child(1) { transform: rotate(0deg) translateY(-115%); opacity: 1; }\n.session-spinner > span:nth-child(2) { transform: rotate(45deg) translateY(-115%); opacity: 0.28; }\n.session-spinner > span:nth-child(3) { transform: rotate(90deg) translateY(-115%); opacity: 0.38; }\n.session-spinner > span:nth-child(4) { transform: rotate(135deg) translateY(-115%); opacity: 0.48; }\n.session-spinner > span:nth-child(5) { transform: rotate(180deg) translateY(-115%); opacity: 0.58; }\n.session-spinner > span:nth-child(6) { transform: rotate(225deg) translateY(-115%); opacity: 0.68; }\n.session-spinner > span:nth-child(7) { transform: rotate(270deg) translateY(-115%); opacity: 0.78; }\n.session-spinner > span:nth-child(8) { transform: rotate(315deg) translateY(-115%); opacity: 0.88; }\n\n@keyframes session-spinner-rotate {\n\tto { transform: rotate(1turn); }\n}\n\n@media (prefers-reduced-motion: reduce) {\n\t.session-spinner {\n\t\tanimation: none;\n\t}\n}\n\n"});
+           await page.waitForTimeout(150);
+           const compare=await probe();
+           const changed=check.hit.map((v,i)=>v===compare.hit[i]?null:[i,v,compare.hit[i]]).filter(Boolean);
+           console.log("RESULT",JSON.stringify({side,count,points:check.hit.length,changed:changed.length,example:changed.slice(0,3),original:check.count,opposite:compare.count}));
+           if(changed.length||check.count===compare.count)throw Error("same-page hit check failed");
+           await alternate.evaluate(e=>e.remove());
+           await page.waitForTimeout(200);
+            if(capture){
+            await page.waitForTimeout(2200);
+            await page.screenshot({path:"/tmp/evidence/"+side+".png"});
+            await page.evaluate(()=>document.documentElement.dataset.windowInactive="true");
+            const paused=await page.evaluate(()=>document.querySelector(".session-spinner").getAnimations({subtree:true}).every(a=>a.playState==="paused"));
+            if(!paused)throw Error("inactive");
+            await page.emulateMedia({reducedMotion:"reduce"});
+            await page.waitForTimeout(300);
+            const remaining=await page.evaluate(()=>document.querySelector(".session-spinner").getAnimations({subtree:true}).length);
+            if(remaining!==0)throw Error("reduced motion");
+            const video=page.video();await context.close();await video.saveAs("/tmp/evidence/"+side+".webm");
+            return;
+           }
+            await page.waitForTimeout(750);
+            await c.send("HeapProfiler.collectGarbage");
+            await page.waitForTimeout(500);const a=await metrics(),l=layers.length;
+            await page.waitForTimeout(3000);
+            const b=await metrics();
+            const stats=await page.evaluate(async()=>{
+             const sc=window.sc;const height=sc.scrollHeight;
+             const gaps=[];let prior=performance.now(),start=prior;
+             while(prior-start<3000){
+              const t=await new Promise(requestAnimationFrame);
+              gaps.push(t-prior);prior=t;sc.scrollTop=(height-sc.clientHeight)*(1-Math.cos(Math.PI*2*(t-start)/3000))/2;
+             }
+             return {height,end:sc.scrollHeight,frames:gaps.length,p95:gaps.sort((a,b)=>a-b)[Math.floor(.95*gaps.length)],worst:gaps.at(-1),anim:document.getAnimations().length};
+            });
+            const d=await metrics();
+            console.log("TRIAL",JSON.stringify({count,busy,round,side,layers:l,heap:b.JSHeapUsedSize,idle:1000*(b.TaskDuration-a.TaskDuration),scroll:1000*(d.TaskDuration-b.TaskDuration),layout:1000*(d.LayoutDuration-b.LayoutDuration),...stats}));
+           await context.close();
+           };
+           
+           for(let round=0;round<4;round++)for(const side of round%2?["after","base"]:["base","after"])await run(side,round,false);
+           if(process.env.ROWS==="32")for(const side of ["base","after"])await run(side,0,true);
+          });
+          PROBE
+          mkdir -p /tmp/evidence
+          sed -i '' '/const makeWorker =/,/previewUrl: w.previewUrl/s/new Date().toISOString()/w.createdAt ?? nowIso/g' e2e/support/fake-bridge.ts
+          export AO_PERF_APP=1 AO_PERF_PRODUCTION=1 AO_E2E_PORT=5497
+          git restore --source=a925a368be -- src/renderer/styles.css
+          AO_PERF_BUILD_DIR="$RUNNER_TEMP/original" node scripts/performance-web.mjs > /tmp/build1 2>&1 &
+          first=$!
+          trap 'kill "$first" "${second:-}" 2>/dev/null || true' EXIT
+          for attempt in {1..120}; do curl -fs http://127.0.0.1:5497/ >/dev/null && break; kill -0 "$first" || { tail /tmp/build1; exit 1; }; sleep 2; done
+          git restore -- src/renderer/styles.css
+          AO_PERF_BUILD_DIR="$RUNNER_TEMP/after" AO_E2E_PORT=5498 node scripts/performance-web.mjs > /tmp/build2 2>&1 &
+          second=$!
+          for attempt in {1..120}; do curl -fs http://127.0.0.1:5498/ >/dev/null && break; kill -0 "$second" || { tail /tmp/build2; exit 1; }; sleep 2; done
+          sed -i '' 's/reuseExistingServer: !process.env.CI/reuseExistingServer: true/' playwright.config.ts
+          for pair in 32-6 200-12 80-40; do
+            ROWS=${pair%-*} BUSY=${pair#*-} npx playwright test visible435 --workers=1 --retries=0 --reporter=list
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spinner-before-after
+          path: /tmp/evidence
