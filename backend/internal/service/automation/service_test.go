@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 func TestCreatePersistsWeeklyNextRunOnChosenWeekday(t *testing.T) {
@@ -62,7 +63,7 @@ func TestCalledAutomationPromptStaysWithinTheCallLimit(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), Clock: func() time.Time {
 		return time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
 	}})
-	long := strings.Repeat("x", maxHookPromptBytes+1)
+	long := strings.Repeat("x", hookcall.MaxPromptBytes+1)
 	input := CreateInput{ProjectID: "scheduled", DisplayName: "On call", Prompt: long, Kind: domain.KindWorker, Trigger: domain.AutomationTriggerCall}
 	var apiErr *apierr.Error
 	if _, err := svc.Create(ctx, input); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
