@@ -1,0 +1,8 @@
+go test fuzz v1
+int64(1782000000)
+int64(-89)
+byte('K')
+int16(0)
+int64(1000000000)
+byte('O')
+int16(-91)
