@@ -17,13 +17,19 @@ describe("withoutLeftShare", () => {
 		expect(withoutLeftShare([workspace({ wholeProject: {}, sessions: {} }, ["a", "b"])], project)).toEqual([]);
 	});
 
-	it("keeps the sessions shared on their own when their project is left", () => {
-		const left = withoutLeftShare([workspace({ wholeProject: { byName: "A" }, sessions: { b: { byName: "B" } } }, ["a", "b"])], project);
-		expect(ids(left)).toEqual(["p:b"]);
-		expect(left[0]!.shared).toEqual({ byName: "B", viaTeamName: undefined, sessions: { b: { byName: "B" } } });
+	it("drops a left project at once, with the sessions shared on their own too", () => {
+		expect(withoutLeftShare([workspace({ wholeProject: { byName: "A" }, sessions: { b: { byName: "B" } } }, ["a", "b"])], project)).toEqual([]);
+		expect(withoutLeftShare([workspace({ byName: "B", sessions: { b: { byName: "B" } } }, ["b"])], project)).toEqual([]);
 	});
 
-	it("drops a session, and its project with the last one", () => {
+	it("drops only the session left from a project shared as a whole, which stays", () => {
+		const left = withoutLeftShare([workspace({ wholeProject: { byName: "A" }, sessions: {} }, ["a", "b"])],
+			{ kind: "session", orgId: "o", projectId: "p", sessionId: "a", name: "a" });
+		expect(ids(left)).toEqual(["p:b"]);
+		expect(left[0]!.shared?.wholeProject).toEqual({ byName: "A" });
+	});
+
+	it("drops a session shared on its own, and its project with the last one", () => {
 		const two = workspace({ sessions: { a: {}, b: {} } }, ["a", "b"]);
 		const one = withoutLeftShare([two], { kind: "session", orgId: "o", projectId: "p", sessionId: "a", name: "a" });
 		expect(ids(one)).toEqual(["p:b"]);
@@ -39,7 +45,7 @@ describe("withoutLeftShare", () => {
 
 	it("names the sessions a leave takes off the list", () => {
 		const list = [workspace({ wholeProject: {}, sessions: { b: {} } }, ["a", "b", "c"])];
-		expect([...sessionsLeftBy(list, project)]).toEqual(["a", "c"]);
+		expect([...sessionsLeftBy(list, project)]).toEqual(["a", "b", "c"]);
 		expect([...sessionsLeftBy(list, { kind: "session", orgId: "o", projectId: "p", sessionId: "b", name: "b" })]).toEqual(["b"]);
 	});
 });

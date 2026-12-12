@@ -323,8 +323,6 @@ export type WorkspaceSession = {
 		shared?: boolean;
 		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
 		sharedVia?: string;
-		/** Shared with this person on its own, not through its whole project's share: they can leave it alone. */
-		sharedOnItsOwn?: boolean;
 		/** The guest the session was started for, when someone the project was shared with asked for it. */
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */

@@ -3022,6 +3022,26 @@ export interface CloudCpTeamDetail {
 	team: CloudCpTeam;
 	members: CloudCpTeamMember[];
 	shares: CloudCpShareEntry[];
+	/**
+	 * What people in the team left of its shares while staying in it, newest
+	 * first. Only someone who manages the team gets it (they can reinvite);
+	 * absent otherwise, and from a control plane that predates it.
+	 */
+	departures?: CloudCpTeamDeparture[];
+}
+
+/** A project, or one session, shared with a team that one person in it left. */
+export interface CloudCpTeamDeparture {
+	/** The person's team row (CloudCpTeamMember.id). */
+	memberId: string;
+	userId: string;
+	grantId: string;
+	scope: "project" | "session";
+	projectId: string;
+	projectName: string;
+	sessionId?: string;
+	sessionName?: string;
+	leftAt: string;
 }
 
 /** What removing someone, leaving, or deleting a team takes away. */

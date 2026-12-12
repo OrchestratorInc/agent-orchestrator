@@ -126,6 +126,12 @@ vi.mock("../../hooks/useCloudCp", () => ({
 				return { entries: [made] };
 			},
 			listShareCandidates: async () => ({ candidates: mocks.candidates }),
+			reinviteTeamMember: async (...args: unknown[]) => {
+				await step("reinviteTeamMember", ...args);
+				const detail = mocks.details[args[1] as string]!;
+				detail.departures = (detail.departures ?? []).filter((departure) => departure.memberId !== args[2]);
+				return structuredClone(detail);
+			},
 		},
 	}),
 }));
@@ -392,6 +398,86 @@ describe("TeamsSection", () => {
 		await waitFor(() => expect(field.textContent).not.toContain("lee@acme.co"));
 		expect(field.textContent).toContain("kim@acme.co");
 		expect(await screen.findByText("People · 5")).toBeInTheDocument();
+	});
+
+	it("shows a team admin who left a share, and Reinvite gives it back; a plain member sees neither", async () => {
+		const departures = [
+			{ memberId: "m-ben", userId: "u-ben", grantId: "g-1", scope: "project" as const, projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+			{ memberId: "m-ben", userId: "u-ben", grantId: "g-2", scope: "session" as const, projectId: "p-store", projectName: "storefront", sessionId: "s-fix", sessionName: "Fix checkout", leftAt: "2026-11-30T00:00:00Z" },
+		];
+		mocks.details["t-platform"]!.departures = departures;
+		mocks.teams = [team("t-platform", "Platform")];
+		renderSection();
+		await userEvent.click(await screen.findByText("Platform"));
+		expect(await screen.findByText("Left storefront and 1 more")).toBeInTheDocument();
+		// Only the person who left gets the button.
+		expect(screen.getAllByRole("button", { name: /^Reinvite / })).toHaveLength(1);
+		await userEvent.click(screen.getByRole("button", { name: "Reinvite Ben Ortiz" }));
+		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "reinviteTeamMember")).toEqual(["reinviteTeamMember", "org-north", "t-platform", "m-ben"]));
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Reinvite Ben Ortiz" })).toBeNull());
+		expect(screen.queryByText("Left storefront and 1 more")).toBeNull();
+		expect(useUiStore.getState().globalToasts.at(-1)).toMatchObject({ title: "Ben Ortiz has access again" });
+	});
+
+	it("keeps each member's Reinvite busy until that member's own request settles", async () => {
+		mocks.details["t-platform"]!.departures = [
+			{ memberId: "m-ben", userId: "u-ben", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+			{ memberId: "m-farah", userId: "u-farah", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+		];
+		const ben = gate();
+		const farah = gate();
+		mocks.gates.reinviteTeamMember = [ben, farah];
+		mocks.teams = [team("t-platform", "Platform")];
+		renderSection();
+		await userEvent.click(await screen.findByText("Platform"));
+		await userEvent.click(await screen.findByRole("button", { name: "Reinvite Ben Ortiz" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reinvite Farah Nasser" }));
+		// Starting Farah's reinvite doesn't free Ben's while his is in flight.
+		expect(screen.getByRole("button", { name: "Reinvite Ben Ortiz" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Reinvite Ben Ortiz" }));
+		expect(mocks.calls.filter((call) => call[0] === "reinviteTeamMember").map((call) => call[3])).toEqual(["m-ben", "m-farah"]);
+		await act(async () => {
+			ben.open();
+			farah.open();
+		});
+		await waitFor(() => expect(screen.queryByRole("button", { name: /^Reinvite / })).toBeNull());
+		expect(mocks.calls.filter((call) => call[0] === "reinviteTeamMember")).toHaveLength(2);
+	});
+
+	it("reports a failed reinvite for that member even when a later one for someone else succeeds", async () => {
+		mocks.details["t-platform"]!.departures = [
+			{ memberId: "m-ben", userId: "u-ben", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+			{ memberId: "m-farah", userId: "u-farah", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+		];
+		const ben = gate();
+		const farah = gate();
+		mocks.gates.reinviteTeamMember = [ben, farah];
+		mocks.teams = [team("t-platform", "Platform")];
+		renderSection();
+		await userEvent.click(await screen.findByText("Platform"));
+		await userEvent.click(await screen.findByRole("button", { name: "Reinvite Ben Ortiz" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reinvite Farah Nasser" }));
+		mocks.fail.reinviteTeamMember = new Error("Ben's access couldn't be restored");
+		await act(async () => ben.open());
+		await waitFor(() => expect(useUiStore.getState().globalToasts.some((toast) => toast.title === "Couldn't reinvite Ben Ortiz. Try again.")).toBe(true));
+		expect(useUiStore.getState().globalToasts.find((toast) => toast.title === "Couldn't reinvite Ben Ortiz. Try again.")).toMatchObject({ body: "Ben's access couldn't be restored", tone: "error" });
+		mocks.fail.reinviteTeamMember = undefined;
+		await act(async () => farah.open());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Reinvite Farah Nasser" })).toBeNull());
+		// Ben still left, and can be tried again.
+		expect(screen.getByRole("button", { name: "Reinvite Ben Ortiz" })).toBeEnabled();
+	});
+
+	it("never offers Reinvite to someone who can't manage the team, even if departures reach the page", async () => {
+		mocks.details["t-guild"]!.departures = [
+			{ memberId: "g-me", userId: "u-me", grantId: "g-1", scope: "project", projectId: "p", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+		];
+		mocks.myTeams = [team("t-guild", "Design guild", { orgId: "org-acme", orgName: "Acme", canManage: false, yourRole: "member" })];
+		renderSection();
+		await userEvent.click(await screen.findByText("Design guild"));
+		await teamPage();
+		expect(screen.queryByRole("button", { name: /^Reinvite/ })).toBeNull();
+		expect(screen.queryByText("Left storefront")).toBeNull();
 	});
 
 	it("says what removing someone takes away and what they keep", async () => {
