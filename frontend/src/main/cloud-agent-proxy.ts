@@ -78,6 +78,24 @@ export function retryAfterMs(header: string | null): number {
 	return Math.min(Math.max(seconds, 5), 300) * 1_000;
 }
 
+// While the CP says the session's worker is reconnecting (its socket moving
+// between CP servers, or dialing again), ask again soon: after 1, 2, then
+// every 5 seconds.
+const RECONNECT_BACKOFF_MS = [1_000, 2_000, 5_000];
+// How long a session's backoff is remembered after its wait ends.
+const NOT_CONNECTED_MEMORY_MS = 60_000;
+
+export function reconnectBackoffMs(attempt: number): number {
+	return RECONNECT_BACKOFF_MS[Math.min(Math.max(attempt, 0), RECONNECT_BACKOFF_MS.length - 1)];
+}
+
+// Whether a 409 says the worker is reconnecting rather than that the sandbox
+// has no agent browser (older CPs never say so).
+async function workerReconnecting(response: Response): Promise<boolean> {
+	const body: unknown = await response.json().catch(() => undefined);
+	return (body as { details?: { reason?: unknown } } | null | undefined)?.details?.reason === "worker_reconnecting";
+}
+
 /**
  * controlPlaneUrl, when given, is the configured control plane: the bearer
  * goes only there, and a session named on any other gets no agent browser.
@@ -92,9 +110,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 		}));
 	let current: Promise<Running> | undefined;
 	let live: Running | undefined;
-	// Sessions whose agent browser the CP said is not connected, until when
-	// not to ask it again (its Retry-After).
-	const notConnectedUntil = new Map<string, number>();
+	// Sessions whose agent browser the CP said is not connected: until when
+	// not to ask it again (its Retry-After, or the reconnect backoff), and how
+	// many reconnecting answers came in a row.
+	const notConnected = new Map<string, { until: number; reconnects: number }>();
 
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
@@ -263,18 +282,24 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			// running. A CP this cannot reach gets none either.
 			const sessionKey = `${base.href}\n${orgId}\n${sessionId}`;
 			const now = Date.now();
-			// Forget sessions whose wait is over, so closed ones do not pile up.
-			for (const [key, until] of notConnectedUntil) if (until <= now) notConnectedUntil.delete(key);
-			if (notConnectedUntil.has(sessionKey)) return "";
+			// Forget sessions whose wait is long over, so closed ones do not pile up.
+			for (const [key, entry] of notConnected) if (entry.until + NOT_CONNECTED_MEMORY_MS <= now) notConnected.delete(key);
+			const waiting = notConnected.get(sessionKey);
+			if (waiting && waiting.until > now) return "";
 			const token = await bearer();
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
 			if (probe?.status === 409) {
-				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
-			} else {
-				notConnectedUntil.delete(sessionKey);
+				if (await workerReconnecting(probe)) {
+					const reconnects = notConnected.get(sessionKey)?.reconnects ?? 0;
+					notConnected.set(sessionKey, { until: Date.now() + reconnectBackoffMs(reconnects), reconnects: reconnects + 1 });
+				} else {
+					notConnected.set(sessionKey, { until: Date.now() + retryAfterMs(probe.headers.get("retry-after")), reconnects: 0 });
+				}
+				return "";
 			}
+			notConnected.delete(sessionKey);
 			if (!(await agentBrowserRunning(probe))) return "";
 			const key = await loadKey();
 			const { port, hosts } = await running(key);
