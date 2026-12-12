@@ -3217,7 +3217,7 @@ func TestHooks_ReviewerPermissionRequestAnswersInsteadOfBlocking(t *testing.T) {
 }
 
 func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessMiniMaxCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessMiniMaxCode, domain.HarnessOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-worker")
 			t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
@@ -3237,6 +3237,41 @@ func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
 				t.Fatalf("hook facts=%+v", req)
 			}
 		})
+	}
+}
+
+// OpenCode 2's plugin reports a human prompt, the turn's stop, and a
+// non-boundary idle for work after that stop. The prompt text feeds the turn
+// history only; like OpenCode 1, it is not a checkpoint fact.
+func TestHooksOpenCodeV2PromptStopAndIdle(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-worker")
+	t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	send := func(event, payload string) setActivityAPIRequest {
+		t.Helper()
+		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "opencode-v2", event); err != nil {
+			t.Fatal(err)
+		}
+		var req setActivityAPIRequest
+		if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+
+	prompt := send("user-prompt-submit", `{"session_id":"ses_v2","prompt":"fix the bug"}`)
+	if prompt.State != string(domain.ActivityActive) || prompt.AgentSessionID != "ses_v2" ||
+		prompt.TurnUserRequest != "fix the bug" || prompt.LatestUserPrompt != "" ||
+		prompt.ConversationCheckpointOrigin != "" || prompt.CoordinationID != "" {
+		t.Fatalf("prompt facts=%+v", prompt)
+	}
+	if stop := send("stop", `{"session_id":"ses_v2"}`); stop.State != string(domain.ActivityIdle) || stop.Event != "stop" {
+		t.Fatalf("stop facts=%+v", stop)
+	}
+	if idle := send("idle", `{"session_id":"ses_v2"}`); idle.State != string(domain.ActivityIdle) || idle.Event != "idle" || idle.TurnUserRequest != "" {
+		t.Fatalf("idle facts=%+v", idle)
 	}
 }
 
