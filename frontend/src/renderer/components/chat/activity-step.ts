@@ -1987,8 +1987,9 @@ function isProbe(segment: Segment): boolean {
 	return PROBES.has(segment.binary);
 }
 
-const HEREDOC_START = /(?<!<)<<(?!<)-?\s*["']?([\w.-]+)["']?/;
-const ANSI_HEREDOC_START = /(?<!<)<<(-?)\s*\$'((?:\\.|[^'\\])*)'/y;
+type Heredoc = { delimiter: string; stripTabs: boolean };
+const HEREDOC_START = /(?<!<)<<(?!<)(-?)[ \t]*/y;
+const HEREDOC_PART = /\$'((?:\\.|[^'\\])*)'|'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)|\$(?!')|[^ \t|&;()<>"'\\$]+/y;
 const ANSI_DELIMITER_PART = /\\(?:x([\da-fA-F]{1,2})|([0-7]{1,3})|(u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8})|c(\\\\|.)|(.))|[^\\]+/g;
 
 const ANSI_ESCAPES: Record<string, string> = {
@@ -2016,6 +2017,28 @@ function decodeAnsiDelimiter(value: string): string {
 	return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes)).split("\0", 1)[0];
 }
 
+function readHeredoc(text: string, start: number) {
+	HEREDOC_START.lastIndex = start;
+	const opener = HEREDOC_START.exec(text);
+	if (!opener) return;
+	const wordStart = HEREDOC_START.lastIndex;
+	let end = wordStart;
+	if (text[end] === "#") return;
+	let delimiter = "";
+	while (end < text.length) {
+		HEREDOC_PART.lastIndex = end;
+		const part = HEREDOC_PART.exec(text);
+		if (!part) break;
+		const [raw, ansi, single, double, escaped] = part;
+		if (ansi !== undefined) delimiter += decodeAnsiDelimiter(ansi);
+		else if (double !== undefined) delimiter += double.replace(/\\(["$\\`])/g, "$1");
+		else delimiter += single ?? escaped ?? raw;
+		end = HEREDOC_PART.lastIndex;
+	}
+	if (end === wordStart || (end < text.length && !/[ \t|&;()<>]/.test(text[end]))) return;
+	return { delimiter, stripTabs: opener[1] === "-", end };
+}
+
 /**
  * The command's lines as the shell reads them. A trailing `\\`, `|` or `&&` carries
  * on to the next line and so does an open quote, comments go, and a heredoc's body
@@ -2025,15 +2048,19 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 	const lines: string[] = [];
 	let line = "";
 	let quote: string | undefined;
-	let endsHeredoc: ((part: string) => boolean) | undefined;
+	let heredocs: Heredoc[] = [];
+	let nextHeredoc = 0;
 	for (const part of command.trim().split("\n")) {
-		if (endsHeredoc) {
-			if (endsHeredoc(part)) endsHeredoc = undefined;
+		const heredoc = heredocs[nextHeredoc];
+		if (heredoc) {
+			const candidate = heredoc.stripTabs ? part.replace(/^\t+/, "") : part;
+			if (candidate === heredoc.delimiter) nextHeredoc += 1;
 			continue;
 		}
 		const scanned = scanLine(part, quote);
 		quote = scanned.quote;
-		endsHeredoc = scanned.endsHeredoc;
+		heredocs = scanned.heredocs;
+		nextHeredoc = 0;
 		const text = scanned.text.trimEnd();
 		if (quote) line += `${scanned.text}${keepQuotedNewlines ? "\n" : " "}`;
 		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;
@@ -2051,7 +2078,7 @@ function logicalLines(command: string, keepQuotedNewlines = false): string[] {
 /** One physical line without its comment, and the quote still open at its end. */
 function scanLine(text: string, open: string | undefined) {
 	let quote = open;
-	let endsHeredoc: ((part: string) => boolean) | undefined;
+	const heredocs: Heredoc[] = [];
 	// A comment starts a word: `#` after an unescaped, unquoted space or tab.
 	let blank = true;
 	for (let i = 0; i < text.length; i += 1) {
@@ -2066,26 +2093,19 @@ function scanLine(text: string, open: string | undefined) {
 			if (char === '"') quote = undefined;
 		} else if (char === '"' || char === "'") {
 			quote = char;
-		} else if (char === "<" && !endsHeredoc) {
-			ANSI_HEREDOC_START.lastIndex = i;
-			const match = ANSI_HEREDOC_START.exec(text);
-			if (match) {
-				const delimiter = decodeAnsiDelimiter(match[2]);
-				endsHeredoc = (part) => (match[1] ? part.replace(/^\t+/, "") : part) === delimiter;
-				i = ANSI_HEREDOC_START.lastIndex - 1;
+		} else if (char === "<") {
+			const heredoc = readHeredoc(text, i);
+			if (heredoc) {
+				heredocs.push(heredoc);
+				i = heredoc.end - 1;
 			}
 		} else if (char === "#" && afterBlank) {
-			text = text.slice(0, i);
-			break;
+			return { text: text.slice(0, i), quote, heredocs };
 		} else if (char === " " || char === "\t") {
 			blank = true;
 		}
 	}
-	if (!endsHeredoc) {
-		const delimiter = HEREDOC_START.exec(text)?.[1];
-		if (delimiter) endsHeredoc = (part) => part.trim() === delimiter;
-	}
-	return { text, quote, endsHeredoc };
+	return { text, quote, heredocs };
 }
 
 type Word = { text: string; operator?: boolean; quoted?: boolean };
