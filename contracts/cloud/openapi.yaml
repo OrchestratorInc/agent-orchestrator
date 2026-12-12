@@ -34,6 +34,7 @@ tags:
   - name: Push Devices
   - name: Billing
   - name: Automations
+  - name: Goals
   - name: Service Keys
   - name: Compute
 paths:
@@ -2698,6 +2699,312 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AutomationSubscription"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listGoals
+      x-ao-key-level: read
+      tags: [Goals]
+      description: >-
+        The organization's goals, newest first, at most 200, each with its
+        plan. A step's status is derived when it is read, from its worker
+        session and that session's pull request. Offered when
+        offering.features lists goals; every /goals route answers 404
+        GOALS_DISABLED otherwise.
+      parameters:
+        - name: projectId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The goals.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Set a goal for a project. Unless steps are given or plan is false,
+        the project's orchestrator is asked to plan it: the active one, or a
+        new one started as the caller. Each step's worker is started as the
+        caller, with their coding-agent credential for the project's worker
+        agent, once the steps it waits for are done or ready to merge and the
+        goal is running. 404 for a project the caller cannot see, 422
+        validation_error for an invalid field or plan, 422 INVALID_PLAN for
+        steps with unknown or cyclic dependencies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGoalInput"
+      responses:
+        "201":
+          description: Goal created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    get:
+      operationId: getGoal
+      x-ao-key-level: read
+      tags: [Goals]
+      description: One goal with its plan.
+      responses:
+        "200":
+          description: The goal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: Change a goal's text or settings; omitted fields keep their values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGoalInput"
+      responses:
+        "200":
+          description: Goal updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteGoal
+      x-ao-key-level: manage
+      tags: [Goals]
+      description: >-
+        Delete a goal and its plan. Its workers and their pull requests stay
+        as they are.
+      responses:
+        "204":
+          description: Goal deleted.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/start:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    post:
+      operationId: startGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Start or resume a goal: its ready steps' workers start, at most
+        maxParallel at once. 409 GOAL_NO_STEPS without a step, 409
+        GOAL_CANCELLED for a cancelled goal.
+      responses:
+        "200":
+          description: Goal running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/pause:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    post:
+      operationId: pauseGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: Start no more workers. Workers already started keep going.
+      responses:
+        "200":
+          description: Goal paused.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    post:
+      operationId: cancelGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: Stop the goal for good. Its workers and pull requests stay.
+      responses:
+        "200":
+          description: Goal cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/replan:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    post:
+      operationId: replanGoal
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Ask the project's orchestrator for a new plan. The goal waits in
+        planning; steps already started are kept when the plan arrives.
+      responses:
+        "200":
+          description: Plan requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/plan:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    put:
+      operationId: setGoalPlan
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Replace the goal's plan, matching steps by key. A started step the
+        new plan omits is kept; an unstarted one is removed. A goal in
+        planning moves to review, or straight to running when
+        requireApproval is false, as does a goal created without a planner
+        that has no plan yet. 422 INVALID_PLAN for unknown or cyclic
+        dependencies, 409 GOAL_CANCELLED for a cancelled goal, 409
+        GOAL_PLAN_STALE when request names an earlier plan request than the
+        goal's planRequest.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetGoalPlanInput"
+      responses:
+        "200":
+          description: Plan saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+    post:
+      operationId: addGoalStep
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: Add a step to the end of the plan.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoalStepInput"
+      responses:
+        "201":
+          description: Step added; the goal with its plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps/{stepId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+      - $ref: "#/components/parameters/GoalStepId"
+    patch:
+      operationId: updateGoalStep
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Edit a step, or record its outcome with resolution (done, skipped or
+        failed; open reopens it). Omitted fields keep their values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGoalStepInput"
+      responses:
+        "200":
+          description: Step updated; the goal with its plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteGoalStep
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Remove a step that has not started; other steps stop waiting for it.
+        409 GOAL_STEP_STARTED once it has a worker.
+      responses:
+        "200":
+          description: Step removed; the goal with its plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/goals/{goalId}/steps/{stepId}/retry:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/GoalId"
+      - $ref: "#/components/parameters/GoalStepId"
+    post:
+      operationId: retryGoalStep
+      x-ao-key-level: operate
+      tags: [Goals]
+      description: >-
+        Give the step a new attempt: it forgets its worker and outcome, and a
+        new worker starts when the goal runs. 409 GOAL_STEP_ACTIVE while the
+        step's worker is still at work (working, needs input, in review or
+        ready to merge); a failed or terminated worker is left as it is.
+      responses:
+        "200":
+          description: Step reset; the goal with its plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/service-keys:
@@ -7111,6 +7418,105 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
+  /api/cloud/v1/worker/goals/{goalId}:
+    parameters:
+      - $ref: "#/components/parameters/GoalId"
+    get:
+      operationId: getWorkerGoal
+      tags: [Worker Orchestration]
+      security:
+        - workerAuth: []
+      description: >-
+        A goal of this orchestrator's project, with its plan (ao plan show).
+        Requires the worker:orchestrate scope.
+      responses:
+        "200":
+          description: The goal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/goals/{goalId}/plan:
+    parameters:
+      - $ref: "#/components/parameters/GoalId"
+    put:
+      operationId: setWorkerGoalPlan
+      tags: [Worker Orchestration]
+      security:
+        - workerAuth: []
+      description: >-
+        The orchestrator saves its plan for a goal of its project (ao plan
+        set), with the rules of setGoalPlan. Requires the worker:orchestrate
+        scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetGoalPlanInput"
+      responses:
+        "200":
+          description: Plan saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /api/cloud/v1/worker/goals/{goalId}/steps/{stepId}:
+    parameters:
+      - $ref: "#/components/parameters/GoalId"
+      - $ref: "#/components/parameters/GoalStepId"
+    patch:
+      operationId: updateWorkerGoalStep
+      tags: [Worker Orchestration]
+      security:
+        - workerAuth: []
+      description: >-
+        The orchestrator records a step's outcome or edits it (ao plan step),
+        with the rules of updateGoalStep. Requires the worker:orchestrate
+        scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGoalStepInput"
+      responses:
+        "200":
+          description: Step updated; the goal with its plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
   /api/cloud/v1/worker/transport/claim:
     post:
       operationId: claimWorkerTransport
@@ -8322,6 +8728,22 @@ components:
       schema:
         type: string
         format: uuid
+    GoalId:
+      name: goalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GoalStepId:
+      name: stepId
+      in: path
+      required: true
+      description: The step's id or its key.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
     CueId:
       name: cueId
       in: path
@@ -9981,7 +10403,8 @@ components:
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
             turn (steerQueuedMessage), automations when cloud automations can
-            be scheduled (createAutomation), service-keys when members make
+            be scheduled (createAutomation), goals when a goal can be planned
+            into steps that run as workers (createGoal), service-keys when members make
             API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
@@ -11759,6 +12182,323 @@ components:
         createdAt:
           type: string
           format: date-time
+    GoalStepInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        key:
+          type: string
+          maxLength: 64
+          pattern: "^([a-z0-9][a-z0-9._-]*)?$"
+          description: Stable slug for the step. Derived from the title when empty or omitted.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        detail:
+          type: string
+          maxLength: 8000
+          description: The worker's task.
+        acceptanceCriteria:
+          type: string
+          maxLength: 4000
+        dependsOn:
+          type: array
+          maxItems: 30
+          description: Keys of the steps this one waits for.
+          items:
+            type: string
+    CreateGoalInput:
+      type: object
+      additionalProperties: false
+      required: [projectId, objective]
+      properties:
+        projectId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+          description: Defaults to the objective's first line.
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 8000
+        acceptanceCriteria:
+          type: string
+          maxLength: 4000
+        requireApproval:
+          type: boolean
+          description: Wait for a person to start a written plan. Defaults to true.
+        pauseOnFailure:
+          type: boolean
+          description: Pause the goal when a step fails. Defaults to false.
+        maxParallel:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: Workers that may run at once. Defaults to 3.
+        plan:
+          type: boolean
+          description: >-
+            Ask the project's orchestrator to plan the goal. Defaults to true;
+            ignored when steps are given.
+        steps:
+          type: array
+          maxItems: 30
+          items:
+            $ref: "#/components/schemas/GoalStepInput"
+    UpdateGoalInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 8000
+        acceptanceCriteria:
+          type: string
+          maxLength: 4000
+        requireApproval:
+          type: boolean
+        pauseOnFailure:
+          type: boolean
+        maxParallel:
+          type: integer
+          minimum: 1
+          maximum: 10
+    SetGoalPlanInput:
+      type: object
+      additionalProperties: false
+      required: [steps]
+      properties:
+        summary:
+          type: string
+          maxLength: 4000
+        request:
+          type: integer
+          minimum: 0
+          description: >-
+            The plan request this plan answers (the goal's planRequest, which
+            the plan request message names). A plan for an earlier request is
+            refused with 409 GOAL_PLAN_STALE. Omit it to edit the plan by hand.
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            $ref: "#/components/schemas/GoalStepInput"
+    UpdateGoalStepInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        detail:
+          type: string
+          maxLength: 8000
+        acceptanceCriteria:
+          type: string
+          maxLength: 4000
+        dependsOn:
+          type: array
+          maxItems: 30
+          items:
+            type: string
+        resolution:
+          $ref: "#/components/schemas/GoalStepResolution"
+        note:
+          type: string
+          maxLength: 4000
+    GoalState:
+      type: string
+      enum: [planning, review, running, paused, cancelled]
+      description: The goal's intent, changed only by an action.
+    GoalStatus:
+      type: string
+      enum: [planning, review, running, paused, cancelled, done, blocked]
+      description: >-
+        Derived from the state and the steps: done when every step is done or
+        skipped, blocked when a running goal can start nothing more because a
+        step failed or needs a person.
+    GoalStepResolution:
+      type: string
+      enum: [open, done, failed, skipped]
+    GoalStepStatus:
+      type: string
+      enum: [pending, blocked, ready, working, needs_you, in_review, ready_to_merge, done, failed, skipped]
+      description: >-
+        Derived when read from the step's resolution, its dependencies and its
+        worker session: needs_you when the session needs input, in_review
+        while its pull request is open, ready_to_merge once that pull request
+        is approved or mergeable, done once merged, failed when the session
+        ended or never started.
+    GoalWorkerPullRequest:
+      type: object
+      additionalProperties: false
+      required: [url, number, state]
+      properties:
+        url:
+          type: string
+          format: uri
+        number:
+          type: integer
+        state:
+          type: string
+          enum: [open, draft, merged, closed]
+        ci:
+          type: string
+    GoalWorker:
+      type: object
+      additionalProperties: false
+      required: [sessionId, projectId, status, activityState, isTerminated]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        harness:
+          type: string
+        status:
+          $ref: "#/components/schemas/SessionStatus"
+        activityState:
+          type: string
+        isTerminated:
+          type: boolean
+        startError:
+          type: string
+          description: Why the worker's session never finished starting.
+        pr:
+          $ref: "#/components/schemas/GoalWorkerPullRequest"
+    GoalStep:
+      type: object
+      additionalProperties: false
+      required: [id, key, position, title, detail, acceptanceCriteria, dependsOn, status, resolution, attempt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        key:
+          type: string
+        position:
+          type: integer
+        title:
+          type: string
+        detail:
+          type: string
+        acceptanceCriteria:
+          type: string
+        dependsOn:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: "#/components/schemas/GoalStepStatus"
+        resolution:
+          $ref: "#/components/schemas/GoalStepResolution"
+        resolutionNote:
+          type: string
+        attempt:
+          type: integer
+          minimum: 1
+        sessionId:
+          type: string
+          format: uuid
+        worker:
+          $ref: "#/components/schemas/GoalWorker"
+        updatedAt:
+          type: string
+          format: date-time
+    Goal:
+      type: object
+      additionalProperties: false
+      required: [id, projectId, title, objective, acceptanceCriteria, state, status, requireApproval, pauseOnFailure, maxParallel, planRevision, stepCounts, steps, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        objective:
+          type: string
+        acceptanceCriteria:
+          type: string
+        state:
+          $ref: "#/components/schemas/GoalState"
+        status:
+          $ref: "#/components/schemas/GoalStatus"
+        requireApproval:
+          type: boolean
+        pauseOnFailure:
+          type: boolean
+        maxParallel:
+          type: integer
+        plannerSessionId:
+          type: string
+          format: uuid
+          description: The orchestrator session asked to plan the goal.
+        planSummary:
+          type: string
+        planRevision:
+          type: integer
+        planRequest:
+          type: integer
+          description: >-
+            Numbers the goal's plan requests; a replan asks with the next one.
+        planError:
+          type: string
+          description: >-
+            Why the orchestrator could not be asked for a plan yet. The control
+            plane keeps trying.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: The person whose credential the goal's workers run with.
+        stepCounts:
+          type: object
+          description: How many steps have each GoalStepStatus.
+          additionalProperties:
+            type: integer
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/GoalStep"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    GoalEnvelope:
+      type: object
+      additionalProperties: false
+      required: [goal]
+      properties:
+        goal:
+          $ref: "#/components/schemas/Goal"
+    GoalList:
+      type: object
+      additionalProperties: false
+      required: [goals]
+      properties:
+        goals:
+          type: array
+          items:
+            $ref: "#/components/schemas/Goal"
     Automation:
       type: object
       additionalProperties: false
