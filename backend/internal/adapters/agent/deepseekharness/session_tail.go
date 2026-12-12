@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // A live DeepSeek Harness session log, read while the harness appends to it.
@@ -59,7 +59,7 @@ func Home(env map[string]string) (string, error) {
 	}
 	user, err := os.UserHomeDir()
 	if err != nil || user == "" {
-		return "", fmt.Errorf("deepseek: resolve home: %w", err)
+		return "", errors.Errorf("deepseek: resolve home: %w", err)
 	}
 	return filepath.Join(user, ".dsh"), nil
 }
@@ -71,7 +71,7 @@ func Home(env map[string]string) (string, error) {
 // working directory the harness may have canonicalised differently.
 func FindSessionLog(home, id string) (string, error) {
 	if !importID.MatchString(id) {
-		return "", fmt.Errorf("deepseek: invalid session id %q", id)
+		return "", errors.Errorf("deepseek: invalid session id %q", id)
 	}
 	sessions := filepath.Join(home, "sessions")
 	projects, err := os.ReadDir(sessions)
@@ -96,7 +96,7 @@ func FindSessionLog(home, id string) (string, error) {
 				continue
 			}
 			if !info.Mode().IsRegular() {
-				return "", fmt.Errorf("deepseek: session log %s is not a regular file", path)
+				return "", errors.Errorf("deepseek: session log %s is not a regular file", path)
 			}
 			return path, nil
 		}
@@ -104,7 +104,7 @@ func FindSessionLog(home, id string) (string, error) {
 	if inspectErr != nil {
 		return "", inspectErr
 	}
-	return "", fmt.Errorf("deepseek: session %s: %w", id, fs.ErrNotExist)
+	return "", errors.Errorf("deepseek: session %s: %w", id, fs.ErrNotExist)
 }
 
 // SessionTail follows one session log. It is not safe for concurrent use.
@@ -163,10 +163,10 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: not a regular file", errTailUnsupported)
+		return nil, errors.Errorf("%w: not a regular file", errTailUnsupported)
 	}
 	if info.Size() < t.offset {
-		return nil, fmt.Errorf("%w: the log shrank", errTailUnsupported)
+		return nil, errors.Errorf("%w: the log shrank", errTailUnsupported)
 	}
 	if info.Size() == t.offset {
 		return nil, nil
@@ -192,11 +192,11 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 	if t.compressed {
 		decoded, consumed, err = decodeWholeFrames(stored)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errTailUnsupported, err)
+			return nil, errors.Errorf("%w: %w", errTailUnsupported, err)
 		}
 		if consumed == 0 {
 			if int64(len(stored)) == tailReadLimit {
-				return nil, fmt.Errorf("%w: a frame exceeds the read limit", errTailUnsupported)
+				return nil, errors.Errorf("%w: a frame exceeds the read limit", errTailUnsupported)
 			}
 			return nil, nil
 		}
@@ -204,7 +204,7 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 		last := bytes.LastIndexByte(stored, '\n')
 		if last < 0 {
 			if int64(len(stored)) == tailReadLimit {
-				return nil, fmt.Errorf("%w: a line exceeds the read limit", errTailUnsupported)
+				return nil, errors.Errorf("%w: a line exceeds the read limit", errTailUnsupported)
 			}
 			return nil, nil
 		}
@@ -225,7 +225,7 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 		}
 		buffer = rest
 		if len(line) > tailLineLimit {
-			return nil, fmt.Errorf("%w: an event exceeds the line limit", errTailUnsupported)
+			return nil, errors.Errorf("%w: an event exceeds the line limit", errTailUnsupported)
 		}
 		event, ok, err := parseTailLine(line, &header, &nextSeq)
 		if err != nil {
@@ -236,7 +236,7 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 		}
 	}
 	if len(buffer) > tailLineLimit {
-		return nil, fmt.Errorf("%w: an event exceeds the line limit", errTailUnsupported)
+		return nil, errors.Errorf("%w: an event exceeds the line limit", errTailUnsupported)
 	}
 	t.offset += int64(consumed)
 	t.header, t.nextSeq = header, nextSeq
@@ -248,11 +248,11 @@ func (t *SessionTail) next(ctx context.Context) ([]NativeHistoryEvent, error) {
 // in sequence. It advances header and nextSeq, which the caller commits.
 func parseTailLine(line []byte, header **SessionHeader, nextSeq *int64) (NativeHistoryEvent, bool, error) {
 	if len(line) == 0 {
-		return NativeHistoryEvent{}, false, fmt.Errorf("%w: empty line", errTailUnsupported)
+		return NativeHistoryEvent{}, false, errors.Errorf("%w: empty line", errTailUnsupported)
 	}
 	if *header == nil {
 		if len(line) > tailHeaderMax {
-			return NativeHistoryEvent{}, false, fmt.Errorf("%w: oversized header", errTailUnsupported)
+			return NativeHistoryEvent{}, false, errors.Errorf("%w: oversized header", errTailUnsupported)
 		}
 		var h struct {
 			SessionHeader
@@ -260,20 +260,20 @@ func parseTailLine(line []byte, header **SessionHeader, nextSeq *int64) (NativeH
 			Version int    `json:"version"`
 		}
 		if err := json.Unmarshal(line, &h); err != nil {
-			return NativeHistoryEvent{}, false, fmt.Errorf("%w: header: %w", errTailUnsupported, err)
+			return NativeHistoryEvent{}, false, errors.Errorf("%w: header: %w", errTailUnsupported, err)
 		}
 		if h.Type != "session" || h.Version != 4 || !importID.MatchString(h.ID) {
-			return NativeHistoryEvent{}, false, fmt.Errorf("%w: unsupported header", errTailUnsupported)
+			return NativeHistoryEvent{}, false, errors.Errorf("%w: unsupported header", errTailUnsupported)
 		}
 		*header = &h.SessionHeader
 		return NativeHistoryEvent{}, false, nil
 	}
 	var e importEvent
 	if err := json.Unmarshal(line, &e); err != nil {
-		return NativeHistoryEvent{}, false, fmt.Errorf("%w: event: %w", errTailUnsupported, err)
+		return NativeHistoryEvent{}, false, errors.Errorf("%w: event: %w", errTailUnsupported, err)
 	}
 	if e.Seq == nil || *e.Seq != *nextSeq || e.Type == "" {
-		return NativeHistoryEvent{}, false, fmt.Errorf("%w: broken event sequence", errTailUnsupported)
+		return NativeHistoryEvent{}, false, errors.Errorf("%w: broken event sequence", errTailUnsupported)
 	}
 	*nextSeq++
 	var at int64

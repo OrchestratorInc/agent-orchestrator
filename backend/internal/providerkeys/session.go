@@ -3,11 +3,12 @@ package providerkeys
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // harnessFilename records, per variable, the harnesses whose own Account

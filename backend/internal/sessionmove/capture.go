@@ -2,13 +2,13 @@ package sessionmove
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Refusals a caller reports before anything moves.
@@ -77,7 +77,7 @@ type Change struct {
 func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) {
 	wt := opts.Worktree
 	if _, err := gitLine(ctx, wt, "rev-parse", "--show-toplevel"); err != nil {
-		return Capture{}, fmt.Errorf("not a git worktree: %w", err)
+		return Capture{}, errors.Errorf("not a git worktree: %w", err)
 	}
 	if err := refuseOperation(ctx, wt); err != nil {
 		return Capture{}, err
@@ -266,7 +266,7 @@ func refuseOperation(ctx context.Context, wt string) error {
 			p = filepath.Join(wt, p)
 		}
 		if _, err := os.Stat(p); err == nil {
-			return fmt.Errorf("%w: %s exists", ErrOperationInProgress, names[i])
+			return errors.Errorf("%w: %s exists", ErrOperationInProgress, names[i])
 		}
 	}
 	return nil
@@ -289,7 +289,7 @@ func checkStatus(ctx context.Context, wt string) ([]string, error) {
 		parts := strings.SplitN(f, " ", 9)
 		switch f[0] {
 		case 'u':
-			return nil, fmt.Errorf("%w: unresolved conflict in %s", ErrOperationInProgress, lastField(f, 11))
+			return nil, errors.Errorf("%w: unresolved conflict in %s", ErrOperationInProgress, lastField(f, 11))
 		case '2':
 			i++ // a rename record is followed by its original path
 			parts = strings.SplitN(f, " ", 10)
@@ -302,7 +302,7 @@ func checkStatus(ctx context.Context, wt string) ([]string, error) {
 		}
 		sub, subPath := parts[2], parts[len(parts)-1]
 		if sub[2] == 'M' || sub[3] == 'U' {
-			return nil, fmt.Errorf("%w: %s", ErrDirtySubmodule, subPath)
+			return nil, errors.Errorf("%w: %s", ErrDirtySubmodule, subPath)
 		}
 		if sub[1] == 'C' {
 			moved = append(moved, subPath)
@@ -397,7 +397,7 @@ func changes(ctx context.Context, wt, base, commit string) ([]Change, error) {
 	for i := 0; i+1 < len(fields); i += 2 {
 		meta := strings.Fields(strings.TrimPrefix(fields[i], ":"))
 		if len(meta) != 5 {
-			return nil, fmt.Errorf("diff-tree record %q", fields[i])
+			return nil, errors.Errorf("diff-tree record %q", fields[i])
 		}
 		ch := Change{Path: fields[i+1], Status: meta[4][0]}
 		if ch.Status != 'D' && meta[1] != "160000" {

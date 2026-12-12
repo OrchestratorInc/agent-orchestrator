@@ -1,10 +1,11 @@
 package tau
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func validateRestoreHistory(ctx context.Context, id, workspace string, env map[s
 	if home == "" || home == "~" || strings.HasPrefix(home, "~/") {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return fmt.Errorf("tau: native history home unavailable: %w", err)
+			return errors.Errorf("tau: native history home unavailable: %w", err)
 		}
 		switch home {
 		case "":
@@ -37,11 +38,11 @@ func validateRestoreHistory(ctx context.Context, id, workspace string, env map[s
 		}
 	}
 	if !filepath.IsAbs(home) {
-		return fmt.Errorf("tau: native history home must be absolute")
+		return errors.Errorf("tau: native history home must be absolute")
 	}
 	indexes, err := filepath.Glob(filepath.Join(home, "sessions", "*", "index.jsonl"))
 	if err != nil {
-		return fmt.Errorf("tau: native history index: %w", err)
+		return errors.Errorf("tau: native history index: %w", err)
 	}
 	indexes = append(indexes, filepath.Join(home, "sessions", "index.jsonl"))
 	var history string
@@ -54,7 +55,7 @@ func validateRestoreHistory(ctx context.Context, id, workspace string, env map[s
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("tau: native history index unavailable: %w", err)
+			return errors.Errorf("tau: native history index unavailable: %w", err)
 		}
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -68,45 +69,45 @@ func validateRestoreHistory(ctx context.Context, id, workspace string, env map[s
 			}
 			if !filepath.IsAbs(row.Path) || (history != "" && filepath.Clean(history) != filepath.Clean(row.Path)) {
 				_ = f.Close()
-				return fmt.Errorf("tau: exact native history reference is ambiguous or invalid")
+				return errors.Errorf("tau: exact native history reference is ambiguous or invalid")
 			}
 			history = row.Path
 		}
 		scanErr := scanner.Err()
 		closeErr := f.Close()
 		if scanErr != nil {
-			return fmt.Errorf("tau: native history index unreadable: %w", scanErr)
+			return errors.Errorf("tau: native history index unreadable: %w", scanErr)
 		}
 		if closeErr != nil {
-			return fmt.Errorf("tau: native history index close: %w", closeErr)
+			return errors.Errorf("tau: native history index close: %w", closeErr)
 		}
 	}
 	if history == "" {
-		return fmt.Errorf("tau: exact native history reference is missing")
+		return errors.Errorf("tau: exact native history reference is missing")
 	}
 	f, err := os.Open(history)
 	if err != nil {
-		return fmt.Errorf("tau: exact native history is unavailable: %w", err)
+		return errors.Errorf("tau: exact native history is unavailable: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return fmt.Errorf("tau: exact native history is empty or not a regular file")
+		return errors.Errorf("tau: exact native history is empty or not a regular file")
 	}
 	var header struct {
 		Type string `json:"type"`
 		Cwd  string `json:"cwd"`
 	}
 	if err := json.NewDecoder(io.LimitReader(f, 1024*1024)).Decode(&header); err != nil || header.Type != "session_info" {
-		return fmt.Errorf("tau: exact native history header is invalid")
+		return errors.Errorf("tau: exact native history header is invalid")
 	}
 	expected, err := os.Stat(workspace)
 	if err != nil {
-		return fmt.Errorf("tau: AO history workspace unavailable: %w", err)
+		return errors.Errorf("tau: AO history workspace unavailable: %w", err)
 	}
 	actual, err := os.Stat(header.Cwd)
 	if err != nil || !filepath.IsAbs(header.Cwd) || !actual.IsDir() || !os.SameFile(expected, actual) {
-		return fmt.Errorf("tau: native history workspace does not match AO")
+		return errors.Errorf("tau: native history workspace does not match AO")
 	}
 	return nil
 }

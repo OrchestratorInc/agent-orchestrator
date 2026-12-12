@@ -2375,6 +2375,28 @@ func TestSessionsAPI_SpawnRejectsUnknownRequestedOutput(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SpawnOnboardingRequestedOutputIsStandaloneOnly(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","harness":"codex","mode":"chat","requestedOutput":"onboarding","prompt":"what is this?"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", status, body)
+	}
+	if svc.lastSpawn.RequestedOutput != domain.RequestedOutputOnboarding {
+		t.Fatalf("RequestedOutput = %q, want onboarding", svc.lastSpawn.RequestedOutput)
+	}
+
+	for _, reject := range []string{
+		`{"projectId":"ao","kind":"worker","harness":"codex","requestedOutput":"onboarding"}`,
+		`{"projectId":"ao","kind":"orchestrator","harness":"codex","requestedOutput":"onboarding"}`,
+	} {
+		svc := newFakeSessionService()
+		srv := newSessionTestServer(t, svc)
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", reject)
+		assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_REQUESTED_OUTPUT")
+	}
+}
+
 func TestSessionsAPI_PreviewServesSelectedStaticIndex(t *testing.T) {
 	svc := newFakeSessionService()
 	workspace := t.TempDir()
@@ -3110,7 +3132,7 @@ func TestSessionsAPI_ArtifactMediaETagTracksRapidReplacements(t *testing.T) {
 			if first.StatusCode != http.StatusOK || body != "first clip" || etag == "" || lastModified == "" {
 				t.Fatalf("initial response: status=%d body=%q headers=%v", first.StatusCode, body, first.Header)
 			}
-			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag" {
+			if first.Header.Get("Access-Control-Allow-Origin") != "http://localhost:5173" || first.Header.Get("Access-Control-Expose-Headers") != "ETag, Content-Length, Content-Range, Accept-Ranges" {
 				t.Fatalf("ETag must be readable by the renderer: headers=%v", first.Header)
 			}
 			if first.Header.Get("Cache-Control") != "private, no-cache" {

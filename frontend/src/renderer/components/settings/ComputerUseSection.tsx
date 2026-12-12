@@ -236,7 +236,7 @@ export function ComputerUseSection({ titleHidden }: { titleHidden?: boolean }) {
 
 	const driverAction = installing ? (
 		<span role="status" className="inline-flex items-center gap-1.5 text-xs text-settings-muted">
-			<LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />
 			{t(installed ? "settings.computerUse.updating" : "settings.computerUse.installing")}
 		</span>
 	) : manualCommand ? (
@@ -383,14 +383,13 @@ function isMac(): boolean {
 	return document.documentElement.dataset.aoPlatform === "darwin";
 }
 
-/** The macOS permissions row's only control: a gear, spinning while state loads or System Settings is waited on. */
+/** The macOS permissions row's only control: a gear, replaced by a spinner while state loads or System Settings is waited on. */
 function PermissionsGear({ label: labelOverride, busy, disabled, onClick }: { label?: string; busy: boolean; disabled: boolean; onClick: () => void }) {
 	const { t } = useTranslation();
 	const label = labelOverride ?? t("settings.computerUse.openPermissions");
 	return (
-		<Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled || busy} onClick={onClick} className="relative">
-			<Settings aria-hidden="true" />
-			{busy ? <LoaderCircle className="absolute inset-0 m-auto size-6 animate-spin text-settings-muted" aria-hidden="true" /> : null}
+		<Button type="button" size="icon-sm" variant="ghost" aria-label={label} title={label} aria-busy={busy || undefined} disabled={disabled || busy} onClick={onClick}>
+			{busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Settings aria-hidden="true" />}
 		</Button>
 	);
 }

@@ -373,8 +373,8 @@ export function SplitPaneHeader({
 				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
-				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />
-				<span className="grid size-icon-base shrink-0 place-items-center">{shown.icon}</span>
+				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
@@ -445,7 +445,7 @@ export function SplitGroupTab({
 						aria-label={stateLabel ? `${member.label} · ${stateLabel}` : member.label}
 						aria-selected={active && focused}
 						className={cn(
-							"inline-flex h-full min-w-0 cursor-pointer items-center gap-2 leading-4",
+							"inline-flex h-full min-w-0 items-center gap-2 leading-4",
 							// The focused member has every tab's width floor, so a short name keeps its icon clear of the close's fade.
 							focused ? cn("min-w-shell-tab-min max-w-shell-tab-max px-2 text-control", active ? tabFadeClassName : tabHoverFadeClassName) : "max-w-40 px-2 text-control",
 							active && focused ? "text-foreground" : active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",
@@ -471,7 +471,7 @@ export function SplitGroupTab({
 						tabIndex={active && focused ? 0 : -1}
 						type="button"
 					>
-						<span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">{member.icon}</span>
+						<span className="pointer-events-none grid size-icon-md shrink-0 place-items-center">{member.icon}</span>
 						<span className="truncate">{member.label}</span>
 					</Pressable>
 				);
@@ -487,7 +487,7 @@ export function SplitGroupTab({
 								    the group is selected, on hover otherwise. */}
 								<span
 									className={cn(
-										"absolute right-2 top-1/2 grid size-icon-base -translate-y-1/2 place-items-center",
+										"absolute right-2 top-1/2 grid size-icon-md -translate-y-1/2 place-items-center",
 										!active && tabHoverRevealClassName,
 									)}
 									data-terminal-tab-action

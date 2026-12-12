@@ -5382,10 +5382,12 @@ describe("agent browser runtime", () => {
 			const { emit, invoke, agent, viewId, views } = await openAgent();
 			agent.emitConsoleMessage(0, report());
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			emit("browser:setBounds", { viewId, revision: 100, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
 			agent.executeJavaScript.mockImplementation(() => { throw new TypeError("Object has been destroyed"); });
 			expect(() => emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true })).not.toThrow();
-			// The throttling sync still finished: the person's tab is unthrottled.
-			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			// Only the selected viewer resumes, even if its show notification throws.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 		});
 
 		it("believes reports only from AO's agent-browser viewer", async () => {
@@ -7871,7 +7873,7 @@ describe("hidden browser background throttling", () => {
 	const throttled = (view: { webContents: { setBackgroundThrottling: ReturnType<typeof vi.fn> } }) =>
 		view.webContents.setBackgroundThrottling.mock.calls.at(-1)?.[0] as boolean | undefined;
 
-	it("lets Chromium throttle a hidden session's pages, never while its panel is shown", async () => {
+	it("throttles background tabs and restores the selected tab when visible", async () => {
 		const { emit, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		await invoke("browser:openTab", { viewId });
@@ -7880,7 +7882,9 @@ describe("hidden browser background throttling", () => {
 		expect(views.map(throttled)).toEqual([true, true]);
 
 		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
-		expect(views.map(throttled)).toEqual([false, false]);
+		expect(views.map(throttled)).toEqual([true, false]);
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(views.map(throttled)).toEqual([false, true]);
 
 		emit("browser:setBounds", { viewId, revision: 102, rect: hiddenRect, visible: false });
 		expect(views.map(throttled)).toEqual([true, true]);
@@ -7942,6 +7946,20 @@ describe("hidden browser background throttling", () => {
 		expect(throttled(views[0]!)).toBe(false);
 		await host.execute("sess-1", "network-stop", {});
 		expect(throttled(views[0]!)).toBe(true);
+	});
+
+	it("restores background throttling when the tab capturing network traffic closes", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:openTab", { viewId });
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		emit("browser:setBounds", { viewId, revision: 101, rect: panelRect, visible: true });
+		await host.execute("sess-1", "network-start", { durationSeconds: 30 });
+		expect(views.map(throttled)).toEqual([false, false, false]);
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+		expect(views.slice(1).map(throttled)).toEqual([true, false]);
 	});
 
 	it("throttles a hidden idle session again when its network capture expires", async () => {

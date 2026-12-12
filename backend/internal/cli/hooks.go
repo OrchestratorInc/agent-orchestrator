@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -83,6 +86,9 @@ type setActivityAPIRequest struct {
 	// PRMayHaveChanged reports a finished shell command that probably changed
 	// the session's PR (gh pr merge, git push), so the daemon re-reads it early.
 	PRMayHaveChanged bool `json:"prMayHaveChanged,omitempty"`
+	// CreatedPRs are the pull requests a finished shell command opened (`gh pr
+	// create`, `glab mr create`), so the daemon attaches them to the session.
+	CreatedPRs []string `json:"createdPRs,omitempty"`
 }
 
 type usageHookMetadata struct {
@@ -146,6 +152,79 @@ func hookCommandMayChangePR(payload []byte) bool {
 		} `json:"tool_input"`
 	}
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+}
+
+func hookIsInterrupt(payload []byte) bool {
+	var p struct {
+		IsInterrupt bool `json:"is_interrupt"`
+	}
+	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && p.IsInterrupt
+}
+
+// hookCreatedPRURLs returns the pull requests a post-tool-use payload's shell
+// command opened, read from the tool result the payload carries
+// (`tool_response`, or Cursor's `tool_output`). The event itself means the
+// tool call finished; a result that names a non-zero exit code yields none.
+func hookCreatedPRURLs(payload []byte) []string {
+	var p struct {
+		ToolInput struct {
+			Command json.RawMessage `json:"command"`
+		} `json:"tool_input"`
+		ToolResponse json.RawMessage `json:"tool_response"`
+		ToolOutput   json.RawMessage `json:"tool_output"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return nil
+	}
+	var command string
+	var argv []string
+	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
+		command = strings.Join(argv, " ")
+	}
+	var output strings.Builder
+	for _, raw := range []json.RawMessage{p.ToolResponse, p.ToolOutput} {
+		var result any
+		if json.Unmarshal(raw, &result) != nil {
+			continue
+		}
+		// Some agents hand the result over as a JSON document in a string.
+		if text, ok := result.(string); ok && strings.HasPrefix(strings.TrimSpace(text), "{") {
+			var decoded any
+			if json.Unmarshal([]byte(text), &decoded) == nil {
+				result = decoded
+			}
+		}
+		if !collectHookToolOutput(result, &output) {
+			return nil
+		}
+	}
+	return domain.CreatedPRURLs(commanddetail.UnwrapShell(command), output.String())
+}
+
+// collectHookToolOutput appends every string in a tool result to out, one per
+// line, and reports false when the result names a non-zero exit code.
+func collectHookToolOutput(value any, out *strings.Builder) bool {
+	switch v := value.(type) {
+	case string:
+		out.WriteString(v)
+		out.WriteByte('\n')
+	case []any:
+		for _, item := range v {
+			if !collectHookToolOutput(item, out) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if code, ok := v[key].(float64); ok && code != 0 && (key == "exit_code" || key == "exitCode") {
+				return false
+			}
+			if !collectHookToolOutput(v[key], out) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // kimiApprovalID reuses the existing opaque correlation slot for permission
@@ -964,6 +1043,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
+	if agent == string(domain.HarnessAgy) && event == "stop" && !hasActivity {
+		return nil
+	}
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
 	if agent == "memcode" && event == "session-start" {
 		agentSessionID = os.Getenv("MEMCODE_SESSION_ID")
@@ -982,7 +1064,11 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			}
 		}
 	}
-	prMayHaveChanged := event == "post-tool-use" && hookCommandMayChangePR(payload)
+	prMayHaveChanged := (event == "post-tool-use" || (event == "post-tool-use-failure" && !hookIsInterrupt(payload))) && hookCommandMayChangePR(payload)
+	var createdPRs []string
+	if event == "post-tool-use" && prMayHaveChanged {
+		createdPRs = hookCreatedPRURLs(payload)
+	}
 	if !hasActivity && agentSessionID == "" && usage == nil && subagentID == "" && !prMayHaveChanged {
 		// Unknown agent, or an event carrying neither activity nor resumable
 		// session metadata: report nothing.
@@ -1054,6 +1140,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		LaunchID:                     launchID,
 		Usage:                        usage,
 		PRMayHaveChanged:             prMayHaveChanged,
+		CreatedPRs:                   createdPRs,
 	}
 	if hasActivity {
 		req.State = string(state)

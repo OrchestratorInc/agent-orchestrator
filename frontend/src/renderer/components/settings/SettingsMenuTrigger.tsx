@@ -26,7 +26,7 @@ export const SETTINGS_MENU_SURFACE =
 
 /** An entry whose whole content is one label, as on the settings rows. */
 export const SETTINGS_MENU_ITEM =
-	"settings-menu-item min-w-0 cursor-default outline-none focus:bg-interactive-hover focus:text-foreground data-highlighted:bg-interactive-hover data-highlighted:text-foreground";
+	"settings-menu-item min-w-0 outline-none focus:bg-interactive-hover focus:text-foreground data-highlighted:bg-interactive-hover data-highlighted:text-foreground";
 
 /**
  * The same box for entries that carry their own layout — a name over a hint, a
@@ -35,11 +35,11 @@ export const SETTINGS_MENU_ITEM =
  * caller and can only be overridden by utility ordering.
  */
 export const SETTINGS_MENU_ROW =
-	"min-w-0 cursor-default rounded-md px-2 py-1.5 text-control text-muted-foreground outline-none focus:bg-interactive-hover focus:text-foreground data-highlighted:bg-interactive-hover data-highlighted:text-foreground";
+	"min-w-0 rounded-md px-2 py-1.5 text-control text-muted-foreground outline-none focus:bg-interactive-hover focus:text-foreground data-highlighted:bg-interactive-hover data-highlighted:text-foreground";
 
 /** A heading inside the panel, inset to the entries rather than the panel edge. */
 export const SETTINGS_MENU_LABEL =
-	"px-2 py-1.5 text-micro tracking-wide text-passive";
+	"px-2 py-1.5 text-caption tracking-wide text-passive";
 
 /**
  * The trigger. Pass it to DropdownMenuTrigger with `asChild`; the chevron is
