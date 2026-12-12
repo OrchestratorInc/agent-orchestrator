@@ -15,8 +15,7 @@ import { CloudWorkspaceReviewPane } from "./CloudWorkspaceReviewPane";
 vi.mock("./CloudDiffFile", () => ({ CloudDiffFile: ({ chatReferences, file, split, surface }: { chatReferences?: boolean; file: CloudCpWorkspaceReviewFileSummary; split: boolean; surface: string }) => <div data-chat={String(chatReferences)} data-split={String(split)} data-surface={surface} data-testid={`diff:${file.path}`} /> }));
 
 const changed = (path: string): CloudCpWorkspaceReviewFileSummary => ({ path, status: "modified", additions: 2, deletions: 1, size: 20, binary: false, editable: true, fileFingerprint: `fp:${path}` });
-const annotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn() };
-
+const annotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(), consumeOpened: vi.fn(() => true) };
 function data(): CloudCpWorkspaceReviewResponse {
 	const unstaged = changed("src/App.tsx");
 	const staged = changed("src/staged.ts");

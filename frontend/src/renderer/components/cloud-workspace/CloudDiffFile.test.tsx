@@ -53,6 +53,7 @@ const file: CloudCpWorkspaceReviewFileSummary = {
 
 const annotation: FileAnnotationModel = {
 	targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn(),
+	consumeOpened: vi.fn(() => true),
 };
 
 const patch = "diff --git a/src/App.tsx b/src/App.tsx\n--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n";
