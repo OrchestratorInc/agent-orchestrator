@@ -18,7 +18,7 @@ func (m *Manager) reportTurnEnd(rec domain.SessionRecord, event string, failedTu
 	switch {
 	case failedTurn || event == "stop-failure" || event == "chat.turn.failed":
 		m.agentEvents.TurnEnded(rec, true)
-	case event == "stop" || event == "post-agent" || event == "terminal-idle" || event == "chat.turn.completed":
+	case event == "stop" || event == "continuation-stop" || event == "post-agent" || event == "terminal-idle" || event == "chat.turn.completed":
 		m.agentEvents.TurnEnded(rec, false)
 	}
 }
