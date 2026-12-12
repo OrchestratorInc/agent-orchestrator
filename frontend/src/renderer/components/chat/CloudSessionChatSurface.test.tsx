@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1111,7 +1111,7 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 			cloudMocks.chatProps.mockClear();
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+			const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: ended, cloud: { orgId: "org-1", createdByUserId: "user-1" } }} /></QueryClientProvider>);
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.continueTurnId).toBe("turn-run"));
 			return view;
 		};
@@ -1134,6 +1134,17 @@ describe("CloudSessionChatSurface", () => {
 		expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey);
 		// Once accepted, a later Continue of the same Stop (its continuation deleted from the queue) is a new message.
 		expect(third[3].idempotencyKey).not.toBe(second[3].idempotencyKey);
+
+		// With another agent picked, the next message goes to it: Send, not a Continue to the running agent.
+		cleanup();
+		cloudSetup.agentSwitchHarnesses = ["claude-code", "codex"];
+		cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [{ provider: "claude-code", label: "default", validationState: "valid" }] });
+		await mount(["turn-continue"]);
+		expect(offered()).toEqual(expect.any(Function));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch?.agents.map((agent: { id: string }) => agent.id)).toContain("claude-code"));
+		act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet", effort: "high" }));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.pending).toMatchObject({ harness: "claude-code" }));
+		expect(offered()).toBeUndefined();
 	});
 
 	// A turn its session's end cut off (an orchestrator's ao kill, a person's
