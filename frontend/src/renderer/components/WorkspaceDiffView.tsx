@@ -826,7 +826,8 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 							event.preventDefault();
 							if (event.metaKey || event.ctrlKey) submit();
 							else addComment();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.nativeEvent.isComposing) {
+							// Only the plain chord sends: Alt or Shift held means another shortcut.
 							event.preventDefault();
 							submitAll();
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {

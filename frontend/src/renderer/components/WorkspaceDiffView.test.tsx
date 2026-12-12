@@ -259,6 +259,24 @@ describe("ReviewDiffBody", () => {
 		expect(model.submit).toHaveBeenCalledTimes(2);
 	});
 
+	it("sends nothing when Alt or Shift is held with ⌘/Ctrl+Enter, with or without adding to the review", () => {
+		for (const add of [undefined, vi.fn()]) {
+			const model = noopAnnotation();
+			model.targets = [{ path: "src/App.tsx", side: "file", surface: "review" }];
+			model.add = add;
+			const { unmount } = render(<FileAnnotationComposer annotation={model} target={model.targets[0]} />);
+			const textarea = screen.getByRole("textbox", { name: /Feedback for src\/App\.tsx/ });
+			fireEvent.change(textarea, { target: { value: "Rename this" } });
+			for (const chord of [{ metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true }]) {
+				fireEvent.keyDown(textarea, { key: "Enter", ...chord });
+			}
+			expect(model.submit).not.toHaveBeenCalled();
+			if (add) expect(add).not.toHaveBeenCalled();
+			expect(textarea).toHaveValue("Rename this");
+			unmount();
+		}
+	});
+
 	it("puts Send beside Cancel below the field and sends the typed text on click", () => {
 		const model = noopAnnotation();
 		model.targets = [{ path: "src/App.tsx", side: "file", surface: "review" }];

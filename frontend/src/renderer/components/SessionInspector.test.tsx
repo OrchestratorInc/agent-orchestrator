@@ -1830,6 +1830,25 @@ describe("SessionInspector PR section", () => {
       }));
     });
 
+    it("starts the task on plain ⌘/Ctrl+Enter only, not with Alt or Shift held", async () => {
+      postMock.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate" ? { data: { workerId: "new-worker" } } : { data: {} });
+      serveStack({});
+      await userEvent.click(await screen.findByRole("button", { name: "New task on this PR" }));
+      const brief = await screen.findByRole("textbox", { name: "What should the agent do?" });
+      await userEvent.type(brief, "Add the settings page");
+      for (const chord of [{ metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true }]) {
+        fireEvent.keyDown(brief, { key: "Enter", ...chord });
+        // The start runs on a later tick; give it one before checking.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(postMock).not.toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything());
+      }
+      expect(brief).toHaveValue("Add the settings page");
+      fireEvent.keyDown(brief, { key: "Enter", metaKey: true });
+      await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", {
+        body: expect.objectContaining({ brief: "Add the settings page" }),
+      }));
+    });
+
     it("marks a layer behind the one below it, holds Merge, and asks that layer's agent to rebase", async () => {
       postMock.mockImplementation(async () => ({ data: {} }));
       serveStack(stackOf(layer(1, "open"), layer(2, "open", { behindParent: 3, sessionId: "sess-2" }), layer(3, "open")));

@@ -181,7 +181,8 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 	});
 	const ready = brief.trim().length > 0;
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && ready && !start.isPending) start.mutate();
+		// Only the plain chord starts the task: Alt or Shift held means another shortcut.
+		if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && ready && !start.isPending) start.mutate();
 	};
 	return (
 		<ConfirmDialog

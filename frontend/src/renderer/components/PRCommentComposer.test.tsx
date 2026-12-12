@@ -181,4 +181,23 @@ describe("PRCommentComposer", () => {
 		renderComposer();
 		expect(screen.queryByRole("button", { name: /Attach/ })).not.toBeInTheDocument();
 	});
+
+	it("posts only on plain ⌘↵ or Ctrl+↵, not with Alt or Shift also held", async () => {
+		const { box, onSubmit } = renderComposer();
+		await userEvent.type(box, "ship it");
+		for (const chord of [
+			{ metaKey: true, altKey: true }, { metaKey: true, shiftKey: true },
+			{ ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true },
+		]) fireEvent.keyDown(box, { key: "Enter", ...chord });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(box.value).toBe("ship it");
+
+		fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("ship it", []));
+		await waitFor(() => expect(box.value).toBe(""));
+		await userEvent.type(box, "and this");
+		fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+		await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("and this", []));
+	});
 });
