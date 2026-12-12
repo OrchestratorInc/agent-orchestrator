@@ -23,7 +23,8 @@ import (
 // moveStore records moves like the SQLite store.
 type moveStore struct {
 	*fakeStore
-	moves map[domain.SessionID]domain.SessionMovedTo
+	moves     map[domain.SessionID]domain.SessionMovedTo
+	cancelErr error
 }
 
 func (s *moveStore) RecordPendingTransfer(_ context.Context, id domain.SessionID, dest domain.SessionMovedTo, _ time.Time) error {
@@ -34,6 +35,9 @@ func (s *moveStore) RecordPendingTransfer(_ context.Context, id domain.SessionID
 }
 
 func (s *moveStore) CancelPendingTransfer(_ context.Context, id domain.SessionID, transferID string) (bool, error) {
+	if s.cancelErr != nil {
+		return false, s.cancelErr
+	}
 	at, ok := s.moves[id]
 	if !ok || !at.Pending() || at.TransferID != transferID {
 		return false, nil
@@ -179,6 +183,17 @@ func TestPrepareTransferRechecksActivityBeforeStopping(t *testing.T) {
 	}
 	if _, err := m.PrepareTransfer(ctx, "mer-1", "tractive1", toB, false); !errors.Is(err, ErrTransferAgentBusy) || len(rt.destroyedIDs) > 0 || len(store.moves) > 0 {
 		t.Fatalf("active turn: %v, stopped %v, moves %v", err, rt.destroyedIDs, store.moves)
+	}
+	rec := store.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityIdle
+	store.sessions[rec.ID] = rec
+	store.cancelErr = errors.New("write failed")
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "tractive1", toB, false); !errors.Is(err, ErrTransferPending) || errors.Is(err, ErrTransferAgentBusy) || len(rt.destroyedIDs) != 0 || !store.moves[rec.ID].Pending() {
+		t.Fatalf("cleanup failed: %v, stopped %v, moves %v", err, rt.destroyedIDs, store.moves)
+	}
+	store.cancelErr = nil
+	if err := m.CancelTransfer(ctx, rec.ID, "tractive1"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := m.PrepareTransfer(ctx, "mer-1", "tractive2", toB, true); err != nil {
 		t.Fatal(err)

@@ -214,6 +214,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		m.removeSourceTransfer(transferID)
 		if _, cancelErr := store.CancelPendingTransfer(ctx, id, transferID); cancelErr != nil {
 			m.logger.Warn("transfer: could not release the session", "sessionID", id, "error", cancelErr)
+			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
 	if _, err := m.exitAgent(ctx, id, stopTurn); err != nil && !errors.Is(err, ErrAgentExited) {
