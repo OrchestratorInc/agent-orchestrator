@@ -80,13 +80,16 @@ func listedOnlyWhenInstalled(provider ports.AgentAccountProviderCLI) bool {
 }
 
 // servesHarness reports whether p's account environment belongs in a launch
-// of harness.
+// of harness. It asks which provider the harness takes rather than which
+// harness the provider launches: a provider whose accounts run under more than
+// one harness (opencode's run under both OpenCode and OpenCode 2) must serve
+// every one of them, which the provider's single launch harness cannot express.
 func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccountProvider, harness domain.AgentHarness) bool {
 	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
 		return true
 	}
-	own, ok := domain.AgentHarnessFor(p)
-	return ok && own == harness
+	own, ok := domain.AgentAccountProviderFor(harness)
+	return ok && own == p
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -1131,6 +1134,9 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	}
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
+	// opencode is absent: it is device-only, its account is the computer's own
+	// login rather than a folder with a sign-in, and LoginArgv refuses every
+	// sign-in, so no terminal is ever opened for one and no title is used.
 	title := map[domain.AgentAccountProvider]string{
 		domain.AgentAccountProviderClaude: "Add Claude account",
 		domain.AgentAccountProviderCodex:  "Add Codex account",
