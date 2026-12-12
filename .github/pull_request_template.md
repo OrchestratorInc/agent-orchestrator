@@ -26,6 +26,10 @@ Problem this solves / issue it closes (e.g. `Fixes #123`).
 Key implementation decisions, trade-offs, or areas reviewers should focus on.
 Call out intentional omissions (especially vs older TypeScript behavior) when relevant.
 
+## Site impact
+
+Pages on https://orchestrator.inc that state something this PR changes, and the companion `ao-landing` PR if there is one (see `AGENTS.md`, "orchestrator.inc pages"). Write `none` if nothing on the site changes.
+
 ## Testing
 
 - **Proof:** How you verified the change (commands, repro, temporary test, logs, or captures).
@@ -38,4 +42,5 @@ Call out intentional omissions (especially vs older TypeScript behavior) when re
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
 - [ ] Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
+- [ ] Site impact filled in; affected orchestrator.inc pages updated or listed
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

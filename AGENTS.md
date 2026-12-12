@@ -180,6 +180,25 @@ cd backend && go test ./internal/httpd/...    # spec drift + route/spec parity t
 
 Commit `openapi.yaml` and `frontend/src/api/schema.ts` together with the Go changes. CI will regenerate both files and fail if the committed versions are out of date. The CLI hand-mirrored DTOs remain a deliberate manual boundary and are not generated.
 
+## orchestrator.inc pages
+
+The marketing site, https://orchestrator.inc, lives in a separate repository (`OrchestratorInc/ao-landing`). Its pages repeat product facts from this repo, and nothing updates them automatically. When a change adds, removes or changes something a user can see, or changes a fact a page states, update the matching pages in the same task:
+
+| If the change touches                                                                   | Update these pages                                                             | Where the copy lives in ao-landing                                                                                                                      |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mobile app, Connect Mobile, pairing, remote access (LAN, tunnel, Tailscale), keep-awake | `/mobile`, the home page features and FAQ, the privacy policy's mobile section | `src/lib/mobile.ts`, `src/app/components/FeaturesSection/constants.ts`, `src/app/components/FAQSection/constants.ts`, `src/app/[lang]/privacy/page.tsx` |
+| Plans, limits, devices, cloud agents, billing                                           | Home pricing and FAQ                                                           | `src/lib/pricing.ts`                                                                                                                                    |
+| Install, platforms, versions, release assets                                            | `/download`, the install instructions                                          | `src/app/[lang]/download/page.tsx`                                                                                                                      |
+| Session or settings import from other tools                                             | The migration pages under `/migrate/`                                          | `src/app/[lang]/migrate/`                                                                                                                               |
+| Team, admin, policy or audit features                                                   | `/enterprise`                                                                  | `src/app/[lang]/enterprise/page.tsx`                                                                                                                    |
+| A headline feature, or one a comparison page names                                      | Home features, the comparison pages                                            | `src/app/components/FeaturesSection/constants.ts`, `content/compare/*.mdx`                                                                              |
+
+These pages also feed `llms.txt`, `llms-full.txt` and `agents.md` (`src/lib/llms.ts`). Keep the in-repo docs (`frontend/src/docs/content/`) current in this PR as usual; the site needs its own PR.
+
+- With access to `OrchestratorInc/ao-landing`, open a companion PR there and link the two PRs. Its CI fails unless every changed string is translated into all locales (`npm run check:i18n`), and `npm run build` with `npm run test:static-facts` passes.
+- Describe what shipped, not what is planned. A change that reaches only nightly builds says "in nightly" on the site, and the claim is updated again when it reaches a stable release.
+- Without access, fill in **Site impact** in this repo's PR description with the pages and the facts that changed, so a maintainer can update the site. Write `Site impact: none` when nothing on the site changes.
+
 ## PR hygiene
 
 - When creating or updating a PR, follow `.agents/skills/pr-description/SKILL.md` so the published description starts with verified category change counts and shows before-and-after evidence, with screenshots or recordings for UI changes.
