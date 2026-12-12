@@ -1677,7 +1677,7 @@ func Run(buildVersion string) (retErr error) {
 	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
-		Wake:         cdcPipe.sessionChanges(),
+		Wake:         cdcPipe.previewChanges(),
 		IdleInterval: previewIdlePollInterval,
 	}).Start(ctx)
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
