@@ -1072,6 +1072,8 @@ describe("AutomationsView", () => {
 		["FREQ=WEEKLY;BYDAY=MO,WE,FR;BYHOUR=10;BYMINUTE=0;BYSECOND=0", "Every Mon, Wed, Fri at 10:00 AM"],
 		["FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=10;BYMINUTE=0;BYSECOND=0", "Monthly on day 1 at 10:00 AM"],
 		["FREQ=HOURLY", "Repeats hourly"],
+		["FREQ=HOURLY;BYHOUR=9;BYMINUTE=0,15,30,45;BYSECOND=0", "Custom schedule"],
+		["FREQ=HOURLY;BYDAY=MO;BYMINUTE=0;BYSECOND=0", "Custom schedule"],
 	])("shows the complete schedule from a canonical daemon rule %s", (rule, label) => {
 		mocks.automations = [{ id: "canonical", projectId: "demo", displayName: "Scheduled review", prompt: "Review", kind: "worker", rrule: `DTSTART;TZID=Asia/Kolkata:20261001T183600\nRRULE:${rule}`, timezone: "Asia/Kolkata", enabled: true }];
 		renderView();
