@@ -670,6 +670,8 @@ export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: s
 	if (!startsInPlace(session.sandboxProvider)) return;
 	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
 		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
+	// An unloaded list stays unloaded; the view's own lookup of this session starts in place.
+	queryClient.setQueryData<CloudCpSession | undefined>(["cloud-session", baseUrl, orgId, session.id], (current) => current ?? session);
 }
 
 // Maps one control-plane session onto the board's session shape. Cloud sessions
