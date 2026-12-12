@@ -1,7 +1,7 @@
 import { act, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
+import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../../types/workspace";
 
 const env = vi.hoisted(() => {
 	const listeners = new Set<() => void>();
@@ -115,6 +115,19 @@ describe("CloudSuggestionsHost", () => {
 		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
 		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual({ sessionId: "o1", wouldShow: false, blockedBy: "no_github_remote" }));
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("does not look up the standalone chats group as a daemon project", async () => {
+		const standaloneChat = workerSession("s1", { workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Chats" });
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator], [
+			{ id: STANDALONE_WORKSPACE_ID, name: "Chats", kind: STANDALONE_PROJECT_KIND, path: "", sessions: [standaloneChat] },
+		]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual({ sessionId: "o1", wouldShow: true }));
+		const projectLookups = (api.GET.mock.calls as unknown as [string, { params?: { path?: { id?: string } } }][])
+			.filter(([path]) => path === "/api/v1/projects/{id}")
+			.map(([, init]) => init.params?.path?.id);
+		expect(projectLookups).toContain("p1");
+		expect(projectLookups).not.toContain(STANDALONE_WORKSPACE_ID);
 	});
 
 	it("shows nothing and says why when the user turned suggestions off", async () => {
