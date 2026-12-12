@@ -66,6 +66,7 @@ type APIDeps struct {
 	UsagePrices        controllers.UsagePriceService
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
+	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	Notifications      controllers.NotificationService
@@ -88,11 +89,13 @@ type APIDeps struct {
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
-	Settings  controllers.SettingsService
-	DevImport controllers.DevImportService
-	CDC       cdc.Source
-	Events    cdcSubscriber
-	Telemetry ports.EventSink
+	Settings controllers.SettingsService
+	// ClaudeInChrome reports the Claude in Chrome settings page; nil answers 501.
+	ClaudeInChrome controllers.ClaudeInChromeStatusSource
+	DevImport      controllers.DevImportService
+	CDC            cdc.Source
+	Events         cdcSubscriber
+	Telemetry      ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
 	TelemetryIdentity ports.TelemetryIdentityStore
@@ -289,6 +292,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
 			HostID:                   deps.HostID,
+			LatestMessages:           deps.LatestMessages,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -309,7 +313,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
-		settings:      &controllers.SettingsController{Svc: deps.Settings},
+		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
@@ -487,9 +491,13 @@ func (a *API) Register(root chi.Router) {
 					// streams, and the agent browser its stream socket: both stay open
 					// as long as the page does. A file upload streams to disk for as
 					// long as its bytes keep coming; the handler ends one that stalls.
+					// A served file streams for as long as its player keeps reading.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
 						pattern == "/api/v1/attachment-uploads" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/hub/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/device/open" {
 						next.ServeHTTP(w, req)

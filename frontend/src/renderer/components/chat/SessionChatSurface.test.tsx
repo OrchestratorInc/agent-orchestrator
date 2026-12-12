@@ -110,6 +110,7 @@ const sideMocks = vi.hoisted(() => ({
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	connectorRestart: undefined as ConnectorRestart | undefined,
+	connectorsMenu: undefined as ReactNode,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -205,12 +206,14 @@ vi.mock("./ChatWorkspace", async () => {
 			onStageAttachments,
 			settingsReady,
 			connectorDock,
+			connectorsMenu,
 			composerNotice,
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
 			welcomeHeading,
 		}: {
+			connectorsMenu?: ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			importBlock?: string;
@@ -244,6 +247,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.connectorRestart = connectorDock?.props.restart;
+			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
@@ -427,10 +431,11 @@ describe("SessionChatSurface recovery", () => {
 describe("SessionChatSurface connector restart", () => {
 	beforeEach(() => useUiStore.setState({ developerMode: true }));
 
-	it("shows no connector menu or card while Developer mode is off", () => {
+	it("keeps the connector request dock available but hides the menu with Developer mode off", () => {
 		useUiStore.setState({ developerMode: false });
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.connectorRestart).toBeUndefined();
+		expect(sideMocks.connectorRestart).toBeDefined();
+		expect(sideMocks.connectorsMenu).toBeUndefined();
 	});
 
 	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {

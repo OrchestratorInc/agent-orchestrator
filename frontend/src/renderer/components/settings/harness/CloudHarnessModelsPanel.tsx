@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
+import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { cn } from "../../../lib/utils";
@@ -23,7 +23,10 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	const { t } = useTranslation();
 	// Always asked once logged in: Cloud's answer, not a fixed list, says whether
 	// it keeps a list for this harness, so a harness it starts listing shows up.
-	const { catalog, gap, loading } = useCloudModelCatalog({ orgId, agent: agentId, enabled: connected });
+	const { catalog, gap, loading } = useCloudModelCatalog({
+		orgId, agent: agentId, enabled: connected,
+		readAgainAfterMs: agentId === "agy" ? REFRESHED_CATALOG_READS_AFTER_OPEN_MS : undefined,
+	});
 	const [page, setPage] = useState(0);
 	const [modelSearch, setModelSearch] = useState("");
 	useEffect(() => { setPage(0); setModelSearch(""); }, [agentId]);
