@@ -1557,6 +1557,45 @@ func TestManager_InitializeRepositoryRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestManager_AddReportsDubiousOwnership(t *testing.T) {
+	m := newManager(t)
+	dir := gitRepo(t)
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	_, err := m.Add(context.Background(), project.AddInput{Path: dir})
+	wantCode(t, err, "PROJECT_DUBIOUS_OWNERSHIP")
+}
+
+func TestManager_AddReportsMissingGit(t *testing.T) {
+	m := newManager(t)
+	dir := gitRepo(t)
+	t.Setenv("PATH", t.TempDir())
+	_, err := m.Add(context.Background(), project.AddInput{Path: dir})
+	wantCode(t, err, "GIT_NOT_FOUND")
+}
+
+func TestManager_AddReportsBrokenGitMetadataWithoutLeakingStderr(t *testing.T) {
+	m := newManager(t)
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	const marker = "invalid-gitdir-target-fixture"
+	original := []byte("gitdir: " + marker + "\n")
+	if err := os.WriteFile(gitDir, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Add(context.Background(), project.AddInput{Path: dir})
+	wantCode(t, err, "PROJECT_GIT_INSPECTION_FAILED")
+	if strings.Contains(err.Error(), marker) {
+		t.Fatalf("response leaked raw Git stderr: %v", err)
+	}
+	got, readErr := os.ReadFile(gitDir)
+	if string(got) != string(original) || readErr != nil {
+		t.Fatalf("registration changed Git metadata: %q, %v", got, readErr)
+	}
+}
+
 func TestManager_AddValidationAndConflicts(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)

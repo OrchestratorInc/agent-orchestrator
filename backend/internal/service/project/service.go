@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -437,6 +438,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	// unborn), preserving the existing error contract.
 	var (
 		isRepo    bool
+		repoErr   error
 		hasCommit bool
 		originURL string
 	)
@@ -444,7 +446,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	probes.Add(3)
 	go func() {
 		defer probes.Done()
-		isRepo = isGitRepo(path)
+		isRepo, repoErr = probeGitRepo(ctx, path)
 	}()
 	go func() {
 		defer probes.Done()
@@ -456,6 +458,19 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	}()
 	probes.Wait()
 	if !isRepo {
+		if err := ctx.Err(); err != nil {
+			return Project{}, err
+		}
+		if errors.Is(repoErr, exec.ErrNotFound) {
+			return Project{}, apierr.Invalid("GIT_NOT_FOUND", "Git is required to register a project. Make sure the Orchestrator daemon can find Git.", nil)
+		}
+		var exitErr *exec.ExitError
+		if errors.As(repoErr, &exitErr) && strings.HasPrefix(string(exitErr.Stderr), "fatal: detected dubious ownership in repository at ") {
+			return Project{}, apierr.Invalid("PROJECT_DUBIOUS_OWNERSHIP", "Git refused to open this repository because of its ownership. Verify the repository owner before registering it.", nil)
+		}
+		if repoErr != nil && hasGitMetadata(path) {
+			return Project{}, apierr.Invalid("PROJECT_GIT_INSPECTION_FAILED", "Git could not inspect the selected repository. Run git rev-parse --show-toplevel in that folder to see the underlying error.", nil)
+		}
 		return Project{}, apierr.Invalid("NOT_A_GIT_REPO", "Orchestrator needs a Git repository with an initial commit before it can create agent workspaces.", nil)
 	}
 	if !hasCommit {
@@ -579,7 +594,7 @@ func classifyRepositorySetupTarget(ctx context.Context, path string) (repository
 		})
 	}
 
-	if isGitRepo(path) {
+	if isGitRepo(ctx, path) {
 		if repoHasCommit(ctx, path) {
 			return repositorySetupUnbornRepo, apierr.Conflict("PROJECT_ALREADY_INITIALIZED", "This repository already has commits.", map[string]any{"path": path})
 		}
@@ -1240,15 +1255,21 @@ func samePath(a, b string) bool {
 	return a == b
 }
 
-func isGitRepo(path string) bool {
-	cmd := aoprocess.Command("git", "-C", path, "rev-parse", "--show-toplevel")
+func isGitRepo(ctx context.Context, path string) bool {
+	ok, _ := probeGitRepo(ctx, path)
+	return ok
+}
+
+func probeGitRepo(ctx context.Context, path string) (bool, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", "-C", path, "rev-parse", "--show-toplevel")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return false
+		return false, err
 	}
 	// Trim only git's one "\n": a folder name may end in whitespace.
 	top := normalizeGitReportedPath(path, strings.TrimSuffix(string(out), "\n"))
-	return samePath(top, comparablePath(path))
+	return samePath(top, comparablePath(path)), nil
 }
 
 // defaultProjectID derives a valid project id from the folder name, so any
