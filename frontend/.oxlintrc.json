@@ -9,7 +9,8 @@
 	},
 	"ignorePatterns": [
 		"**/*.test.ts",
-		"**/*.test.tsx"
+		"**/*.test.tsx",
+		"**/routeTree.gen.ts"
 	],
 	"settings": {
 		"shadcn": {

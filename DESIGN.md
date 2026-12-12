@@ -44,7 +44,7 @@ The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Ea
 | Buttons | a raw `<button>` outside `components/ui` | `Button` for an action, `Pressable` for a row, card, tab or disclosure |
 | Icons and recipes | an import from `lucide-react` or `@mynaui/icons-react`; importing `buttonVariants`, `badgeVariants` or `toggleVariants` | `@/components/app-icons`; render the `components/ui` export (`<Button asChild>`) |
 | `:has()` | a `:has()` anchored to nothing below the root (`[body:has(…)_&]`) | Anchor it to a class, attribute or tag, or use a `has-*` variant |
-| Suppressions | `oxlint-disable-next-line <rule>` or `@ts-expect-error` with no reason | `oxlint-disable-next-line <rule> -- <why>`; a deliberate exception always says why |
+| Suppressions | `oxlint-disable-next-line <rule>`, an `eslint-disable` that names a design rule or none (Oxlint honours both), or `@ts-expect-error`, with no reason | `oxlint-disable-next-line <rule> -- <why>`; a deliberate exception always says why |
 
 Files not yet moved onto a rule are listed by name in `frontend/.oxlintrc.json` (direct icon imports, ALL CAPS labels). A follow-up fixes a file and removes it from the list; never add a file to it.
 

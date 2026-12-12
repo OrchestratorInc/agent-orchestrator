@@ -1,14 +1,18 @@
-// Only suppressions a tool here honours: Oxlint's and TypeScript's. ESLint does not
-// run in this repo, so an eslint-disable comment suppresses nothing.
-const LINT_DISABLE = /^\s*oxlint-disable(?:-next-line|-line)?(?:\s|$)/u;
+// Oxlint honours eslint-disable as well as oxlint-disable. An eslint-disable
+// naming only rules Oxlint does not run here (react-hooks/...) suppresses nothing.
+const LINT_DISABLE = /^\s*(oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)(.*)$/su;
+const DESIGN_RULE = /^(?:ao|shadcn)\/|^no-restricted-imports$/u;
 const TS_DIRECTIVE = /^\s*@ts-(?:expect-error|ignore|nocheck)\b(.*)$/su;
 
 /** Every lint or type-checker suppression says why, so the next reader can judge it. */
 export function suppressionMessage(text) {
-	if (LINT_DISABLE.test(text)) {
-		const reason = text.split(/\s--\s/u)[1];
+	const disable = LINT_DISABLE.exec(text);
+	if (disable) {
+		const [ruleList, reason] = disable[2].split(/(?:^|\s)--(?:\s|$)/u);
+		const rules = ruleList.split(/[\s,]+/u).filter(Boolean);
+		if (disable[1] === "eslint" && rules.length > 0 && !rules.some((rule) => DESIGN_RULE.test(rule))) return null;
 		if (!reason || reason.trim().length === 0) {
-			return "Say why after the rule list: `oxlint-disable-next-line <rule> -- <why>`. A suppression without a reason cannot be reviewed.";
+			return "Say why after the rule list: `oxlint-disable-next-line <rule> -- <why>` (or eslint-disable…). A suppression without a reason cannot be reviewed.";
 		}
 		return null;
 	}

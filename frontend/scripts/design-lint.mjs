@@ -7,7 +7,8 @@
 // fails until the baseline is lowered, so the count only goes down:
 //
 //   npm run lint:design             check
-//   npm run lint:design -- --update rewrite the baseline after fixing findings
+//   npm run lint:design -- --update lower the baseline after fixing findings
+//                                   (it refuses to raise any count)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -17,8 +18,9 @@ const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const baselinePath = path.join(frontend, "design-lint-baseline.json");
 const update = process.argv.includes("--update");
 
-const bin = path.join(frontend, "node_modules", ".bin", process.platform === "win32" ? "oxlint.cmd" : "oxlint");
-const run = spawnSync(bin, ["--format=json", "src/renderer"], { cwd: frontend, encoding: "utf8", maxBuffer: 256 << 20 });
+// Oxlint's JS entrypoint through Node: Windows will not spawn the .cmd shim without a shell.
+const oxlint = path.join(frontend, "node_modules", "oxlint", "bin", "oxlint");
+const run = spawnSync(process.execPath, [oxlint, "--format=json", "src/renderer"], { cwd: frontend, encoding: "utf8", maxBuffer: 256 << 20 });
 if (run.error) throw run.error;
 let diagnostics;
 try {
@@ -54,13 +56,6 @@ if (errors.length > 0) {
 	process.exit(1);
 }
 
-if (update) {
-	writeFileSync(baselinePath, `${JSON.stringify(sorted(counts), null, "\t")}\n`);
-	const total = ratcheted.length;
-	console.log(`Design lint: baseline written (${total} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
-	process.exit(0);
-}
-
 const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
 const grew = [];
 const shrank = [];
@@ -71,6 +66,17 @@ for (const rule of new Set([...Object.keys(baseline), ...Object.keys(counts)])) 
 		if (now > was) grew.push({ rule, file, was, now });
 		else if (now < was) shrank.push({ rule, file, was, now });
 	}
+}
+
+if (update) {
+	if (grew.length > 0) {
+		console.error("Design lint: --update only lowers the baseline. Fix these, or give a real exception a reasoned disable comment:\n");
+		for (const { rule, file, was, now } of grew) console.error(`  ${file}  ${rule}: ${now} (baseline ${was})`);
+		process.exit(1);
+	}
+	writeFileSync(baselinePath, `${JSON.stringify(sorted(counts), null, "\t")}\n`);
+	console.log(`Design lint: baseline written (${ratcheted.length} ratcheted finding(s) in ${Object.keys(counts).length} rule(s)).`);
+	process.exit(0);
 }
 
 if (grew.length > 0) {

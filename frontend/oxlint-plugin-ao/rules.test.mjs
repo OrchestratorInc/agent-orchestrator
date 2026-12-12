@@ -75,7 +75,7 @@ describe("ao/no-unscoped-has", () => {
 });
 
 describe("ao/require-suppression-reason", () => {
-	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: "])("reports %j", (comment) => {
+	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
 		expect(suppressionMessage(comment)).not.toBeNull();
 	});
 	it.each([
@@ -122,13 +122,15 @@ describe("the plugin under Oxlint", () => {
 				"\t\t\t<button type=\"button\">y</button>",
 				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button */}",
 				"\t\t\t<button type=\"button\">z</button>",
+				"\t\t\t{/* eslint-disable-next-line ao/no-raw-button */}",
+				"\t\t\t<button type=\"button\">w</button>",
 				"\t\t</div>",
 				"\t);",
 				"}",
 				"",
 			].join("\n"),
 		);
-		const run = spawnSync(join(frontend, "node_modules/.bin/oxlint"), ["--format=json", "fixture.tsx"], { cwd: dir, encoding: "utf8" });
+		const run = spawnSync(process.execPath, [join(frontend, "node_modules/oxlint/bin/oxlint"), "--format=json", "fixture.tsx"], { cwd: dir, encoding: "utf8" });
 		const codes = JSON.parse(run.stdout).diagnostics.map((diagnostic) => diagnostic.code).sort();
 		expect(codes).toEqual([
 			"ao(motion-tokens)",
@@ -137,6 +139,7 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-raw-button)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
+			"ao(require-suppression-reason)",
 			"ao(require-suppression-reason)",
 		]);
 	});
