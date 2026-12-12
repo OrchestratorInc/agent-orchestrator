@@ -34,21 +34,30 @@ function decodeEntities(value: string): string {
 
 function* startTags(markup: string) {
 	const start = /<([a-z][a-z0-9-]*)\b/gi;
-	const attribute = /[\s/]*(?:(>)|([^\s/>=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|((?!["'])[^\s>]*)))?)/y;
+	const attribute = /[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)/y;
+	const value = /"([^"]*)"|'([^']*)'|((?![\s"'])[^\s>]*)/y;
 	let match;
 	while ((match = start.exec(markup))) {
 		const attrs = new Map<string, string>();
 		attribute.lastIndex = start.lastIndex;
 		let token;
 		while ((token = attribute.exec(markup))) {
-			const [, end, name, doubleQuoted, singleQuoted, unquoted] = token;
+			const [, end, name, hasValue] = token;
 			if (end) {
 				start.lastIndex = attribute.lastIndex;
 				yield { tag: match[1].toLowerCase(), attrs };
 				break;
 			}
+			let raw = "";
+			if (hasValue) {
+				value.lastIndex = attribute.lastIndex;
+				const parsed = value.exec(markup);
+				if (!parsed) return;
+				raw = parsed[1] ?? parsed[2] ?? parsed[3];
+				attribute.lastIndex = value.lastIndex;
+			}
 			const key = name.toLowerCase();
-			if (!attrs.has(key)) attrs.set(key, decodeEntities(doubleQuoted ?? singleQuoted ?? unquoted ?? ""));
+			if (!attrs.has(key)) attrs.set(key, decodeEntities(raw));
 		}
 	}
 }
