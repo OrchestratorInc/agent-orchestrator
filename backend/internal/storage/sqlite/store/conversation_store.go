@@ -1216,10 +1216,11 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 }
 
 // ListFailedLatestTurns returns, for each of the given sessions whose latest
-// Chat turn failed, that turn's error ("" when the provider gave none).
-// Sessions whose latest turn did not fail are absent from the result.
-func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
-	out := make(map[domain.SessionID]string)
+// Chat turn failed or that has a usage-limit resume scheduled, that turn's
+// error ("" when the provider gave none) and the earliest scheduled resume.
+// Other sessions are absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error) {
+	out := make(map[domain.SessionID]domain.LatestTurnFacts)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1232,7 +1233,22 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+		facts := domain.LatestTurnFacts{Failed: row.LatestFailed != 0}
+		if facts.Failed {
+			facts.Error = row.ErrorMessage
+			if row.LatestResetsAt.Valid {
+				facts.LimitResetAt = row.LatestResetsAt.Time.UTC()
+			} else if row.LatestCompletedAt.Valid {
+				failedAt := row.LatestCompletedAt.Time
+				if limit := domain.ParseConversationUsageLimit(row.ErrorMessage, &failedAt); limit != nil && limit.ResetsAt != nil {
+					facts.LimitResetAt = *limit.ResetsAt
+				}
+			}
+		}
+		if row.UsageLimitResetsAt.Valid {
+			facts.UsageLimitResumesAt = row.UsageLimitResetsAt.Time.UTC()
+		}
+		out[domain.SessionID(row.SessionID)] = facts
 	}
 	return out, nil
 }
@@ -1835,6 +1851,11 @@ func (s *Store) SettleTurnWithFailureCode(
 	}
 	if errMessage == "" && turn.State == state {
 		errMessage = turn.ErrorMessage
+	}
+	// A reset at or before the refusal is no deadline: the turn's text says
+	// when the limit really resets.
+	if !usageLimitResetsAt.After(now) {
+		usageLimitResetsAt = time.Time{}
 	}
 
 	if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
@@ -4207,6 +4228,44 @@ func (s *Store) AutoResumeTurns(ctx context.Context) ([]domain.ConversationTurn,
 	rows, err := s.qr.SelectAutoResumeConversationTurns(ctx)
 	if err != nil {
 		return nil, errors.Errorf("read auto-resume turns: %w", err)
+	}
+	turns := make([]domain.ConversationTurn, 0, len(rows))
+	for _, row := range rows {
+		turns = append(turns, turnToDomain(row))
+	}
+	return turns, nil
+}
+
+// ArmUsageLimitedTurn schedules a turn that just failed on a usage limit to
+// resume at resetsAt. Inside a provider event's projection it commits with the
+// failure, so a crash after the settle cannot lose the schedule.
+func (s *Store) ArmUsageLimitedTurn(ctx context.Context, conversationID, turnID string, resetsAt time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
+		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetsAt), Enabled: 1,
+	}); err != nil {
+		return errors.Errorf("arm usage-limited turn %s: %w", turnID, err)
+	}
+	return nil
+}
+
+// DisarmSessionAutoResume cancels every resume scheduled for the session's prompts.
+func (s *Store) DisarmSessionAutoResume(ctx context.Context, id domain.SessionID) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.qw.DisarmSessionConversationTurnAutoResume(ctx, id); err != nil {
+		return errors.Errorf("disarm auto-resume for %s: %w", id, err)
+	}
+	return nil
+}
+
+// UnarmedFailedTurnsSince lists session prompts that failed since the cutoff
+// and hold no resume decision yet.
+func (s *Store) UnarmedFailedTurnsSince(ctx context.Context, since time.Time) ([]domain.ConversationTurn, error) {
+	rows, err := s.qr.SelectUnarmedFailedConversationTurnsSince(ctx, timeToNullTime(since))
+	if err != nil {
+		return nil, errors.Errorf("read unarmed failed turns: %w", err)
 	}
 	turns := make([]domain.ConversationTurn, 0, len(rows))
 	for _, row := range rows {

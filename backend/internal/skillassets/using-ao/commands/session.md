@@ -264,6 +264,34 @@ after that.
 
 ---
 
+### ao session escalate
+
+Hand a worker's question to the user. A worker's `--needs-input` or `--stuck`
+report asks the project's orchestrator by default, and its card shows
+"Waiting on orchestrator", not the user's question mark. When only the user
+can decide, the orchestrator escalates it: the worker's newest question or stuck
+report becomes the user's question mark at once. Unescalated and unanswered for
+30 minutes, it becomes the user's on its own.
+
+To answer a question instead, message that worker alone with `ao send`; a
+message sent to many sessions within the same minute does not answer it.
+
+**Syntax:**
+```
+ao session escalate <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+It fails when the worker never filed a question or stuck report.
+
+---
+
 ### ao session rename
 
 Rename a worker session. The project orchestrator cannot be renamed, including by itself; the daemon refuses with `ORCHESTRATOR_RENAME_UNSUPPORTED`.

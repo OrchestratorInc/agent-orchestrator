@@ -14,7 +14,10 @@ func TestParseConversationUsageLimit(t *testing.T) {
 		{"reference", "You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
 		{"Claude 5-hour", "You've hit your 5-hour limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
 		{"Claude Opus", "You've hit your Opus limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z", true},
-		{"Claude weekly with date", "You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "", true},
+		{"Claude weekly with date", "You've hit your weekly limit · resets Oct 20, 5am (Asia/Calcutta)", "2026-10-19T23:30:00Z", true},
+		{"Claude weekly with date and at", "You've hit your weekly limit · resets Dec 9 at 3pm (America/Chicago)", "2026-12-09T21:00:00Z", true},
+		{"Claude dated without zone", "You've hit your weekly limit · resets Oct 20, 5am", "", true},
+		{"Claude dated bad day", "You've hit your weekly limit · resets Feb 30 at 3pm (America/Chicago)", "", true},
 		{"Claude Fable", "You've reached your Fable limit. Switch to another model to continue.", "", true},
 		{"Claude credits", "You're out of usage credits. /model to switch models.", "", true},
 		{"Claude org", "Your org is out of usage · contact your admin", "", true},
@@ -120,6 +123,49 @@ func TestUsageLimitUnambiguousResetClocks(t *testing.T) {
 			limit := ParseConversationUsageLimit("You've hit your session limit · resets "+tc.clock, &failedAt)
 			if limit == nil || limit.ResetsAt == nil || limit.ResetsAt.Format(time.RFC3339) != tc.reset {
 				t.Fatalf("limit = %+v, want reset %s", limit, tc.reset)
+			}
+		})
+	}
+}
+
+func TestUsageLimitDatedResetRollsIntoNextYear(t *testing.T) {
+	failedAt := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	limit := ParseConversationUsageLimit("You've hit your weekly limit · resets Jan 2 at 3pm (America/Chicago)", &failedAt)
+	if limit == nil || limit.ResetsAt == nil || !limit.ResetsAt.Equal(time.Date(2027, 1, 2, 21, 0, 0, 0, time.UTC)) {
+		t.Fatalf("limit = %+v, want reset 2027-01-02T21:00Z", limit)
+	}
+}
+
+// Codex 0.162 writes its reset in the machine's own zone. immybot-462's refusal
+// came during a remote compaction, at 00:50Z on Dec 10 (6:50 PM in Chicago).
+func TestUsageLimitCodexTryAgainAt(t *testing.T) {
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := usageLimitLocalZone
+	usageLimitLocalZone = chicago
+	t.Cleanup(func() { usageLimitLocalZone = previous })
+	failedAt := time.Date(2026, 12, 10, 0, 50, 53, 0, time.UTC)
+	for _, tc := range []struct{ name, message, reset string }{
+		{"immybot-462 remote compact", "Usage limit exceeded\n\nError running remote compact task: You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2026 6:06 AM.", "2026-12-10T12:06:00Z"},
+		{"plain refusal", "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 10th, 2026 6:06 AM.", "2026-12-10T12:06:00Z"},
+		{"per model, same day", "You've hit your usage limit for gpt-5.5-codex. Try again at 9:41 PM.", "2026-12-10T03:41:00Z"},
+		{"a reset already past", "You've hit your usage limit. Try again at Dec 9th, 2026 3:00 PM.", ""},
+		{"a clock already past", "You've hit your usage limit. Try again at 6:15 PM.", ""},
+		{"no time", "You've hit your usage limit. Try again later.", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limit := ParseConversationUsageLimit(tc.message, &failedAt)
+			if limit == nil {
+				t.Fatal("not recognized as a usage limit")
+			}
+			reset := ""
+			if limit.ResetsAt != nil {
+				reset = limit.ResetsAt.Format(time.RFC3339)
+			}
+			if reset != tc.reset {
+				t.Fatalf("reset = %q, want %q", reset, tc.reset)
 			}
 		})
 	}

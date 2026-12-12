@@ -31,6 +31,16 @@ const refusedRequestsBudget = 4 * continuationTextBudget
 // Bound provider processes and wakes without making one session block another.
 const usageLimitAutoResumeWorkers = 4
 
+// A prompt the limit refuses again is scheduled again, at most this many times
+// in a row; then it is left for a person.
+const usageLimitAutoResumeTries = 3
+
+// An agent whose resume a usage limit still refuses is tried again this much later.
+const usageLimitStillLimitedBackoff = 30 * time.Minute
+
+// usageLimitBackfillWindow covers a weekly limit's longest wait.
+const usageLimitBackfillWindow = 8 * 24 * time.Hour
+
 type usageLimitStore interface {
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	PostponeTurnAutoResume(context.Context, string, string, time.Time) (bool, error)
@@ -171,17 +181,198 @@ func (s *Service) AutoResumeArmed() <-chan struct{} {
 }
 
 // AutoResumeIdle reports whether the last scan found no armed turn and none is
-// being resumed. Only SetTurnAutoResume arms a first turn, and it wakes the loop,
-// so an idle loop can scan rarely without missing a deadline.
+// being resumed. SetTurnAutoResume wakes the loop when it arms a turn; a prompt
+// armed as it fails waits for its reset, so the idle rescan finds it in time.
 func (s *Service) AutoResumeIdle() bool {
 	s.autoResumeMu.Lock()
 	defer s.autoResumeMu.Unlock()
 	return s.autoResumeIdle && len(s.autoResumeInFlight) == 0
 }
 
+// usageLimitResumeEligible reports whether a session prompt a usage limit
+// refused may resume by itself at its reset: a person could schedule it from
+// the chat, and the limit has not refused usageLimitAutoResumeTries resumes of
+// it in a row. An error is a failed read, not an answer.
+func usageLimitResumeEligible(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) (bool, error) {
+	if source.HandledByReviewID != "" {
+		return false, nil
+	}
+	if err := validateUsageLimitSource(ctx, turns, store, source, sessionID); err != nil {
+		if permanentUsageLimitResumeError(err) || errors.Is(err, ErrTurnRunning) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// errUsageLimitTriesSpent refuses a scheduled resume the usage limit already
+// refused usageLimitAutoResumeTries times in a row: a person takes it from here.
+var errUsageLimitTriesSpent = errors.Errorf("%w: the usage limit refused %d resumes in a row", ErrUsageLimitAutoResumeInvalid, usageLimitAutoResumeTries)
+
+// limitedResumesInARow counts the resumes behind source that the usage limit
+// refused: the earlier attempts in its retry chain that failed on it.
+func limitedResumesInARow(ctx context.Context, turns Store, source domain.ConversationTurn) (int, error) {
+	resumes := 0
+	for id := source.RetryOfTurnID; id != "" && resumes < usageLimitAutoResumeTries; resumes++ {
+		previous, err := turns.TurnByID(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if previous.UsageLimit == nil {
+			break
+		}
+		id = previous.RetryOfTurnID
+	}
+	return resumes, nil
+}
+
+// armUsageLimitResume schedules an eligible prompt a usage limit refused to
+// resume once at its reset. A person can cancel it from the chat. It reports
+// whether the prompt was armed.
+func armUsageLimitResume(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) (bool, error) {
+	if source.UsageLimit == nil || source.UsageLimit.AutoResume || source.UsageLimit.ResumeError != "" {
+		return false, nil
+	}
+	if eligible, err := usageLimitResumeEligible(ctx, turns, store, source, sessionID); err != nil || !eligible {
+		return false, err
+	}
+	if err := store.SetTurnAutoResume(ctx, source.ConversationID, source.ID, source.UsageLimit.ResetsAt, true, ""); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// firstUsageLimitFailure names the session turn a live event fails on a usage
+// limit with a known reset for the first time, and that reset. A replay
+// re-settles a turn a person may since have stopped from resuming, and an
+// imported history's limit is long past, so neither names one. A failed read
+// is an error, so the failure is not recorded without its schedule.
+func (c *Controller) firstUsageLimitFailure(ctx context.Context, event ports.ChatEvent) (string, time.Time, error) {
+	if imported, _ := ctx.Value(nativeHistoryImportKey{}).(bool); imported ||
+		event.Kind != ports.ChatEventTurnCompleted || event.Err == nil || c.reviewID != "" || settledTurnState(event) != domain.TurnStateFailed {
+		return "", time.Time{}, nil
+	}
+	now := c.now()
+	turns, ok := c.store.(usageLimitTurnReader)
+	limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now)
+	if !ok || limit == nil {
+		return "", time.Time{}, nil
+	}
+	// The provider's own reset, unless it is missing or already past: then the
+	// refusal's text, which never names a past one.
+	resetsAt := event.UsageLimitResetsAt
+	if !resetsAt.After(now) {
+		resetsAt = time.Time{}
+		if limit.ResetsAt != nil {
+			resetsAt = *limit.ResetsAt
+		}
+	}
+	if resetsAt.IsZero() {
+		return "", time.Time{}, nil
+	}
+	prior, err := turns.TurnByProviderID(ctx, c.conversation.ID, event.ProviderTurnID)
+	// A turn AO never recorded has nothing to settle, as the settle finds too.
+	if errors.Is(err, domain.ErrNoConversationTurn) || err == nil && prior.State == domain.TurnStateFailed {
+		return "", time.Time{}, nil
+	}
+	if err != nil {
+		return "", time.Time{}, errors.Errorf("read the turn a usage limit refused: %w", err)
+	}
+	return prior.ID, resetsAt, nil
+}
+
+// confirmUsageLimitResume takes back the resume scheduled with a failure when
+// the prompt cannot resume by itself. A failed read keeps it: the resume checks
+// the prompt again when it is due.
+func (c *Controller) confirmUsageLimitResume(ctx context.Context, turnID string) {
+	store, ok := c.store.(usageLimitStore)
+	if !ok {
+		return
+	}
+	source, err := c.store.TurnByID(ctx, turnID)
+	eligible := true
+	if err == nil && source.UsageLimit != nil && source.UsageLimit.AutoResume {
+		eligible, err = usageLimitResumeEligible(ctx, c.store, store, source, c.sessionID)
+	}
+	if err == nil && !eligible {
+		err = store.SetTurnAutoResume(ctx, source.ConversationID, source.ID, nil, false, "")
+	}
+	if err != nil {
+		c.log.Warn("usage-limited prompt's scheduled resume not confirmed", "session", c.sessionID, "turn", turnID, "error", err)
+	}
+}
+
+type usageLimitTurnReader interface {
+	TurnByProviderID(context.Context, string, string) (domain.ConversationTurn, error)
+}
+
+type usageLimitArmer interface {
+	ArmUsageLimitedTurn(ctx context.Context, conversationID, turnID string, resetsAt time.Time) error
+}
+
+type usageLimitBackfillStore interface {
+	UnarmedFailedTurnsSince(context.Context, time.Time) ([]domain.ConversationTurn, error)
+}
+
+// ArmUsageLimitedTurns arms, once, the prompts a usage limit refused before
+// limited prompts were armed as they failed, so those sessions resume too.
+func (s *Service) ArmUsageLimitedTurns(ctx context.Context) error {
+	return s.armUsageLimitedTurns(ctx, nil)
+}
+
+// ArmCodexTextLimitedTurns arms, once, the prompts whose reset only Codex's
+// text gives, which nothing could schedule before that text was read. None of
+// them was ever armed, so none can be a resume a person cancelled.
+func (s *Service) ArmCodexTextLimitedTurns(ctx context.Context) error {
+	return s.armUsageLimitedTurns(ctx, func(turn domain.ConversationTurn) bool {
+		return domain.UsageLimitResetFromCodexText(turn.ErrorMessage)
+	})
+}
+
+func (s *Service) armUsageLimitedTurns(ctx context.Context, only func(domain.ConversationTurn) bool) error {
+	store, ok := s.store.(usageLimitStore)
+	backfill, canList := s.store.(usageLimitBackfillStore)
+	if !ok || !canList {
+		return nil
+	}
+	sources, err := backfill.UnarmedFailedTurnsSince(ctx, s.now().Add(-usageLimitBackfillWindow))
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, source := range sources {
+		if source.UsageLimit == nil || only != nil && !only(source) {
+			continue
+		}
+		record, err := s.requireChatSession(ctx, source.HandledBySessionID)
+		if err != nil && !errors.Is(err, ports.ErrSessionNotFound) && !errors.Is(err, ErrNotChatMode) {
+			errs = append(errs, err)
+			continue
+		}
+		if err != nil || validateUsageLimitSession(record) != nil {
+			continue
+		}
+		armed, err := armUsageLimitResume(ctx, s.store, store, source, record.ID)
+		if err != nil {
+			errs = append(errs, err)
+		} else if armed {
+			s.log.Info("usage-limited prompt scheduled to resume", "session", record.ID, "turn", source.ID)
+		}
+	}
+	s.autoResumeMu.Lock()
+	s.noteAutoResumeArmedLocked()
+	s.autoResumeMu.Unlock()
+	return errors.Join(errs...)
+}
+
 func validateUsageLimitSession(record domain.SessionRecord) error {
 	if domain.NormalizeSessionMode(record.Mode) != domain.SessionModeChat {
 		return ErrNotChatMode
+	}
+	// A pending move is a person's to finish or roll back.
+	if record.MovedTo != nil || record.MoveStarted != "" {
+		return errors.Errorf("%w: this session moved to AO Cloud", ErrUsageLimitAutoResumeInvalid)
 	}
 	if record.IsTerminated || record.ProvisionState.WithDefault() != domain.SessionProvisionReady {
 		return errors.Errorf("%w: this session is no longer ready", ErrUsageLimitAutoResumeInvalid)
@@ -265,6 +456,11 @@ func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimit
 	}
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
+	}
+	if resumes, err := limitedResumesInARow(ctx, turns, source); err != nil {
+		return err
+	} else if resumes >= usageLimitAutoResumeTries {
+		return errUsageLimitTriesSpent
 	}
 	return validateUsageLimitRetry(ctx, turns, store, source, true)
 }
@@ -419,8 +615,17 @@ func permanentUsageLimitResumeError(err error) bool {
 		errors.Is(err, ErrRetryUnsupported) ||
 		errors.Is(err, ErrContinuationUnavailable) ||
 		errors.Is(err, ports.ErrAgentAccountChanged) ||
-		errors.Is(err, ports.ErrChatAuthRequired)
+		errors.Is(err, ports.ErrChatAuthRequired) ||
+		errors.Is(err, errAgentNotStarted)
 }
+
+// errAgentNotStarted ends a resume whose exited agent could not be started.
+var errAgentNotStarted = errors.New("the agent could not be started")
+
+// ErrAgentStartDeferred is a start refused for now, with nothing started:
+// another operation holds the session, or its harness is being installed. The
+// scheduled resume tries again.
+var ErrAgentStartDeferred = errors.New("the agent cannot start yet")
 
 // ResumeUsageLimitedTurns preserves consent through temporary failures. Only a
 // permanent refusal or the transaction recording a retry consumes it.
@@ -460,6 +665,11 @@ func (s *Service) ResumeUsageLimitedTurns(ctx context.Context) error {
 	for id := range s.autoResumeRetryAt {
 		if !armed[id] {
 			delete(s.autoResumeRetryAt, id)
+		}
+	}
+	for id := range s.autoResumeLimited {
+		if !armed[id] {
+			delete(s.autoResumeLimited, id)
 		}
 	}
 	var claimed []domain.ConversationTurn
@@ -537,14 +747,44 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 			err = domain.ErrConversationAutoResumeNotDue
 		}
 	}
+	stillLimited := false
 	if err == nil {
-		// Hibernation recovery already permits a 60-second native wake.
-		attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
-		cancel()
+		// A switch that resumes this request on another agent goes first: the
+		// resume waits for it, then finds the request taken over.
+		if unlock, free := s.tryLockProviderSwitch(source.HandledBySessionID); !free {
+			err = ErrTurnRunning
+		} else {
+			// Hibernation recovery already permits a 60-second native wake.
+			attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
+			cancel()
+			if errors.Is(err, ErrNoController) && s.autoResumeAgent != nil {
+				stillLimited, err = s.resumeExitedAgent(ctx, source)
+			}
+			unlock()
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if stillLimited {
+		s.autoResumeMu.Lock()
+		if s.autoResumeLimited == nil {
+			s.autoResumeLimited = make(map[string]int)
+		}
+		s.autoResumeLimited[candidate.ID]++
+		exhausted := s.autoResumeLimited[candidate.ID] >= usageLimitAutoResumeTries
+		if exhausted {
+			delete(s.autoResumeLimited, candidate.ID)
+		}
+		s.autoResumeMu.Unlock()
+		if exhausted {
+			err = errors.Errorf("%w: the account was still at its usage limit", errAgentNotStarted)
+		} else if _, postponeErr := store.PostponeTurnAutoResume(ctx, candidate.ConversationID, candidate.ID, s.now().Add(usageLimitStillLimitedBackoff)); postponeErr != nil {
+			// The next attempt is also kept in memory; a stored one only lets
+			// the card and a restart see it.
+			s.log.Warn("usage-limit resume not postponed", "turn", candidate.ID, "error", postponeErr)
+		}
 	}
 	// A future deadline is read again after usageLimitEarlyCheckEvery, or when it arrives.
 	notDue := errors.Is(err, domain.ErrConversationAutoResumeNotDue)
@@ -563,6 +803,9 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 			s.autoResumeRetryAt = make(map[string]time.Time)
 		}
 		retryAt := s.now().Add(usageLimitAutoResumeBackoff)
+		if stillLimited {
+			retryAt = s.now().Add(usageLimitStillLimitedBackoff)
+		}
 		if notDue {
 			retryAt = s.now().Add(usageLimitEarlyCheckEvery)
 			if source.UsageLimit != nil && source.UsageLimit.ResetsAt != nil && source.UsageLimit.ResetsAt.Before(retryAt) {
@@ -572,4 +815,33 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 		s.autoResumeRetryAt[candidate.ID] = retryAt
 	}
 	return err
+}
+
+// resumeExitedAgent starts an agent that exited while its prompt waited for the
+// reset, through the same native resume as the chat's Resume, then retries the
+// prompt. A person's stop disarms the prompt, so only an agent that exited on
+// its own (a crash, a daemon restart) gets here. stillLimited reports that the
+// limit refused the resume itself.
+func (s *Service) resumeExitedAgent(ctx context.Context, source domain.ConversationTurn) (stillLimited bool, err error) {
+	// A person's Stop since the scan cancelled the resume: the agent stays down.
+	if current, err := s.store.TurnByID(ctx, source.ID); err != nil {
+		return false, err
+	} else if current.UsageLimit == nil || !current.UsageLimit.AutoResume {
+		return false, nil
+	}
+	resumeCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if err := s.autoResumeAgent(resumeCtx, source.HandledBySessionID); err != nil {
+		if errors.Is(err, ports.ErrChatUsageLimited) {
+			return true, err
+		}
+		if errors.Is(err, ErrAgentStartDeferred) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return false, err
+		}
+		return false, errors.Errorf("%w: %w", errAgentNotStarted, err)
+	}
+	attemptCtx, cancelAttempt := context.WithTimeout(ctx, 90*time.Second)
+	defer cancelAttempt()
+	_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
+	return false, err
 }

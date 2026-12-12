@@ -707,8 +707,9 @@ var catalog = []catalogTool{
 		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
 		props: map[string]any{
 			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
-			"note":    stringProp("What happened, in one or two sentences."),
+			"note":    stringProp("What happened, in one or two sentences. A needs_input note asks a question, with its question mark."),
 			"message": stringProp("A free-form message for the orchestrator."),
+			"for":     enumProp("Who a needs_input or stuck report asks. Omitted: the project's orchestrator, unless the note names the user.", "user", "orchestrator"),
 		},
 		required: []string{"state"},
 		call:     callReport,

@@ -1351,6 +1351,37 @@ func TestSCMThreadFromGraphQLMarksThreadBotOnlyWhenAllCommentsAreBots(t *testing
 	}
 }
 
+// A thread longer than the first comments read still shows its latest one:
+// the PR author's reply there is what says the agent answered it.
+func TestSCMThreadFromGraphQLKeepsTheLatestCommentPastTheFirstFive(t *testing.T) {
+	reviewer := map[string]any{"login": "alice", "__typename": "User"}
+	first := []any{}
+	for i := 1; i <= githubReviewCommentLimitPerThread; i++ {
+		first = append(first, map[string]any{"id": fmt.Sprintf("C%d", i), "body": "more", "author": reviewer, "createdAt": fmt.Sprintf("2026-12-07T10:0%d:00Z", i)})
+	}
+	reply := map[string]any{"id": "C9", "body": "Fixed in abc123.", "author": map[string]any{"login": "darrenator", "__typename": "User"}, "createdAt": "2026-12-07T11:00:00Z"}
+	long := scmThreadFromGraphQL(map[string]any{
+		"id": "T-long", "path": "main.go", "isResolved": false,
+		"comments":      map[string]any{"nodes": first},
+		"latestComment": map[string]any{"nodes": []any{reply}},
+	})
+	if got := len(long.Comments); got != githubReviewCommentLimitPerThread+1 || long.Comments[got-1].ID != "C9" || long.Comments[got-1].Author != "darrenator" {
+		t.Fatalf("comments = %+v, want the first %d and the latest reply", long.Comments, githubReviewCommentLimitPerThread)
+	}
+
+	short := scmThreadFromGraphQL(map[string]any{
+		"id": "T-short", "path": "main.go", "isResolved": false,
+		"comments":      map[string]any{"nodes": first[:2]},
+		"latestComment": map[string]any{"nodes": []any{first[1]}},
+	})
+	if len(short.Comments) != 2 {
+		t.Fatalf("comments = %+v, want the latest comment counted once", short.Comments)
+	}
+	if !strings.Contains(reviewThreadFields(), "latestComment: comments(last:1)") {
+		t.Fatalf("thread fields do not read the latest comment: %s", reviewThreadFields())
+	}
+}
+
 func TestSCMObservationUsesRollupStateWhenContextsPaginated(t *testing.T) {
 	fx := basePRFixture()
 	var pr map[string]any
@@ -3194,5 +3225,46 @@ func TestListOpenPRsByBranchEmptyWithoutATransfer(t *testing.T) {
 				t.Fatalf("repository reads = %d, want %d", n, tc.repoReads)
 			}
 		})
+	}
+}
+
+// Stored threads a windowed read no longer reaches are re-read by id, in
+// batches of githubNodesBatch, with the fields the windowed read returns. A
+// deleted thread comes back null and is left out.
+func TestFetchReviewThreadsByIDBatchesAndSkipsDeletedThreads(t *testing.T) {
+	ids := make([]string, githubNodesBatch+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("PRRT_%d", i)
+	}
+	fake := newFakeGH(t)
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "nodes(ids:[") || !strings.Contains(string(body), "... on PullRequestReviewThread") || !strings.Contains(string(body), "comments(first:5)") {
+			t.Fatalf("by-id query = %s", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if fake.callsTo(http.MethodPost, "/graphql") == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": []any{
+				map[string]any{"id": "PRRT_0", "path": "a.go", "isResolved": true, "comments": map[string]any{"nodes": []any{
+					map[string]any{"id": "c1", "body": "done", "author": map[string]any{"login": "wopr-review", "__typename": "Bot"}},
+				}}},
+				nil,
+			}}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": []any{
+			map[string]any{"id": "PRRT_100", "path": "b.go", "isResolved": false, "comments": map[string]any{"nodes": []any{}}},
+		}}})
+	})
+	p := newProviderForTest(t, fake)
+	threads, err := p.FetchReviewThreadsByID(ctx(), ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "o", Name: "r", Repo: "o/r"}, Number: 1}, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.callsTo(http.MethodPost, "/graphql"); got != 2 {
+		t.Fatalf("graphql calls = %d, want 2 batches", got)
+	}
+	if len(threads) != 2 || threads[0].ID != "PRRT_0" || !threads[0].Resolved || len(threads[0].Comments) != 1 || !threads[0].IsBot || threads[1].ID != "PRRT_100" || threads[1].Resolved {
+		t.Fatalf("threads = %#v", threads)
 	}
 }

@@ -51,6 +51,16 @@ export type BoardSessionPresentation = {
 	 */
 	displayStatus?: string;
 	/**
+	 * Daemon-derived note on what happens next to the session's open PR work
+	 * while its agent is not working, and when ("Follow-up due 11:16",
+	 * "Reminded 3 times, needs you"), so a person can tell work a loop will
+	 * pick up from work that waits on them. Renderable as-is; follows the
+	 * status, muted.
+	 */
+	nextStep?: string;
+	/** The PRs {@link nextStep} names by number ("#11855"), each linked to its URL. */
+	nextStepLinks?: { text: string; url: string }[];
+	/**
 	 * How a multi-PR session's live PRs stand when they do not all agree with
 	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
 	 * that state, replaces the phrase with its count ("2 awaiting review"), and
@@ -157,7 +167,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 }: SessionsBoardGridViewProps<TSession>) {
 	const byColumn = new Map<KanbanColumn, TSession[]>();
 	for (const session of sessions) {
-		const column = toKanbanColumn(session.kanbanColumn, session.status);
+		const column = toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus);
 		const sessionsForColumn = byColumn.get(column);
 		if (sessionsForColumn) sessionsForColumn.push(session);
 		else byColumn.set(column, [session]);
@@ -165,10 +175,15 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
-			className="board-horizontal-scrollbar scrollbar-none h-full overflow-x-auto overflow-y-hidden"
+			// The scrollbar stays visible: lanes past the window's edge need a
+			// control a mouse can reach.
+			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
-			<div className="relative grid h-full min-w-[64rem] grid-cols-4 divide-x divide-border-strong xl:min-w-0">
+			{/* One row, one equal column per lane, however many lanes there are:
+			    a fixed column count wraps the extra lanes onto a second row that
+			    halves every lane's height. 16rem per lane before the board scrolls. */}
+			<div className="relative grid h-full min-w-[80rem] grid-flow-col auto-cols-fr divide-x divide-border-strong">
 				<div
 					aria-hidden="true"
 					className="pointer-events-none absolute inset-x-0 top-12 z-10 border-t border-border-strong"
@@ -221,6 +236,11 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
+			{column.hint ? (
+				<p className="-mt-1.5 px-4 text-xs text-passive" data-testid="board-column-hint">
+					{column.hint}
+				</p>
+			) : null}
 			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3" data-telemetry-zone="board.column_body">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
@@ -305,7 +325,7 @@ export function SessionCardView({
 	const statusPresentation = session.statusPresentation;
 	const needsAttention = boardSessionNeedsAttention(session);
 	const needsAttentionChip = needsAttention;
-	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status), translate);
+	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus), translate);
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
@@ -328,10 +348,13 @@ export function SessionCardView({
 				: (statusPresentation?.label ??
 					session.prMix?.lead ??
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
-	const statusDetail =
-		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
-			? session.prMix?.detail
-			: undefined;
+	const statusSpeaks = session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation;
+	// What happens next gets its own line on a full card, so a narrow lane
+	// does not cut it off the status; the dense archive card keeps it inline.
+	const nextStepLine = statusSpeaks && !compact ? session.nextStep : undefined;
+	const statusDetail = statusSpeaks
+		? [session.prMix?.detail, compact ? session.nextStep : undefined].filter(Boolean).join(" · ") || undefined
+		: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -564,6 +587,11 @@ export function SessionCardView({
 					<div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground">
 						{metrics}
 					</div>
+					{nextStepLine ? (
+						<div className="col-span-2 min-w-0 text-caption text-muted-foreground" data-testid="session-next-step">
+							{linkPullRequests(nextStepLine, session.nextStepLinks, ExternalLink)}
+						</div>
+					) : null}
 					{pullRequestProgressLabel ? (
 						<div
 							className="col-span-2 min-w-0 truncate text-caption text-muted-foreground"
@@ -583,6 +611,24 @@ export function SessionCardView({
 			{footer}
 		</div>
 	);
+}
+
+// linkPullRequests links each "#N" in text that names a PR with a URL.
+function linkPullRequests(text: string, links: { text: string; url: string }[] | undefined, ExternalLink: ExternalLinkComponent): ReactNode {
+	if (!links?.length) {
+		return text;
+	}
+	const urls = new Map(links.map((link) => [link.text, link.url]));
+	return text.split(/(#\d+)/).map((part, index) => {
+		const url = urls.get(part);
+		return url ? (
+			<ExternalLink key={index} className="underline-offset-2 hover:underline" href={url} stopPropagation telemetryId="board.pr_link">
+				{part}
+			</ExternalLink>
+		) : (
+			part
+		);
+	});
 }
 
 function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean {

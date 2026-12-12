@@ -265,6 +265,9 @@ type Manager struct {
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
+	// base reads base branches' checks, to tell a failure a PR inherits from
+	// its base from one it causes.
+	base baseChecks
 	// usageFinalizer is late-bound because the usage pipeline is optional. It
 	// receives terminal intent before is_terminated makes the session ineligible
 	// for normal source discovery.
@@ -278,10 +281,22 @@ type Manager struct {
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
 
-	mu        sync.Mutex
-	window    time.Duration
-	clock     func() time.Time
-	react     reactionState
+	mu     sync.Mutex
+	window time.Duration
+	clock  func() time.Time
+	react  reactionState
+	// followUpPlans is SweepPRFollowUps' plan per PR URL from its last pass.
+	followUpPlans struct {
+		sync.Mutex
+		byPR map[string]domain.FollowUpPlan
+	}
+	// stacks is what the follow-up sweep knows of stacked PRs: each child's
+	// parent, and when each parent's head was first seen.
+	stacks struct {
+		sync.Mutex
+		parentOf map[string]string
+		heads    map[string]parentHead
+	}
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
@@ -364,6 +379,13 @@ func (m *Manager) SetReviewThreadReader(reader reviewThreadReader) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reviewThreads = reader
+}
+
+// SetBaseCheckReader wires the provider read of a base branch's checks.
+func (m *Manager) SetBaseCheckReader(reader baseCheckReader) {
+	m.base.mu.Lock()
+	defer m.base.mu.Unlock()
+	m.base.reader = reader
 }
 
 // SetUsageFinalizer wires termination and relaunches to usage collection.

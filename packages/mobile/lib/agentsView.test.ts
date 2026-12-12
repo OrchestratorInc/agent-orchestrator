@@ -32,15 +32,36 @@ describe("kanbanColumnOf", () => {
 	// AO's review pass is mid-run, whether auto-inject is configured — so its
 	// placement wins over anything re-derived here.
 	it("trusts the daemon's column over the local fallback", () => {
-		expect(kanbanColumnOf(session({ status: "working", kanbanColumn: "needs_review" }))).toBe("needs_review");
 		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "validating" }))).toBe("validating");
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_attention" }))).toBe("needs_attention");
+	});
+
+	// An older daemon left merged PRs in Ready to merge, or sent no column at all.
+	it("places an older daemon's merged session in Finished", () => {
+		expect(kanbanColumnOf(session({ status: "merged", kanbanColumn: "ready" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "merged" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "ready" }))).toBe("ready");
+		// A PR closed without merge leaves the session's status as the agent's.
+		expect(kanbanColumnOf(session({ status: "idle", kanbanColumn: "ready", displayStatus: "Closed without merge" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "idle", kanbanColumn: "ready", displayStatus: "Needs approval" }))).toBe("ready");
+	});
+
+	// An older daemon's needs_review is a lane the board no longer has.
+	it("places an older daemon's needs_review by status", () => {
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review" }))).toBe("needs_attention");
+		// Failing CI on a PR git can merge is still not ready.
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review", pr: pr({ ciStatus: "failing", mergeability: { mergeable: true, blockers: [] } }) }))).toBe("needs_attention");
+		expect(kanbanColumnOf(session({ status: "review_pending", kanbanColumn: "needs_review" }))).toBe("validating");
+		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "needs_review" }))).toBe("ready");
+		// The status places it, as on desktop, not the PR git could merge.
+		expect(kanbanColumnOf(session({ status: "working", kanbanColumn: "needs_review", pr: pr({ mergeability: { mergeable: true, blockers: [] } }) }))).toBe("building");
 	});
 
 	// Only for a daemon too old to send the field.
 	it("falls back to deriving from status", () => {
 		expect(kanbanColumnOf(session({ status: "mergeable" }))).toBe("ready");
 		expect(kanbanColumnOf(session({ status: "pr_open" }))).toBe("validating");
-		expect(kanbanColumnOf(session({ status: "ci_failed" }))).toBe("needs_review");
+		expect(kanbanColumnOf(session({ status: "ci_failed" }))).toBe("needs_attention");
 		expect(kanbanColumnOf(session({ status: "working" }))).toBe("building");
 		expect(kanbanColumnOf(session({ status: null }))).toBe("building");
 	});
@@ -69,7 +90,8 @@ describe("boardZoneOf", () => {
 	// sections would second-guess that.
 	it("leaves PR-level states in their daemon column", () => {
 		expect(boardZoneOf(session({ status: "ci_failed", kanbanColumn: "validating" }))).toBe("validating");
-		expect(boardZoneOf(session({ status: "changes_requested", kanbanColumn: "needs_review" }))).toBe("needs_review");
+		expect(boardZoneOf(session({ status: "ci_failed", kanbanColumn: "needs_attention" }))).toBe("needs_attention");
+		expect(boardZoneOf(session({ status: "merged", kanbanColumn: "finished" }))).toBe("finished");
 		expect(boardZoneOf(session({ status: "mergeable", kanbanColumn: "ready" }))).toBe("ready");
 	});
 

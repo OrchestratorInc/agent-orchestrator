@@ -50,7 +50,10 @@ var (
 	ErrTerminated                    = errors.New("session: terminated")
 	ErrAgentExited                   = errors.New("session: agent exited")
 	// ErrSessionMoved refuses to run a session that moved to AO Cloud.
-	ErrSessionMoved        = errors.New("session: moved to AO Cloud")
+	ErrSessionMoved = errors.New("session: moved to AO Cloud")
+	// ErrMovePending is an automatic resume refusing a session whose move to
+	// AO Cloud is still pending: only a person may roll that move back.
+	ErrMovePending         = errors.New("session: a move to AO Cloud is pending")
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
@@ -91,7 +94,14 @@ var (
 	// not an orchestrator (orchestrators are promptless by design and relaunch fresh
 	// with the system prompt only). Workers without a task and without a native
 	// session id have nothing meaningful to restore.
-	ErrNotResumable        = errors.New("session: nothing to resume from")
+	ErrNotResumable = errors.New("session: nothing to resume from")
+	// ErrNativeHistoryUnchecked joins ErrNotResumable when a resume that needs
+	// the agent's own conversation could not check for it: nothing started, and
+	// a later try may find it.
+	ErrNativeHistoryUnchecked = errors.New("session: the agent's conversation could not be checked")
+	// ErrStatusUnverified refuses an automatic resume of a session whose status
+	// the daemon could not verify at startup. Only a person's resume recovers it.
+	ErrStatusUnverified    = errors.New("session: status not verified since startup")
 	ErrOperationInProgress = errors.New("session: another session operation is in progress")
 	// ErrTargetAgentUnauthorized is returned only when the target adapter's
 	// local auth probe conclusively reports missing or invalid credentials.
@@ -4231,6 +4241,19 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 // the native provider conversation when there is no live Chat controller. This
 // also retries a failed wake after its durable marker was cleared.
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
+	return m.wakeChat(ctx, id, m.ResumeAgentWithMode)
+}
+
+// WakeChatAutomatically is WakeHibernatedChat for a resume AO scheduled: it
+// joins a resume already in progress the same way, then resumes through
+// ResumeAgentAutomatically, which leaves a pending move to AO Cloud alone,
+// resumes only the agent's own conversation, and never moves the session to
+// another account.
+func (m *Manager) WakeChatAutomatically(ctx context.Context, id domain.SessionID) error {
+	return m.wakeChat(ctx, id, m.ResumeAgentAutomatically)
+}
+
+func (m *Manager) wakeChat(ctx context.Context, id domain.SessionID, resume func(context.Context, domain.SessionID) (RestoreResult, error)) error {
 	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
@@ -4257,7 +4280,7 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 		if rec.HibernatedAt == nil && m.chat != nil && m.chat.HasLiveChatController(id) {
 			return nil
 		}
-		_, err = m.ResumeAgentWithMode(ctx, id)
+		_, err = resume(ctx, id)
 		if errors.Is(err, ErrResumeInProgress) {
 			m.agentOpMu.Lock()
 			operation = m.agentOperations[id]
@@ -4292,6 +4315,36 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	}
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
+}
+
+type automaticResumeKey struct{}
+
+// BeginMoveExport holds the session's agent operations while a move to AO
+// Cloud captures and pushes its worktree, so no resume starts the agent under
+// it: one that comes meanwhile fails with ErrResumeInProgress, and afterwards
+// sees the move. It fails the same way while a resume is starting the agent.
+// Call the returned func when the export is done.
+func (m *Manager) BeginMoveExport(ctx context.Context, id domain.SessionID) (func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := m.beginAgentOperation(waitCtx, id, agentOperationMoveExport); err != nil {
+		if errors.Is(err, errAgentOperationInProgress) {
+			return nil, ErrResumeInProgress
+		}
+		return nil, err
+	}
+	return func() { m.endAgentOperation(id, agentOperationMoveExport) }, nil
+}
+
+// ResumeAgentAutomatically is ResumeAgentWithMode for AO's own sweeps. Unlike
+// a person's resume it never ends a pending move to AO Cloud: the session is
+// read again at the resume, so a move started after the sweep looked is safe
+// too, and the resume refuses with ErrMovePending. It resumes only from the
+// agent's own conversation: with none it fails (ErrNotResumable or
+// ports.ErrNativeHistoryUnavailable) rather than start the task over from its
+// first prompt, which nobody asked for.
+func (m *Manager) ResumeAgentAutomatically(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.resumeAgentWithMode(context.WithValue(ctx, automaticResumeKey{}, true), id, true, nil)
 }
 
 // ChatUsageLimitMover starts an account move for a usage-limited Chat session.
@@ -4340,6 +4393,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.MovedTo != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
 	}
+	if rec.MoveStarted != "" && ctx.Value(automaticResumeKey{}) != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrMovePending)
+	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
@@ -4368,6 +4424,11 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.ProvisionState.IsProvisioning() {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrResumeInProgress)
 	}
+	// A start that failed is a person's to retry: the retry may begin the task
+	// over from its opening brief, which an automatic resume must not do.
+	if rec.ProvisionState == domain.SessionProvisionFailed && ctx.Value(automaticResumeKey{}) != nil {
+		return RestoreResult{}, errors.Errorf("resume agent %s: start failed: %w", id, ErrNotResumable)
+	}
 	if rec.ProvisionState == domain.SessionProvisionFailed && m.isBotSession(rec) {
 		return m.retryFailedBotStart(ctx, rec)
 	}
@@ -4380,6 +4441,11 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		return result, err
 	}
 	if rec.HibernatedAt == nil && m.SessionStatusReadiness(rec) == "unavailable" {
+		// Recovery relaunches on the restore path, which may start the task over
+		// from its first prompt: AO's own sweeps leave the session to a person.
+		if ctx.Value(automaticResumeKey{}) != nil {
+			return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrStatusUnverified)
+		}
 		m.beginStatusRecovery(id)
 		recoveryCtx, cancel := context.WithTimeout(ctx, m.statusVerificationLimit)
 		defer cancel()
@@ -4745,6 +4811,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		if probe, ok := agent.(ports.AgentInterfaceHandoffHistoryProbe); ok {
 			ref := ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, DataDir: m.dataDir, Metadata: nativeRestoreMetadata(rec)}
 			exists, probeErr := probe.NativeConversationExists(ctx, ref, rec.Metadata.AgentSessionID, env)
+			if probeErr != nil {
+				probeErr = errors.Join(ErrNativeHistoryUnchecked, probeErr)
+			}
 			if probeErr != nil || !exists {
 				return RestoreResult{}, errors.Errorf("%s %s: native history could not be verified: %w", operation, rec.ID,
 					errors.Join(ErrNotResumable, probeErr))

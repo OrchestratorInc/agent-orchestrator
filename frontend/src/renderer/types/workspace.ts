@@ -199,9 +199,10 @@ export type WorkspaceSession = {
 	scmStatus?: SessionStatus;
 	/**
 	 * Board lane derived by the daemon from durable delivery facts (PR
-	 * lifecycle, review runs, review ownership). `validating` and
-	 * `needs_review` are the same review-feedback loop seen from either side:
-	 * AO turning it, or a person taking the next turn. The board groups by this
+	 * lifecycle, CI, review threads, review runs): `validating` while a PR is
+	 * on its way, `needs_attention` for failing CI or conflicts nobody is
+	 * fixing, `ready` once only approval and the merge are left, `finished`
+	 * once every PR merged or closed. The board groups by this
 	 * and never re-derives a lane from {@link status}. For a daemon too old to
 	 * send one, {@link toKanbanColumn} keeps the placement the status already
 	 * implied rather than inventing a new one.
@@ -209,12 +210,20 @@ export type WorkspaceSession = {
 	kanbanColumn?: KanbanColumn;
 	/**
 	 * Phrase the daemon derived for what is happening inside
-	 * {@link kanbanColumn} — "Reviewing", "Fixing CI failures", "Needs human
-	 * review". It arrives renderable, so the UI prints it rather than mapping it.
+	 * {@link kanbanColumn} — "Reviewing", "Fixing CI failures", "Needs
+	 * approval". It arrives renderable, so the UI prints it rather than mapping it.
 	 * Absent from a daemon too old to send one, which keeps the label
 	 * {@link status} already produced.
 	 */
 	displayStatus?: string;
+	/**
+	 * What happens next to the session's open PR work while its agent is not
+	 * working, and when ("Follow-up due 11:16", "Waiting on CI since 10:52",
+	 * "Reminded 3 times, needs you"). Daemon-derived and renderable as-is.
+	 */
+	nextStep?: string;
+	/** The PRs {@link nextStep} names by number ("#11855"), each with its URL. */
+	nextStepLinks?: { text: string; url: string }[];
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the

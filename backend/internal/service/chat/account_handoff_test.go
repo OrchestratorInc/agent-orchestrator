@@ -780,8 +780,8 @@ func TestAccountHandoffLeavesEventTurnsOnTheirAccount(t *testing.T) {
 	if moves := hh.mover.moves(); len(moves) != 0 {
 		t.Fatalf("moves = %+v, want none", moves)
 	}
-	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || after.UsageLimit.AutoResume {
-		t.Fatalf("source limit = %+v, %v, want no consent the user did not give", after.UsageLimit, err)
+	if after, err := hh.st.TurnByID(context.Background(), source.ID); err != nil || !after.UsageLimit.AutoResume {
+		t.Fatalf("source limit = %+v, %v, want it to resume at the reset on its own account", after.UsageLimit, err)
 	}
 	resumed, err := hh.svc.RetryTurn(context.Background(), testSession, source.ID)
 	if err != nil {

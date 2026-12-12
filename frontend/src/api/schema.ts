@@ -5476,6 +5476,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a worker's open question from its orchestrator to the user */
+        post: operations["escalateSessionQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/exit-agent": {
         parameters: {
             query?: never;
@@ -9451,6 +9468,10 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
+        ContractKanbanLink: {
+            text: string;
+            url: string;
+        };
         ControllersAddAgentAccountAPIKeyRequest: {
             apiKey: string;
             /** @enum {string} */
@@ -9850,7 +9871,7 @@ export interface components {
             createdAt: string;
             displayName?: string;
             /** @enum {string} */
-            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
+            displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Usage limit" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Waiting on CI" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Waiting on base PR" | "Waiting on orchestrator" | "Needs approval" | "Mergeable" | "Approved" | "Merged" | "Done" | "Closed without merge" | "Terminated";
             effort?: string;
             harness?: string;
             /** Format: date-time */
@@ -9860,7 +9881,7 @@ export interface components {
             isTerminated: boolean;
             issueId?: string;
             /** @enum {string} */
-            kanbanColumn: "building" | "validating" | "needs_review" | "ready" | "archive";
+            kanbanColumn: "building" | "validating" | "needs_attention" | "needs_review" | "ready" | "finished" | "archive";
             kind: string;
             /** Format: date-time */
             lastEventAt: string;
@@ -9879,6 +9900,10 @@ export interface components {
             moveStarted?: string;
             movedTo?: components["schemas"]["SessionMove"];
             needsResume: boolean;
+            /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
+            nextStep?: string;
+            /** @description The PRs nextStep names by number, as their "#N" text and URL, so a client can link them. */
+            nextStepLinks?: components["schemas"]["ContractKanbanLink"][];
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             ownerName?: string;
@@ -10410,6 +10435,8 @@ export interface components {
             side: components["schemas"]["SideConversation"];
         };
         CreateReportRequest: {
+            /** @enum {string} */
+            for?: "user" | "orchestrator";
             message?: string;
             note?: string;
             outputs?: components["schemas"]["ReportOutputRequest"][];
@@ -12027,6 +12054,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description Set when the session's agent was not running: "queued; waking the agent". The message is delivered once the agent is up. */
+            status?: string;
             /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
             url?: string;
         };
@@ -34171,6 +34200,54 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    escalateSessionQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

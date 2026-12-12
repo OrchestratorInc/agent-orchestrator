@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -145,5 +146,35 @@ func TestReportSemanticDeliveryMarksAHarnessWithoutAcceptanceAsUnsupported(t *te
 	sessions.sendErr = fmt.Errorf("%w: %w", sessionmanager.ErrSemanticAcceptanceUnsupported, sessionmanager.ErrPromptSubmissionUnobserved)
 	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrReportDeliveryModeUnsupported) {
 		t.Fatalf("Submit error = %v, want an unobserved prompt left as unacknowledged", err)
+	}
+}
+
+// A report to an orchestrator whose chat has no running agent wakes it, once,
+// and is delivered when the coordinator retries after the wake.
+func TestReportDeliveryWakesASleepingOrchestrator(t *testing.T) {
+	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ai-stack-3: %w", chatsvc.ErrNoController)}
+	woke := make(chan domain.SessionID, 2)
+	wake := &orchestratorWaker{now: time.Now, wake: func(_ context.Context, id domain.SessionID) error {
+		sessions.sendErr = nil
+		woke <- id
+		return nil
+	}}
+	delivery := reportSemanticDelivery{sessions: sessions, wake: wake}
+	if err := delivery.Submit(context.Background(), "ai-stack-3", "Reports since your previous turn:", "report-batch:1"); !errors.Is(err, reportsvc.ErrOrchestratorAsleep) {
+		t.Fatalf("err = %v, want ErrOrchestratorAsleep while it wakes", err)
+	}
+	select {
+	case id := <-woke:
+		if id != "ai-stack-3" {
+			t.Fatalf("woke %q", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the orchestrator was not woken")
+	}
+	if wake.start("ai-stack-3") {
+		t.Fatal("woke the same orchestrator again within orchestratorWakeRetry")
+	}
+	if err := delivery.Submit(context.Background(), "ai-stack-3", "Reports since your previous turn:", "report-batch:1"); err != nil || sessions.sentID != "ai-stack-3" {
+		t.Fatalf("err = %v, sent to %q; want the report delivered once awake", err, sessions.sentID)
 	}
 }

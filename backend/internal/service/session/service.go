@@ -59,6 +59,7 @@ type Store interface {
 	ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
 	ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.CurrentHeadReviewRun, error)
 	ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+	ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error)
 	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
@@ -236,6 +237,7 @@ type Service struct {
 	prMoved             PRMovedNotifier
 	usageLimits         UsageLimitAdvisor
 	manager             commander
+	followUps           followUpPlanner
 	terminalTitles      terminalTitleSource
 	store               Store
 	prClaimer           ports.PRClaimer
@@ -494,6 +496,15 @@ func (s *Service) SetComputerLoginCheck(check func(ctx context.Context, harness 
 
 // PRMovedNotifier is told when session to takes PR pr from live session from.
 type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest)
+
+// followUpPlanner reports what the PR follow-up sweep will next do about a PR.
+type followUpPlanner interface {
+	FollowUpPlan(prURL string) (domain.FollowUpPlan, bool)
+}
+
+// SetFollowUpPlanner wires the follow-up sweep's plans into the board's next
+// step.
+func (s *Service) SetFollowUpPlanner(p followUpPlanner) { s.followUps = p }
 
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
@@ -1314,6 +1325,10 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	return RestoreOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 
+type autoResumeDisarmer interface {
+	DisarmSessionAutoResume(context.Context, domain.SessionID) error
+}
+
 // ExitAgent stops only the agent controller while preserving the AO session,
 // worktree, terminal identity, and provider-native conversation.
 func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgentOutcome, error) {
@@ -1322,8 +1337,25 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 		return ExitAgentOutcome{}, apierr.Conflict(
 			"AGENT_EXIT_UNSUPPORTED", "This build cannot exit an agent independently", nil)
 	}
+	// A person stopped this agent: a prompt waiting out a usage limit must not
+	// start it again at the reset. It is cancelled first, so a stop that could
+	// not record it fails and can be sent again, even for an agent already out;
+	// and again once the agent is down, for a turn that failed on its limit
+	// while it stopped.
+	cancelScheduledResumes := func(ctx context.Context) error {
+		if disarm, ok := s.store.(autoResumeDisarmer); ok {
+			return disarm.DisarmSessionAutoResume(ctx, id)
+		}
+		return nil
+	}
+	if err := cancelScheduledResumes(ctx); err != nil {
+		return ExitAgentOutcome{}, toAPIError(err)
+	}
 	rec, err := manager.ExitAgent(ctx, id)
 	if err != nil {
+		return ExitAgentOutcome{}, toAPIError(err)
+	}
+	if err := cancelScheduledResumes(context.WithoutCancel(ctx)); err != nil {
 		return ExitAgentOutcome{}, toAPIError(err)
 	}
 	session, err := s.toSession(ctx, rec)
@@ -1697,6 +1729,15 @@ func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
+// MessageQueued reports that a message just sent to id waits for its agent to
+// be woken: a chat session whose agent is not running.
+func (s *Service) MessageQueued(ctx context.Context, id domain.SessionID) bool {
+	queued, ok := s.manager.(interface {
+		ChatMessageQueued(context.Context, domain.SessionID) bool
+	})
+	return ok && queued.ChatMessageQueued(ctx, id)
+}
+
 // Rename updates the user-facing session display name.
 //
 // The project orchestrator is refused: the app labels it "Orchestrator" rather
@@ -2012,6 +2053,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	if err != nil {
 		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, ids)
+	if err != nil {
+		return nil, errors.Errorf("list latest report claims: %w", err)
+	}
 	artifactsBySession, err := s.store.ListSessionArtifactsForSessions(ctx, ids)
 	if err != nil {
 		return nil, errors.Errorf("list session artifacts: %w", err)
@@ -2027,12 +2072,12 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], claims[rec.ID], turnErrors[rec.ID].UsageLimitResumesAt, artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {
 			return nil, err
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
-		sess.LastTurnError = turnErrors[rec.ID]
+		sess.LastTurnError = turnErrors[rec.ID].Error
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2151,7 +2196,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, claims domain.ReportClaims, usageLimitResumesAt time.Time, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2207,7 +2252,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
+	if s.followUps != nil {
+		for i := range prs {
+			if plan, ok := s.followUps.FollowUpPlan(prs[i].URL); ok {
+				prs[i].FollowUp = plan
+			}
+		}
+	}
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, claims, usageLimitResumesAt, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
@@ -2231,6 +2283,8 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
+		NextStep:         presentation.NextStep,
+		NextStepLinks:    presentation.NextStepLinks,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
@@ -2617,28 +2671,34 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("interrupted turn %s: %w", rec.ID, err)
 	}
+	claims, err := s.store.ListReportClaims(ctx, []domain.SessionID{rec.ID})
+	if err != nil {
+		return domain.Session{}, errors.Errorf("latest report claim %s: %w", rec.ID, err)
+	}
 	artifacts, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup)
+	failure := s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], claims[rec.ID], failure.UsageLimitResumesAt, artifacts[rec.ID], cleanup)
 	if err != nil {
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
+	sess.LastTurnError = failure.Error
 	return sess, nil
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
 type failedLatestTurnLister interface {
-	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
+	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.LatestTurnFacts, error)
 }
 
 // failedLatestTurns maps each session whose latest Chat turn failed to that
-// turn's error. Like the terminal title it only annotates the read model, so a
-// failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+// turn's error and any usage-limit resume scheduled for it. Like the terminal
+// title it only annotates the read model, so a failed read leaves the fields
+// empty instead of failing the board.
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.LatestTurnFacts {
 	ids := make([]domain.SessionID, 0, len(records))
 	for _, rec := range records {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -2656,10 +2716,17 @@ func (s *Service) failedLatestTurns(ctx context.Context, records []domain.Sessio
 		}
 		return nil
 	}
-	for id, message := range rows {
-		if strings.TrimSpace(message) == "" {
-			rows[id] = "the agent's turn failed without an error message"
+	now := s.now()
+	for id, facts := range rows {
+		if facts.Failed && strings.TrimSpace(facts.Error) == "" {
+			facts.Error = "the agent's turn failed without an error message"
 		}
+		// A usage limit that has reset since is history, not why the agent is
+		// stopped now: say so rather than read as a current limit.
+		if facts.Failed && !facts.LimitResetAt.IsZero() && !facts.LimitResetAt.After(now) {
+			facts.Error += " (that limit reset " + facts.LimitResetAt.Local().Format("Jan 2 15:04") + ")"
+		}
+		rows[id] = facts
 	}
 	return rows
 }

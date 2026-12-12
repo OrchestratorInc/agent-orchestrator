@@ -33,12 +33,26 @@ func failUsageLimitedTurnAt(t *testing.T, h *harness, message string, reset time
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
 		TurnState: domain.TurnStateFailed, Err: errors.New(message), UsageLimitResetsAt: reset})
-	snapshot := failedTurnSnapshot(t, h, turn.ID)
-	failed, _ := turnByID(snapshot, turn.ID)
+	return settledFailedTurn(t, h, turn.ID)
+}
+
+// settledFailedTurn waits for the turn to fail and for the controller to finish
+// with it, so whether its resume was scheduled is settled too.
+func settledFailedTurn(t *testing.T, h *harness, turnID string) domain.ConversationTurn {
+	t.Helper()
+	failedTurnSnapshot(t, h, turnID)
+	if controller, err := h.svc.Controller(testSession); err == nil {
+		controller.SettleEvents(context.Background())
+	}
+	failed, _ := turnByID(failedTurnSnapshot(t, h, turnID), turnID)
 	return failed
 }
 
 const timedUsageLimit = "You've hit your session limit · resets 3:31pm (Asia/Calcutta)"
+
+// unknownResetLimit is a refusal that names no reset, so it is never scheduled
+// to resume as it fails: only consent moving from an armed turn can arm it.
+const unknownResetLimit = "You've hit your session limit"
 
 var errUsageLimitTemporaryRead = errors.New("database is temporarily unavailable")
 
@@ -662,8 +676,7 @@ func failUsageLimitedEvent(t *testing.T, h *harness, text, message string) domai
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
 		TurnState: domain.TurnStateFailed, Err: errors.New(message)})
-	failed, _ := turnByID(failedTurnSnapshot(t, h, turn.ID), turn.ID)
-	return failed
+	return settledFailedTurn(t, h, turn.ID)
 }
 
 func assertContinuedEvent(t *testing.T, sent ports.ChatUserMessage, event string) {
@@ -882,7 +895,7 @@ func TestUsageLimitAutoResumeDoesNotMoveFromAnUndoneEvent(t *testing.T) {
 	if _, err := h.st.RollbackTurns(ctx, older.ConversationID, older.ID, h.now()); err != nil {
 		t.Fatal(err)
 	}
-	if newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit); newer.UsageLimit.AutoResume {
+	if newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", unknownResetLimit); newer.UsageLimit.AutoResume {
 		t.Fatal("an undone event armed a newer one")
 	}
 }
@@ -929,7 +942,7 @@ func TestUsageLimitAutoResumeDoesNotMovePastTheUsersMessage(t *testing.T) {
 		turn, found := turnByID(s, human.ID)
 		return found && turn.State == domain.TurnStateCompleted
 	})
-	if newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit); newer.UsageLimit.AutoResume {
+	if newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", unknownResetLimit); newer.UsageLimit.AutoResume {
 		t.Fatal("consent the user's own message superseded armed a newer event")
 	}
 }
@@ -980,8 +993,8 @@ func TestUsageLimitAutoResumeMovesOnlyToABatchOfEvents(t *testing.T) {
 				return found && turn.State == domain.TurnStateRunning && turn.ProviderTurnID != ""
 			}), lead.ID)
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: drained.ProviderTurnID,
-				TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
-			if failed, _ := turnByID(failedTurnSnapshot(t, h, lead.ID), lead.ID); failed.UsageLimit.AutoResume == authoredByUser {
+				TurnState: domain.TurnStateFailed, Err: errors.New(unknownResetLimit)})
+			if failed := settledFailedTurn(t, h, lead.ID); failed.UsageLimit.AutoResume == authoredByUser {
 				t.Fatalf("batch armed = %v, want %v", failed.UsageLimit.AutoResume, !authoredByUser)
 			}
 		})
@@ -1035,6 +1048,9 @@ func TestUsageLimitAutoResumeStaysOnTheLatestTurn(t *testing.T) {
 func TestUsageLimitContinueQuotesTheUsersRefusedMessage(t *testing.T) {
 	h := newHarness(t)
 	human := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(context.Background(), testSession, human.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if _, err := h.svc.RetryTurn(context.Background(), testSession, event.ID); err != nil {
@@ -1061,7 +1077,10 @@ func TestUsageLimitContinueKeepsEarlierAttachments(t *testing.T) {
 		}
 		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: human.ProviderTurnID,
 			TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
-		failedTurnSnapshot(t, h, human.ID)
+		settledFailedTurn(t, h, human.ID)
+	}
+	if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
+		t.Fatal(err)
 	}
 	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
@@ -1087,7 +1106,10 @@ func TestUsageLimitContinueQuotesTheUsersRefusedContinue(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: continued.ProviderTurnID,
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
-	failedTurnSnapshot(t, h, continued.ID)
+	settledFailedTurn(t, h, continued.ID)
+	if err := h.st.DisarmSessionAutoResume(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
 	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if _, err := h.svc.RetryTurn(ctx, testSession, event.ID); err != nil {
@@ -1180,9 +1202,9 @@ func TestUsageLimitAutoResumeConsentDoesNotSpread(t *testing.T) {
 		arm, human bool
 		message    string
 	}{
-		"nothing armed":       {message: timedUsageLimit},
+		"nothing armed":       {message: unknownResetLimit},
 		"another failure":     {arm: true, message: "connection lost"},
-		"armed human message": {arm: true, human: true, message: timedUsageLimit},
+		"armed human message": {arm: true, human: true, message: unknownResetLimit},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -1193,10 +1215,8 @@ func TestUsageLimitAutoResumeConsentDoesNotSpread(t *testing.T) {
 			} else {
 				older = failUsageLimitedEvent(t, h, "CI is failing on PR 12", timedUsageLimit)
 			}
-			if tc.arm {
-				if err := h.svc.SetTurnAutoResume(ctx, testSession, older.ID, true); err != nil {
-					t.Fatal(err)
-				}
+			if err := h.svc.SetTurnAutoResume(ctx, testSession, older.ID, tc.arm); err != nil {
+				t.Fatal(err)
 			}
 			if err := h.st.ReleaseConversationQueue(ctx, older.ConversationID); err != nil {
 				t.Fatal(err)
@@ -1219,8 +1239,12 @@ func TestUsageLimitAutoResumeDoesNotMoveToAHumanMessage(t *testing.T) {
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, older.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if newer := failUsageLimitedTurn(t, h, timedUsageLimit); newer.UsageLimit.AutoResume {
+	newer := failUsageLimitedTurn(t, h, unknownResetLimit)
+	if newer.UsageLimit.AutoResume {
 		t.Fatal("the user's own message was armed without consent")
+	}
+	if err := h.st.ReleaseConversationQueue(ctx, newer.ConversationID); err != nil {
+		t.Fatal(err)
 	}
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, older.ID, false); err != nil {
 		t.Fatal(err)
@@ -1237,8 +1261,8 @@ func TestUsageLimitAutoResumeDoesNotMoveToAHumanMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: relayed.ProviderTurnID,
-		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
-	if failed, _ := turnByID(failedTurnSnapshot(t, h, relayed.ID), relayed.ID); failed.UsageLimit.AutoResume {
+		TurnState: domain.TurnStateFailed, Err: errors.New(unknownResetLimit)})
+	if failed := settledFailedTurn(t, h, relayed.ID); failed.UsageLimit.AutoResume {
 		t.Fatal("a message the user relayed was armed without consent")
 	}
 }

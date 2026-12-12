@@ -67,7 +67,7 @@ func TestUsageLimitUnknownResetAcrossProviders(t *testing.T) {
 		message  string
 	}{
 		{domain.HarnessClaudeCode, "You've hit your individual spend limit · run /usage-credits to ask your admin for a higher limit"},
-		{domain.HarnessCodex, "Usage limit exceeded\n\nYou've hit your usage limit. Try again at Aug 3rd, 2026 5:15 PM."},
+		{domain.HarnessCodex, "Usage limit exceeded\n\nYou've hit your usage limit. Try again later."},
 	} {
 		t.Run(string(tc.provider), func(t *testing.T) {
 			h := newHarnessForHarness(t, tc.provider)

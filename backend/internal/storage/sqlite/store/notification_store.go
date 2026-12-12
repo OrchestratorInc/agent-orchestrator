@@ -252,7 +252,7 @@ func (s *Store) ReconcileResolvedNotifications(ctx context.Context, at time.Time
 		}
 		unresolved := false
 		for _, c := range comments {
-			if domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+			if domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File) {
 				unresolved = true
 				break
 			}

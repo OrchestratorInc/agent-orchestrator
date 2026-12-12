@@ -21,10 +21,28 @@ type PRFacts struct {
 	Review         ReviewDecision
 	Mergeability   Mergeability
 	ReviewComments bool // has unresolved review comments (any author) to address
-	SourceBranch   string
-	TargetBranch   string
-	HeadSHA        string
-	UpdatedAt      time.Time
+	// FollowUp is what Lifecycle's follow-up sweep will next do about the PR,
+	// from its last pass; zero when it has nothing scheduled. The session
+	// service fills it in; the store does not keep it.
+	FollowUp FollowUpPlan
+	// FollowUpsExhausted reports work on the PR's current head the agent was
+	// reminded about domain.PRFollowUpLimit times and still left.
+	FollowUpsExhausted bool
+	// UnresolvedThreads reports any unresolved review thread, bots' included:
+	// ReviewComments leaves out threads only bots wrote, but those still block
+	// a merge and still need someone's decision.
+	UnresolvedThreads bool
+	// ThreadsAnswered reports unresolved review threads whose newest comments
+	// are all the PR author's: the agent, which posts with that account,
+	// answered each one, and they wait on the reviewer.
+	ThreadsAnswered bool
+	// HasChecks reports a check recorded for the PR. Without one the CI
+	// rollup is empty; a cancelled run still lists its checks.
+	HasChecks    bool
+	SourceBranch string
+	TargetBranch string
+	HeadSHA      string
+	UpdatedAt    time.Time
 	// StateChangedAt, CIChangedAt and LastReviewAt are when the lifecycle
 	// state, the CI result and the newest review last changed. Unlike
 	// UpdatedAt, none of them advance on an unchanged poll; zero is unknown.
@@ -129,6 +147,13 @@ type PullRequest struct {
 	// observation did not carry details, and the stored ones are left as they
 	// are. Reads load stored details separately.
 	Details *PullRequestDetails
+}
+
+// StackableHead reports a PR whose head is a private branch of its base
+// repository, so another PR targeting that branch is stacked on it. A fork's
+// head lives in the fork, and a default-branch head is no private parent.
+func (p PullRequest) StackableHead() bool {
+	return p.SourceBranch != "" && !p.HeadFromFork && !p.HeadIsDefaultBranch
 }
 
 // MergeQueueState is where a queued pull request stands, in GitHub's
@@ -251,13 +276,15 @@ type PullRequestComment struct {
 
 // IsActionableReviewComment reports whether a review comment should block
 // ready-to-merge state and be surfaced to the agent. Human comments are always
-// actionable; bot comments need a concrete file and line anchor so status
-// chatter does not become a merge blocker.
-func IsActionableReviewComment(resolved, isBot bool, file string, line int) bool {
+// actionable; bot comments need a file anchor so status chatter does not become
+// a merge blocker. A line is not required: a comment on a whole file has none,
+// and GitHub drops the line of a thread the code has since moved past, which
+// used to keep a bot's still-unresolved thread from ever reaching the agent.
+func IsActionableReviewComment(resolved, isBot bool, file string) bool {
 	if resolved {
 		return false
 	}
-	return !isBot || (strings.TrimSpace(file) != "" && line > 0)
+	return !isBot || strings.TrimSpace(file) != ""
 }
 
 // PullRequestReviewThread is one normalized review thread for a pull request.
