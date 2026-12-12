@@ -161,6 +161,19 @@ func CurrentFailureSite() FailureSite {
 	}
 }
 
+// CallerFailureSite records the stack of whoever called the function that
+// calls it. A background report uses it when its error carries no stack of
+// its own, so the event still shows the code that reported the failure.
+func CallerFailureSite() FailureSite {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(3, pcs)
+	if n == 0 {
+		return FailureSite{}
+	}
+	frame, _ := runtime.CallersFrames(pcs[:n]).Next()
+	return FailureSite{function: frame.Function, line: frame.Line, pcs: append([]uintptr(nil), pcs[:n]...)}
+}
+
 func (route SafeRoute) String() string {
 	if route.pattern == "" {
 		return "unmatched"

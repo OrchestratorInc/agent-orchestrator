@@ -251,3 +251,29 @@ func TestModelDiscoveryFailuresAreNotReported(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A background failure whose error recorded no stack (a stdlib or driver error
+// returned as it is) used to reach Sentry with no frames at all. It now carries
+// the stack of the code that reported it.
+func TestCaptureBackgroundGivesAStacklessErrorTheReportingStack(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 1)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Release: "2.0.0", Environment: "stable", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { finishBackgroundCaptureTest(t) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	CaptureBackground(context.Background(), errors.New("database is locked"), "reaper", "reaper_tick", nil)
+	event := <-transport.events
+	var functions []string
+	for _, exception := range event.Exception {
+		if exception.Stacktrace == nil {
+			continue
+		}
+		for _, frame := range exception.Stacktrace.Frames {
+			functions = append(functions, frame.Module+"."+frame.Function)
+		}
+	}
+	if !strings.Contains(strings.Join(functions, "\n"), "TestCaptureBackgroundGivesAStacklessErrorTheReportingStack") {
+		t.Fatalf("background event frames = %q, want the reporting caller", functions)
+	}
+}
