@@ -1187,8 +1187,64 @@ export interface CloudCpSession {
 	pinned?: boolean;
 	/** When the caller pinned the session; present only while pinned. */
 	pinnedAt?: string;
+	/** Whether the caller can open side chats here. Absent from older control planes: none are offered. */
+	sideChats?: CloudCpSideChatAvailability;
 	createdAt: string;
 	updatedAt: string;
+}
+
+/** Session.sideChats. */
+export interface CloudCpSideChatAvailability {
+	available: boolean;
+	reason?: string;
+}
+
+/** A side chat: a private conversation with a second copy of the session's agent, in the session's own sandbox. */
+export interface CloudCpSideChat {
+	id: string;
+	sessionId: string;
+	label: string;
+	manualLabel: boolean;
+	state: string;
+	contextMode: string;
+	harness?: string;
+	model?: string;
+	effort?: string;
+	errorMessage?: string;
+	hasWork: boolean;
+	contextRebuiltAt?: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages. */
+export interface CloudCpSideChatMessageRequest {
+	text: string;
+	displayText?: string;
+	content?: Array<{ type: string }>;
+	attachmentIds?: string[];
+}
+
+export interface CloudCpSideChatTurn {
+	id: string;
+	sideChatId: string;
+	clientMessageId?: string;
+	state: string;
+	createdAt: string;
+}
+
+export interface CloudCpSideChatEvent {
+	sessionId: string;
+	sequence: number;
+	type: string;
+	payload: Record<string, unknown>;
+	createdAt: string;
+}
+
+export interface CloudCpSideChatEventPage {
+	events: CloudCpSideChatEvent[];
+	hasMore: boolean;
+	nextAfter: number;
 }
 
 /** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */

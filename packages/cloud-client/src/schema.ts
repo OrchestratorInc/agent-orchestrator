@@ -1999,6 +1999,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's open side chats in the session. A side chat is a private conversation with a second copy of the session's agent, running in the session's own sandbox. Only the person who started it sees it; another participant's side chats are never listed. */
+        get: operations["listSideChats"];
+        put?: never;
+        /** @description Opens a side chat. Nothing starts in the sandbox until its first message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's sideChats.available is false, and with 409 SIDE_CHAT_LIMIT when the caller already has the most open side chats a session allows. */
+        post: operations["createSideChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Closes a side chat: its running message is stopped, its queued ones are dropped and its conversation ends in the sandbox. Closing one already closed succeeds. */
+        delete: operations["closeSideChat"];
+        options?: never;
+        head?: never;
+        /** @description Renames a side chat or changes the model and effort its next messages run with. */
+        patch: operations["updateSideChat"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        /** @description One side chat's events after a sequence. They are session events, but only this route serves them: the session's chat-events and event stream never carry them. */
+        get: operations["listSideChatEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queues a message in a side chat. Files are uploaded to the session first (uploadSessionAttachment) and named by attachmentIds. A paused session wakes, as for any message. */
+        post: operations["sendSideChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/interrupt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["interruptSideChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/turns/{turnId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                turnId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelSideChatTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/approvals/{requestId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat. */
+        post: operations["decideSideChatApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion": {
         parameters: {
             query?: never;
@@ -7325,6 +7473,7 @@ export interface components {
              * @description When the caller pinned the session; present only while pinned.
              */
             pinnedAt?: string;
+            sideChats?: components["schemas"]["SideChatAvailability"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -8303,6 +8452,115 @@ export interface components {
         };
         ReviewChatEventPage: {
             events: components["schemas"]["ReviewChatEvent"][];
+            hasMore: boolean;
+            /** Format: int64 */
+            nextAfter: number;
+        };
+        /** @description Whether the caller can open side chats in this session. A client that does not know the field offers no side chats. */
+        SideChatAvailability: {
+            available: boolean;
+            /**
+             * @description Why side chats are unavailable; absent while available. A client that does not know a reason treats it as unavailable.
+             * @enum {string}
+             */
+            reason?: "unsupported_harness" | "worker_update_required" | "interface_not_chat" | "read_only" | "terminated";
+        };
+        SideChat: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            label: string;
+            /** @description Whether a person named it; otherwise its label is the one AO numbered it with. */
+            manualLabel: boolean;
+            /**
+             * @description draft until its first message; opening while its conversation starts in the sandbox; ready; failed when it cannot run (errorMessage says why). A client that does not know a state treats it as failed.
+             * @enum {string}
+             */
+            state: "draft" | "opening" | "ready" | "failed";
+            /**
+             * @description fresh: it started before the session's chat had a finished turn. reconstructed: it started with the session's visible chat history up to its last finished turn, as reference.
+             * @enum {string}
+             */
+            contextMode: "fresh" | "reconstructed";
+            harness?: string;
+            model?: string;
+            effort?: string;
+            errorMessage?: string;
+            /** @description Whether a message of it is queued or running. */
+            hasWork: boolean;
+            /**
+             * Format: date-time
+             * @description When its conversation was last started again from its recorded history because the sandbox no longer held it (for example after the session's machine was replaced).
+             */
+            contextRebuiltAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SideChatCreateInput: {
+            label?: string;
+        };
+        SideChatUpdateInput: {
+            label?: string;
+            /** @description Empty resets to the session's model. */
+            model?: string;
+            /**
+             * @description Omitted alongside model, the side chat uses the model's default effort.
+             * @enum {string}
+             */
+            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+        };
+        SideChatMessageInput: {
+            /** @description What the agent receives. It may be empty only when attachmentIds names at least one file. */
+            text: string;
+            /** @description How the message reads in the side chat when `text` carries quoted messages or file selections inlined for the agent. */
+            displayText?: string;
+            /** @description The quoted messages and file selections the message attaches, as the side chat shows them. */
+            content?: ({
+                type: string;
+            } & {
+                [key: string]: unknown;
+            })[];
+            /** @description Files uploaded to the session that the message carries. The worker places them in the session's workspace before the agent reads the message. */
+            attachmentIds?: string[];
+        };
+        SideChatTurn: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sideChatId: string;
+            clientMessageId?: string;
+            /** @enum {string} */
+            state: "queued" | "running" | "cancel_requested" | "completed" | "interrupted" | "failed";
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description One event of a side chat. Every payload carries sideChatId; a turn's
+         *     events carry sideTurnId (never turnId), plus what the session's own
+         *     chat event of the same name carries: text, displayText, content,
+         *     attachments, clientMessageId and authorUserId for a message; text and
+         *     itemId for assistant text; activity for an activity; requestId,
+         *     summary and decisions for an approval; error or reason for a turn
+         *     that did not complete. side_chat.state carries state, contextMode,
+         *     errorMessage and rebuilt (true when the conversation was started
+         *     again from its recorded history).
+         *      */
+        SideChatEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @enum {string} */
+            type: "side_chat.state" | "side_chat.user_message" | "side_chat.turn_started" | "side_chat.assistant_delta" | "side_chat.activity" | "side_chat.approval_requested" | "side_chat.approval_decided" | "side_chat.turn_completed" | "side_chat.turn_interrupted" | "side_chat.turn_aborted";
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SideChatEventPage: {
+            events: components["schemas"]["SideChatEvent"][];
             hasMore: boolean;
             /** Format: int64 */
             nextAfter: number;
@@ -9540,6 +9798,7 @@ export interface components {
         ServiceKeyId: string;
         AutomationId: string;
         CueId: string;
+        SideChatId: string;
         ReviewRunId: string;
         /** @description The machine's stable identity, `h_` followed by a UUID. */
         RemoteHostId: string;
@@ -13647,6 +13906,264 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSideChats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's open side chats, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sideChats: components["schemas"]["SideChat"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSideChat: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideChatCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The side chat (the same one again for a repeated Idempotency-Key). */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sideChat: components["schemas"]["SideChat"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    closeSideChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The side chat is closed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSideChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideChatUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description The updated side chat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sideChat: components["schemas"]["SideChat"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSideChatEvents: {
+        parameters: {
+            query?: {
+                /** @description Return events with a sequence strictly greater than this value. */
+                after?: components["parameters"]["After"];
+                limit?: components["parameters"]["EventLimit"];
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The side chat's events after the supplied sequence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SideChatEventPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendSideChatMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SideChatMessageInput"];
+            };
+        };
+        responses: {
+            /** @description The message was queued (the same one again for a repeated Idempotency-Key). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        turn: components["schemas"]["SideChatTurn"];
+                        event: components["schemas"]["SideChatEvent"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    interruptSideChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The side chat's running message was asked to stop. Queued messages stay queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelSideChatTurn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                turnId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queued message was dropped. A message already running is stopped with interruptSideChat instead (409). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideSideChatApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                sideChatId: components["parameters"]["SideChatId"];
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatApprovalDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description Approval decision accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerOKResponse"];
+                };
             };
             default: components["responses"]["Error"];
         };

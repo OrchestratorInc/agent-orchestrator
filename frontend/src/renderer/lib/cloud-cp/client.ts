@@ -11,6 +11,11 @@ import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./erro
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
+	CloudCpSideChat,
+	CloudCpSideChatEventPage,
+	CloudCpSideChatEvent,
+	CloudCpSideChatMessageRequest,
+	CloudCpSideChatTurn,
 	CloudCpArtifactShareView,
 	CloudCpArtifactComment,
 	CloudCpArtifactCommentEditRequest,
@@ -682,6 +687,16 @@ export interface CloudCpClient {
 	/** Queues a message to the reviewer; a conversation that stopped after its verdict starts again. */
 	sendReviewChatMessage(orgId: string, sessionId: string, reviewRunId: string, text: string, options?: CloudCpMutationOptions): Promise<CloudCpSendMessageResponse>;
 	interruptReviewChat(orgId: string, sessionId: string, reviewRunId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's open side chats in a session (their own only). */
+	listSideChats(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ sideChats: CloudCpSideChat[] }>;
+	createSideChat(orgId: string, sessionId: string, body: { label?: string }, options?: CloudCpMutationOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	updateSideChat(orgId: string, sessionId: string, sideChatId: string, body: { label?: string; model?: string; reasoningEffort?: string }, options?: CloudCpRequestOptions): Promise<{ sideChat: CloudCpSideChat }>;
+	closeSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	listSideChatEvents(orgId: string, sessionId: string, sideChatId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpSideChatEventPage>;
+	sendSideChatMessage(orgId: string, sessionId: string, sideChatId: string, body: CloudCpSideChatMessageRequest, options?: CloudCpMutationOptions): Promise<{ turn: CloudCpSideChatTurn; event: CloudCpSideChatEvent }>;
+	interruptSideChat(orgId: string, sessionId: string, sideChatId: string, options?: CloudCpRequestOptions): Promise<void>;
+	cancelSideChatTurn(orgId: string, sessionId: string, sideChatId: string, turnId: string, options?: CloudCpRequestOptions): Promise<void>;
+	decideSideChatApproval(orgId: string, sessionId: string, sideChatId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelTurn(
 		orgId: string,
 		sessionId: string,
@@ -1630,6 +1645,35 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		interruptReviewChat: (orgId, sessionId, reviewRunId, o) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat/interrupt`, { signal: o?.signal }),
+		listSideChats: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, { signal: o?.signal }),
+		createSideChat: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		updateSideChat: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { body, signal: o?.signal }),
+		closeSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}`, { signal: o?.signal }),
+		listSideChatEvents: (orgId, sessionId, sideChatId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/events`, {
+				query: { after: query?.after, limit: query?.limit },
+				signal: o?.signal,
+			}),
+		sendSideChatMessage: (orgId, sessionId, sideChatId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/messages`, {
+				body,
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		interruptSideChat: (orgId, sessionId, sideChatId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/interrupt`, { signal: o?.signal }),
+		cancelSideChatTurn: (orgId, sessionId, sideChatId, turnId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/turns/${seg(turnId)}/cancel`, { signal: o?.signal }),
+		decideSideChatApproval: (orgId, sessionId, sideChatId, requestId, decisionId, o) =>
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/side-chats/${seg(sideChatId)}/approvals/${seg(requestId)}/decide`, { body: { decisionId }, signal: o?.signal }),
 		cancelTurn: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/cancel`, {
 				signal: o?.signal,

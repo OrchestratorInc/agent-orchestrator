@@ -1,0 +1,329 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { SideCloseEntry, SideCloseState } from "../../shared/side-close";
+import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+import type { SideChatBackend, SideChatResult, SideChatSendRequest, SideChatSide, SideChatSnapshot } from "../components/chat/sideChatBackend";
+import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
+import type { CloudCpClient } from "./cloud-cp/client";
+import { CloudCpError } from "./cloud-cp/errors";
+import type { CloudCpSideChat, CloudCpSideChatEvent, CloudCpSideChatMessageRequest } from "./cloud-cp/types";
+
+type SideTurn = SideChatSnapshot["turns"][number];
+type SideMessage = SideChatSnapshot["messages"][number];
+type SideActivity = SideChatSnapshot["activities"][number];
+type SideReference = NonNullable<SideTurn["references"]>[number];
+
+/** The CP calls a Cloud side chat makes. */
+export type CloudSideChatClient = Pick<CloudCpClient,
+	"listSideChats" | "createSideChat" | "updateSideChat" | "closeSideChat" | "listSideChatEvents" |
+	"sendSideChatMessage" | "interruptSideChat" | "cancelSideChatTurn" | "decideSideChatApproval">;
+
+/** Whether this person may open side chats in a Cloud session, as its control plane says. */
+export function cloudSideChatsAvailable(session: { cloud?: { sideChats?: { available: boolean } } } | undefined): boolean {
+	return session?.cloud?.sideChats?.available === true;
+}
+
+/** The id of a staged Cloud file from its composer reference (ao-cloud-attachment:<id>/<name>). */
+export function cloudAttachmentIdOf(uri: string): string | undefined {
+	if (!uri.startsWith(CLOUD_ATTACHMENT_REFERENCE_PREFIX)) return undefined;
+	const id = uri.slice(CLOUD_ATTACHMENT_REFERENCE_PREFIX.length).split("/")[0];
+	return id || undefined;
+}
+
+/** A Cloud side chat in the shape the side chat UI reads. */
+export function cloudSide(side: CloudCpSideChat): SideChatSide {
+	return {
+		id: side.id, sessionId: side.sessionId, mainConversationId: side.sessionId,
+		label: side.label, manualLabel: side.manualLabel, state: side.state, contextMode: side.contextMode,
+		model: side.model || undefined, effort: side.effort || undefined, errorMessage: side.errorMessage || undefined,
+		hasWork: side.hasWork, createdAt: side.createdAt, updatedAt: side.updatedAt,
+	};
+}
+
+const text = (value: unknown) => typeof value === "string" ? value : undefined;
+const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const ACTIVITY_KINDS = new Set(["command", "file_change", "reasoning", "plan", "mcp_tool"]);
+
+function excerptReferences(content: unknown): SideReference[] {
+	if (!Array.isArray(content)) return [];
+	return content.flatMap((block): SideReference[] => {
+		const value = record(block);
+		if (!value || value.type !== "excerpt") return [];
+		return [{
+			selection: text(value.text) ?? "", comment: text(value.comment), id: text(value.annotationId),
+			order: typeof value.annotationOrder === "number" ? value.annotationOrder : undefined,
+			snapshot: record(value.snapshot) as SideReference["snapshot"],
+			conversationId: text(value.sourceConversationId) ?? "", messageId: text(value.sourceMessageId) ?? "",
+			revision: typeof value.sourceRevision === "number" ? value.sourceRevision : 0, sourceRole: "",
+		}];
+	});
+}
+
+/**
+ * A side chat's events folded into the snapshot the side chat UI renders:
+ * its turns, the person's and the agent's messages, and the agent's steps and
+ * approval prompts. Events are in sequence order.
+ */
+export function foldSideChatEvents(base: SideChatSide, events: readonly CloudCpSideChatEvent[]): SideChatSnapshot {
+	const side: SideChatSide = { ...base };
+	const turns = new Map<string, SideTurn>();
+	const messages = new Map<string, SideMessage>();
+	const activities = new Map<string, SideActivity>();
+	const approvals = new Map<string, SideActivity>();
+	for (const event of events) {
+		const payload = event.payload ?? {};
+		const turnId = text(payload.sideTurnId);
+		const turn = turnId ? turns.get(turnId) : undefined;
+		switch (event.type) {
+			case "side_chat.state": {
+				if (text(payload.state)) side.state = text(payload.state)!;
+				if (text(payload.contextMode)) side.contextMode = text(payload.contextMode)!;
+				side.errorMessage = text(payload.errorMessage) || undefined;
+				break;
+			}
+			case "side_chat.user_message": {
+				if (!turnId) break;
+				const shown = text(payload.displayText) ?? text(payload.text) ?? "";
+				const references = excerptReferences(payload.content);
+				turns.set(turnId, {
+					id: turnId, sideId: side.id, clientMessageId: text(payload.clientMessageId) ?? turnId,
+					text: shown, state: "queued", createdAt: event.createdAt, ...(references.length ? { references } : {}),
+				});
+				if (!side.openingTurnId) side.openingTurnId = turnId;
+				messages.set(`user:${turnId}`, {
+					id: `cloud-side-user-${turnId}`, sideId: side.id, turnId, role: "user", text: shown,
+					sequence: event.sequence, revision: 1, streaming: false, createdAt: event.createdAt, updatedAt: event.createdAt,
+				});
+				break;
+			}
+			case "side_chat.turn_started":
+				if (turn) { turn.state = "running"; turn.startedAt = event.createdAt; }
+				break;
+			case "side_chat.turn_completed":
+			case "side_chat.turn_interrupted":
+			case "side_chat.turn_aborted": {
+				if (!turn) break;
+				const reason = text(payload.reason);
+				turn.state = event.type === "side_chat.turn_completed" ? "completed"
+					: event.type === "side_chat.turn_aborted" ? "failed"
+						: reason === "cancelled" ? "cancelled" : "interrupted";
+				turn.completedAt = event.createdAt;
+				if (event.type === "side_chat.turn_aborted") turn.errorMessage = text(payload.error) || "The side chat could not answer.";
+				break;
+			}
+			case "side_chat.assistant_delta": {
+				if (!turnId) break;
+				const key = `${turnId}:${text(payload.itemId) ?? "reply"}`;
+				const previous = messages.get(key);
+				const delta = text(payload.text) ?? "";
+				if (previous) {
+					previous.text += delta;
+					previous.revision += 1;
+					previous.updatedAt = event.createdAt;
+				} else {
+					messages.set(key, {
+						id: `cloud-side-assistant-${key}`, sideId: side.id, turnId, role: "assistant", text: delta,
+						sequence: event.sequence, revision: 1, streaming: true, createdAt: event.createdAt, updatedAt: event.createdAt,
+					});
+				}
+				break;
+			}
+			case "side_chat.activity": {
+				const value = record(payload.activity);
+				if (!turnId || !value || typeof value.id !== "string" || typeof value.kind !== "string" || !ACTIVITY_KINDS.has(value.kind)) break;
+				const detail = record(value.detail) ?? {};
+				const status = value.status === "completed" || value.status === "failed" ? value.status : "running";
+				const key = `${turnId}:${value.id}`;
+				const previous = activities.get(key);
+				const merged: Record<string, unknown> = { ...record(previous?.detail), ...detail };
+				if (typeof detail.textDelta === "string") merged.text = (text(record(previous?.detail)?.text) ?? "") + detail.textDelta;
+				if (typeof detail.outputDelta === "string") merged.output = (text(record(previous?.detail)?.output) ?? "") + detail.outputDelta;
+				else if (typeof detail.output === "string") merged.output = detail.output;
+				activities.set(key, {
+					id: `cloud-side-activity-${key}`, sideId: side.id, turnId, kind: value.kind, status,
+					summary: text(value.summary) ?? previous?.summary ?? value.kind, detail: merged,
+					createdAt: previous?.createdAt ?? event.createdAt,
+				});
+				break;
+			}
+			case "side_chat.approval_requested": {
+				const requestId = text(payload.requestId);
+				if (!requestId) break;
+				const decisions = Array.isArray(payload.decisions) ? payload.decisions.flatMap((value) => {
+					const decision = record(value);
+					return decision && typeof decision.id === "string" && typeof decision.label === "string"
+						? [{ id: decision.id, label: decision.label, kind: text(decision.kind) ?? "" }] : [];
+				}) : [];
+				const activity: SideActivity = {
+					id: `cloud-side-approval-${requestId}`, sideId: side.id, turnId: turnId ?? "", kind: "approval", status: "pending",
+					summary: text(payload.summary) ?? "Permission required", requestId, decisions,
+					detail: { method: "ACP session/request_permission", toolKind: text(payload.toolKind), subjectKind: text(payload.subjectKind) },
+					createdAt: event.createdAt,
+				};
+				approvals.set(requestId, activity);
+				activities.set(`approval:${requestId}`, activity);
+				break;
+			}
+			case "side_chat.approval_decided": {
+				const activity = approvals.get(text(payload.requestId) ?? "");
+				if (activity) {
+					activity.status = "completed";
+					activity.detail = { ...record(activity.detail), decision: text(payload.decision) };
+				}
+				break;
+			}
+		}
+	}
+	for (const message of messages.values()) {
+		if (message.role === "assistant") message.streaming = turns.get(message.turnId)?.state === "running";
+	}
+	for (const activity of activities.values()) {
+		const state = turns.get(activity.turnId)?.state;
+		if (activity.status === "running" && state !== "running") activity.status = state === "completed" ? "completed" : "failed";
+		if (activity.kind === "approval" && activity.status === "pending" && state !== undefined && state !== "running") activity.status = "completed";
+	}
+	const ordered = [...turns.values()];
+	side.hasWork = ordered.some((turn) => turn.state === "queued" || turn.state === "running");
+	return { side, turns: ordered, messages: [...messages.values()], activities: [...activities.values()], hasMore: false };
+}
+
+function failure(error: unknown): SideChatResult<never> {
+	return { error, response: error instanceof CloudCpError ? { status: error.status } : undefined };
+}
+
+async function attempt<T>(run: () => Promise<T>): Promise<SideChatResult<T>> {
+	try {
+		return { data: await run() };
+	} catch (error) {
+		return failure(error);
+	}
+}
+
+const unsupported = async (): Promise<SideChatResult<unknown>> => ({ error: new AoError("CLOUD_SIDE_CHAT_UNSUPPORTED", "Cloud side chats do not offer this yet.") });
+
+export interface CloudSideChatBackendOptions {
+	client: CloudSideChatClient;
+	orgId: string;
+	/** Turns the side composer's request into the Cloud message: files as attachment ids, quotes inlined for the agent. */
+	toMessage: (request: SideChatSendRequest) => CloudCpSideChatMessageRequest;
+	/** Where drafts are kept between launches; absent, they live only as long as the backend. */
+	storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+}
+
+/**
+ * Side chats of one Cloud session, kept by its control plane and run in the
+ * session's own sandbox. Closing has no main-process coordinator here: the
+ * close state lives in this backend and follows the control plane's answer.
+ */
+export function cloudSideChatBackend({ client, orgId, toMessage, storage }: CloudSideChatBackendOptions): SideChatBackend {
+	const sides = new Map<string, SideChatSide>();
+	const events = new Map<string, { list: CloudCpSideChatEvent[]; after: number }>();
+	const reads = new Map<string, Promise<CloudCpSideChatEvent[]>>();
+	const drafts = new Map<string, string>();
+	const epoch = crypto.randomUUID();
+	let revision = 0;
+	const entries = new Map<string, SideCloseEntry>();
+	const listeners = new Set<(state: SideCloseState) => void>();
+	const draftKey = (sessionId: string, sideId: string) => `cloud-side-chat-draft:${orgId}:${sessionId}:${sideId}`;
+	const closeState = (sessionId: string): SideCloseState => ({
+		protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION, sessionId, epoch, revision, recovery: "ready",
+		sides: [...entries.values()].filter((entry) => entry.sessionId === sessionId),
+	});
+	const setEntry = (entry: SideCloseEntry) => {
+		entries.set(entry.id, entry);
+		revision += 1;
+		const state = closeState(entry.sessionId);
+		for (const listener of listeners) listener(state);
+		return state;
+	};
+	const readEvents = (sessionId: string, sideId: string) => {
+		const running = reads.get(sideId);
+		if (running) return running;
+		const read = (async () => {
+			const cache = events.get(sideId) ?? { list: [], after: 0 };
+			for (;;) {
+				const page = await client.listSideChatEvents(orgId, sessionId, sideId, { after: cache.after, limit: 500 });
+				cache.list.push(...page.events.filter((event) => event.sequence > cache.after));
+				cache.after = Math.max(cache.after, page.nextAfter, ...page.events.map((event) => event.sequence));
+				events.set(sideId, cache);
+				if (!page.hasMore || page.events.length === 0) return cache.list;
+			}
+		})().finally(() => reads.delete(sideId));
+		reads.set(sideId, read);
+		return read;
+	};
+	return {
+		list: (sessionId) => attempt(async () => {
+			const { sideChats } = await client.listSideChats(orgId, sessionId);
+			const listed = sideChats.map(cloudSide);
+			for (const side of listed) sides.set(side.id, side);
+			return { sides: listed };
+		}),
+		snapshot: (sessionId, sideId, page) => attempt(async () => {
+			const side = sides.get(sideId) ?? { id: sideId, sessionId, mainConversationId: sessionId, label: "", state: "ready", contextMode: "fresh", hasWork: false, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+			if (page) return { snapshot: { side, turns: [], messages: [], activities: [], hasMore: false } };
+			return { snapshot: foldSideChatEvents(side, await readEvents(sessionId, sideId)) };
+		}),
+		watch: () => undefined,
+		pollMs: () => 1000,
+		create: (sessionId, body) => attempt(async () => {
+			const { sideChat } = await client.createSideChat(orgId, sessionId, {}, { idempotencyKey: body.idempotencyKey });
+			const side = cloudSide(sideChat);
+			sides.set(side.id, side);
+			return { side };
+		}),
+		send: (sessionId, sideId, body) => attempt(async () => {
+			const { turn } = await client.sendSideChatMessage(orgId, sessionId, sideId, toMessage(body), { idempotencyKey: body.clientMessageId });
+			return { turn: { id: turn.id, sideId, clientMessageId: turn.clientMessageId ?? body.clientMessageId, text: body.text, state: turn.state, createdAt: turn.createdAt } };
+		}),
+		interrupt: (sessionId, sideId) => attempt(() => client.interruptSideChat(orgId, sessionId, sideId)),
+		compact: unsupported,
+		resolveApproval: (sessionId, sideId, requestId, decisionId) => attempt(() => client.decideSideChatApproval(orgId, sessionId, sideId, requestId, decisionId)),
+		resolveInput: unsupported,
+		settings: (sessionId, sideId, model, effort) => attempt(() => client.updateSideChat(orgId, sessionId, sideId, { model, ...(effort ? { reasoningEffort: effort } : {}) })),
+		retry: unsupported,
+		recover: unsupported,
+		cancelTurn: (sessionId, sideId, turnId) => attempt(() => client.cancelSideChatTurn(orgId, sessionId, sideId, turnId)),
+		editTurn: unsupported,
+		rename: (sessionId, sideId, label) => attempt(() => client.updateSideChat(orgId, sessionId, sideId, { label })),
+		readDraft: async (sessionId, sideId) => {
+			const key = draftKey(sessionId, sideId);
+			let contentJson = drafts.get(key);
+			if (contentJson === undefined) {
+				try { contentJson = storage?.getItem(key) ?? ""; } catch { contentJson = ""; }
+			}
+			return { data: { contentJson } };
+		},
+		saveDraft: async (sessionId, sideId, contentJson, isCurrent = () => true) => {
+			if (!isCurrent()) return {};
+			const key = draftKey(sessionId, sideId);
+			drafts.set(key, contentJson);
+			try { storage?.setItem(key, contentJson); } catch { /* A full store keeps the draft for this launch only. */ }
+			return {};
+		},
+		capture: async () => undefined,
+		closeState: async (sessionId) => closeState(sessionId),
+		onCloseStateChanged: (listener) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		},
+		requestClose: async ({ sessionId, sideId, requestId, expectedVersion }) => {
+			const label = sides.get(sideId)?.label ?? "";
+			setEntry({ id: sideId, sessionId, label, version: expectedVersion + 1, operationId: requestId, status: "closing" });
+			try {
+				await client.closeSideChat(orgId, sessionId, sideId);
+			} catch (error) {
+				if (!(error instanceof CloudCpError && error.status === 404)) {
+					return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "rejected_open", error: { code: error instanceof CloudCpError ? error.code : undefined } });
+				}
+			}
+			sides.delete(sideId);
+			events.delete(sideId);
+			const key = draftKey(sessionId, sideId);
+			drafts.delete(key);
+			try { storage?.removeItem(key); } catch { /* Nothing to remove. */ }
+			return setEntry({ id: sideId, sessionId, label, version: expectedVersion + 2, operationId: requestId, status: "closed" });
+		},
+		onConnectionChanged: () => () => undefined,
+		supports: { compact: false, retry: false, recover: false, editQueued: false },
+	};
+}

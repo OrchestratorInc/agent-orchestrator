@@ -1,0 +1,131 @@
+import type { components } from "../../../api/schema";
+import type { SideCloseRequest, SideCloseState } from "../../../shared/side-close";
+import { apiClient, eventStreamBaseUrl } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
+
+export type SideChatSide = components["schemas"]["SideConversation"];
+export type SideChatSnapshot = components["schemas"]["SideSnapshot"];
+export type SideChatTurn = components["schemas"]["SideTurn"];
+export type SideChatSendRequest = components["schemas"]["SendSideQuestionRequest"];
+export type SideChatCreateRequest = components["schemas"]["CreateConversationSideChatRequest"];
+
+/** What a side chat request answers: data, or an error and the response it came with. */
+export type SideChatResult<T> = { data?: T; error?: unknown; response?: { status: number } };
+
+/** A live change feed for one side chat; absent when the backend only polls. */
+export interface SideChatWatch {
+	close(): void;
+}
+
+/**
+ * Where a session's side chats live: the local daemon (with Electron's close
+ * coordinator and launch capture), or AO Cloud. The side chat UI reads and
+ * writes through this alone.
+ */
+export interface SideChatBackend {
+	list(sessionId: string): Promise<SideChatResult<{ sides: SideChatSide[] }>>;
+	snapshot(sessionId: string, sideId: string, page?: { before: string; limit: number }): Promise<SideChatResult<{ snapshot: SideChatSnapshot }>>;
+	watch(sessionId: string, sideId: string, baseUrl: string | undefined, onChange: () => void): SideChatWatch | undefined;
+	/** How often the open side is read again, with and without a live feed. */
+	pollMs(live: boolean): number;
+	create(sessionId: string, body: SideChatCreateRequest): Promise<SideChatResult<{ side: SideChatSide }>>;
+	send(sessionId: string, sideId: string, body: SideChatSendRequest): Promise<SideChatResult<{ turn: SideChatTurn }>>;
+	interrupt(sessionId: string, sideId: string): Promise<SideChatResult<unknown>>;
+	compact(sessionId: string, sideId: string): Promise<SideChatResult<unknown>>;
+	resolveApproval(sessionId: string, sideId: string, requestId: string, decisionId: string): Promise<SideChatResult<unknown>>;
+	resolveInput(sessionId: string, sideId: string, requestId: string, action: "accept" | "decline" | "cancel", content: Record<string, unknown>): Promise<SideChatResult<unknown>>;
+	settings(sessionId: string, sideId: string, model: string, effort: string): Promise<SideChatResult<unknown>>;
+	retry(sessionId: string, sideId: string, turnId: string): Promise<SideChatResult<unknown>>;
+	recover(sessionId: string, sideId: string): Promise<SideChatResult<unknown>>;
+	cancelTurn(sessionId: string, sideId: string, turnId: string): Promise<SideChatResult<unknown>>;
+	editTurn(sessionId: string, sideId: string, turnId: string, text: string): Promise<SideChatResult<unknown>>;
+	rename(sessionId: string, sideId: string, label: string): Promise<SideChatResult<unknown>>;
+	readDraft(sessionId: string, sideId: string): Promise<SideChatResult<{ contentJson: string }>>;
+	saveDraft(sessionId: string, sideId: string, contentJson: string, isCurrent?: () => boolean): Promise<SideChatResult<unknown>>;
+	/** Records the launch's side state where it outlives a daemon restart. */
+	capture(): Promise<unknown>;
+	closeState(sessionId: string): Promise<SideCloseState>;
+	onCloseStateChanged(listener: (state: SideCloseState) => void): () => void;
+	requestClose(request: SideCloseRequest): Promise<SideCloseState>;
+	/** Calls back when the backend's connection changes identity, so in-flight work is dropped. */
+	onConnectionChanged(listener: () => void): () => void;
+	/** The actions this backend offers besides create, send, stop, approve, rename and close. */
+	supports: { compact: boolean; retry: boolean; recover: boolean; editQueued: boolean };
+}
+
+export const daemonSideChatBackend: SideChatBackend = {
+	list: (sessionId) => apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } } }),
+	snapshot: (sessionId, sideId, page) => apiClient.GET(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}",
+		page ? { params: { path: { sessionId, sideId }, query: page } } : { params: { path: { sessionId, sideId } } },
+	),
+	watch: (sessionId, sideId, baseUrl, onChange) => {
+		if (!baseUrl || typeof EventSource === "undefined") return undefined;
+		const stream = new EventSource(
+			`${eventStreamBaseUrl(baseUrl)}/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation/side-chats/${encodeURIComponent(sideId)}/events`,
+		);
+		stream.addEventListener("changed", onChange);
+		stream.addEventListener("snapshot", onChange);
+		return stream;
+	},
+	pollMs: (live) => live ? 3000 : 500,
+	create: (sessionId, body) => apiClient.POST("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } }, body }),
+	send: (sessionId, sideId, body) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/messages",
+		{ params: { path: { sessionId, sideId } }, body },
+	),
+	interrupt: (sessionId, sideId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/interrupt", { params: { path: { sessionId, sideId } } },
+	),
+	compact: (sessionId, sideId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/compact", { params: { path: { sessionId, sideId } } },
+	),
+	resolveApproval: (sessionId, sideId, requestId, decisionId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/approvals/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { decisionId } },
+	),
+	resolveInput: (sessionId, sideId, requestId, action, content) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/inputs/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { action, content } },
+	),
+	settings: (sessionId, sideId, model, effort) => apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", {
+		params: { path: { sessionId, sideId } }, body: { model, effort },
+	}),
+	retry: (sessionId, sideId, turnId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/retry", { params: { path: { sessionId, sideId, turnId } } },
+	),
+	recover: (sessionId, sideId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/recover", { params: { path: { sessionId, sideId } } },
+	),
+	cancelTurn: (sessionId, sideId, turnId) => apiClient.POST(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/cancel", { params: { path: { sessionId, sideId, turnId } } },
+	),
+	editTurn: (sessionId, sideId, turnId, text) => apiClient.PATCH(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}", { params: { path: { sessionId, sideId, turnId } }, body: { text, clientMessageId: "" } },
+	),
+	rename: (sessionId, sideId, label) => apiClient.PATCH(
+		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
+		{ params: { path: { sessionId, sideId } }, body: { label } },
+	),
+	readDraft: readSideChatDraft,
+	saveDraft: saveSideChatDraft,
+	capture: () => aoBridge.sideChats.capture(),
+	closeState: (sessionId) => aoBridge.sideChats.getCloseState(sessionId),
+	onCloseStateChanged: (listener) => aoBridge.sideChats.onCloseStateChanged(listener),
+	requestClose: (request) => aoBridge.sideChats.requestClose(request),
+	onConnectionChanged: (listener) => {
+		let identity: string | undefined;
+		let receivedStatus = false;
+		let alive = true;
+		void aoBridge.daemon.getStatus().then(status => {
+			if (alive && !receivedStatus) identity = JSON.stringify([status.state, status.pid, status.port]);
+		}).catch(() => undefined);
+		const unsubscribe = aoBridge.daemon.onStatus(status => {
+			receivedStatus = true;
+			const next = JSON.stringify([status.state, status.pid, status.port]);
+			if (identity !== next) listener();
+			identity = next;
+		});
+		return () => { alive = false; unsubscribe(); };
+	},
+	supports: { compact: true, retry: true, recover: true, editQueued: true },
+};

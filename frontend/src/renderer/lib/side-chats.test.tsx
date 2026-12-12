@@ -26,10 +26,18 @@ it("keeps side conversations accessible while their parent is idle", () => {
 
 const restrictions: Array<Partial<WorkspaceSession> & { host?: string }> = [
 	{ host: "remote" }, { mode: "tui" }, { cloud: { orgId: "org" } }, { isTerminated: true },
+	{ cloud: { orgId: "org", sideChats: { available: false, reason: "worker_update_required" } } },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, mode: "tui" },
+	{ cloud: { orgId: "org", sideChats: { available: true } }, isTerminated: true },
 ];
 it.each(restrictions)("keeps local live Chat restrictions: %j", (restriction) => {
 	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host));
 	expect(result.current).toBe(false);
+});
+
+it("allows a Cloud Chat session whose control plane offers side chats to this person", () => {
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, cloud: { orgId: "org", sideChats: { available: true } } }));
+	expect(result.current).toBe(true);
 });
 
 it.each([false, true])("is available whether Developer mode is on or not (on: %s)", (developerMode) => {

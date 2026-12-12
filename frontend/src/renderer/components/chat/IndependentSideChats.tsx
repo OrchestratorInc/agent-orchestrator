@@ -11,8 +11,7 @@ import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
 import type { ChatModel } from "../../types/conversation";
-import { apiClient, apiErrorMessage, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
-import { aoBridge } from "../../lib/bridge";
+import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
@@ -20,7 +19,8 @@ import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
-import { rankSkills, moveHighlight } from "./composerSuggest";
+import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
+import { PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -30,7 +30,7 @@ import { TabCloseButton, TerminalTabFrame, terminalTabRenameInputClassName } fro
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "../ui/context-menu";
 import { handleTabListKeyDown } from "../../lib/terminal-tabs";
-import { saveSideChatDraft, readSideChatDraft } from "./sideChatDraftWriter";
+import { daemonSideChatBackend, type SideChatBackend } from "./sideChatBackend";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
@@ -60,6 +60,10 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
+/** What a side composer offers beyond the local one: `@` file completion and pasting files. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean };
+const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
+
 export function SideComposer({
 	draft,
 	onChange,
@@ -83,6 +87,9 @@ export function SideComposer({
 	focusKey,
 	queuedDock,
 	onNavigate,
+	filePaths,
+	onFileQuery,
+	pasteAsFiles = false,
 }: {
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
@@ -102,10 +109,15 @@ export function SideComposer({
 	onRemoveReference: (id: string) => void;
 	onRemoveAllReferences: () => void;
 	onFocusSide?: () => void;
-	onCompact: () => void;
+	onCompact?: () => void;
 	focusKey: number;
 	queuedDock?: ReactNode;
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void;
+	/** Workspace paths `@` completes from; absent, `@` stays plain text. */
+	filePaths?: readonly string[];
+	onFileQuery?: (query: string | undefined) => void;
+	/** Pasted files, and long pasted text, attach as files, as in the main chat. */
+	pasteAsFiles?: boolean;
 }) {
 	const { t } = useTranslation();
 	const editor = useRef<ComposerEditorHandle>(null);
@@ -127,17 +139,19 @@ export function SideComposer({
 	const commands = useMemo(
 		() => [
 			...(onFocusSide ? ["btw"].map((name) => ({ name, displayName: name, description: "Opens a side chat", source: "AO" })) : []),
-			{
+			...(onCompact ? [{
 				name: "compact",
 				displayName: "compact",
 				description: "Compacts this side chat",
 				source: "AO",
-			},
-			...skills.filter((skill) => skill.name !== "compact" && (!onFocusSide || skill.name !== "btw")),
+			}] : []),
+			...skills.filter((skill) => (!onCompact || skill.name !== "compact") && (!onFocusSide || skill.name !== "btw")),
 		],
-		[skills, onFocusSide],
+		[skills, onFocusSide, onCompact],
 	);
-	const suggestions = trigger?.kind === "skill" && trigger.key !== dismissed ? rankSkills(commands, trigger.query) : [];
+	const rank = (next: ComposerTrigger | undefined) => next?.kind === "skill" ? rankSkills(commands, next.query)
+		: next?.kind === "file" && filePaths ? rankFiles(filePaths, next.query) : [];
+	const suggestions = trigger && trigger.key !== dismissed ? rank(trigger) : [];
 	const choose = (value: string) => {
 		if (trigger) editor.current?.insertToken(trigger, value);
 	};
@@ -163,7 +177,7 @@ export function SideComposer({
 					onSubmit={(event) => {
 						event.preventDefault();
 						const text = editor.current?.getSnapshot().text ?? draft.text;
-						if (text.trim() === "/compact") {
+						if (onCompact && text.trim() === "/compact") {
 							onCompact();
 							return;
 						}
@@ -176,7 +190,7 @@ export function SideComposer({
 					{suggestions.length && trigger ? (
 						<ComposerSuggestMenu
 							id="side-chat-completions"
-							kind="skill"
+							kind={trigger.kind}
 							items={suggestions}
 							highlighted={Math.min(highlighted, suggestions.length - 1)}
 							onPick={choose}
@@ -257,13 +271,14 @@ export function SideComposer({
 						onChange={(next) => {
 							onChange(next.text);
 							setTrigger(next.trigger);
+							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
 							setDismissed(undefined);
 							setHighlighted(0);
 						}}
 						onComplete={(next, key) => {
-							const matches = next.trigger?.kind === "skill" ? rankSkills(commands, next.trigger.query) : [];
+							const matches = rank(next.trigger);
 							const chosen = matches[Math.min(highlighted, matches.length - 1)];
-							if (chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
+							if (onCompact && chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
 								compactHandled.current = true;
 								onCompact();
 								return undefined;
@@ -281,7 +296,7 @@ export function SideComposer({
 								onFocusSide();
 								return true;
 							}
-							if (next.text.trim() === "/compact") {
+							if (onCompact && next.text.trim() === "/compact") {
 								onCompact();
 								return true;
 							}
@@ -301,7 +316,17 @@ export function SideComposer({
 								setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
 							}
 						}}
-						onPaste={() => {}}
+						onPaste={(event) => {
+							if (!pasteAsFiles || !ready || sending) return;
+							const clipboard = event.clipboardData;
+							const pasted = Array.from(clipboard?.files ?? []);
+							const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
+							const textAsFile = text.length >= PASTED_TEXT_ATTACHMENT_CHARS;
+							if (textAsFile) pasted.push(new globalThis.File([text], pastedTextFileName(text, [...draft.attachments.map((file) => file.name), ...files.map((file) => file.name), ...pasted.map((file) => file.name)]), { type: "text/plain" }));
+							else if (pasted.length === 0) return;
+							if (text === "" || textAsFile) event.preventDefault();
+							onAttach(pasted);
+						}}
 					/>
 					<div className="flex h-7 items-center gap-1.5">
 						<div
@@ -399,6 +424,8 @@ export function useIndependentSideChats(
 	// Releases a removed draft file's lease and renews the files a side draft
 	// still holds; see useAttachmentLeases. Absent, staged files are only kept.
 	updateAttachmentLeases?: (release: string[], renew?: string[]) => Promise<string[]>,
+	backend: SideChatBackend = daemonSideChatBackend,
+	composerOptions: SideComposerOptions = NO_COMPOSER_OPTIONS,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -615,7 +642,7 @@ export function useIndependentSideChats(
 		const load: { scope: object; saved?: SideChatDraft; ready: boolean; promise?: Promise<SideChatDraft> } = { scope, ready: false };
 		draftLoads.current.set(sideId, load);
 		load.promise = (async () => {
-			const { data, error } = await readSideChatDraft(sessionId, sideId);
+			const { data, error } = await backend.readDraft(sessionId, sideId);
 			if (error) throw error;
 			if (!available() || draftLoads.current.get(sideId) !== load) throw new Error("Side chat is no longer active.");
 			const saved = parseSideChatDraft(data?.contentJson ?? "");
@@ -666,10 +693,10 @@ export function useIndependentSideChats(
 		sendingRef.current.delete(sideId);
 		setSendingRevision(version => version + 1);
 		try {
-			const saved = await saveSideChatDraft(sessionId, sideId, JSON.stringify(next), available);
+			const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 			if (saved.error) throw saved.error;
 			if (available() && draftsRef.current[sideId] === next) clearSideError(sideId, "draft-save");
-			if (available()) await aoBridge.sideChats.capture().catch(() => undefined);
+			if (available()) await backend.capture().catch(() => undefined);
 		} catch (cause) {
 			// The daemon already owns this message. A failed local save must never resend it.
 			if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "draft-save" });
@@ -687,26 +714,14 @@ export function useIndependentSideChats(
 		return () => { creationScope.active = false; };
 	}, [creationScope]);
 	useEffect(() => {
-		let identity: string | undefined;
-		let receivedStatus = false;
-		let alive = true;
-		void aoBridge.daemon.getStatus().then(status => {
-			if (alive && !receivedStatus) identity = JSON.stringify([status.state, status.pid, status.port]);
-		}).catch(() => undefined);
-		const unsubscribe = aoBridge.daemon.onStatus(status => {
-			receivedStatus = true;
-			const next = JSON.stringify([status.state, status.pid, status.port]);
-			if (identity !== next) {
-				creationScopeRef.current.active = false;
-				projectClose(unavailableCloseProjection(closeProjection.current, true));
-				queuedCloseSummary.current.clear();
-				setConfirmClose(undefined);
-				setAttachmentRevision(value => value + 1);
-			}
-			identity = next;
+		return backend.onConnectionChanged(() => {
+			creationScopeRef.current.active = false;
+			projectClose(unavailableCloseProjection(closeProjection.current, true));
+			queuedCloseSummary.current.clear();
+			setConfirmClose(undefined);
+			setAttachmentRevision(value => value + 1);
 		});
-		return () => { alive = false; unsubscribe(); };
-	}, []);
+	}, [backend]);
 	useEffect(() => {
 		sessionRef.current = enabled ? sessionId : "";
 		return () => { sessionRef.current = ""; };
@@ -807,7 +822,7 @@ export function useIndependentSideChats(
 		// A rename confirmed while this read is out shows over what it returns.
 		const readStartedAt = renameReadStarted();
 		try {
-			const { data, error: requestError } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } } });
+			const { data, error: requestError } = await backend.list(sessionId);
 			if (!current()) return;
 			appliedListRequest.current = request;
 			if (requestError) { if (reportErrors) setListError(apiErrorMessage(requestError)); return; }
@@ -832,7 +847,7 @@ export function useIndependentSideChats(
 		} catch (cause) {
 			if (current()) { appliedListRequest.current = request; if (reportErrors) setListError(apiErrorMessage(cause)); }
 		}
-	}, [sessionId, enabled, setSides, creationScope]);
+	}, [sessionId, enabled, setSides, creationScope, backend]);
 
 	const refreshCloseState = useCallback(async () => {
 		if (!enabled) return;
@@ -840,7 +855,7 @@ export function useIndependentSideChats(
 		const request = ++closeStateRequests.current;
 		const current = () => scope.active && creationScopeRef.current === scope && sessionRef.current === sessionId && request > appliedCloseStateRequest.current;
 		try {
-			const summary = await withWatchdog(aoBridge.sideChats.getCloseState(sessionId), SIDE_CLOSE_QUERY_TIMEOUT_MS);
+			const summary = await withWatchdog(backend.closeState(sessionId), SIDE_CLOSE_QUERY_TIMEOUT_MS);
 			if (!current()) return;
 			appliedCloseStateRequest.current = request;
 			const queued = queuedCloseSummary.current.get(summary.epoch);
@@ -851,12 +866,12 @@ export function useIndependentSideChats(
 		} catch {
 			if (current()) projectClose(unavailableCloseProjection(closeProjection.current));
 		}
-	}, [enabled, sessionId, creationScope, reconcileCloseSummary, projectClose, clearSideError]);
+	}, [enabled, sessionId, creationScope, reconcileCloseSummary, projectClose, clearSideError, backend]);
 
 	useEffect(() => {
 		if (!enabled) return;
 		const scope = creationScopeRef.current;
-		const unsubscribe = aoBridge.sideChats.onCloseStateChanged(summary => {
+		const unsubscribe = backend.onCloseStateChanged(summary => {
 			if (!scope.active || creationScopeRef.current !== scope || (summary.sessionId !== null && summary.sessionId !== sessionId)) return;
 			const previous = queuedCloseSummary.current.get(summary.epoch);
 			if (!previous || summary.revision > previous.revision) queuedCloseSummary.current.set(summary.epoch, summary);
@@ -883,7 +898,7 @@ export function useIndependentSideChats(
 			window.clearInterval(timer);
 			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
-	}, [enabled, sessionId, creationScope, refreshCloseState, refreshList, reconcileCloseSummary]);
+	}, [enabled, sessionId, creationScope, refreshCloseState, refreshList, reconcileCloseSummary, backend]);
 
 	useEffect(() => {
 		if (liveSnapshot && liveSnapshot.side.id === activeId && !closingSidesRef.current.has(activeId!)) {
@@ -904,12 +919,7 @@ export function useIndependentSideChats(
 		const refresh = async () => {
 			if (!alive || !available()) return;
 			const requestNumber = ++issued;
-			const { data, error: requestError } = await apiClient.GET(
-				"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}",
-				{
-					params: { path: { sessionId, sideId: activeId } },
-				},
-			);
+			const { data, error: requestError } = await backend.snapshot(sessionId, activeId);
 			if (!alive || !available() || requestNumber < lastApplied) return;
 			lastApplied = requestNumber;
 			if (requestError) {
@@ -948,14 +958,7 @@ export function useIndependentSideChats(
 				if (alive && available()) setSideError({ id: activeId, message: String(error), kind: "read" });
 			});
 		refreshSafely();
-		let stream: EventSource | undefined;
-		if (baseUrl && typeof EventSource !== "undefined") {
-			stream = new EventSource(
-				`${eventStreamBaseUrl(baseUrl)}/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation/side-chats/${encodeURIComponent(activeId)}/events`,
-			);
-			stream.addEventListener("changed", refreshSafely);
-			stream.addEventListener("snapshot", refreshSafely);
-		}
+		const stream = backend.watch(sessionId, activeId, baseUrl, refreshSafely);
 		const pollSnapshot = () => {
 			if (typeof document !== "undefined" && document.hidden) return;
 			refreshSafely();
@@ -963,7 +966,7 @@ export function useIndependentSideChats(
 		const onVisibilityChange = () => {
 			if (!document.hidden) refreshSafely();
 		};
-		const timer = window.setInterval(pollSnapshot, stream ? 3000 : 500);
+		const timer = window.setInterval(pollSnapshot, backend.pollMs(Boolean(stream)));
 		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			alive = false;
@@ -971,7 +974,7 @@ export function useIndependentSideChats(
 			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 			stream?.close();
 		};
-	}, [sessionId, activeId, baseUrl, snapshotRefreshKey, enabled, closeRevision, operationCurrent, creationScope]);
+	}, [sessionId, activeId, baseUrl, snapshotRefreshKey, enabled, closeRevision, operationCurrent, creationScope, backend]);
 	useEffect(() => {
 		if (!liveSnapshot || liveSnapshot.side.id !== activeId || liveSnapshot.side.sessionId !== sessionId) return;
 		const id = liveSnapshot.side.id;
@@ -994,15 +997,7 @@ export function useIndependentSideChats(
 		const available = operationCurrent(activeId);
 		const current = () => available() && olderGeneration.current === generation && olderScope.current === scope;
 		try {
-			const { data, error: requestError } = await apiClient.GET(
-				"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}",
-				{
-					params: {
-						path: { sessionId, sideId: activeId },
-						query: { before: oldest, limit: 50 },
-					},
-				},
-			);
+			const { data, error: requestError } = await backend.snapshot(sessionId, activeId, { before: oldest, limit: 50 });
 			if (!current()) return;
 			if (requestError) {
 				setSideError({ id: activeId, message: apiErrorMessage(requestError) });
@@ -1017,7 +1012,7 @@ export function useIndependentSideChats(
 				setLoadingOlder(false);
 			}
 		}
-	}, [sessionId, activeId, snapshot, olderPages, operationCurrent]);
+	}, [sessionId, activeId, snapshot, olderPages, operationCurrent, backend]);
 
 	useEffect(() => {
 		if (!activeId || !enabled || closingSidesRef.current.has(activeId) || closedSidesRef.current.has(activeId)) return;
@@ -1046,31 +1041,25 @@ export function useIndependentSideChats(
 			setPending(true);
 			setError(undefined);
 			try {
-				const { data, error: requestError } = await apiClient.POST(
-					"/api/v1/sessions/{sessionId}/conversation/side-chats",
-					{
-						params: { path: { sessionId } },
-						body: {
-							idempotencyKey,
-							forceNew,
+				const { data, error: requestError } = await backend.create(sessionId, {
+					idempotencyKey,
+					forceNew,
 
-							reference: excerpt
-								? {
-										conversationId: excerpt.conversationId,
-										messageId: excerpt.messageId,
-										revision: excerpt.revision,
-										text: excerpt.text,
-										snapshot: excerpt.snapshot,
-									}
-								: undefined,
-						},
-					},
-				);
-				if (requestError) throw requestError;
+					reference: excerpt
+						? {
+								conversationId: excerpt.conversationId,
+								messageId: excerpt.messageId,
+								revision: excerpt.revision,
+								text: excerpt.text,
+								snapshot: excerpt.snapshot,
+							}
+						: undefined,
+				});
+				if (requestError || !data) throw requestError;
 				const available = () => current() && !["closing", "unconfirmed", "cleanup_pending", "closed"].includes(closeStatus(closeProjection.current, data.side.id) ?? "");
 				if (!available())
 					throw new Error("Side chat is no longer active.");
-				void aoBridge.sideChats.capture().catch(() => undefined);
+				void backend.capture().catch(() => undefined);
 				if (!available()) throw new Error("Side chat is no longer active.");
 				if (excerpt) {
 					if (!canMutateSide(closeProjection.current, data.side.id)) throw new Error("Side chat status is unavailable.");
@@ -1093,7 +1082,7 @@ export function useIndependentSideChats(
 					}));
 					if (!available()) throw new Error("Side chat is no longer active.");
 					if (appendError) throw new Error(appendError);
-					const { error: draftError } = await saveSideChatDraft(sessionId, data.side.id, JSON.stringify(nextDraft), available);
+					const { error: draftError } = await backend.saveDraft(sessionId, data.side.id, JSON.stringify(nextDraft), available);
 					if (draftError) throw draftError;
 					if (!available()) throw new Error("Side chat is no longer active.");
 				}
@@ -1153,10 +1142,10 @@ export function useIndependentSideChats(
 			setAttachments((current) => ({ ...current, [sideId]: [] }));
 			setFocusKey((key) => key + 1);
 			try {
-				const { error: requestError } = await saveSideChatDraft(sessionId, sideId, JSON.stringify(next), available);
+				const { error: requestError } = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 				if (!available()) return;
 				if (requestError) throw requestError;
-				await aoBridge.sideChats.capture();
+				await backend.capture();
 			} catch (cause) { if (available()) throw cause; }
 		},
 		[sessionId, operationCurrent, loadDraft],
@@ -1174,7 +1163,7 @@ export function useIndependentSideChats(
 		draftsRef.current = { ...draftsRef.current, [sideId]: result.draft };
 		setDrafts(current => ({ ...current, [sideId]: result.draft }));
 		try {
-			const { error: requestError } = await saveSideChatDraft(sessionId, sideId, JSON.stringify(result.draft), available);
+			const { error: requestError } = await backend.saveDraft(sessionId, sideId, JSON.stringify(result.draft), available);
 			if (!available()) return;
 			if (requestError) throw requestError;
 			setFocusKey(key => key + 1);
@@ -1188,7 +1177,7 @@ export function useIndependentSideChats(
 			try {
 				await loadDraft(sideId);
 				if (!available()) return;
-				const payloads = await Promise.all(files.map(sideFilePayload));
+				const payloads = await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })));
 				if (!available()) return;
 				const paths = await stageAttachments(payloads);
 				if (!available()) return;
@@ -1229,11 +1218,11 @@ export function useIndependentSideChats(
 			const load = draftLoads.current.get(activeId);
 			if (!load?.ready || load.scope !== creationScopeRef.current) return;
 			const currentDraft = draftsRef.current[activeId] ?? draft;
-			void saveSideChatDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
+			void backend.saveDraft(sessionId, activeId, JSON.stringify(currentDraft), available)
 				.then(({ error: requestError }) => {
 					if (requestError) throw requestError;
 					if (available() && draftsRef.current[activeId] === currentDraft) clearSideError(activeId, "draft-save");
-					if (available()) return aoBridge.sideChats.capture();
+					if (available()) return backend.capture();
 					return;
 				})
 				.catch((cause) => {
@@ -1273,9 +1262,9 @@ export function useIndependentSideChats(
 			return next;
 		};
 		const persist = async (draft: SideChatDraft) => {
-			const saved = await saveSideChatDraft(sessionId, sideId, JSON.stringify(draft), available);
+			const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(draft), available);
 			if (saved.error) throw saved.error;
-			await aoBridge.sideChats.capture();
+			await backend.capture();
 		};
 		try {
 			// A remount/crash after this capture can only finish cancellation, never send.
@@ -1322,9 +1311,9 @@ export function useIndependentSideChats(
 					const next = { ...(draftsRef.current[sideId] ?? emptySideChatDraft()), pendingCommand: command };
 					draftsRef.current = { ...draftsRef.current, [sideId]: next };
 					setDrafts((current) => ({ ...current, [sideId]: next }));
-					const saved = await saveSideChatDraft(sessionId, sideId, JSON.stringify(next), available);
+					const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 					if (saved.error) throw saved.error;
-					await aoBridge.sideChats.capture();
+					await backend.capture();
 				};
 				try {
 					const draft = await loadSubmissionDraft(sideId);
@@ -1388,7 +1377,7 @@ export function useIndependentSideChats(
 					};
 					draftsRef.current = { ...draftsRef.current, [sideId]: next };
 					setDrafts((current) => ({ ...current, [sideId]: next }));
-					const saved = await saveSideChatDraft(sessionId, sideId, JSON.stringify(next), available);
+					const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(next), available);
 					if (saved.error) {
 						await persist();
 						throw saved.error;
@@ -1397,7 +1386,7 @@ export function useIndependentSideChats(
 						...current,
 						[sideId]: (current[sideId] ?? []).filter(({ path }) => !original.attachments.some((submitted) => submitted.path === path)),
 					}));
-					await aoBridge.sideChats.capture().catch(() => undefined);
+					await backend.capture().catch(() => undefined);
 				} catch (cause) {
 					if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "delivery" });
 					if (propagateError) throw cause;
@@ -1525,9 +1514,9 @@ export function useIndependentSideChats(
 					[sideId]: { ...(current[sideId] ?? draft), pendingDelivery: frozen },
 				}));
 				// Persist the receipt before dispatch so reconnect can retry the exact request.
-				const saved = await saveSideChatDraft(sessionId, sideId, JSON.stringify(pending), available);
+				const saved = await backend.saveDraft(sessionId, sideId, JSON.stringify(pending), available);
 				if (saved.error) throw saved.error;
-				await aoBridge.sideChats.capture();
+				await backend.capture();
 				const settings = await submittedSettings;
 				if (settings?.error) throw settings.error;
 				if (acceptedDeliveries.get(sideId)?.has(frozen.clientMessageId)) return;
@@ -1536,13 +1525,7 @@ export function useIndependentSideChats(
 					return;
 				}
 				dispatchStarted = true;
-				const { data: accepted, error: requestError, response } = await apiClient.POST(
-					"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/messages",
-					{
-						params: { path: { sessionId, sideId } },
-						body: frozen.request,
-					},
-				);
+				const { data: accepted, error: requestError, response } = await backend.send(sessionId, sideId, frozen.request);
 				if (acceptedDeliveries.get(sideId)?.has(frozen.clientMessageId)) return;
 				if (!available()) {
 					if (propagateError && requestError) throw requestError;
@@ -1554,7 +1537,7 @@ export function useIndependentSideChats(
 					const code = typeof requestError === "object" && "code" in requestError ? requestError.code : undefined;
 					let conflictConfirmed = false;
 					if (code === "CHAT_SIDE_IDEMPOTENCY_CONFLICT") {
-						const result = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}", { params: { path: { sessionId, sideId } } });
+						const result = await backend.snapshot(sessionId, sideId);
 						if (!available()) return;
 						conflictConfirmed = Boolean(result.data?.snapshot?.turns?.some(turn => turn.clientMessageId === deliveryId));
 						if (conflictConfirmed) setSnapshotRefreshKey(key => key + 1);
@@ -1580,7 +1563,7 @@ export function useIndependentSideChats(
 				}
 				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id });
 				setSnapshotRefreshKey(key => key + 1);
-				await aoBridge.sideChats.capture().catch(() => undefined);
+				await backend.capture().catch(() => undefined);
 				if (!available()) return;
 				await acceptDelivery(sideId, frozen, opening);
 				// The first accepted question may have named this tab. A list refresh
@@ -1600,8 +1583,8 @@ export function useIndependentSideChats(
 					}
 					const settled = draftsRef.current[sideId];
 					if (settled && draftLoads.current.get(sideId)?.ready && (settled.pendingDelivery?.clientMessageId === deliveryId || failureKind === "rejected")) {
-						await saveSideChatDraft(sessionId, sideId, JSON.stringify(settled), available)
-							.then(({ error }) => { if (error) throw error; return aoBridge.sideChats.capture(); })
+						await backend.saveDraft(sessionId, sideId, JSON.stringify(settled), available)
+							.then(({ error }) => { if (error) throw error; return backend.capture(); })
 							.catch(() => undefined);
 					}
 				}
@@ -1621,7 +1604,7 @@ export function useIndependentSideChats(
 				setSendingRevision((version) => version + 1);
 			}
 		},
-		[sessionId, attachments, stageAttachments, nativeImages, create, sides, cancelHandoff, refreshList, loadSubmissionDraft, acceptDelivery, acceptedDeliveries],
+		[sessionId, attachments, stageAttachments, nativeImages, create, sides, cancelHandoff, refreshList, loadSubmissionDraft, acceptDelivery, acceptedDeliveries, backend],
 	);
 
 	const close = useCallback(async (sideId: string, requestId: string = crypto.randomUUID()) => {
@@ -1647,7 +1630,7 @@ export function useIndependentSideChats(
 			closeWaiters.current.set(requestId, { sideId, expectedVersion, resolve: resolveTerminal, current });
 			// The main process owns dispatch, classification and cleanup even if this
 			// view disappears or its IPC reply is lost.
-			const response = aoBridge.sideChats.requestClose({ sessionId, sideId, requestId, epoch: state.epoch, expectedVersion });
+			const response = backend.requestClose({ sessionId, sideId, requestId, epoch: state.epoch, expectedVersion });
 			const settled = response.then(summary => {
 				if (current()) reconcileCloseSummary(summary);
 				const entry = summary.sides.find(entry => entry.id === sideId && entry.sessionId === sessionId);
@@ -1671,7 +1654,7 @@ export function useIndependentSideChats(
 				void refreshCloseState();
 			}
 		}
-	}, [sessionId, refreshCloseState, projectClose, clearSideError, reconcileCloseSummary, setSideError, t]);
+	}, [sessionId, refreshCloseState, projectClose, clearSideError, reconcileCloseSummary, setSideError, t, backend]);
 
 	const mutationTokens = useRef(new Map<string, symbol>());
 	const runSideMutation = useCallback(async (sideId: string, kind: string, action: () => Promise<{ error?: unknown }>, success?: () => void) => {
@@ -1693,37 +1676,23 @@ export function useIndependentSideChats(
 			if (mutationTokens.current.get(key) === token) mutationTokens.current.delete(key);
 		}
 	}, [sessionId, operationCurrent, clearSideError, setSideError]);
-	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/interrupt", { params: { path: { sessionId, sideId } } },
-	)), [sessionId, runSideMutation]);
-	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/compact", { params: { path: { sessionId, sideId } } },
-	), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft]);
-	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/approvals/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { decisionId } },
-	)), [sessionId, runSideMutation]);
-	const resolveInput = useCallback((sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => runSideMutation(sideId, "input:" + requestId, () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/inputs/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { action, content: action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {} } },
-	)), [sessionId, inputAnswers, runSideMutation]);
+	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
+	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
+	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, runSideMutation, backend]);
+	const resolveInput = useCallback((sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => runSideMutation(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {})), [sessionId, inputAnswers, runSideMutation, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
 		const previous = settingsWrites.current.get(sideId);
 		const request = Promise.resolve(previous).catch(() => undefined).then(() => {
 			if (!available()) throw new Error("Side chat is no longer active.");
-			return apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", {
-				params: { path: { sessionId, sideId } }, body: { model, effort },
-			});
+			return backend.settings(sessionId, sideId, model, effort);
 		});
 		settingsWrites.current.set(sideId, request);
 		return runSideMutation(sideId, "settings", () => request);
-	}, [sessionId, runSideMutation, operationCurrent]);
-	const retry = useCallback((sideId: string, turnId: string) => runSideMutation(sideId, "retry:" + turnId, () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/retry", { params: { path: { sessionId, sideId, turnId } } },
-	)), [sessionId, runSideMutation]);
-	const recover = useCallback((sideId: string) => runSideMutation(sideId, "recover", () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/recover", { params: { path: { sessionId, sideId } } },
-	)), [sessionId, runSideMutation]);
+	}, [sessionId, runSideMutation, operationCurrent, backend]);
+	const retry = useCallback((sideId: string, turnId: string) => runSideMutation(sideId, "retry:" + turnId, () => backend.retry(sessionId, sideId, turnId)), [sessionId, runSideMutation, backend]);
+	const recover = useCallback((sideId: string) => runSideMutation(sideId, "recover", () => backend.recover(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const recreate = useCallback((sideId: string): Promise<void> => {
 		const previous = recreations.current.get(sideId);
 		if (previous) return previous;
@@ -1760,9 +1729,9 @@ export function useIndependentSideChats(
 			}
 			const copied = mergeSideChatDraft(next, { ...destinationDraft, text: editedDraftText.current.has(destination.id) ? destinationDraft.text : next.text });
 			setDrafts(current => ({ ...current, [destination.id]: copied }));
-			const saved = await saveSideChatDraft(sessionId, destination.id, JSON.stringify(copied), operationCurrent(destination.id));
+			const saved = await backend.saveDraft(sessionId, destination.id, JSON.stringify(copied), operationCurrent(destination.id));
 			if (saved.error) throw saved.error;
-			await aoBridge.sideChats.capture();
+			await backend.capture();
 			activate();
 		})().catch(cause => {
 			if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind: "recreate" });
@@ -1774,17 +1743,13 @@ export function useIndependentSideChats(
 		recreations.current.set(sideId, action);
 		setRecreationRevision(value => value + 1);
 		return action;
-	}, [sessionId, create, operationCurrent, loadDraft, setDrafts, setSideError, clearSideError]);
-	const cancelQueuedTurn = useCallback((sideId: string, turnId: string) => runSideMutation(sideId, "cancel:" + turnId, () => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/cancel", { params: { path: { sessionId, sideId, turnId } } },
-	)), [sessionId, runSideMutation]);
+	}, [sessionId, create, operationCurrent, loadDraft, setDrafts, setSideError, clearSideError, backend]);
+	const cancelQueuedTurn = useCallback((sideId: string, turnId: string) => runSideMutation(sideId, "cancel:" + turnId, () => backend.cancelTurn(sessionId, sideId, turnId)), [sessionId, runSideMutation, backend]);
 	const saveQueuedEdit = useCallback(async (sideId: string) => {
 		const editor = queuedEditors[sideId];
 		if (!editor?.text.trim()) return;
-		await runSideMutation(sideId, "edit:" + editor.turnId, () => apiClient.PATCH(
-			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}", { params: { path: { sessionId, sideId, turnId: editor.turnId } }, body: { text: editor.text, clientMessageId: "" } },
-		), () => setQueuedEditors(current => { if (current[sideId] !== editor) return current; const next = { ...current }; delete next[sideId]; return next; }));
-	}, [sessionId, queuedEditors, runSideMutation]);
+		await runSideMutation(sideId, "edit:" + editor.turnId, () => backend.editTurn(sessionId, sideId, editor.turnId, editor.text), () => setQueuedEditors(current => { if (current[sideId] !== editor) return current; const next = { ...current }; delete next[sideId]; return next; }));
+	}, [sessionId, queuedEditors, runSideMutation, backend]);
 
 	const currentActiveId = sides.some((side) => side.id === activeId && side.sessionId === sessionId)
 		? activeId
@@ -1885,10 +1850,7 @@ export function useIndependentSideChats(
 		let failure: string | undefined;
 		try {
 			// After any earlier rename of this tab, so the newest is the one stored.
-			const { error: renameError } = await queueRenameWrite(key, () => apiClient.PATCH(
-				"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
-				{ params: { path: { sessionId, sideId: id } }, body: { label } },
-			));
+			const { error: renameError } = await queueRenameWrite(key, () => backend.rename(sessionId, id, label));
 			if (renameError) failure = apiErrorMessage(renameError);
 		} catch (cause) {
 			failure = apiErrorMessage(cause);
@@ -2170,7 +2132,7 @@ export function useIndependentSideChats(
 										error: openingError,
 										retrying: sending || recreations.current.has(activeId),
 										retryLabel: recreateOpening ? t("sideChat.newSideChat") : undefined,
-										onRetry: recreateOpening ? () => void recreate(activeId).catch(() => undefined) : () => snapshot.side.state === "failed" ? void recover(activeId) : void send(activeId, drafts[activeId]?.pendingDelivery ? "" : activeEchos.find(echo => echo.opening)?.text ?? ""),
+										onRetry: recreateOpening || (snapshot.side.state === "failed" && !backend.supports.recover) ? () => void recreate(activeId).catch(() => undefined) : () => snapshot.side.state === "failed" ? void recover(activeId) : void send(activeId, drafts[activeId]?.pendingDelivery ? "" : activeEchos.find(echo => echo.opening)?.text ?? ""),
 									} : undefined}
 									annotationNavigationRef={timelineNavigationRef}
 									draftScope={timelineDraftScope!}
@@ -2192,7 +2154,7 @@ export function useIndependentSideChats(
 									onForeignAnnotation={(annotation) => onNavigate?.(annotation)}
 									onDecide={readOnly ? undefined : (requestId, decisionId) => void resolveApproval(activeId, requestId, decisionId)}
 									busy={!readOnly && conversation.controller.state === "busy"}
-									retryControl={readOnly || openingFailure ? undefined : { retry: (turnId) => retry(activeId, turnId) }}
+									retryControl={readOnly || openingFailure || !backend.supports.retry ? undefined : { retry: (turnId) => retry(activeId, turnId) }}
 								/>
 							</div>
 						) : null}
@@ -2213,7 +2175,7 @@ export function useIndependentSideChats(
 							>
 								{t("sideChat.newSideChat")}
 							</Button>
-						) : !readOnly && snapshot.side.state === "failed" && !openingFailure ? (
+						) : !readOnly && snapshot.side.state === "failed" && !openingFailure && backend.supports.recover ? (
 							<Button
 								type="button"
 								variant="secondary"
@@ -2242,11 +2204,12 @@ export function useIndependentSideChats(
 							</div>
 						) : null}
 						{!readOnly ? <SideComposer
+							{...composerOptions}
 							onNavigate={navigateAnnotation}
 							draft={drafts[activeId] ?? emptySideChatDraft()}
 							onChange={(text) => updateDraft(activeId, text)}
 							onSend={(text) => void send(activeId, text)}
-							onCompact={() => void compact(activeId)}
+							onCompact={backend.supports.compact ? () => void compact(activeId) : undefined}
 							onInterrupt={() => void interrupt(activeId)}
 							onAttach={(files) => void attachFiles(activeId, files)}
 							onRemoveFile={(index) => {
@@ -2304,10 +2267,10 @@ export function useIndependentSideChats(
 										<QueuedMessageDock
 											messages={queuedMessages}
 											onCancelQueuedTurn={(turnId) => cancelQueuedTurn(activeId, turnId)}
-											onBeginQueuedEdit={(turnId, text) => {
+											onBeginQueuedEdit={backend.supports.editQueued ? (turnId, text) => {
 												if (!operationCurrent(activeId)()) return;
 												setQueuedEditors(current => ({ ...current, [activeId]: { turnId, text } }));
-											}}
+											} : undefined}
 										/>
 										{editingTurnId ? (
 											<div className="border-x border-border bg-surface px-3 py-2 text-xs">

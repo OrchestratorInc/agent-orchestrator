@@ -4108,6 +4108,227 @@ paths:
           description: The reviewer's running turn was asked to stop and its queued messages were dropped.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSideChats
+      tags: [Sessions]
+      description: >-
+        The caller's open side chats in the session. A side chat is a private
+        conversation with a second copy of the session's agent, running in the
+        session's own sandbox. Only the person who started it sees it; another
+        participant's side chats are never listed.
+      responses:
+        "200":
+          description: The caller's open side chats, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sideChats]
+                properties:
+                  sideChats:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SideChat"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSideChat
+      tags: [Sessions]
+      description: >-
+        Opens a side chat. Nothing starts in the sandbox until its first
+        message. Refused with 409 SIDE_CHAT_UNSUPPORTED while the session's
+        sideChats.available is false, and with 409 SIDE_CHAT_LIMIT when the
+        caller already has the most open side chats a session allows.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SideChatCreateInput"
+      responses:
+        "201":
+          description: The side chat (the same one again for a repeated Idempotency-Key).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sideChat]
+                properties:
+                  sideChat:
+                    $ref: "#/components/schemas/SideChat"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+    patch:
+      operationId: updateSideChat
+      tags: [Sessions]
+      description: Renames a side chat or changes the model and effort its next messages run with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SideChatUpdateInput"
+      responses:
+        "200":
+          description: The updated side chat.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sideChat]
+                properties:
+                  sideChat:
+                    $ref: "#/components/schemas/SideChat"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: closeSideChat
+      tags: [Sessions]
+      description: >-
+        Closes a side chat: its running message is stopped, its queued ones
+        are dropped and its conversation ends in the sandbox. Closing one
+        already closed succeeds.
+      responses:
+        "204":
+          description: The side chat is closed.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/events:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+    get:
+      operationId: listSideChatEvents
+      tags: [Sessions]
+      description: >-
+        One side chat's events after a sequence. They are session events,
+        but only this route serves them: the session's chat-events and event
+        stream never carry them.
+      parameters:
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/EventLimit"
+      responses:
+        "200":
+          description: The side chat's events after the supplied sequence.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SideChatEventPage"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/messages:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+    post:
+      operationId: sendSideChatMessage
+      tags: [Sessions]
+      description: >-
+        Queues a message in a side chat. Files are uploaded to the session
+        first (uploadSessionAttachment) and named by attachmentIds. A paused
+        session wakes, as for any message.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SideChatMessageInput"
+      responses:
+        "202":
+          description: The message was queued (the same one again for a repeated Idempotency-Key).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [turn, event]
+                properties:
+                  turn:
+                    $ref: "#/components/schemas/SideChatTurn"
+                  event:
+                    $ref: "#/components/schemas/SideChatEvent"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/interrupt:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+    post:
+      operationId: interruptSideChat
+      tags: [Sessions]
+      responses:
+        "202":
+          description: The side chat's running message was asked to stop. Queued messages stay queued.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/turns/{turnId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+      - name: turnId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: cancelSideChatTurn
+      tags: [Sessions]
+      responses:
+        "202":
+          description: The queued message was dropped. A message already running is stopped with interruptSideChat instead (409).
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/side-chats/{sideChatId}/approvals/{requestId}/decide:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SideChatId"
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: decideSideChatApproval
+      tags: [Sessions]
+      description: Answers an approval prompt of a side chat, as decideChatApproval does for the session's chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatApprovalDecisionInput"
+      responses:
+        "202":
+          description: Approval decision accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -8327,6 +8548,13 @@ components:
         format: uuid
     CueId:
       name: cueId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SideChatId:
+      name: sideChatId
       in: path
       required: true
       schema:
@@ -15199,6 +15427,8 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        sideChats:
+          $ref: "#/components/schemas/SideChatAvailability"
         createdAt:
           type: string
           format: date-time
@@ -17464,6 +17694,202 @@ components:
           format: int64
           minimum: 0
           maximum: 9007199254740991
+    SideChatAvailability:
+      type: object
+      additionalProperties: false
+      required: [available]
+      description: >-
+        Whether the caller can open side chats in this session. A client that
+        does not know the field offers no side chats.
+      properties:
+        available:
+          type: boolean
+        reason:
+          type: string
+          description: Why side chats are unavailable; absent while available. A client that does not know a reason treats it as unavailable.
+          enum: [unsupported_harness, worker_update_required, interface_not_chat, read_only, terminated]
+    SideChat:
+      type: object
+      additionalProperties: false
+      required: [id, sessionId, label, manualLabel, state, contextMode, hasWork, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        label:
+          type: string
+          maxLength: 80
+        manualLabel:
+          type: boolean
+          description: Whether a person named it; otherwise its label is the one AO numbered it with.
+        state:
+          type: string
+          description: >-
+            draft until its first message; opening while its conversation
+            starts in the sandbox; ready; failed when it cannot run (errorMessage
+            says why). A client that does not know a state treats it as failed.
+          enum: [draft, opening, ready, failed]
+        contextMode:
+          type: string
+          description: >-
+            fresh: it started before the session's chat had a finished turn.
+            reconstructed: it started with the session's visible chat history
+            up to its last finished turn, as reference.
+          enum: [fresh, reconstructed]
+        harness:
+          type: string
+        model:
+          type: string
+        effort:
+          type: string
+        errorMessage:
+          type: string
+        hasWork:
+          type: boolean
+          description: Whether a message of it is queued or running.
+        contextRebuiltAt:
+          type: string
+          format: date-time
+          description: When its conversation was last started again from its recorded history because the sandbox no longer held it (for example after the session's machine was replaced).
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SideChatCreateInput:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          maxLength: 80
+    SideChatUpdateInput:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        model:
+          type: string
+          description: Empty resets to the session's model.
+          pattern: '^([A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
+        reasoningEffort:
+          type: string
+          description: Omitted alongside model, the side chat uses the model's default effort.
+          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+    SideChatMessageInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          maxLength: 65536
+          description: What the agent receives. It may be empty only when attachmentIds names at least one file.
+        displayText:
+          type: string
+          maxLength: 65536
+          description: How the message reads in the side chat when `text` carries quoted messages or file selections inlined for the agent.
+        content:
+          type: array
+          maxItems: 64
+          description: The quoted messages and file selections the message attaches, as the side chat shows them.
+          items:
+            type: object
+            required: [type]
+            additionalProperties: true
+            properties:
+              type:
+                type: string
+                minLength: 1
+        attachmentIds:
+          type: array
+          maxItems: 10
+          description: Files uploaded to the session that the message carries. The worker places them in the session's workspace before the agent reads the message.
+          items:
+            type: string
+            format: uuid
+    SideChatTurn:
+      type: object
+      additionalProperties: false
+      required: [id, sideChatId, state, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sideChatId:
+          type: string
+          format: uuid
+        clientMessageId:
+          type: string
+        state:
+          type: string
+          enum: [queued, running, cancel_requested, completed, interrupted, failed]
+        createdAt:
+          type: string
+          format: date-time
+    SideChatEvent:
+      type: object
+      additionalProperties: false
+      description: |
+        One event of a side chat. Every payload carries sideChatId; a turn's
+        events carry sideTurnId (never turnId), plus what the session's own
+        chat event of the same name carries: text, displayText, content,
+        attachments, clientMessageId and authorUserId for a message; text and
+        itemId for assistant text; activity for an activity; requestId,
+        summary and decisions for an approval; error or reason for a turn
+        that did not complete. side_chat.state carries state, contextMode,
+        errorMessage and rebuilt (true when the conversation was started
+        again from its recorded history).
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          type: string
+          enum:
+            - side_chat.state
+            - side_chat.user_message
+            - side_chat.turn_started
+            - side_chat.assistant_delta
+            - side_chat.activity
+            - side_chat.approval_requested
+            - side_chat.approval_decided
+            - side_chat.turn_completed
+            - side_chat.turn_interrupted
+            - side_chat.turn_aborted
+        payload:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+    SideChatEventPage:
+      type: object
+      additionalProperties: false
+      required: [events, hasMore, nextAfter]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/SideChatEvent"
+        hasMore:
+          type: boolean
+        nextAfter:
+          type: integer
+          format: int64
+          minimum: 0
     PromptSuggestionInput:
       type: object
       additionalProperties: false
