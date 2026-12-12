@@ -42,12 +42,24 @@ type legacyACPTransport struct {
 type lockedWriteCloser struct {
 	mu    sync.Mutex
 	inner io.WriteCloser
+	// broken closes when a write to the agent fails. Nothing sent after that
+	// reaches the agent, so no reply to it can come back.
+	broken    chan struct{}
+	breakOnce sync.Once
+}
+
+func newLockedWriteCloser(inner io.WriteCloser) *lockedWriteCloser {
+	return &lockedWriteCloser{inner: inner, broken: make(chan struct{})}
 }
 
 func (w *lockedWriteCloser) Write(data []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.inner.Write(data)
+	n, err := w.inner.Write(data)
+	if err != nil {
+		w.breakOnce.Do(func() { close(w.broken) })
+	}
+	return n, err
 }
 
 func (w *lockedWriteCloser) Close() error {
@@ -72,7 +84,7 @@ type legacyACPResponse struct {
 }
 
 func newLegacyACPTransport(stdin io.WriteCloser) (*legacyACPTransport, io.WriteCloser, io.Reader) {
-	writer := &lockedWriteCloser{inner: stdin}
+	writer := newLockedWriteCloser(stdin)
 	sdkReader, sdkWriter := io.Pipe()
 	transport := &legacyACPTransport{
 		writer:          writer,

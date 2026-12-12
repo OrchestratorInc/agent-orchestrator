@@ -368,6 +368,8 @@ type Driver struct {
 	spawn       spawnFunc // short-lived catalog discovery only
 	openProcess func(context.Context, LaunchConfig, func(context.Context) (map[string]string, error)) (*process, error)
 	connectHost func(context.Context, persistenthost.Config) (*persistenthost.Transport, error)
+	// handshakeTimeout bounds each request that starts an agent's session.
+	handshakeTimeout time.Duration
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)
@@ -378,7 +380,10 @@ func New(cfg Config, log *slog.Logger) *Driver {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	driver := &Driver{cfg: cfg, log: log, spawn: spawnAgent, connectHost: persistenthost.ConnectOrStart}
+	driver := &Driver{
+		cfg: cfg, log: log, spawn: spawnAgent, connectHost: persistenthost.ConnectOrStart,
+		handshakeTimeout: handshakeTimeout,
+	}
 	driver.openProcess = driver.connectProcess
 	return driver
 }
@@ -489,7 +494,7 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, c
 	}
 	defer func() { _ = conv.Close() }()
 
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
 		Cwd:        workingDir,
@@ -691,7 +696,7 @@ func (d *Driver) openNewSession(
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
 	}
-	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	openCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	sessionStarted := time.Now()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
@@ -904,7 +909,7 @@ func (d *Driver) resumeSession(
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
-	resumeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	resumeCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	meta := map[string]any(nil)
 	if d.cfg.SessionMeta != nil {
@@ -925,14 +930,14 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
-		contextErr := resumeCtx.Err()
+		end := conv.endOf(resumeCtx)
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, resumeLoadError(contextErr, err)
+			return nil, resumeLoadError(end, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -945,14 +950,14 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
-		contextErr := resumeCtx.Err()
+		end := conv.endOf(resumeCtx)
 		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			return nil, resumeSessionError(contextErr, err)
+			return nil, resumeSessionError(end, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -1196,7 +1201,7 @@ func (d *Driver) initialize(
 		return conv, init, state, nil
 	}
 
-	initCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	initCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
 	defer cancel()
 	airCapabilities := []string{"sessionFailure"}
 	if d.cfg.AsyncTasks {
@@ -1230,12 +1235,10 @@ func (d *Driver) initialize(
 			PlanCapabilities: &acpsdk.PlanCapabilities{},
 		},
 	})
+	end := conv.endOf(initCtx)
 	if err != nil {
 		conv.discard()
-		if isACPAuthRequired(err) {
-			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
-		}
-		return nil, acpsdk.InitializeResponse{}, nil, markAgentAnswered(errors.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+		return nil, acpsdk.InitializeResponse{}, nil, initializeError(end, err)
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
@@ -1401,33 +1404,154 @@ func extensionSupported(meta map[string]any, name string) bool {
 
 func pointer[T any](value T) *T { return &value }
 
-// isACPAuthRequired reports whether err is the agent telling us the credential
-// was refused, so the caller can raise a reauth prompt instead of a generic
-// turn failure.
 // resumeLoadError classifies a failed session/load from the state of the
-// resume's context when the load returned, not after cleanup. As in
-// RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
-// carries that context error, not a provider verdict, so it must not read as a
-// history load failure. An error the agent itself sent back, a sign-in demand
-// included, is its verdict even if the deadline passed as it arrived, so it
-// keeps its own error and is marked as the agent's answer.
-func resumeLoadError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
-		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+// resume when the load returned, not after cleanup. As in RefreshHistory: when
+// AO's own context ended, the SDK's synthetic -32603 carries that context
+// error, not a provider verdict, so it must not read as a history load
+// failure. An error the agent itself sent back, a sign-in demand included, is
+// its verdict even if the deadline passed as it arrived, so it keeps its own
+// error and is marked as the agent's answer.
+func resumeLoadError(end requestEnd, err error) error {
+	if endedByContext(end, err) {
+		return errors.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, end.context, err)
 	}
-	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAnswered(end, err)))
+}
+
+// initializeError classifies a failed initialize from the state of the request
+// when it returned. When AO's own deadline or cancellation ended it, the SDK's
+// synthetic -32603 means the agent did not answer in time, not that it refused
+// AO's protocol, so the error keeps that context error (a wake retries a
+// deadline) and does not read as an incompatible driver.
+func initializeError(end requestEnd, err error) error {
+	if endedByContext(end, err) {
+		return errors.Errorf("ACP initialize did not respond: %w: %w", end.context, err)
+	}
+	if isACPAuthRequired(err) {
+		return normalizeACPError("ACP initialize", err)
+	}
+	return markAnswered(end, errors.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
 }
 
 // resumeSessionError classifies a failed session/resume the same way
 // resumeLoadError classifies a failed session/load.
-func resumeSessionError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
-		return errors.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+func resumeSessionError(end requestEnd, err error) error {
+	if endedByContext(end, err) {
+		return errors.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, end.context, err)
 	}
 	if isACPAuthRequired(err) {
-		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
+		return normalizeACPError("ACP session/resume", markAnswered(end, err))
 	}
-	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+	return errors.Errorf("%w: %w", ports.ErrChatResumeFailed, markAnswered(end, err))
+}
+
+// requestEnd is what AO knew when an ACP request returned with an error, which
+// tells a failure of AO's own apart from the agent's reply: the SDK builds its
+// local failures in the same shape as an agent's -32603.
+type requestEnd struct {
+	// context is why the request's context had ended (it matches the
+	// context's error and any cause set on it), or nil while it was live.
+	context error
+	// connLost reports that the connection to the agent had already closed,
+	// or that a write to it had failed.
+	connLost bool
+}
+
+// endOf reads the request's state as it returned. connDone is the
+// connection's Done channel and writeBroken closes once a write to the agent
+// fails. The SDK returns a failed write straight away, before its reader sees
+// the connection close.
+func endOf(ctx context.Context, connDone, writeBroken <-chan struct{}) requestEnd {
+	var end requestEnd
+	if err := ctx.Err(); err != nil {
+		end.context = err
+		if cause := context.Cause(ctx); cause != nil && cause != err { //nolint:errorlint // Cause returns the context's own error when no cause was set.
+			end.context = endedContext{err: err, cause: cause}
+		}
+	}
+	select {
+	case <-connDone:
+		end.connLost = true
+	case <-writeBroken:
+		end.connLost = true
+	default:
+	}
+	return end
+}
+
+// endOf reads how a request on this conversation ended.
+func (c *conversation) endOf(ctx context.Context) requestEnd {
+	return endOf(ctx, c.conn.Done(), c.legacyWire.writer.broken)
+}
+
+// endedContext is a context's error together with the cause set on it. It
+// reads as the context error.
+type endedContext struct{ err, cause error }
+
+func (e endedContext) Error() string   { return e.err.Error() }
+func (e endedContext) Unwrap() []error { return []error{e.err, e.cause} }
+
+// endedByContext reports a request that failed because AO's own context ended.
+// The SDK fails such a request with a synthetic error whose data names the
+// context's cause (its error when none was set), or its disconnect text when
+// the connection closed at the same time, so a reply of the same shape carrying
+// other text, such as "model not found" arriving as the deadline passes, is
+// still the agent's answer.
+func endedByContext(end requestEnd, err error) bool {
+	if end.context == nil {
+		return false
+	}
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return true
+	}
+	if !sdkMadeRequestError(requestErr) {
+		return false
+	}
+	text := sdkErrorText(requestErr)
+	// When the connection closes as the context ends, the SDK reports the
+	// disconnect instead, though the context had already run out.
+	if text == end.context.Error() || sdkDisconnectMessages[text] {
+		return true
+	}
+	var ended endedContext
+	return errors.As(end.context, &ended) && text == ended.cause.Error()
+}
+
+// sdkErrorText is the "error" text the SDK puts in the data of an error it
+// builds, or "" when there is none.
+func sdkErrorText(err *acpsdk.RequestError) string {
+	data, _ := err.Data.(map[string]any)
+	text, _ := data["error"].(string)
+	return text
+}
+
+// sdkDisconnectMessages are the texts the SDK reports when the peer went away
+// before answering. A persistent host relays them unchanged.
+var sdkDisconnectMessages = map[string]bool{
+	"peer disconnected before response":                              true,
+	"peer disconnected while waiting for pre-response notifications": true,
+}
+
+// markAnswered marks err as the agent's answer when it is one. Besides errors
+// only an agent sends (see agentAnsweredRequest), an error in the shape the
+// SDK builds locally is the agent's reply when the SDK had no local reason to
+// build it: AO's context had not ended it, the connection was still up, and it
+// is not the SDK's disconnect text. A wake does not retry a marked answer, so
+// it keeps its meaning even if the wake's own deadline passes during cleanup.
+func markAnswered(end requestEnd, err error) error {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return err
+	}
+	if !sdkMadeRequestError(requestErr) {
+		return agentAnsweredError{err: err}
+	}
+	text := sdkErrorText(requestErr)
+	if end.connLost || endedByContext(end, err) || sdkDisconnectMessages[text] {
+		return err
+	}
+	return agentAnsweredError{err: err}
 }
 
 // agentAnsweredRequest reports an error the agent sent back, as opposed to one
@@ -1437,6 +1561,9 @@ func agentAnsweredRequest(err error) bool {
 	return errors.As(err, &requestErr) && !sdkMadeRequestError(requestErr)
 }
 
+// isACPAuthRequired reports whether err is the agent telling us the credential
+// was refused, so the caller can raise a reauth prompt instead of a generic
+// turn failure.
 func isACPAuthRequired(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
