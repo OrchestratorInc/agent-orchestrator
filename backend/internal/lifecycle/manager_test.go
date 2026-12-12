@@ -3786,6 +3786,34 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	}
 }
 
+func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	merged := domain.PullRequest{URL: "pr1", Merged: true}
+	add := func(id domain.SessionID, kind domain.SessionKind, state domain.ActivityState, prs ...domain.PullRequest) domain.SessionRecord {
+		rec := exited(id)
+		rec.Kind = kind
+		rec.TerminateOnPRMerge = true
+		rec.Activity.State = state
+		st.sessions[id] = rec
+		st.prs[id] = prs
+		return rec
+	}
+	sessions := []domain.SessionRecord{
+		add("merged-idle", domain.KindWorker, domain.ActivityIdle, merged),
+		add("merged-active", domain.KindWorker, domain.ActivityActive, merged),
+		add("one-open", domain.KindWorker, domain.ActivityIdle, merged, domain.PullRequest{URL: "pr2"}),
+		add("orchestrator", domain.KindOrchestrator, domain.ActivityIdle, merged),
+	}
+
+	m.ArchiveMergedWorkers(ctx, sessions)
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls = %d, want 1 (merged-idle only)", terminator.calls)
+	}
+}
+
 func TestPRObservation_OrchestratorNeverAutoArchivesOnMerge(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}

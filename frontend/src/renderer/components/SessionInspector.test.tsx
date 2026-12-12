@@ -3139,6 +3139,26 @@ describe("SessionInspector completion controls", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps the archive-on-merge switch for a session on a remote host and saves it there", async () => {
+    renderWithQuery(<SessionInspector hostId="box-a" session={session([pr(7, "open")])} />);
+
+    await userEvent.click(
+      screen.getByRole("switch", {
+        name: "Archive session when pull requests merge",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith(
+        "/api/v1/sessions/{sessionId}/merge-policy",
+        {
+          params: { path: { sessionId: "sess-1" } },
+          body: { terminateOnPrMerge: true },
+        },
+      ),
+    );
+  });
+
   it("terminates a live merged session and returns to its orchestrator immediately", async () => {
     postMock.mockReturnValue(new Promise(() => {}));
     const worker = session([pr(7, "merged")], { status: "merged" });

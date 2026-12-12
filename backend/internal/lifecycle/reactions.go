@@ -471,6 +471,28 @@ func canAutoArchiveOnPRMerge(rec domain.SessionRecord) bool {
 	return rec.TerminateOnPRMerge && rec.Kind != domain.KindOrchestrator && rec.Kind != domain.KindBot
 }
 
+// ArchiveMergedWorkers archives the open, idle workers whose pull requests all
+// merged. It runs when Archive on merge is turned on: merges seen while it was
+// off are not reported again for an unchanged PR. A worker still working is
+// archived when it goes idle.
+func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.SessionRecord) {
+	for _, listed := range sessions {
+		if listed.IsTerminated || !canAutoArchiveOnPRMerge(listed) {
+			continue
+		}
+		rec, ok, err := m.store.GetSession(ctx, listed.ID)
+		if err != nil || !ok || rec.IsTerminated || !canAutoArchiveOnPRMerge(rec) || rec.Activity.State == domain.ActivityActive {
+			continue
+		}
+		if done, err := m.sessionComplete(ctx, rec.ID); err != nil || !done {
+			continue
+		}
+		if err := m.terminateCompletedSession(ctx, rec.ID); err != nil {
+			slog.Default().Warn("lifecycle: archive merged worker failed", "session", rec.ID, "err", err)
+		}
+	}
+}
+
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
 	if m.sessionMutationInProgress(id) {
 		return nil

@@ -391,9 +391,12 @@ func botHarnessTakesEffort(harness domain.AgentHarness) bool {
 	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
 }
 
-// botTerminateOnPRMerge is a bot session's merge policy: the request's, then
-// the bot's, else the user's global default.
+// botTerminateOnPRMerge is a bot session's merge policy: off for a bot's home
+// session; for a worker, the request's, then the bot's, else the global default.
 func (m *Manager) botTerminateOnPRMerge(cfg ports.SpawnConfig, settings domain.BotSettings) bool {
+	if cfg.Kind == domain.KindBot {
+		return false
+	}
 	if cfg.TerminateOnPRMerge != nil {
 		return *cfg.TerminateOnPRMerge
 	}
