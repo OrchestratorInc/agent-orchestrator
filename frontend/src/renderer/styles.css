@@ -7965,6 +7965,11 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	color: var(--solid-bg-primary);
 }
 
+[data-session-preview-card] [data-testid="board-session-card"] {
+	max-height: var(--radix-hover-card-content-available-height);
+	overflow-y: auto;
+}
+
 /* Sidebar hover preview: lift the card off the sidebar. In dark it resolves to
  * the same surface as the sidebar, so mix in some foreground and add a hairline
  * + shadow. */
