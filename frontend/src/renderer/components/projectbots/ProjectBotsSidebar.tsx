@@ -25,7 +25,7 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 	return useRouterState({
 		select: (state) => {
 			if (!enabled) return false;
-			const id = /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1];
+			const id = /^\/orchestrators\/([^/]+)$/.exec(state.location.pathname)?.[1];
 			if (!id || decodeURIComponent(id) !== workspace.id) return false;
 			const host = (state.location.search as { host?: string }).host;
 			return (host ?? "") === (workspace.hostId ?? "");
@@ -36,7 +36,7 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 /** Opens a project's orchestrator view, on its host when it has one. */
 export function useOpenProjectBotView(workspace: Pick<WorkspaceSummary, "id" | "hostId">): () => void {
 	const navigate = useNavigate();
-	return () => void navigate({ to: "/bots/$botId", params: { botId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
+	return () => void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: workspace.hostId ? { host: workspace.hostId } : {} });
 }
 
 /** The project a page belongs to: its own page, one of its sessions, or the same on a self-hosted host. */
@@ -71,6 +71,6 @@ export function useLeaveSettingsForOrchestrator(): () => void {
 			.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(project.hostId))
 			?.find((candidate) => candidate.id === project.projectId);
 		if (!workspace || !isProjectBotWorkspace(workspace)) return;
-		void navigate({ to: "/bots/$botId", params: { botId: workspace.id }, search: project.hostId ? { host: project.hostId } : {} });
+		void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: workspace.id }, search: project.hostId ? { host: project.hostId } : {} });
 	};
 }

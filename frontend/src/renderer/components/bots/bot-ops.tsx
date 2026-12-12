@@ -29,6 +29,8 @@ export type BotView = {
 	repos: BotViewRepo[];
 	/** Set for a project's orchestrator, whose panel shows and edits it. */
 	objective?: string;
+	/** A project's orchestrator rather than a standalone bot, so it is named one. */
+	orchestrator?: boolean;
 };
 
 /** A repo any bot or project worked in, for the setup's suggestions. */
@@ -116,6 +118,7 @@ export function projectBotView(workspace: WorkspaceSummary, bot: OrchestratorIde
 		color: bot.color,
 		homeSessionId,
 		objective: bot.objective ?? "",
+		orchestrator: true,
 		repos: repos.map((repo) => ({
 			id: repo.name,
 			name: repo.name,

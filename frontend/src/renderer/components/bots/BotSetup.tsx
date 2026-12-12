@@ -522,7 +522,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		if (on) checkPicked(path);
 	};
 	const pickedBlocked = picked.some((path) => blocked[path]);
-	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked, orchestrator: bot.orchestrator });
 
 	let choices: Choice[] = [];
 	let footerStart: ReactNode;

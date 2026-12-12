@@ -91,7 +91,7 @@ function NewOrchestratorContent({ onClose }: { onClose: () => void }) {
 		try {
 			const projectId = await create.mutateAsync({ name: value, color: look });
 			onClose();
-			void navigate({ to: "/bots/$botId", params: { botId: projectId } });
+			void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: projectId } });
 		} catch {
 			// Shown under the name field.
 		}

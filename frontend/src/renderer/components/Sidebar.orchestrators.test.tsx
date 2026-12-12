@@ -93,7 +93,7 @@ describe("Sidebar in Orchestrator V2", () => {
 		expect(label).toHaveTextContent("Shipper");
 		expect(document.querySelector('svg[data-bot-color="amber"]')).not.toBeNull();
 		await userEvent.click(label);
-		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "web" }, search: {} });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "web" }, search: {} });
 		expect(screen.getByText("Fix login redirect")).toBeInTheDocument();
 	});
 

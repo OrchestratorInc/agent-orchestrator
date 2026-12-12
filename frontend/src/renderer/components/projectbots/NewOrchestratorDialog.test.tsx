@@ -39,7 +39,7 @@ describe("NewOrchestratorDialog", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
 		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green" });
 		expect(onOpenChange).toHaveBeenCalledWith(false);
-		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "orchestrator-3" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
 	});
 
 	it("hands Cloud to Add Project's cloud step, as in V1", async () => {

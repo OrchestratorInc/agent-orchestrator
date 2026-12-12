@@ -5,7 +5,7 @@ import { useEffect } from "react";
 let placeBeforeBots: string | undefined;
 
 function isBotPath(pathname: string) {
-	return pathname.startsWith("/bots/");
+	return pathname.startsWith("/bots/") || pathname.startsWith("/orchestrators/");
 }
 
 /**

@@ -54,7 +54,7 @@ describe("useLeaveSettingsForOrchestrator", () => {
 		useUiStore.getState().openGlobalSettings("general");
 		leave(queryClient)();
 		expect(useUiStore.getState().settingsModal).toBeNull();
-		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "ao" }, search: {} });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "ao" }, search: {} });
 	});
 
 	it("takes the project from project settings under it, on its host", () => {
@@ -62,7 +62,7 @@ describe("useLeaveSettingsForOrchestrator", () => {
 		useUiStore.getState().openGlobalSettings("general", { preserveProject: true });
 		leave(queryClient)();
 		expect(useUiStore.getState().settingsModal).toBeNull();
-		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "web" }, search: { host: "h1" } });
+		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "web" }, search: { host: "h1" } });
 	});
 
 	it("only closes Settings away from a project, or on a project V2 leaves as it is", () => {
