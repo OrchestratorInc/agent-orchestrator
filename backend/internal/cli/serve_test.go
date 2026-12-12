@@ -1049,7 +1049,7 @@ func TestWaitServeReadyAcceptsWinnerOnChildExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.waitServeReady(context.Background(), loaded, 9, exited, time.Minute, false, nil)
+	res, err := c.waitServeReady(context.Background(), loaded, 9, exited, c.readyBudget(time.Minute), false, nil)
 	if err != nil || res == nil || res.PID != 5151 || !res.Reused {
 		t.Fatalf("res=%#v err=%v, want the ready winner", res, err)
 	}
