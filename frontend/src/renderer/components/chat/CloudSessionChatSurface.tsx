@@ -728,7 +728,7 @@ function cloudTurnDiff(patch: string): (DiffFile & { patch: string })[] {
 			else if (line.startsWith("deleted file mode")) current.status = "deleted";
 			else if (line.startsWith("rename from ")) { current.status = "renamed"; current.oldPath = line.slice(12); }
 			else if (line.startsWith("rename to ")) { current.status = "renamed"; current.path = line.slice(10); }
-			else if (line.startsWith("+++ b/")) current.path = line.slice(6);
+			else if (!inHunk && line.startsWith("+++ b/")) current.path = line.slice(6);
 			else if (line.startsWith("@@")) inHunk = true;
 			else if (inHunk && line.startsWith("+")) current.additions++;
 			else if (inHunk && line.startsWith("-")) current.deletions++;
