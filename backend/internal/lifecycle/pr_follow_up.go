@@ -480,7 +480,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	var errs []error
 	for _, c := range conflicts {
 		told := m.seenSig(c.key) == c.sig
-		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true)
+		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true, feedbackFacts{})
 		errs = append(errs, err)
 		// Sent now, even when its record then failed to save: what follows
 		// the notice happens with it, or the next pass, finding it sent,

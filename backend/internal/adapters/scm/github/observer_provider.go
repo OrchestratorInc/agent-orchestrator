@@ -271,7 +271,7 @@ type restCommitCheckRun struct {
 // commits) is left out: its checks ran on that branch, not on this one.
 func (p *Provider) FetchBranchHistory(ctx context.Context, repo ports.SCMRepo, branch string, depth int) ([]string, error) {
 	if strings.TrimSpace(branch) == "" || depth <= 0 {
-		return nil, fmt.Errorf("%w: empty branch", ErrNotFound)
+		return nil, errors.Errorf("%w: empty branch", ErrNotFound)
 	}
 	q := url.Values{}
 	q.Set("sha", branch)
@@ -282,7 +282,7 @@ func (p *Provider) FetchBranchHistory(ctx context.Context, repo ports.SCMRepo, b
 	}
 	var commits []restHistoryCommit
 	if err := json.Unmarshal(resp.Body, &commits); err != nil {
-		return nil, fmt.Errorf("github scm: decode branch history: %w", err)
+		return nil, errors.Errorf("github scm: decode branch history: %w", err)
 	}
 	return firstParentChain(commits, depth), nil
 }
@@ -320,23 +320,11 @@ func firstParentChain(commits []restHistoryCommit, depth int) []string {
 // FetchCommitChecks reads the latest run of each check on one commit.
 func (p *Provider) FetchCommitChecks(ctx context.Context, repo ports.SCMRepo, head string) (ports.SCMBranchCheckSet, error) {
 	if strings.TrimSpace(head) == "" {
-		return ports.SCMBranchCheckSet{}, fmt.Errorf("%w: empty commit", ErrNotFound)
+		return ports.SCMBranchCheckSet{}, errors.Errorf("%w: empty commit", ErrNotFound)
 	}
-	q := url.Values{}
-	q.Set("per_page", strconv.Itoa(githubCheckRunsPageSize))
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "commits", head, "check-runs"), q, nil)
+	runs, err := p.fetchCommitCheckRuns(ctx, repo, head)
 	if err != nil {
 		return ports.SCMBranchCheckSet{}, err
-	}
-	page, err := decodeRestCheckRunsPage(resp.Body)
-	if err != nil {
-		return ports.SCMBranchCheckSet{}, err
-	}
-	runs := page.CheckRuns
-	if page.TotalCount > len(runs) {
-		if runs, err = p.fetchRemainingCommitCheckRuns(ctx, repo, head, page); err != nil {
-			return ports.SCMBranchCheckSet{}, err
-		}
 	}
 	set := branchCheckSet(runs)
 	set.HeadSHA = head
@@ -403,7 +391,7 @@ func (p *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo
 			return titles, nil
 		}
 	}
-	return nil, fmt.Errorf("github scm: check run %s has more than %d annotations", runID, githubAnnotationsPageSize*githubAnnotationsMaxPages)
+	return nil, errors.Errorf("github scm: check run %s has more than %d annotations", runID, githubAnnotationsPageSize*githubAnnotationsMaxPages)
 }
 
 // failingTestTitles lists the titles of a page of check run annotations that
@@ -414,7 +402,7 @@ func failingTestTitles(body []byte) ([]string, int, error) {
 		Title string `json:"title"`
 	}
 	if err := json.Unmarshal(body, &annotations); err != nil {
-		return nil, 0, fmt.Errorf("github scm: decode check run annotations: %w", err)
+		return nil, 0, errors.Errorf("github scm: decode check run annotations: %w", err)
 	}
 	var titles []string
 	for _, a := range annotations {
