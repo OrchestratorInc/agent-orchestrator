@@ -3198,23 +3198,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{id}/bot": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Edit a project's bot: name, color, objective and set-up state */
-        patch: operations["setProjectBot"];
-        trace?: never;
-    };
     "/api/v1/projects/{id}/config": {
         parameters: {
             query?: never;
@@ -3230,6 +3213,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a project's bot: name, color, objective and set-up state */
+        patch: operations["setOrchestratorIdentity"];
         trace?: never;
     };
     "/api/v1/projects/{id}/instructions": {
@@ -11387,6 +11387,20 @@ export interface components {
             /** @description Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N). */
             title?: string;
         };
+        OrchestratorIdentity: {
+            color?: string;
+            name?: string;
+            objective?: string;
+            setUp?: boolean;
+        };
+        OrchestratorIdentityView: {
+            color: string;
+            name: string;
+            nameSet: boolean;
+            objective?: string;
+            orchestratorId?: string;
+            setUp: boolean;
+        };
         OrchestratorResponse: {
             id: string;
             projectId: string;
@@ -11520,7 +11534,6 @@ export interface components {
         };
         Project: {
             agent?: string;
-            bot?: components["schemas"]["ProjectBotIdentity"];
             canonicalOwnerAvatarUrl?: string;
             canonicalRepo?: string;
             /** Format: int64 */
@@ -11529,6 +11542,7 @@ export interface components {
             defaultBranch: string;
             folderMissing: boolean;
             id: string;
+            identity?: components["schemas"]["OrchestratorIdentityView"];
             /** @enum {string} */
             kind: "single_repo" | "workspace" | "scratch";
             name: string;
@@ -11536,19 +11550,6 @@ export interface components {
             repo: string;
             rootManaged?: boolean;
             workspaceRepos?: components["schemas"]["WorkspaceRepo"][];
-        };
-        ProjectBot: {
-            color?: string;
-            name?: string;
-            objective?: string;
-            setUp?: boolean;
-        };
-        ProjectBotIdentity: {
-            color: string;
-            name: string;
-            nameSet: boolean;
-            objective?: string;
-            setUp: boolean;
         };
         ProjectClonePreparationCleanupInput: {
             keepCheckout?: boolean;
@@ -11563,7 +11564,6 @@ export interface components {
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
-            bot?: components["schemas"]["ProjectBot"];
             browserTemporary?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
@@ -11571,6 +11571,7 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            identity?: components["schemas"]["OrchestratorIdentity"];
             orchestrator?: components["schemas"]["RoleOverride"];
             orchestratorRules?: string;
             orchestratorRulesFile?: string;
@@ -11598,9 +11599,9 @@ export interface components {
         };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
-            bot?: components["schemas"]["ProjectBotIdentity"];
             folderMissing: boolean;
             id: string;
+            identity?: components["schemas"]["OrchestratorIdentityView"];
             /** @enum {string} */
             kind: "single_repo" | "workspace" | "scratch";
             name: string;
@@ -12776,7 +12777,7 @@ export interface components {
         SetConversationTitleResponse: {
             title: string;
         };
-        SetProjectBotInput: {
+        SetOrchestratorIdentityInput: {
             color?: null | string;
             name?: null | string;
             objective?: null | string;
@@ -25650,69 +25651,6 @@ export interface operations {
             };
         };
     };
-    setProjectBot: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project identifier (registry key). */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetProjectBotInput"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setProjectConfig: {
         parameters: {
             query?: never;
@@ -25749,6 +25687,69 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setOrchestratorIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrchestratorIdentityInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

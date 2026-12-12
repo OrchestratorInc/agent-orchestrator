@@ -149,13 +149,13 @@ type projectConfig struct {
 	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution *attributionConfig `json:"attribution,omitempty"`
-	// Bot round-trips for completeness; the daemon keeps the stored bot on a
-	// config write either way.
-	Bot *projectBot `json:"bot,omitempty"`
+	// Identity round-trips for completeness; the daemon keeps the stored
+	// orchestrator identity on a config write either way.
+	Identity *orchestratorIdentity `json:"identity,omitempty"`
 }
 
-// projectBot mirrors domain.ProjectBot.
-type projectBot struct {
+// orchestratorIdentity mirrors domain.OrchestratorIdentity.
+type orchestratorIdentity struct {
 	Name      string `json:"name,omitempty"`
 	Color     string `json:"color,omitempty"`
 	Objective string `json:"objective,omitempty"`

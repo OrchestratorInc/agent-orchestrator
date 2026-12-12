@@ -3043,7 +3043,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectBot(ctx, "ao", domain.ProjectBot{Name: "Ops", Color: "green"}); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config
@@ -3058,7 +3058,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Config.Bot == nil || got.Config.Bot.Name != "Ops" || got.Config.AgentRules != "be brief" {
+	if got.Config.Identity == nil || got.Config.Identity.Name != "Ops" || got.Config.AgentRules != "be brief" {
 		t.Fatalf("config = %+v, want the bot kept and the new rules saved", got.Config)
 	}
 	if got.Path != "/data/projects/ao" || got.Kind != domain.ProjectKindWorkspace || !got.RootManaged {
@@ -3068,7 +3068,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _, _ = s.GetProject(ctx, "ao")
-	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Bot == nil {
+	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Identity == nil {
 		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
 	}
 }

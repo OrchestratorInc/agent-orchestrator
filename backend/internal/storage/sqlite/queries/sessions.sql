@@ -313,7 +313,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE id = ?;
 
 -- name: GetSessionByAutomationRunID :one
@@ -336,7 +336,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE automation_run_id = ?;
 
 -- name: ListSessionsByProject :many
@@ -359,7 +359,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
 -- name: ListAllSessions :many
@@ -382,7 +382,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions ORDER BY project_id, num;
 
 -- name: ListSessionsByBot :many
@@ -407,7 +407,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout
+    bot_id, bot_repo_id, parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told
 FROM sessions
 WHERE bot_id = sqlc.arg(bot_id) AND is_task_preparation = 0
 ORDER BY created_at, id;

@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,27 +20,30 @@ import (
 )
 
 type repoFixture struct {
-	mgr     *project.Service
-	store   *sqlite.Store
-	dataDir string
-	src     string
+	mgr      *project.Service
+	store    *sqlite.Store
+	storeDir string
+	dataDir  string
+	src      string
 }
 
 func newRepoFixture(t *testing.T) repoFixture {
 	t.Helper()
 	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
 	configureCommitter(t)
-	store, err := sqlitetest.Open(t.TempDir())
+	storeDir := t.TempDir()
+	store, err := sqlitetest.Open(storeDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	dataDir := t.TempDir()
 	return repoFixture{
-		mgr:     project.NewWithDeps(project.Deps{Store: store, DataDir: dataDir}),
-		store:   store,
-		dataDir: dataDir,
-		src:     t.TempDir(),
+		mgr:      project.NewWithDeps(project.Deps{Store: store, DataDir: dataDir}),
+		store:    store,
+		storeDir: storeDir,
+		dataDir:  dataDir,
+		src:      t.TempDir(),
 	}
 }
 
@@ -199,7 +203,7 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 	}
 }
 
-func TestBotIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
+func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	for _, id := range []string{"web", "web2"} {
@@ -211,26 +215,71 @@ func TestBotIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list[0].Bot == nil || list[0].Bot.Name != "Web" || list[1].Bot == nil || list[1].Bot.Name != "Web-2" || list[1].Bot.NameSet {
-		t.Fatalf("default bot names = %+v / %+v, want Web and Web-2", list[0].Bot, list[1].Bot)
+	if list[0].Identity == nil || list[0].Identity.Name != "Web" || list[1].Identity == nil || list[1].Identity.Name != "Web-2" || list[1].Identity.NameSet {
+		t.Fatalf("default orchestrator names = %+v / %+v, want Web and Web-2", list[0].Identity, list[1].Identity)
+	}
+	if list[0].Identity.OrchestratorID != "" {
+		t.Fatalf("orchestrator id before any V2 use = %q", list[0].Identity.OrchestratorID)
 	}
 
-	p, err := f.mgr.SetBot(ctx, "web", project.SetBotInput{Name: ptr("Ops"), Color: ptr("green.tuner"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
+	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("Ops"), Color: ptr("green.tuner"), Objective: ptr("Keep CI green."), SetUp: boolPtr(true)})
 	if err != nil {
-		t.Fatalf("set bot: %v", err)
+		t.Fatalf("set identity: %v", err)
 	}
-	if p.Bot == nil || p.Bot.Name != "Ops" || p.Bot.Color != "green.tuner" || p.Bot.Objective != "Keep CI green." || !p.Bot.SetUp {
-		t.Fatalf("bot = %+v", p.Bot)
+	if p.Identity == nil || p.Identity.Name != "Ops" || p.Identity.Color != "green.tuner" || p.Identity.Objective != "Keep CI green." || !p.Identity.SetUp {
+		t.Fatalf("identity = %+v", p.Identity)
 	}
-	_, err = f.mgr.SetBot(ctx, "web2", project.SetBotInput{Name: ptr("OPS")})
-	wantCode(t, err, "BOT_NAME_TAKEN")
+	edited, err := f.mgr.Get(ctx, "web")
+	if err != nil || edited.Project.Identity == nil || edited.Project.Identity.OrchestratorID == "" {
+		t.Fatalf("an identity edit is a V2 use; orchestrator id = %+v, %v", edited.Project.Identity, err)
+	}
+	orchestratorID := edited.Project.Identity.OrchestratorID
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Color: ptr("Green")})
+	wantCode(t, err, "INVALID_ORCHESTRATOR_IDENTITY")
+	_, err = f.mgr.SetIdentity(ctx, "web2", project.SetIdentityInput{Name: ptr("OPS")})
+	wantCode(t, err, "ORCHESTRATOR_NAME_TAKEN")
 
 	if _, err := f.mgr.SetConfig(ctx, "web", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "be brief"}}); err != nil {
 		t.Fatalf("set config: %v", err)
 	}
 	got, err := f.mgr.Get(ctx, "web")
-	if err != nil || got.Project.Bot == nil || got.Project.Bot.Name != "Ops" || got.Project.Bot.Objective != "Keep CI green." {
-		t.Fatalf("bot after a V1 config save = %+v, %v; want it kept", got.Project, err)
+	if err != nil || got.Project.Identity == nil || got.Project.Identity.Name != "Ops" || got.Project.Identity.Objective != "Keep CI green." {
+		t.Fatalf("identity after a V1 config save = %+v, %v; want it kept", got.Project, err)
+	}
+	if got.Project.Identity.OrchestratorID != orchestratorID {
+		t.Fatalf("orchestrator id after edits = %q, want %q", got.Project.Identity.OrchestratorID, orchestratorID)
+	}
+}
+
+func TestUnreadableConfigIsRefusedWithAClearError(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(f.storeDir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	if _, err := raw.Exec(`UPDATE projects SET config = '{"identity": 5}' WHERE id = 'web'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Name: ptr("Ops")})
+	wantCode(t, err, "PROJECT_CONFIG_UNREADABLE")
+	_, err = f.mgr.SetConfig(ctx, "web", project.SetConfigInput{Config: domain.ProjectConfig{AgentRules: "be brief"}})
+	wantCode(t, err, "PROJECT_CONFIG_UNREADABLE")
+}
+
+func TestOrchestratorMadeInV2HasItsIDFromTheStart(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.mgr.Get(ctx, "docs")
+	if err != nil || got.Project.Identity == nil || got.Project.Identity.OrchestratorID == "" {
+		t.Fatalf("orchestrator made in V2 = %+v, %v; want its id set", got.Project.Identity, err)
 	}
 }
 

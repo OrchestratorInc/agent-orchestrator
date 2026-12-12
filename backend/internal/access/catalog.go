@@ -106,7 +106,7 @@ var catalog = []Action{
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
-	onProject("project.bot", LevelManage, http.MethodPatch, "/bot"),
+	onProject("project.identity", LevelManage, http.MethodPatch, "/identity"),
 	onProject("project.orchestrator.ensure-chat", LevelOperate, http.MethodPost, "/orchestrator/ensure-chat"),
 	onProject("project.repo.list", LevelRead, http.MethodGet, "/repos"),
 	onProject("project.repo.add", LevelManage, http.MethodPost, "/repos"),

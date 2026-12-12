@@ -79,7 +79,7 @@ type Manager interface {
 	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
 	// SetBot edits a project's V2 identity: name, color, objective and
 	// whether the user has seen the "Name your bot" card.
-	SetBot(ctx context.Context, id domain.ProjectID, in SetBotInput) (Project, error)
+	SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -191,7 +191,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
-	bots := botIdentities(projects)
+	views := identities(projects)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -209,8 +209,8 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
 		})
-		if bot, ok := bots[row.ID]; ok {
-			out[len(out)-1].Bot = &bot
+		if view, ok := views[row.ID]; ok {
+			out[len(out)-1].Identity = &view
 		}
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
@@ -240,8 +240,8 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	if projects, err := m.store.ListProjects(ctx); err == nil {
-		if bot, ok := botIdentities(projects)[row.ID]; ok {
-			p.Bot = &bot
+		if view, ok := identities(projects)[row.ID]; ok {
+			p.Identity = &view
 		}
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
@@ -452,7 +452,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 			row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
-			return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register workspace project")
+			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
 		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
@@ -505,7 +505,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 	}
 	if err := m.store.UpsertProject(ctx, row); err != nil {
-		return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register project")
+		return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register project")
 	}
 	if in.ClonePreparationID != "" {
 		removeClonePreparationMarker(path)
@@ -934,7 +934,7 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
+		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
@@ -977,7 +977,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	}
 	updated, err := m.store.ReplaceProjectConfig(ctx, row.ID, in.Config)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+		return Project{}, configWriteError(err, "PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
 	}
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
@@ -1440,7 +1440,7 @@ func (m *Service) ForgetPermissions(ctx context.Context, id domain.ProjectID) (P
 func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, permissions domain.PermissionMode) (Project, error) {
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
@@ -1470,7 +1470,7 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	}
 	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
+		return Project{}, configWriteError(err, "PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")

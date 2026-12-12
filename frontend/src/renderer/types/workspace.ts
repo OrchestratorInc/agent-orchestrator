@@ -691,7 +691,7 @@ export type WorkspaceSummary = {
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
 	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
 	/** How Orchestrator V2 shows the project; absent from daemons that predate V2. */
-	bot?: import("../../api/schema").components["schemas"]["ProjectBotIdentity"];
+	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
 	workspaceRepos?: WorkspaceRepoSummary[];
 	type?: "main" | "worktree";
 	orchestratorAgent?: AgentProvider;

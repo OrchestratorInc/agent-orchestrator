@@ -23,7 +23,7 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 }));
 vi.mock("../../hooks/useProjectBot", () => ({
 	useEnsureChatOrchestrator: () => ({ ...state.ensure, refetch }),
-	useSetProjectBot: () => ({ mutate: setBot, isPending: false, error: null }),
+	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
 }));
 vi.mock("../chat/SessionChatSurface", () => ({
 	SessionChatSurface: (props: { session: { id: string } }) => <div data-testid="chat">{props.session.id}</div>,
@@ -53,7 +53,7 @@ function show() {
 describe("ProjectBotView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], bot };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		state.ensure = { data: undefined, error: null };
 		state.home = undefined;
 		state.hosts = [];
@@ -80,7 +80,7 @@ describe("ProjectBotView", () => {
 	});
 
 	it("asks for the bot's name on first open, and Skip marks it set up", async () => {
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], bot: { ...bot, setUp: false } };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false } };
 		state.ensure.data = { state: "switching" };
 		show();
 		expect(screen.getByRole("textbox", { name: "Bot name" })).toHaveValue("Ops");
@@ -111,10 +111,10 @@ describe("ProjectBotView after ready", () => {
 
 	it("asks again when another window ends the orchestrator it shows", () => {
 		const orchestrator = { id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false };
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [orchestrator], bot };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [orchestrator], identity: bot };
 		const { rerender } = show();
 		expect(refetch).not.toHaveBeenCalled();
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], bot };
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ ...orchestrator, isTerminated: true }], identity: bot };
 		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(refetch).toHaveBeenCalledTimes(1);
 	});

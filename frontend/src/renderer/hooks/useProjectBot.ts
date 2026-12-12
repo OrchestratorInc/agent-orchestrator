@@ -3,8 +3,11 @@ import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
-export type ProjectBotIdentity = components["schemas"]["ProjectBotIdentity"];
+export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
 export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
+
+/** An orchestrator's objective may be up to 16 KB, a limit shared with Cloud. */
+export const ORCHESTRATOR_OBJECTIVE_MAX_LENGTH = 16 * 1024;
 export type EnsureChatResult = components["schemas"]["EnsureChatOrchestratorResult"];
 
 export const projectReposQueryKey = (projectId: string, hostId?: string) => ["project-repos", hostId ?? "local", projectId] as const;
@@ -33,10 +36,10 @@ function useProjectWrite<TInput>(hostId: string | undefined, projectId: string, 
 	});
 }
 
-/** Edits the project's bot: any of name, color, objective and set-up state. */
-export function useSetProjectBot(projectId: string, hostId?: string) {
-	return useProjectWrite(hostId, projectId, async (body: components["schemas"]["SetProjectBotInput"]) => {
-		const { data, error } = await clientForSessionHost(hostId).PATCH("/api/v1/projects/{id}/bot", { params: { path: { id: projectId } }, body });
+/** Edits the orchestrator's identity: any of name, color, objective and set-up state. */
+export function useSetOrchestratorIdentity(projectId: string, hostId?: string) {
+	return useProjectWrite(hostId, projectId, async (body: components["schemas"]["SetOrchestratorIdentityInput"]) => {
+		const { data, error } = await clientForSessionHost(hostId).PATCH("/api/v1/projects/{id}/identity", { params: { path: { id: projectId } }, body });
 		if (error) throw error;
 		return data;
 	});

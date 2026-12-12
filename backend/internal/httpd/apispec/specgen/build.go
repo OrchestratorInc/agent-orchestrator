@@ -942,10 +942,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectUpdateRepoInput":            "UpdateProjectRepoInput",
 	"ControllersProjectReposResponse":   "ProjectReposResponse",
 	"DomainWorkspaceRepoSetup":          "WorkspaceRepoSetup",
-	"ProjectSetBotInput":                "SetProjectBotInput",
+	"ProjectSetIdentityInput":           "SetOrchestratorIdentityInput",
 	"SessionEnsureChatResult":           "EnsureChatOrchestratorResult",
-	"ProjectBotIdentity":                "ProjectBotIdentity",
-	"DomainProjectBot":                  "ProjectBot",
+	"ProjectIdentityView":               "OrchestratorIdentityView",
+	"DomainOrchestratorIdentity":        "OrchestratorIdentity",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
 	// httpd/controllers: GitHub PAT wire envelopes
 	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
@@ -4501,10 +4501,10 @@ func projectOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPatch, path: "/api/v1/projects/{id}/bot", id: "setProjectBot", tag: "projects",
+			method: http.MethodPatch, path: "/api/v1/projects/{id}/identity", id: "setOrchestratorIdentity", tag: "projects",
 			summary:    "Edit a project's bot: name, color, objective and set-up state",
 			pathParams: []any{controllers.ProjectIDParam{}},
-			reqBody:    projectsvc.SetBotInput{},
+			reqBody:    projectsvc.SetIdentityInput{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ProjectResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

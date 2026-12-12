@@ -7,60 +7,65 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// SetBotInput is the body shape for PATCH /api/v1/projects/{id}/bot. Each
-// field left out keeps its stored value.
-type SetBotInput struct {
+// SetIdentityInput is the body shape for PATCH /api/v1/projects/{id}/identity.
+// Each field left out keeps its stored value.
+type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
 	SetUp     *bool   `json:"setUp,omitempty"`
 }
 
-// BotIdentity is a project's bot as V2 shows it. Name is never empty: a bot
-// without its own name shows the project's, with a suffix when another bot
-// already has it.
-type BotIdentity struct {
-	Name      string `json:"name"`
-	Color     string `json:"color"`
-	Objective string `json:"objective,omitempty"`
-	SetUp     bool   `json:"setUp"`
+// IdentityView is a project's orchestrator as V2 shows it. Name is never
+// empty: an orchestrator without its own name shows the project's, with a
+// suffix when another orchestrator already has it.
+type IdentityView struct {
+	// OrchestratorID is the orchestrator's permanent id, empty until the
+	// project is first used in V2.
+	OrchestratorID string `json:"orchestratorId,omitempty"`
+	Name           string `json:"name"`
+	Color          string `json:"color"`
+	Objective      string `json:"objective,omitempty"`
+	SetUp          bool   `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
 	NameSet bool `json:"nameSet"`
 }
 
-// SetBot edits a project's bot. Names are unique on this host, ignoring case,
-// because a bot is addressed by name.
-func (m *Service) SetBot(ctx context.Context, id domain.ProjectID, in SetBotInput) (Project, error) {
+// SetIdentity edits a project's orchestrator identity. Names are unique on this
+// host, ignoring case, because an orchestrator is addressed by name. An edit
+// is a use in V2, so it gives the orchestrator its permanent id.
+func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error) {
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
 	row, err := m.activeProject(ctx, id)
 	if err != nil {
 		return Project{}, err
 	}
-	bot := domain.ProjectBot{}
-	if row.Config.Bot != nil {
-		bot = *row.Config.Bot
+	identity := domain.OrchestratorIdentity{}
+	if row.Config.Identity != nil {
+		identity = *row.Config.Identity
 	}
 	if in.Name != nil {
-		bot.Name = strings.TrimSpace(*in.Name)
+		identity.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Color != nil {
-		bot.Color = strings.TrimSpace(*in.Color)
+		identity.Color = strings.TrimSpace(*in.Color)
 	}
 	if in.Objective != nil {
-		bot.Objective = strings.TrimSpace(*in.Objective)
+		identity.Objective = strings.TrimSpace(*in.Objective)
 	}
 	if in.SetUp != nil {
-		bot.SetUp = *in.SetUp
+		identity.SetUp = *in.SetUp
 	}
-	if err := bot.Validate(); err != nil {
-		return Project{}, apierr.Invalid("INVALID_BOT", err.Error(), nil)
+	if err := identity.Validate(); err != nil {
+		return Project{}, apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
 	}
-	if bot.Name != "" {
+	if identity.Name != "" {
 		projects, err := m.store.ListProjects(ctx)
 		if err != nil {
 			return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
@@ -69,65 +74,84 @@ func (m *Service) SetBot(ctx context.Context, id domain.ProjectID, in SetBotInpu
 			if other.ID == row.ID {
 				continue
 			}
-			if strings.EqualFold(explicitOrDefaultBotName(other), bot.Name) {
-				return Project{}, apierr.Conflict("BOT_NAME_TAKEN", fmt.Sprintf("Another bot on this computer is already called %q", bot.Name), map[string]any{
+			if strings.EqualFold(explicitOrDefaultIdentityName(other), identity.Name) {
+				return Project{}, apierr.Conflict("ORCHESTRATOR_NAME_TAKEN", fmt.Sprintf("Another orchestrator on this computer is already called %q", identity.Name), map[string]any{
 					"projectId":    other.ID,
 					"suggestedFix": "Pick a different name.",
 				})
 			}
 		}
 	}
-	if _, err := m.store.SetProjectBot(ctx, row.ID, bot); err != nil {
-		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update the bot")
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity); err != nil {
+		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
 	}
-	row.Config.Bot = &bot
+	m.ensureOrchestratorID(ctx, row.ID)
+	row.Config.Identity = &identity
 	if in.Objective != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	return m.projectWithRepos(ctx, row)
 }
 
-func explicitOrDefaultBotName(row domain.ProjectRecord) string {
-	if row.Config.Bot != nil && row.Config.Bot.Name != "" {
-		return row.Config.Bot.Name
+// ensureOrchestratorID gives the project its permanent orchestrator id on its
+// first use in V2. A failure is retried on the next use.
+func (m *Service) ensureOrchestratorID(ctx context.Context, id string) {
+	if _, err := m.store.EnsureProjectOrchestratorID(ctx, id); err != nil {
+		m.logger.Warn("project: set orchestrator id", "projectID", id, "error", err)
+	}
+}
+
+// configWriteError reports a failed config write: a stored config that cannot
+// be read refuses the write and says so; anything else is internal.
+func configWriteError(err error, code, message string) error {
+	if errors.Is(err, domain.ErrProjectConfigUnreadable) {
+		return apierr.Conflict("PROJECT_CONFIG_UNREADABLE",
+			"The saved settings can't be read, so nothing was saved. They were left as they are.", nil)
+	}
+	return apierr.Internal(code, message)
+}
+
+func explicitOrDefaultIdentityName(row domain.ProjectRecord) string {
+	if row.Config.Identity != nil && row.Config.Identity.Name != "" {
+		return row.Config.Identity.Name
 	}
 	return projectDisplayName(row)
 }
 
-// botIdentities resolves every project's bot. Chosen names are taken first;
-// a project showing its own name gets a "-2", "-3" suffix when that name is
-// already taken, in registration order.
-func botIdentities(rows []domain.ProjectRecord) map[string]BotIdentity {
+// identities resolves every project's orchestrator identity. Chosen names are
+// taken first; a project showing its own name gets a "-2", "-3" suffix when
+// that name is already taken, in registration order.
+func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	ordered := append([]domain.ProjectRecord(nil), rows...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RegisteredAt.Before(ordered[j].RegisteredAt) })
 	taken := map[string]bool{}
-	out := make(map[string]BotIdentity, len(rows))
+	out := make(map[string]IdentityView, len(rows))
 	for _, row := range ordered {
-		if row.Config.Bot != nil && row.Config.Bot.Name != "" {
-			taken[strings.ToLower(row.Config.Bot.Name)] = true
+		if row.Config.Identity != nil && row.Config.Identity.Name != "" {
+			taken[strings.ToLower(row.Config.Identity.Name)] = true
 		}
 	}
 	for _, row := range ordered {
-		identity := BotIdentity{Color: domain.DefaultProjectBotColor}
-		if bot := row.Config.Bot; bot != nil {
-			identity.Objective, identity.SetUp = bot.Objective, bot.SetUp
-			if bot.Color != "" {
-				identity.Color = bot.Color
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Color: domain.DefaultOrchestratorColor}
+		if stored := row.Config.Identity; stored != nil {
+			view.Objective, view.SetUp = stored.Objective, stored.SetUp
+			if stored.Color != "" {
+				view.Color = stored.Color
 			}
-			if bot.Name != "" {
-				identity.Name, identity.NameSet = bot.Name, true
+			if stored.Name != "" {
+				view.Name, view.NameSet = stored.Name, true
 			}
 		}
-		if !identity.NameSet {
+		if !view.NameSet {
 			base := projectDisplayName(row)
 			name := base
 			for i := 2; taken[strings.ToLower(name)]; i++ {
 				name = fmt.Sprintf("%s-%d", base, i)
 			}
 			taken[strings.ToLower(name)] = true
-			identity.Name = name
+			view.Name = name
 		}
-		out[row.ID] = identity
+		out[row.ID] = view
 	}
 	return out
 }

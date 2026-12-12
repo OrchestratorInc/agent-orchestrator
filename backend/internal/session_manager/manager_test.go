@@ -7592,7 +7592,7 @@ func TestSpawnOrchestrator_ProjectRulesInSystemPrompt(t *testing.T) {
 	cfg := testRoleAgents()
 	cfg.AgentRules = "Worker-only rule."
 	cfg.OrchestratorRules = "Coordinate through workers."
-	cfg.Bot = &domain.ProjectBot{Name: "Ops", Objective: "Keep CI green."}
+	cfg.Identity = &domain.OrchestratorIdentity{Name: "Ops", Objective: "Keep CI green."}
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: cfg}
 	agent := &recordingAgent{}

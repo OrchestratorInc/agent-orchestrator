@@ -1,0 +1,243 @@
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func identityRevision(ctx context.Context, t *testing.T, s interface {
+	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+}, id string) int64 {
+	t.Helper()
+	row, ok, err := s.GetProject(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("get project %s: ok=%v err=%v", id, ok, err)
+	}
+	return row.IdentityRevision
+}
+
+func TestOrchestratorIDIsSetOnceAndNeverChanges(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "web")
+	if row, _, _ := s.GetProject(ctx, "web"); row.OrchestratorID != "" {
+		t.Fatalf("orchestrator id before any V2 use = %q, want empty", row.OrchestratorID)
+	}
+	first, err := s.EnsureProjectOrchestratorID(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed, err := uuid.Parse(first); err != nil || parsed.Version() != 4 {
+		t.Fatalf("orchestrator id %q is not a UUID v4: %v", first, err)
+	}
+	if again, err := s.EnsureProjectOrchestratorID(ctx, "web"); err != nil || again != first {
+		t.Fatalf("second ensure = %q, %v; want %q", again, err, first)
+	}
+
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Objective: "Ship"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateProjectSettings(ctx, "web", "Renamed", domain.ProjectConfig{AgentRules: "be brief"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddWorkspaceRepo(ctx, "web", domain.WorkspaceRepoRecord{Name: "api", RelativePath: "api", SourcePath: "/src/api", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveAddedWorkspaceRepo(ctx, "web", "api"); err != nil {
+		t.Fatal(err)
+	}
+	row, _, _ := s.GetProject(ctx, "web")
+	if err := s.UpsertProject(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if row, _, _ := s.GetProject(ctx, "web"); row.OrchestratorID != first {
+		t.Fatalf("orchestrator id after edits = %q, want %q", row.OrchestratorID, first)
+	}
+
+	seedProject(t, s, "api")
+	other, err := s.EnsureProjectOrchestratorID(ctx, "api")
+	if err != nil || other == first {
+		t.Fatalf("second project's id = %q, %v; want its own", other, err)
+	}
+}
+
+func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "web")
+	steps := []struct {
+		name string
+		do   func() error
+		bump bool
+	}{
+		{"name set", func() error {
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"})
+			return err
+		}, true},
+		{"same name, new color and set-up", func() error {
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true})
+			return err
+		}, false},
+		{"objective", func() error {
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"})
+			return err
+		}, true},
+		{"rename", func() error {
+			_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Color: "green.drummer", SetUp: true, Objective: "Keep CI green"})
+			return err
+		}, true},
+		{"repo added", func() error {
+			return s.AddWorkspaceRepo(ctx, "web", domain.WorkspaceRepoRecord{Name: "api", RelativePath: "api", SourcePath: "/src/api", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()})
+		}, true},
+		{"repo setup edited", func() error {
+			_, err := s.UpdateWorkspaceRepoSetup(ctx, "web", "api", domain.WorkspaceRepoSetup{PostCreate: []string{"npm ci"}})
+			return err
+		}, false},
+		{"repo removed", func() error {
+			_, err := s.RemoveAddedWorkspaceRepo(ctx, "web", "api")
+			return err
+		}, true},
+		{"V1 settings save", func() error {
+			row, _, _ := s.GetProject(ctx, "web")
+			_, err := s.UpdateProjectSettings(ctx, "web", row.DisplayName, domain.ProjectConfig{AgentRules: "be brief"})
+			return err
+		}, false},
+		{"config replaced", func() error {
+			_, err := s.ReplaceProjectConfig(ctx, "web", domain.ProjectConfig{AgentRules: "be terse"})
+			return err
+		}, false},
+		{"instructions", func() error {
+			rules := "plan first"
+			_, _, err := s.SetProjectInstructions(ctx, "web", nil, &rules)
+			return err
+		}, false},
+		{"orchestrator agent", func() error {
+			_, err := s.SetProjectOrchestratorAgent(ctx, "web", domain.HarnessCodex)
+			return err
+		}, false},
+		{"display name, with a name of its own", func() error {
+			_, err := s.UpdateProjectSettings(ctx, "web", "Web app", domain.ProjectConfig{AgentRules: "be terse"})
+			return err
+		}, false},
+	}
+	for _, step := range steps {
+		before := identityRevision(ctx, t, s, "web")
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		after := identityRevision(ctx, t, s, "web")
+		if want := before + map[bool]int64{true: 1, false: 0}[step.bump]; after != want {
+			t.Fatalf("%s: identity revision %d -> %d, want %d", step.name, before, after, want)
+		}
+	}
+
+	seedProject(t, s, "docs")
+	before := identityRevision(ctx, t, s, "docs")
+	if _, err := s.UpdateProjectSettings(ctx, "docs", "Docs site", domain.ProjectConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if after := identityRevision(ctx, t, s, "docs"); after != before+1 {
+		t.Fatalf("display name of an orchestrator showing it: revision %d -> %d, want a bump", before, after)
+	}
+}
+
+func TestConfigSavesKeepFieldsThisVersionDoesNotKnow(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "web")
+	raw := openRawDB(t, dir)
+	if _, err := raw.ExecContext(ctx, `UPDATE projects SET config = ? WHERE id = 'web'`,
+		`{"agentRules":"old","future":{"limit":3},"identity":{"name":"Ops","rules":["small PRs"]}}`); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() map[string]any {
+		t.Helper()
+		var config string
+		if err := raw.QueryRowContext(ctx, `SELECT config FROM projects WHERE id = 'web'`).Scan(&config); err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(config), &out); err != nil {
+			t.Fatalf("stored config %q: %v", config, err)
+		}
+		return out
+	}
+	keepsUnknown := func(after string) {
+		t.Helper()
+		got := stored()
+		if future, _ := got["future"].(map[string]any); future["limit"] != float64(3) {
+			t.Fatalf("after %s, top-level unknown field = %v", after, got["future"])
+		}
+		identity, _ := got["identity"].(map[string]any)
+		if rules, _ := identity["rules"].([]any); len(rules) != 1 || rules[0] != "small PRs" {
+			t.Fatalf("after %s, identity's unknown field = %v", after, identity)
+		}
+	}
+
+	if _, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Release", Objective: "Ship"}); err != nil {
+		t.Fatal(err)
+	}
+	keepsUnknown("an identity edit")
+	if identity, _ := stored()["identity"].(map[string]any); identity["name"] != "Release" || identity["objective"] != "Ship" {
+		t.Fatalf("identity edit not saved: %v", identity)
+	}
+
+	if _, err := s.UpdateProjectSettings(ctx, "web", "web", domain.ProjectConfig{AgentRules: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	keepsUnknown("a V1 settings save")
+	if got := stored(); got["agentRules"] != "new" {
+		t.Fatalf("V1 settings save not saved: %v", got)
+	}
+}
+
+func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, broken := range []string{`{"identity": 5}`, `{"agentRules": `} {
+		t.Run(broken, func(t *testing.T) {
+			dir := t.TempDir()
+			s := sqlitetest.MustOpenAt(t, dir)
+			seedProject(t, s, "web")
+			raw := openRawDB(t, dir)
+			if _, err := raw.ExecContext(ctx, `UPDATE projects SET config = ? WHERE id = 'web'`, broken); err != nil {
+				t.Fatal(err)
+			}
+			writes := map[string]func() error{
+				"identity edit": func() error {
+					_, err := s.SetProjectIdentity(ctx, "web", domain.OrchestratorIdentity{Name: "Ops"})
+					return err
+				},
+				"V1 settings save": func() error {
+					_, err := s.UpdateProjectSettings(ctx, "web", "web", domain.ProjectConfig{AgentRules: "new"})
+					return err
+				},
+				"config replace": func() error {
+					_, err := s.ReplaceProjectConfig(ctx, "web", domain.ProjectConfig{AgentRules: "new"})
+					return err
+				},
+				"orchestrator agent": func() error {
+					_, err := s.SetProjectOrchestratorAgent(ctx, "web", domain.HarnessCodex)
+					return err
+				},
+			}
+			for name, write := range writes {
+				if err := write(); !errors.Is(err, domain.ErrProjectConfigUnreadable) {
+					t.Fatalf("%s over an unreadable config: err = %v, want ErrProjectConfigUnreadable", name, err)
+				}
+				var config string
+				if err := raw.QueryRowContext(ctx, `SELECT config FROM projects WHERE id = 'web'`).Scan(&config); err != nil || config != broken {
+					t.Fatalf("%s changed the stored config to %q (%v); want it left as %q", name, config, err, broken)
+				}
+			}
+		})
+	}
+}

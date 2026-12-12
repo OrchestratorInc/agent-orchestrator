@@ -703,15 +703,17 @@ type PRURLAlias struct {
 }
 
 type Project struct {
-	ID            domain.ProjectID
-	Path          string
-	RepoOriginURL string
-	DisplayName   string
-	RegisteredAt  time.Time
-	ArchivedAt    sql.NullTime
-	Config        sql.NullString
-	Kind          string
-	RootManaged   int64
+	ID               domain.ProjectID
+	Path             string
+	RepoOriginURL    string
+	DisplayName      string
+	RegisteredAt     time.Time
+	ArchivedAt       sql.NullTime
+	Config           sql.NullString
+	Kind             string
+	RootManaged      int64
+	OrchestratorID   string
+	IdentityRevision int64
 }
 
 type Report struct {
@@ -901,6 +903,7 @@ type Session struct {
 	OwnerID                          string
 	OwnerName                        string
 	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
 }
 
 type SessionAgentAccount struct {

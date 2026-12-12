@@ -3,7 +3,7 @@ import { PanelRight, X } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useEnsureChatOrchestrator, useSetProjectBot, type EnsureChatResult, type ProjectBotIdentity } from "../../hooks/useProjectBot";
+import { useEnsureChatOrchestrator, useSetOrchestratorIdentity, type EnsureChatResult, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
 import { useRemoteHosts } from "../../hooks/useRemoteHosts";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery, useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -45,9 +45,9 @@ export function useProjectWorkspace(projectId: string, hostId?: string): { works
  * project's by default) and look. Save and Skip both mark it done; the chat
  * starts behind it either way.
  */
-function NameYourBotCard({ bot, projectId, hostId }: { bot: ProjectBotIdentity; projectId: string; hostId?: string }) {
+function NameYourBotCard({ bot, projectId, hostId }: { bot: OrchestratorIdentityView; projectId: string; hostId?: string }) {
 	const { t } = useTranslation();
-	const setBot = useSetProjectBot(projectId, hostId);
+	const setBot = useSetOrchestratorIdentity(projectId, hostId);
 	const [name, setName] = useState(bot.name);
 	const [look, setLook] = useState(bot.color);
 	const save = () => {
@@ -114,7 +114,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const { hosts } = useRemoteHosts();
 	const host = hostId ? hosts.find((item) => item.hostId === hostId) : undefined;
 	const offline = Boolean(hostId) && host?.status !== "connected";
-	const bot = workspace?.bot;
+	const bot = workspace?.identity;
 	const ensure = useEnsureChatOrchestrator(projectId, hostId, Boolean(bot) && !offline);
 	const homeId = ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
 	// Another window can restart or switch the orchestrator after ready; ask
@@ -133,7 +133,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [homeId, homeStillLive, refetchEnsure]);
 	const homeQuery = useWorkspaceSession(homeId, hostId, Boolean(homeId));
 	const home = homeQuery.data;
-	const setBot = useSetProjectBot(projectId, hostId);
+	const setBot = useSetOrchestratorIdentity(projectId, hostId);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
 	useLayoutEffect(() => {

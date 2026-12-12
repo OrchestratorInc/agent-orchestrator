@@ -25,5 +25,6 @@ type Store interface {
 	RemoveAddedWorkspaceRepo(ctx context.Context, projectID, name string) (bool, error)
 	UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name string, setup domain.WorkspaceRepoSetup) (bool, error)
 	ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error)
-	SetProjectBot(ctx context.Context, id string, bot domain.ProjectBot) (bool, error)
+	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity) (bool, error)
+	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
 }

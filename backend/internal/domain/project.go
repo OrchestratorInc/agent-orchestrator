@@ -40,6 +40,12 @@ type ProjectRecord struct {
 	// RootManaged is set when Path is a git root Orchestrator owns, so it may
 	// commit to the root's .gitignore.
 	RootManaged bool
+	// OrchestratorID is the orchestrator's permanent id, a UUID set the first
+	// time the project is used in Orchestrator V2 and never changed.
+	OrchestratorID string
+	// IdentityRevision counts changes to the orchestrator's name, objective and
+	// repos, so an orchestrator can be told of them on its next turn.
+	IdentityRevision int64
 	// Config holds the typed per-project configuration AO resolves at spawn. An
 	// IsZero value means unset.
 	Config ProjectConfig

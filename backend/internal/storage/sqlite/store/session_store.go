@@ -1394,6 +1394,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
 		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
+		IdentityRevisionTold:      row.IdentityRevisionTold,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,

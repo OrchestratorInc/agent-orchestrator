@@ -8854,57 +8854,6 @@ paths:
       summary: Atomically replace a project's display name and config
       tags:
       - projects
-  /api/v1/projects/{id}/bot:
-    patch:
-      operationId: setProjectBot
-      parameters:
-      - description: Project identifier (registry key).
-        in: path
-        name: id
-        required: true
-        schema:
-          description: Project identifier (registry key).
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetProjectBotInput'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: 'Edit a project''s bot: name, color, objective and set-up state'
-      tags:
-      - projects
   /api/v1/projects/{id}/config:
     put:
       operationId: setProjectConfig
@@ -8948,6 +8897,57 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Replace a project's per-project config
+      tags:
+      - projects
+  /api/v1/projects/{id}/identity:
+    patch:
+      operationId: setOrchestratorIdentity
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetOrchestratorIdentityInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: 'Edit a project''s bot: name, color, objective and set-up state'
       tags:
       - projects
   /api/v1/projects/{id}/instructions:
@@ -32873,6 +32873,37 @@ components:
             (Terminal N).
           type: string
       type: object
+    OrchestratorIdentity:
+      properties:
+        color:
+          type: string
+        name:
+          type: string
+        objective:
+          type: string
+        setUp:
+          type: boolean
+      type: object
+    OrchestratorIdentityView:
+      properties:
+        color:
+          type: string
+        name:
+          type: string
+        nameSet:
+          type: boolean
+        objective:
+          type: string
+        orchestratorId:
+          type: string
+        setUp:
+          type: boolean
+      required:
+      - name
+      - color
+      - setUp
+      - nameSet
+      type: object
     OrchestratorResponse:
       properties:
         id:
@@ -33212,8 +33243,6 @@ components:
       properties:
         agent:
           type: string
-        bot:
-          $ref: '#/components/schemas/ProjectBotIdentity'
         canonicalOwnerAvatarUrl:
           type: string
         canonicalRepo:
@@ -33229,6 +33258,8 @@ components:
           type: boolean
         id:
           type: string
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentityView'
         kind:
           enum:
           - single_repo
@@ -33255,35 +33286,6 @@ components:
       - repo
       - defaultBranch
       - folderMissing
-      type: object
-    ProjectBot:
-      properties:
-        color:
-          type: string
-        name:
-          type: string
-        objective:
-          type: string
-        setUp:
-          type: boolean
-      type: object
-    ProjectBotIdentity:
-      properties:
-        color:
-          type: string
-        name:
-          type: string
-        nameSet:
-          type: boolean
-        objective:
-          type: string
-        setUp:
-          type: boolean
-      required:
-      - name
-      - color
-      - setUp
-      - nameSet
       type: object
     ProjectClonePreparationCleanupInput:
       properties:
@@ -33319,8 +33321,6 @@ components:
           - boolean
         autoReview:
           type: boolean
-        bot:
-          $ref: '#/components/schemas/ProjectBot'
         browserTemporary:
           type: boolean
         canonicalRepoURL:
@@ -33333,6 +33333,8 @@ components:
           additionalProperties:
             type: string
           type: object
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentity'
         orchestrator:
           $ref: '#/components/schemas/RoleOverride'
         orchestratorRules:
@@ -33408,12 +33410,12 @@ components:
           items:
             $ref: '#/components/schemas/AutoSpawnPause'
           type: array
-        bot:
-          $ref: '#/components/schemas/ProjectBotIdentity'
         folderMissing:
           type: boolean
         id:
           type: string
+        identity:
+          $ref: '#/components/schemas/OrchestratorIdentityView'
         kind:
           enum:
           - single_repo
@@ -36404,7 +36406,7 @@ components:
       required:
       - title
       type: object
-    SetProjectBotInput:
+    SetOrchestratorIdentityInput:
       properties:
         color:
           type:

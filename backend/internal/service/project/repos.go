@@ -249,8 +249,10 @@ func (m *Service) createOwnedProject(ctx context.Context, in AddInput, id domain
 	}
 	if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
 		_ = os.RemoveAll(root)
-		return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register project")
+		return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register project")
 	}
+	// Only V2 makes a project without a folder: its orchestrator's first use.
+	m.ensureOrchestratorID(ctx, row.ID)
 	m.writeRootReposFile(row, repos)
 	return m.projectWithRepos(ctx, row)
 }
@@ -457,7 +459,7 @@ func (m *Service) addRepos(ctx context.Context, row domain.ProjectRecord, existi
 		}); err != nil {
 			m.logger.Warn("project: move onto owned root", "projectID", row.ID, "error", err)
 			_ = os.RemoveAll(root)
-			return row, apierr.Internal("PROJECT_REPO_ADD_FAILED", "Failed to move the project onto its own root")
+			return row, configWriteError(err, "PROJECT_REPO_ADD_FAILED", "Failed to move the project onto its own root")
 		}
 		if fresh, err := m.activeProject(ctx, domain.ProjectID(row.ID)); err == nil {
 			row = fresh

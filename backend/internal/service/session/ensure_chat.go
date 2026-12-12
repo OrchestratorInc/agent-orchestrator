@@ -61,6 +61,23 @@ var busyReasonCodes = map[string]bool{
 	"NATIVE_SESSION_UNVERIFIED":     true,
 }
 
+// orchestratorIDEnsurer gives a project its permanent orchestrator id.
+type orchestratorIDEnsurer interface {
+	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
+}
+
+// ensureOrchestratorID gives the project its permanent orchestrator id: opening
+// its orchestrator in V2 is a use in V2. A failure is retried on the next open.
+func (s *Service) ensureOrchestratorID(ctx context.Context, projectID string) {
+	ensurer, ok := s.store.(orchestratorIDEnsurer)
+	if !ok {
+		return
+	}
+	if _, err := ensurer.EnsureProjectOrchestratorID(ctx, projectID); err != nil && s.logger != nil {
+		s.logger.Warn("ensure-chat: set the orchestrator id", "project", projectID, "err", err)
+	}
+}
+
 // EnsureChatOrchestrator makes sure a project has one orchestrator and that it
 // runs in Chat, starting or switching it as needed. It never interrupts a
 // turn and never falls back to a terminal. The whole decision holds the
@@ -71,6 +88,7 @@ func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.P
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
+	s.ensureOrchestratorID(ctx, project.ID)
 	_, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, s.setupBudget(ctx, project)+sessionmanager.ReplacementCleanupBudget(project))
 	defer cancelBudget()
 	unlock := s.lockOrchestratorProject(projectID)

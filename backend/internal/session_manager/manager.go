@@ -7715,7 +7715,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
-		if bot := project.Config.Bot; bot != nil && strings.TrimSpace(bot.Objective) != "" {
+		if bot := project.Config.Identity; bot != nil && strings.TrimSpace(bot.Objective) != "" {
 			cfg.Objective = bot.Objective
 			cfg.ObjectiveFile = m.writeObjectiveFile(project)
 		}

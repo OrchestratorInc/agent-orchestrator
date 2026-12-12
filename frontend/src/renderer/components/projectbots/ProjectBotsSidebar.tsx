@@ -12,7 +12,7 @@ import { Pressable } from "../ui/pressable";
 
 /** A project V2 shows as a bot: a local or self-hosted one whose daemon knows bots. Cloud projects stay projects. */
 export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
-	return Boolean(workspace.bot) && !isScratchpadWorkspace(workspace) && workspace.kind !== "cloud";
+	return Boolean(workspace.identity) && !isScratchpadWorkspace(workspace) && workspace.kind !== "cloud";
 }
 
 export type ProjectBotEntry = {
@@ -38,18 +38,18 @@ export function useProjectBots(): { bots: ProjectBotEntry[]; outdatedHosts: stri
 		const labels = new Map(hosts.map((host) => [host.hostId, host.label]));
 		const bots: ProjectBotEntry[] = [];
 		for (const workspace of local.data ?? []) {
-			if (!isProjectBotWorkspace(workspace) || !workspace.bot) continue;
-			bots.push({ key: workspace.id, projectId: workspace.id, name: workspace.bot.name, color: workspace.bot.color });
+			if (!isProjectBotWorkspace(workspace) || !workspace.identity) continue;
+			bots.push({ key: workspace.id, projectId: workspace.id, name: workspace.identity.name, color: workspace.identity.color });
 		}
 		const outdated = new Set<string>();
 		for (const workspace of remote.data ?? []) {
 			const hostId = workspace.hostId;
 			if (!hostId || isScratchpadWorkspace(workspace)) continue;
-			if (!workspace.bot) {
+			if (!workspace.identity) {
 				outdated.add(labels.get(hostId) ?? hostId);
 				continue;
 			}
-			bots.push({ key: `${hostId}:${workspace.id}`, projectId: workspace.id, hostId, hostLabel: labels.get(hostId) ?? hostId, name: workspace.bot.name, color: workspace.bot.color });
+			bots.push({ key: `${hostId}:${workspace.id}`, projectId: workspace.id, hostId, hostLabel: labels.get(hostId) ?? hostId, name: workspace.identity.name, color: workspace.identity.color });
 		}
 		return { bots, outdatedHosts: [...outdated] };
 	}, [hosts, local.data, remote.data]);

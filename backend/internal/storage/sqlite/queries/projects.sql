@@ -28,24 +28,24 @@ ON CONFLICT (id) DO UPDATE SET
         ELSE excluded.root_managed END;
 
 -- name: GetProject :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE id = ?;
 
 -- name: ListProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE archived_at IS NULL ORDER BY id;
 
 -- Archived projects keep their session prefix: their old branches and
 -- worktrees were named after it, so a new project must not reuse it.
 -- name: ListArchivedProjects :many
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE archived_at IS NOT NULL ORDER BY id;
 
 -- name: CountProjectsIncludingArchived :one
 SELECT COUNT(*) FROM projects;
 
 -- name: FindProjectByPath :one
-SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind, root_managed, orchestrator_id, identity_revision
 FROM projects WHERE path = ? AND archived_at IS NULL;
 
 -- name: UpdateProjectSettings :execrows
@@ -67,3 +67,10 @@ WHERE id = sqlc.arg(id) AND archived_at IS NULL;
 
 -- name: SetProjectConfig :execrows
 UPDATE projects SET config = ? WHERE id = ? AND archived_at IS NULL;
+
+-- name: SetProjectOrchestratorIDIfUnset :execrows
+UPDATE projects SET orchestrator_id = sqlc.arg(orchestrator_id)
+WHERE id = sqlc.arg(id) AND orchestrator_id = '';
+
+-- name: BumpProjectIdentityRevision :execrows
+UPDATE projects SET identity_revision = identity_revision + 1 WHERE id = ?;

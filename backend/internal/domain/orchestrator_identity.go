@@ -10,49 +10,53 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// MaxProjectBotNameLength bounds a bot's name.
-const MaxProjectBotNameLength = 64
+// Limits an orchestrator's identity shares with Cloud.
+const (
+	MaxOrchestratorNameLength      = 64
+	MaxOrchestratorObjectiveBytes  = 16 << 10
+	MaxOrchestratorColorLength     = 32
+	DefaultOrchestratorColor       = "blue"
+	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
+)
 
-// MaxProjectBotObjectiveLength bounds a bot's objective.
-const MaxProjectBotObjectiveLength = 4000
+// ErrProjectConfigUnreadable refuses a config write over a stored config that
+// cannot be parsed, so the stored one is left as it is.
+var ErrProjectConfigUnreadable = errors.New("stored project config cannot be read")
 
-// DefaultProjectBotColor is the color a bot shows before the user picks one.
-const DefaultProjectBotColor = "blue"
+var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
 
-var projectBotColorPattern = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,31}$`)
-
-// ProjectBot is how Orchestrator V2 shows a project: a bot with its own name,
-// color and objective. V1 ignores it. Only the bot endpoint writes it.
-type ProjectBot struct {
+// OrchestratorIdentity is who a project's orchestrator is in Orchestrator V2:
+// its name, look and objective. V1 ignores it. Only the identity endpoint
+// writes it.
+type OrchestratorIdentity struct {
 	// Name is unique per host, ignoring case. Empty shows the project's name.
 	Name string `json:"name,omitempty"`
-	// Color is a palette token such as "blue".
+	// Color is a look token, "colour" or "colour.character".
 	Color string `json:"color,omitempty"`
-	// Objective is what the bot works toward; it goes into the orchestrator's
-	// system prompt alongside the orchestrator rules.
+	// Objective is what the orchestrator works toward.
 	Objective string `json:"objective,omitempty"`
-	// SetUp records that the user saved or skipped the "Name your bot" card.
+	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
 }
 
-// Validate checks the bot's own fields.
-func (b ProjectBot) Validate() error {
-	if name := strings.TrimSpace(b.Name); name != b.Name {
-		return errors.Errorf("bot name must not start or end with spaces")
+// Validate checks the identity against the limits shared with Cloud.
+func (i OrchestratorIdentity) Validate() error {
+	if strings.TrimSpace(i.Name) != i.Name {
+		return errors.Errorf("orchestrator name must not start or end with spaces")
 	}
-	if utf8.RuneCountInString(b.Name) > MaxProjectBotNameLength {
-		return errors.Errorf("bot name must be %d characters or fewer", MaxProjectBotNameLength)
+	if utf8.RuneCountInString(i.Name) > MaxOrchestratorNameLength {
+		return errors.Errorf("orchestrator name must be %d characters or fewer", MaxOrchestratorNameLength)
 	}
-	for _, r := range b.Name {
+	for _, r := range i.Name {
 		if unicode.IsControl(r) || r == '@' {
-			return errors.Errorf("bot name must not contain control characters or '@'")
+			return errors.Errorf("orchestrator name must not contain control characters or '@'")
 		}
 	}
-	if b.Color != "" && !projectBotColorPattern.MatchString(b.Color) {
-		return errors.Errorf("bot color %q is not a palette name", b.Color)
+	if i.Color != "" && (len(i.Color) > MaxOrchestratorColorLength || !orchestratorColorPattern.MatchString(i.Color)) {
+		return errors.Errorf("orchestrator color %q must be \"colour\" or \"colour.character\", %d characters or fewer", i.Color, MaxOrchestratorColorLength)
 	}
-	if utf8.RuneCountInString(b.Objective) > MaxProjectBotObjectiveLength {
-		return errors.Errorf("bot objective must be %d characters or fewer", MaxProjectBotObjectiveLength)
+	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
+		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
 	return nil
 }

@@ -273,3 +273,30 @@ func TestEnsureChatStartsTheReplacementWhenTheSaveFails(t *testing.T) {
 		t.Fatalf("replacement harness = %q, want codex", fc.spawnedCfg.Harness)
 	}
 }
+
+type orchestratorIDStore struct {
+	*fakeStore
+	ensured []string
+}
+
+func (s *orchestratorIDStore) EnsureProjectOrchestratorID(_ context.Context, id string) (string, error) {
+	s.ensured = append(s.ensured, id)
+	return "6f1c2a7e-0d7b-4c51-9b7e-2f1f3c4d5e6f", nil
+}
+
+// Opening a project's orchestrator in V2 is its first use there, so it gets
+// its permanent id.
+func TestEnsureChatGivesTheOrchestratorItsID(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &orchestratorIDStore{fakeStore: st}
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}, store: st}
+	svc := &Service{manager: fc, store: store}
+	if got, err := svc.EnsureChatOrchestrator(context.Background(), "mer"); err != nil || got.State != EnsureChatReady {
+		t.Fatalf("EnsureChatOrchestrator = %+v, %v", got, err)
+	}
+	if len(store.ensured) != 1 || store.ensured[0] != "mer" {
+		t.Fatalf("ensured ids for %v, want mer", store.ensured)
+	}
+}

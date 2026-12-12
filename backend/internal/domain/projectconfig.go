@@ -55,7 +55,7 @@ type ProjectConfig struct {
 
 	// Bot is the project's identity in Orchestrator V2. Only the bot endpoint
 	// writes it; config and settings writes keep the stored value.
-	Bot *ProjectBot `json:"bot,omitempty"`
+	Identity *OrchestratorIdentity `json:"identity,omitempty"`
 
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
@@ -270,8 +270,8 @@ func (c ProjectConfig) Validate() error {
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
 	}
-	if c.Bot != nil {
-		if err := c.Bot.Validate(); err != nil {
+	if c.Identity != nil {
+		if err := c.Identity.Validate(); err != nil {
 			return err
 		}
 	}

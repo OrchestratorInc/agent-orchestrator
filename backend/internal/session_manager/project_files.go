@@ -205,8 +205,8 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 	}
 	path := domain.ProjectObjectivePath(m.dataDir, domain.ProjectID(project.ID))
 	objective := ""
-	if project.Config.Bot != nil {
-		objective = strings.TrimSpace(project.Config.Bot.Objective)
+	if project.Config.Identity != nil {
+		objective = strings.TrimSpace(project.Config.Identity.Objective)
 	}
 	if objective == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

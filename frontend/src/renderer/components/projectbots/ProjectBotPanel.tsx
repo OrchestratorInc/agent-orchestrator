@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Folder, Plus, X } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type ProjectBotIdentity, type ProjectRepo, useAddProjectRepo, useProjectRepos, useRemoveProjectRepo, useSetProjectBot } from "../../hooks/useProjectBot";
+import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, type OrchestratorIdentityView, type ProjectRepo, useAddProjectRepo, useProjectRepos, useRemoveProjectRepo, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import type { WorkspaceSummary } from "../../types/workspace";
@@ -138,7 +138,7 @@ export function ProjectRepoTray({ projectId, hostId, hostLabel }: { projectId: s
  */
 export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSessionId }: {
 	workspace: WorkspaceSummary;
-	bot: ProjectBotIdentity;
+	bot: OrchestratorIdentityView;
 	hostId?: string;
 	hostLabel?: string;
 	homeSessionId: string;
@@ -146,7 +146,7 @@ export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSession
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const projectId = workspace.id;
-	const setBot = useSetProjectBot(projectId, hostId);
+	const setBot = useSetOrchestratorIdentity(projectId, hostId);
 	const reposQuery = useProjectRepos(projectId, hostId);
 	const repos = reposQuery.data ?? [];
 	const remove = useRemoveProjectRepo(projectId, hostId);
@@ -185,7 +185,7 @@ export function ProjectBotPanel({ workspace, bot, hostId, hostLabel, homeSession
 					aria-label={t("projectBots.objective.title")}
 					placeholder={t("projectBots.objective.placeholder")}
 					value={objective.value}
-					maxLength={4000}
+					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
 					rows={4}
 					disabled={setBot.isPending}
 					onChange={(event) => objective.onChange(event.target.value)}
