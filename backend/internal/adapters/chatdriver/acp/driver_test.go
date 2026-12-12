@@ -7809,6 +7809,29 @@ func TestProviderPrefixedModelAliasesStayHermesOnly(t *testing.T) {
 	}
 }
 
+// Autohand's catalog names a model provider/model while `autohand --acp`
+// lists the provider's own ids; an id with its own slash still matches exactly.
+func TestAutohandProviderPrefixedModelResolvesToTheListedId(t *testing.T) {
+	choices := []ports.ChatConfigOptionChoice{{Value: "fantail"}, {Value: "auto"}, {Value: "anthropic/claude-sonnet-5"}}
+	for requested, want := range map[string]string{
+		"autohandai/fantail":        "fantail",
+		"fantail":                   "fantail",
+		"anthropic/claude-sonnet-5": "anthropic/claude-sonnet-5",
+	} {
+		if got, ok := resolveModelChoice(domain.HarnessAutohand, choices, requested); !ok || got != want {
+			t.Fatalf("resolveModelChoice(%q) = %q, %v; want %q", requested, got, ok, want)
+		}
+	}
+	for _, requested := range []string{"autohandai/missing", "missing"} {
+		if got, ok := resolveModelChoice(domain.HarnessAutohand, choices, requested); ok {
+			t.Fatalf("resolveModelChoice(%q) = %q, want no match", requested, got)
+		}
+	}
+	if got, ok := resolveModelChoice(domain.HarnessCline, choices, "autohandai/fantail"); ok {
+		t.Fatalf("Cline resolved a provider-prefixed id to %q; the alias is Autohand-only", got)
+	}
+}
+
 func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{"", domain.HarnessCline, domain.HarnessDeepSeek, domain.HarnessDevin} {
 		t.Run(string(harness), func(t *testing.T) {

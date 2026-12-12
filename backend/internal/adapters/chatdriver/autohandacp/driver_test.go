@@ -3,9 +3,6 @@ package autohandacp
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -13,103 +10,63 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// The adapter beside the resolved `autohand` wins over any `autohand-acp` on
-// PATH, so a second Autohand installation cannot be spliced into the session.
-func TestResolveAdapterBinaryPrefersTheAdapterBesideAutohand(t *testing.T) {
-	dir := t.TempDir()
-	autohand := filepath.Join(dir, binaryName("autohand"))
-	adapter := filepath.Join(dir, binaryName("autohand-acp"))
-	writeExecutable(t, autohand)
-	writeExecutable(t, adapter)
-	pathDir := t.TempDir()
-	writeExecutable(t, filepath.Join(pathDir, binaryName("autohand-acp")))
-	t.Setenv("PATH", pathDir)
-
-	got, err := resolveAdapterBinary(context.Background(), fixedPlugin(autohand))
+// Chat runs the CLI's own ACP server, not the archived autohand-acp adapter.
+func TestConfigureLaunchesTheBuiltInACPServer(t *testing.T) {
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{SystemPrompt: "standing"})
 	if err != nil {
-		t.Fatalf("resolveAdapterBinary: %v", err)
+		t.Fatalf("configure: %v", err)
 	}
-	if got != adapter {
-		t.Fatalf("resolved = %q, want the sibling %q", got, adapter)
+	if len(args) != 1 || args[0] != "--acp" {
+		t.Fatalf("args = %q, want [--acp]", args)
 	}
-}
-
-func TestResolveAdapterBinaryFallsBackToPATH(t *testing.T) {
-	dir := t.TempDir()
-	autohand := filepath.Join(dir, binaryName("autohand"))
-	writeExecutable(t, autohand)
-	pathDir := t.TempDir()
-	adapter := filepath.Join(pathDir, binaryName("autohand-acp"))
-	writeExecutable(t, adapter)
-	t.Setenv("PATH", pathDir)
-
-	got, err := resolveAdapterBinary(context.Background(), fixedPlugin(autohand))
-	if err != nil {
-		t.Fatalf("resolveAdapterBinary: %v", err)
-	}
-	if got != adapter {
-		t.Fatalf("resolved = %q, want %q", got, adapter)
-	}
-}
-
-// An installed adapter is found even when the plugin cannot resolve `autohand`.
-func TestResolveAdapterBinaryDoesNotNeedTheCLI(t *testing.T) {
-	pathDir := t.TempDir()
-	adapter := filepath.Join(pathDir, binaryName("autohand-acp"))
-	writeExecutable(t, adapter)
-	t.Setenv("PATH", pathDir)
-
-	got, err := resolveAdapterBinary(context.Background(), missingPlugin{})
-	if err != nil {
-		t.Fatalf("resolveAdapterBinary: %v", err)
-	}
-	if got != adapter {
-		t.Fatalf("resolved = %q, want %q", got, adapter)
+	if len(env) != 0 {
+		t.Fatalf("env = %v, want none", env)
 	}
 }
 
 // Background tasks ask for a text-only launch. Autohand has no verified way
 // to switch its tools off, so the launch is refused instead of run with tools.
 func TestConfigureRefusesTextOnlyLaunches(t *testing.T) {
-	configure := nativeacp.RefuseDisabledTools("Autohand ACP", configure)
-	if _, _, err := configure(context.Background(), acpdriver.LaunchConfig{DisableTools: true}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
+	guarded := nativeacp.RefuseDisabledTools("Autohand ACP", configure)
+	if _, _, err := guarded(context.Background(), acpdriver.LaunchConfig{DisableTools: true}); !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
 		t.Fatalf("configure(DisableTools) error = %v, want ErrChatCapabilityUnavailable", err)
 	}
-	_, env, err := configure(context.Background(), acpdriver.LaunchConfig{})
-	if err != nil {
-		t.Fatalf("configure: %v", err)
+}
+
+// Every mode short of bypass keeps Autohand in Ask, so gated actions reach
+// AO's permission policy; bypass selects YOLO.
+func TestSessionModeMapsAOApprovalsOntoAutohandModes(t *testing.T) {
+	for permission, want := range map[ports.PermissionMode]string{
+		ports.PermissionModeDefault:           modeAsk,
+		ports.PermissionModeAcceptEdits:       modeAsk,
+		ports.PermissionModeAuto:              modeAsk,
+		ports.PermissionModeBypassPermissions: modeYOLO,
+	} {
+		if got := sessionMode(permission); got != want {
+			t.Fatalf("sessionMode(%q) = %q, want %q", permission, got, want)
+		}
 	}
-	if env[permissionModeEnvVar] != "external" {
-		t.Fatalf("%s = %q, want external", permissionModeEnvVar, env[permissionModeEnvVar])
+}
+
+// A model the session does not list must not stop it from starting.
+func TestSessionOptionsMarkTheModelOptional(t *testing.T) {
+	got := sessionOptions(ports.ChatTurnSettings{Model: " autohandai/fantail "})
+	if len(got) != 1 || got[0].ID != "model" || got[0].Value != "autohandai/fantail" || !got[0].Optional {
+		t.Fatalf("sessionOptions = %+v, want one optional model option", got)
+	}
+	if got := sessionOptions(ports.ChatTurnSettings{}); got != nil {
+		t.Fatalf("sessionOptions(no model) = %+v, want nil", got)
 	}
 }
 
-type missingPlugin struct{}
-
-func (missingPlugin) ResolveBinary(context.Context) (string, error) {
-	return "", errors.New("autohand: binary not found")
-}
-func (missingPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusUnknown, nil
-}
-
-type fixedPlugin string
-
-func (p fixedPlugin) ResolveBinary(context.Context) (string, error) { return string(p), nil }
-func (fixedPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusUnknown, nil
-}
-
-func binaryName(base string) string {
-	if runtime.GOOS == "windows" {
-		return base + ".exe"
+// Autohand's ACP server ignores system-prompt flags, so AO's standing
+// instructions lead the first prompt.
+func TestSessionPreambleCarriesStandingInstructions(t *testing.T) {
+	if got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "  "}); got != nil {
+		t.Fatalf("sessionPreamble(blank) = %+v, want nil", got)
 	}
-	return base
-}
-
-func writeExecutable(t *testing.T, path string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write %s: %v", path, err)
+	got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "Report with ao."})
+	if len(got) != 1 || got[0].Text == nil || got[0].Text.Text == "" {
+		t.Fatalf("sessionPreamble = %+v, want one text block", got)
 	}
 }
