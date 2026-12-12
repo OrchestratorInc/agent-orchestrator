@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,12 @@ type fakeReviewService struct {
 }
 
 func (*fakeReviewService) RecoverChatReviewers(context.Context) error { return nil }
+
+func (*fakeReviewService) ResumeChatReviewer(context.Context, string) error { return nil }
+
+func (*fakeReviewService) StopIdleChatReviewers(context.Context, domain.SessionID, time.Duration) error {
+	return nil
+}
 
 func (*fakeReviewService) ReviewerObserver() ports.ReviewerObserver { return nil }
 

@@ -350,3 +350,10 @@ type ReviewerHandle struct {
 	Harness   ReviewerHarness
 	HandleID  string
 }
+
+// ReviewerChatHandlePrefix starts the handle of a reviewer that runs as a Chat
+// instead of a terminal pane.
+const ReviewerChatHandlePrefix = "review-chat:"
+
+// ReviewerChatHostID names the provider host of a reviewer's Chat.
+func ReviewerChatHostID(reviewID string) SessionID { return SessionID("review-" + reviewID) }

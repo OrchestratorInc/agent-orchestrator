@@ -176,6 +176,16 @@ func (s *Store) ListRecoverableChatReviews(ctx context.Context) ([]domain.Review
 	return out, nil
 }
 
+// ReviewChatBusy reports whether a reviewer chat has a review pass or a Chat
+// turn in progress.
+func (s *Store) ReviewChatBusy(ctx context.Context, id string) (bool, error) {
+	busy, err := s.qr.ReviewChatBusy(ctx, id)
+	if err != nil {
+		return false, errors.Errorf("check reviewer chat %s for work in progress: %w", id, err)
+	}
+	return busy, nil
+}
+
 // ClearReviewerHandle removes all persisted terminal handles for a worker
 // after a hard reviewer pane teardown.
 func (s *Store) ClearReviewerHandle(ctx context.Context, id domain.SessionID) error {

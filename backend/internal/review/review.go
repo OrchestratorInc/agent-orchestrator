@@ -83,6 +83,9 @@ type Store interface {
 	ListActiveReviewRunsBySession(ctx stdctx.Context, id domain.SessionID) ([]domain.ReviewRun, error)
 	ListActiveReviewRuns(ctx stdctx.Context) ([]domain.ReviewRun, error)
 	ListRecoverableChatReviews(ctx stdctx.Context) ([]domain.Review, error)
+	// ReviewChatBusy reports whether a reviewer chat has a review pass or a
+	// Chat turn in progress.
+	ReviewChatBusy(ctx stdctx.Context, reviewID string) (bool, error)
 	RecordReviewChatControllerError(ctx stdctx.Context, id, message string, now time.Time) (bool, error)
 }
 
@@ -1250,9 +1253,10 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config)
 }
 
-// RecoverChatReviewers restores each durable chat reviewer by its persisted
-// review row. It must not re-resolve the worker's current reviewer preference:
-// that preference may have changed since this particular reviewer started.
+// RecoverChatReviewers restores each chat reviewer with work in progress by its
+// persisted review row; an idle one resumes when it is next used. It must not
+// re-resolve the worker's current reviewer preference: that preference may have
+// changed since this particular reviewer started.
 func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	reviews, err := e.store.ListRecoverableChatReviews(ctx)
 	if err != nil {
@@ -1260,7 +1264,22 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	}
 	var recoveryErrors []error
 	for _, review := range reviews {
-		if _, restoreErr := e.restoreRecoverableChatReviewer(ctx, review); restoreErr != nil {
+		busy, err := e.store.ReviewChatBusy(ctx, review.ID)
+		if err != nil {
+			recoveryErrors = append(recoveryErrors, err)
+			continue
+		}
+		if !busy {
+			stopper, ok := e.launcher.(idleChatStopper)
+			if !ok || (review.ControllerGeneration == "" && review.ReviewerHandleID == "") {
+				continue
+			}
+			if err := e.stopIdleChatReviewer(ctx, stopper, review, 0); err != nil {
+				recoveryErrors = append(recoveryErrors, errors.Errorf("stop idle reviewer %s: %w", review.ID, err))
+			}
+			continue
+		}
+		if restoreErr := e.restoreRecoverableChatReviewer(ctx, review); restoreErr != nil {
 			if _, recordErr := e.store.RecordReviewChatControllerError(ctx, review.ID, restoreErr.Error(), e.clock()); recordErr != nil {
 				recoveryErrors = append(recoveryErrors, errors.Errorf("record reviewer %s recovery error: %w", review.ID, recordErr))
 			}
@@ -1270,56 +1289,117 @@ func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	return errors.Join(recoveryErrors...)
 }
 
-func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domain.Review) (RestoreReviewerResult, error) {
+// ResumeChatReviewer restarts a stopped chat reviewer on its saved conversation.
+func (e *Engine) ResumeChatReviewer(ctx stdctx.Context, review domain.Review) error {
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	return e.restoreRecoverableChatReviewer(ctx, review)
+}
+
+// idleChatStopper is implemented by launchers that can stop a chat reviewer
+// only when nothing is in progress in it.
+type idleChatStopper interface {
+	StopIdleChat(ctx stdctx.Context, reviewID string, minIdle time.Duration) (bool, error)
+}
+
+// StopIdleChatReviewers stops chat reviewers that have no work in progress and
+// have been quiet for minIdle. An empty workerID covers every worker.
+func (e *Engine) StopIdleChatReviewers(ctx stdctx.Context, workerID domain.SessionID, minIdle time.Duration) error {
+	stopper, ok := e.launcher.(idleChatStopper)
+	if !ok {
+		return nil
+	}
+	if err := e.waitForChatRecovery(ctx); err != nil {
+		return err
+	}
+	reviews, err := e.store.ListRecoverableChatReviews(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, review := range reviews {
+		if review.ControllerGeneration == "" || (workerID != "" && review.SessionID != workerID) {
+			continue
+		}
+		if err := e.stopIdleChatReviewer(ctx, stopper, review, minIdle); err != nil {
+			errs = append(errs, errors.Errorf("stop idle reviewer %s: %w", review.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) stopIdleChatReviewer(ctx stdctx.Context, stopper idleChatStopper, review domain.Review, minIdle time.Duration) error {
+	// A trigger or restore holding the lock is about to use the reviewer.
+	unlock, ok := e.tryLockWorker(review.SessionID)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	busy, err := e.store.ReviewChatBusy(ctx, review.ID)
+	if err != nil || busy {
+		return err
+	}
+	stopped, err := stopper.StopIdleChat(ctx, review.ID, minIdle)
+	if err != nil || !stopped {
+		return err
+	}
+	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+		return err
+	}
+	return e.store.ClearReviewerHandleByHarness(ctx, review.SessionID, review.Harness)
+}
+
+func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domain.Review) error {
 	unlock := e.lockWorker(review.SessionID)
 	defer unlock()
 	current, exists, err := e.store.GetReviewBySessionAndHarness(ctx, review.SessionID, review.Harness)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	if !exists || current.ID != review.ID || current.IsArchived {
-		return RestoreReviewerResult{}, nil
+		return nil
 	}
 	review = current
 	worker, ok, err := e.sessions.GetSession(ctx, review.SessionID)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	if !ok {
-		return RestoreReviewerResult{}, errors.Errorf("%w: worker session %q", ErrNotFound, review.SessionID)
+		return errors.Errorf("%w: worker session %q", ErrNotFound, review.SessionID)
 	}
 	if worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
-		return RestoreReviewerResult{}, nil
+		return nil
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, review.SessionID)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	return e.restorePersistedChatReviewerLocked(ctx, worker, review, reviewRunsForReview(runs, review.ID))
 }
 
-func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker domain.SessionRecord, review domain.Review, previousRuns []domain.ReviewRun) (RestoreReviewerResult, error) {
+func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker domain.SessionRecord, review domain.Review, previousRuns []domain.ReviewRun) error {
 	if review.ReviewerHandleID != "" {
 		alive, err := e.launcher.Alive(ctx, review.ReviewerHandleID, review.ReviewerLaunchID)
 		if err != nil {
-			return RestoreReviewerResult{}, err
+			return err
 		}
 		if alive {
-			return RestoreReviewerResult{ReviewerHandleID: review.ReviewerHandleID}, nil
+			return nil
 		}
 	}
 	if review.InterfaceMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(review.Harness) != domain.ReviewerInterfaceChat {
 		if err := e.stopReviewChatWork(ctx, review); err != nil {
-			return RestoreReviewerResult{}, err
+			return err
 		}
 		if err := e.endReviewerRuns(ctx, worker.ID, &review.Harness, endAsFailed(domain.ReviewFailureProcessExited)); err != nil {
-			return RestoreReviewerResult{}, err
+			return err
 		}
 		if err := e.setReviewerInterfaceMode(ctx, review.ID, domain.ReviewerInterfaceTUI, e.clock()); err != nil {
-			return RestoreReviewerResult{}, err
+			return err
 		}
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, review.ID, ""); err != nil {
-			return RestoreReviewerResult{}, err
+			return err
 		}
 		review.InterfaceMode = domain.ReviewerInterfaceTUI
 		review.AgentSessionID = ""
@@ -1328,16 +1408,16 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	launchID := e.newID()
 	projectEnv, err := e.projectEnv(ctx, worker.ProjectID)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	releaseHarness, err := e.beginHarnessUse(review.Harness)
 	if err != nil {
-		return RestoreReviewerResult{}, err
+		return err
 	}
 	defer releaseHarness()
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
-		return RestoreReviewerResult{}, errors.Errorf("restore reviewer: %w", err)
+		return errors.Errorf("restore reviewer: %w", err)
 	}
 	agentSessionID := review.AgentSessionID
 	if launch.AgentSessionID != "" {
@@ -1345,9 +1425,9 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	}
 	if _, err := e.upsertReview(ctx, worker, review.Harness, launch.HandleID, agentSessionID, launch.LaunchID, "", e.clock()); err != nil {
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
-		return RestoreReviewerResult{}, err
+		return err
 	}
-	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
+	return nil
 }
 
 func (e *Engine) restoreReviewerLocked(

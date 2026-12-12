@@ -65,6 +65,27 @@ UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND in
 SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
 
+-- name: ReviewChatBusy :one
+-- Whether a reviewer Chat has a review pass or a Chat turn in progress.
+SELECT EXISTS (
+    SELECT 1 FROM review
+    WHERE review.id = ? AND (
+        EXISTS (
+            SELECT 1 FROM review_run
+            WHERE review_run.session_id = review.session_id
+              AND (review_run.review_id = review.id OR review_run.harness = review.harness)
+              AND review_run.status IN ('queued', 'launching', 'running', 'cancelling')
+        ) OR EXISTS (
+            SELECT 1 FROM conversations
+            JOIN conversation_turns ON conversation_turns.conversation_id = conversations.id
+            WHERE conversations.current_review_id = review.id
+              AND conversation_turns.state IN ('queued', 'running')
+              AND conversation_turns.promoted_to_turn_id IS NULL
+              AND conversation_turns.rolled_back_at IS NULL
+        )
+    )
+);
+
 -- name: ClearReviewerHandle :exec
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?;
 

@@ -1306,6 +1306,35 @@ func (q *Queries) RestoreReviewLaunchState(ctx context.Context, arg RestoreRevie
 	return result.RowsAffected()
 }
 
+const reviewChatBusy = `-- name: ReviewChatBusy :one
+SELECT EXISTS (
+    SELECT 1 FROM review
+    WHERE review.id = ? AND (
+        EXISTS (
+            SELECT 1 FROM review_run
+            WHERE review_run.session_id = review.session_id
+              AND (review_run.review_id = review.id OR review_run.harness = review.harness)
+              AND review_run.status IN ('queued', 'launching', 'running', 'cancelling')
+        ) OR EXISTS (
+            SELECT 1 FROM conversations
+            JOIN conversation_turns ON conversation_turns.conversation_id = conversations.id
+            WHERE conversations.current_review_id = review.id
+              AND conversation_turns.state IN ('queued', 'running')
+              AND conversation_turns.promoted_to_turn_id IS NULL
+              AND conversation_turns.rolled_back_at IS NULL
+        )
+    )
+)
+`
+
+// Whether a reviewer Chat has a review pass or a Chat turn in progress.
+func (q *Queries) ReviewChatBusy(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, reviewChatBusy, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const selectReviewNoticeChatDelivery = `-- name: SelectReviewNoticeChatDelivery :one
 SELECT conversation_turns.state, conversation_turns.error_message,
     CAST((conversation_turns.started_at IS NOT NULL OR conversation_turns.provider_turn_id != '') AS BOOLEAN) AS started
