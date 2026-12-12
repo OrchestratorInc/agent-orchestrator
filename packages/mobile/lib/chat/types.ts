@@ -67,6 +67,8 @@ export type ConversationTurn = {
 	retryOfTurnId?: string;
 	/** A retry of this turn has been asked for, even if it has no turn yet. */
 	hasRetryAttempt?: boolean;
+	/** A queued message being steered into the running turn, until the agent answers. */
+	steering?: boolean;
 	/** The turn answers a person's prompt, not an automation's. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;

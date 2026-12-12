@@ -5,6 +5,9 @@ import type { ConversationSnapshot } from "../chat/types";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import type { CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
+import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
+import { CloudError } from "./errors";
+import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
@@ -68,8 +71,8 @@ function cloud(newest = 450) {
 
 let renderer: ReactTestRenderer | undefined;
 let chat: CloudConversation;
-function Probe({ client }: { client: CloudClient }) {
-	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+function Probe({ client, active = true }: { client: CloudClient; active?: boolean }) {
+	chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active });
 	return null;
 }
 const settle = () => act(async () => { for (let tick = 0; tick < 6; tick++) await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -726,5 +729,203 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(false);
 		await act(async () => { await chat.chooseSettings({ model: "sonnet", plan: true }); });
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", mode: "read-only" });
+	});
+});
+
+describe("queued messages", () => {
+	const at = (sequence: number, type: string, payload: Record<string, unknown>): CloudClientEvent =>
+		({ sessionId: "s1", sequence, type, payload, createdAt: new Date(Date.UTC(2026, 10, 9, 10, 0, sequence)).toISOString() });
+	function queuedCloud(answer: (log: CloudClientEvent[], requested: CloudClientEvent) => CloudClientEvent[]) {
+		const log: CloudClientEvent[] = [
+			at(1, "chat.user_message", { turnId: "run", text: "Long job" }),
+			at(2, "chat.turn_started", { turnId: "run" }),
+			at(3, "chat.turn_capabilities", { turnId: "run", steering: true }),
+			at(4, "chat.user_message", { turnId: "later", text: "Use staging" }),
+		];
+		const next = () => (log.at(-1)?.sequence ?? 0) + 1;
+		return {
+			log,
+			client: {
+				baseUrl: "https://cloud",
+				listChatEvents: vi.fn(async (_org: string, _session: string, query: Query) =>
+					page(log.filter((item) => query.after === undefined || item.sequence > query.after), { hasOlder: false, nextBefore: 1 })),
+				getSession: vi.fn(async () => ({ session: SESSION })),
+				touchPresence: vi.fn(async () => undefined),
+				listAgentModels: vi.fn(async () => ({ models: [] })),
+				steerQueuedMessage: vi.fn(async (_org: string, _session: string, turnId: string) => {
+					const requested = at(next(), "chat.turn_steer_requested", { turnId: "run", queuedTurnId: turnId, text: "Use staging" });
+					log.push(requested, ...answer(log, requested));
+					return { event: requested };
+				}),
+				deleteQueuedMessage: vi.fn(async () => ({ ok: true, pending: true })),
+			} as unknown as CloudClient,
+		};
+	}
+	const queuedIds = () => chat.snapshot!.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id);
+
+	it("steers a queued message once the agent takes it, which leaves the queue for the steer", async () => {
+		const { client } = queuedCloud((log, requested) => [
+			at(requested.sequence + 1, "chat.turn_steered", { ...(requested.payload as Record<string, unknown>) }),
+			at(requested.sequence + 2, "chat.turn_interrupted", { turnId: "later", reason: "steered" }),
+		]);
+		await open(client);
+		await settle();
+		expect(queuedIds()).toEqual(["later"]);
+		await act(async () => { await chat.promoteQueuedTurn("later"); });
+		expect(queuedIds()).toEqual([]);
+		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+		expect(chat.snapshot!.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer")).toHaveLength(1);
+	});
+
+	it("puts a message back in the queue when its steer goes unanswered, with no event to say so", async () => {
+		const { client, log } = queuedCloud(() => []);
+		const expiresSoon = new Date(Date.now() - QUEUED_STEER_STALE_MS + 1_000).toISOString();
+		log.push({ ...at(5, "chat.turn_steer_requested", { turnId: "run", queuedTurnId: "later", text: "Use staging" }), createdAt: expiresSoon });
+		await open(client);
+		await settle();
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBe(true);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+		expect(chat.snapshot!.turns.find((turn) => turn.id === "later")?.steering).toBeUndefined();
+		expect(queuedIds()).toEqual(["later"]);
+	});
+
+	it("says why the agent didn't take a steer, and keeps the message queued", async () => {
+		const { client } = queuedCloud((log, requested) => [
+			at(requested.sequence + 1, "chat.turn_steer_failed", { ...(requested.payload as Record<string, unknown>), error: "The agent finished first." }),
+		]);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		await act(async () => { await chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; }); });
+		expect((failure as Error).message).toBe("The agent finished first. It's back in the queue.");
+		expect(queuedIds()).toEqual(["later"]);
+	});
+
+	it("reports a delete that came after the agent took the message as a steer", async () => {
+		const { client, log } = queuedCloud(() => []);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+			log.push(at(5, "chat.turn_steered", { turnId: "run", queuedTurnId: "later", text: "Use staging", deleteRequested: true }));
+			return { ok: true, pending: true };
+		});
+		await open(client);
+		await settle();
+		let failure: unknown;
+		await act(async () => { await chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; }); });
+		expect((failure as Error).message).toMatch(/already taken this message as a steer/);
+	});
+
+	it("says a steer is unconfirmed, not back in the queue, when no answer comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await steering;
+		});
+		expect((failure as Error).message).toBe(STEER_UNCONFIRMED);
+	});
+
+	it("does not count a delete as done when no outcome comes in time", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		await act(async () => {
+			const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+			await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000);
+			await deleting;
+		});
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
+	it("ends a queued message's wait when the chat closes, as no failure, and reads no more", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		close();
+		await steering;
+		expect(isAbortError(failure)).toBe(true);
+		const reads = (client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length;
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		expect((client.listChatEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
+	});
+
+	it("ends a queued message's wait when another chat covers this one, so nothing alerts over it", async () => {
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await settle();
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await settle();
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await deleting;
+		expect(isAbortError(failure)).toBe(true);
+	});
+
+	it("reports no refusal for a steer or delete the server turns down after the chat closed", async () => {
+		const { client } = queuedCloud(() => []);
+		let refuse!: () => void;
+		const refused = new Promise<void>((resolve) => { refuse = resolve; });
+		const refusal = async () => { await refused; throw new CloudError("Turn not queued", { status: 409, code: "TURN_NOT_QUEUED" }); };
+		(client.steerQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(refusal);
+		await open(client);
+		await settle();
+		const failures: unknown[] = [];
+		const steering = chat.promoteQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failures.push(error); });
+		close();
+		refuse();
+		await Promise.all([steering, deleting]);
+		expect(failures).toHaveLength(2);
+		expect(failures.every(isAbortError)).toBe(true);
+	});
+
+	it("ends a wait as closed, not unconfirmed, when the chat is covered during its last pause", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS - 100); });
+		// Past the deadline while the last pause still runs.
+		vi.setSystemTime(Date.now() + 200);
+		act(() => { renderer!.update(<Probe client={client} active={false} />); });
+		await act(async () => { await deleting; });
+		expect(isAbortError(failure)).toBe(true);
+	});
+
+	it("gives up on a delete at its deadline even while a read hangs", async () => {
+		vi.useFakeTimers();
+		const { client } = queuedCloud(() => []);
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		(client.listChatEvents as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => {}));
+		let failure: unknown;
+		const deleting = chat.cancelQueuedTurn("later").catch((error: unknown) => { failure = error; });
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUEUED_STEER_STALE_MS + 1_000); });
+		await act(async () => { await deleting; });
+		expect((failure as Error).message).toBe(DELETE_UNCONFIRMED);
+	});
+
+	it("deletes a queued message", async () => {
+		const { client, log } = queuedCloud(() => []);
+		(client.deleteQueuedMessage as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+			log.push(at(5, "chat.turn_interrupted", { turnId: "later", reason: "deleted" }));
+			return { ok: true };
+		});
+		await open(client);
+		await settle();
+		await act(async () => { await chat.cancelQueuedTurn("later"); });
+		expect(queuedIds()).toEqual([]);
+		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
 });

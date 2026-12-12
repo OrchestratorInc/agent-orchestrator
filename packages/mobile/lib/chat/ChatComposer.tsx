@@ -63,6 +63,7 @@ import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
+import { isAbortError } from "../request";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
@@ -459,7 +460,7 @@ function Composer({
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0, idlePlaceholder });
+	const deliveryPresentation = composerDeliveryPresentation({ active, idlePlaceholder });
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -852,19 +853,6 @@ function Composer({
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
-	// A full touch target around a compact tinted disc, so the controls row keeps
-	// its weight while the button meets the platform minimum.
-	const steerAction = deliveryPresentation.showSteerAction ? <Pressable
-		accessibilityRole="button"
-		accessibilityLabel="Steer this turn now"
-		accessibilityState={{ disabled: disabled || submitting || pending }}
-		disabled={disabled || submitting || pending}
-		android_ripple={iconFeedback.android_ripple}
-		onPress={() => void submit("steer")}
-		style={({ pressed }) => [styles.steerAction, pressed && iconFeedback.pressed]}
-	>
-		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
-	</Pressable> : null;
 	// A long draft opens full screen from the pill's top corner, over the field's
 	// first line, where the eye already is; the field keeps that column clear.
 	// The expand column is cleared from the first word, so the button showing rewraps nothing.
@@ -1081,13 +1069,13 @@ function Composer({
 								setHiddenQueuedTurnIds((current) => new Set(current).add(entry.turnId));
 								void onPromoteQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => {
+									.catch((error: unknown) => {
 										setHiddenQueuedTurnIds((current) => {
 											const next = new Set(current);
 											next.delete(entry.turnId);
 											return next;
 										});
-										haptics.error();
+										if (!isAbortError(error)) haptics.error();
 									})
 									.finally(() => setPromotingQueuedTurnId(undefined));
 							}}
@@ -1105,7 +1093,7 @@ function Composer({
 								setCancellingQueuedTurnId(entry.turnId);
 								void onCancelQueuedTurn(entry.turnId)
 									.then(() => haptics.success())
-									.catch(() => haptics.error())
+									.catch((error: unknown) => { if (!isAbortError(error)) haptics.error(); })
 									.finally(() => setCancellingQueuedTurnId(undefined));
 							}}
 							style={({ pressed }) => [styles.queueDelete, pressed && iconFeedback.pressed]}
@@ -1224,7 +1212,6 @@ function Composer({
 					<View style={styles.settingsSlot}>
 						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
 					</View>
-					{steerAction}
 				</Animated.View>
 				{/* The corner controls, pinned to the pill's bottom corners in both
 				    shapes. The round button changes face in place, as the new-task
@@ -1360,11 +1347,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	contextText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600" },
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
-	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	dictation: { minHeight: COMPOSER_FIELD_HEIGHT },
 	// Out of the layout but still mounted, with its draft and its place.
 	hiddenField: { display: "none" },
-	steerDisc: { width: CHIP_HEIGHT, height: CHIP_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: t.accentTint },
 	queueDock: { overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderDefault, borderRadius: radius.lg, borderCurve: "continuous" },
 	queueRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.md, paddingRight: space.xxs },
 	queueRowDivider: { borderTopWidth: rowDividerWidth, borderTopColor: t.borderSubtle },

@@ -5,28 +5,20 @@ import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAct
 describe("mobile chat delivery", () => {
 	it("queues ordinary sends while a turn is active", () => {
 		expect(composerDeliveryRoute("send", true)).toBe("queue");
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: false })).toEqual({
-			placeholder: "Send after this…",
-			showSteerAction: true,
-		});
+		expect(composerDeliveryPresentation({ active: true })).toEqual({ placeholder: "Send after this…" });
 	});
 
 	it("steers only an explicit eligible text-only draft", () => {
 		expect(composerDeliveryRoute("steer", true)).toBe("steer");
 		expect(composerDeliveryRoute("steer", false)).toBe("queue");
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: true, hasQueued: false }).showSteerAction).toBe(false);
-		expect(composerDeliveryPresentation({ active: true, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: true }).showSteerAction).toBe(false);
 	});
 
-	it("keeps the idle composer free of queue controls", () => {
-		expect(composerDeliveryPresentation({ active: false, canSteer: true, hasDraft: true, hasAttachments: false, hasQueued: false })).toEqual({
-			placeholder: "Message this worker…",
-			showSteerAction: false,
-		});
+	it("asks for a message while idle", () => {
+		expect(composerDeliveryPresentation({ active: false })).toEqual({ placeholder: "Message this worker…" });
 	});
 
 	it("takes an orchestrator's idle placeholder, but still says a send waits during a turn", () => {
-		const orchestrator = { canSteer: false, hasDraft: false, hasAttachments: false, hasQueued: false, idlePlaceholder: "Message the orchestrator…" };
+		const orchestrator = { idlePlaceholder: "Message the orchestrator…" };
 		expect(composerDeliveryPresentation({ ...orchestrator, active: false }).placeholder).toBe("Message the orchestrator…");
 		expect(composerDeliveryPresentation({ ...orchestrator, active: true }).placeholder).toBe("Send after this…");
 	});

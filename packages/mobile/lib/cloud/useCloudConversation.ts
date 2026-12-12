@@ -11,6 +11,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
+import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -20,6 +21,7 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 // stream is down or still opening (a carrier proxy can cut or hold one), and
 // every ten seconds while it is up.
 const EVENT_POLL_MS = 1_000;
+const QUEUED_OUTCOME_POLL_MS = 750;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
 /** While its agent is on its way, the row is read this often, as the desktop's startup screen does. */
@@ -27,6 +29,20 @@ const SESSION_STARTING_POLL_MS = 2_000;
 /** Events that say a worker (or its agent) just came up: the row is read at once, not at the next poll. */
 const WORKER_UP_EVENTS: ReadonlySet<string> = new Set(["worker.connected", "worker.ready", "agent.ready"]);
 const PRESENCE_MS = 60_000;
+/** A queued message's request or wait the chat's closing ended: no failure to report. */
+const chatClosed = () => Object.assign(new Error("The chat closed"), { name: "AbortError" });
+/** Waits `ms`, or less once `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		}
+		signal.addEventListener("abort", done);
+	});
+}
 /** How soon an owner's settings the server refused to take are offered again. */
 export const SETTINGS_SHARE_RETRY_MS = 5_000;
 
@@ -208,6 +224,10 @@ export type CloudConversation = {
 	/** Adds the text to the running turn; with no turn running it is sent as a message. */
 	steer(text: string, options?: CloudSendOptions): Promise<void>;
 	stop(): Promise<void>;
+	/** Steers a queued message into the running turn; settles once the agent takes it, and throws why it didn't. */
+	promoteQueuedTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
+	/** Takes a queued message back before the agent starts on it. */
+	cancelQueuedTurn(turnId: string): Promise<void>;
 	decide(requestId: string, decisionId: string): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
 	refresh(): Promise<void>;
@@ -625,14 +645,23 @@ export function useCloudConversation(input: {
 		};
 	}, [active, catalogKey, client, connected, harness, orgId, sessionId, terminated]);
 
+	const [steerClock, setSteerClock] = useState(() => Date.now());
+	useEffect(() => {
+		const deadline = nextQueuedSteerDeadline(events, steerClock);
+		if (deadline === undefined) return;
+		const timer = setTimeout(() => setSteerClock(Date.now()), Math.max(0, deadline - Date.now()));
+		return () => clearTimeout(timer);
+	}, [events, steerClock]);
+
 	const conversation = useMemo(() => {
 		if (!session || !eventsLoaded) return null;
 		return cloudConversationSnapshot(session, events, {
 			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
+			now: steerClock,
 		});
-	}, [events, eventsLoaded, history?.hasOlder, session, settings, viewerUserId]);
+	}, [events, eventsLoaded, history?.hasOlder, session, settings, steerClock, viewerUserId]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
@@ -734,6 +763,73 @@ export function useCloudConversation(input: {
 		}
 	}, [client, loadEvents, orgId, sessionId, snapshot]);
 
+	// Ends a queued message's wait for its outcome when the chat closes, changes
+	// session, or is covered (a linked session opened on top), so its outcome
+	// never alerts over another chat.
+	const queuedWaits = useRef(new AbortController());
+	useEffect(() => {
+		const controller = new AbortController();
+		queuedWaits.current = controller;
+		if (!active) controller.abort();
+		return () => controller.abort();
+	}, [active, orgId, sessionId]);
+
+	/** Rejects with an AbortError once the chat closes: that is no failure to report. */
+	const awaitQueuedOutcome = useCallback(async <T,>(signal: AbortSignal, after: number, outcomeOf: (event: CloudClientEvent) => T | undefined): Promise<T | undefined> => {
+		const deadline = Date.now() + QUEUED_STEER_STALE_MS;
+		while (Date.now() < deadline) {
+			if (signal.aborted) throw chatClosed();
+			// A slow read gets only the time left: it carries on for the chat, not for this wait.
+			await Promise.race([loadEvents(), pause(Math.max(0, deadline - Date.now()), signal)]);
+			if (signal.aborted) throw chatClosed();
+			for (const event of eventsRef.current) {
+				if (event.sequence <= after) continue;
+				const outcome = outcomeOf(event);
+				if (outcome !== undefined) return outcome;
+			}
+			await pause(QUEUED_OUTCOME_POLL_MS, signal);
+		}
+		// A chat closed during the last pause ends the wait as closed, not as unconfirmed.
+		if (signal.aborted) throw chatClosed();
+		return undefined;
+	}, [loadEvents]);
+
+	const promoteQueuedTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
+		if (!orgId) return;
+		const { signal } = queuedWaits.current;
+		let after: number;
+		try {
+			const accepted = await client.steerQueuedMessage(orgId, sessionId, turnId, sendOptions.composerEpoch);
+			after = accepted.event?.sequence ?? eventsRef.current.at(-1)?.sequence ?? 0;
+		} catch (cause) {
+			throw signal.aborted ? chatClosed() : queuedSteerRefusal(cause);
+		}
+		const outcome = await awaitQueuedOutcome(signal, after, (event) => queuedSteerOutcome(event, turnId));
+		if (!outcome) throw new Error(STEER_UNCONFIRMED);
+		if (outcome.kind === "failed") throw new Error(outcome.message);
+	}, [awaitQueuedOutcome, client, orgId, sessionId]);
+
+	const cancelQueuedTurn = useCallback(async (turnId: string) => {
+		if (!orgId) return;
+		const { signal } = queuedWaits.current;
+		const heldThrough = eventsRef.current.at(-1)?.sequence ?? 0;
+		let pending = false;
+		try {
+			pending = (await client.deleteQueuedMessage(orgId, sessionId, turnId)).pending === true;
+		} catch (cause) {
+			if (signal.aborted) throw chatClosed();
+			const refusal = queuedDeleteRefusal(cause);
+			if (refusal) throw refusal;
+		}
+		if (!pending) {
+			await loadEvents();
+			return;
+		}
+		const outcome = await awaitQueuedOutcome(signal, heldThrough, (event) => queuedDeleteOutcome(event, turnId));
+		if (outcome === "delivered") throw new Error(ALREADY_DELIVERED);
+		if (!outcome) throw new Error(DELETE_UNCONFIRMED);
+	}, [awaitQueuedOutcome, client, loadEvents, orgId, sessionId]);
+
 	const decide = useCallback(async (requestId: string, decisionId: string) => {
 		if (!orgId) return;
 		await client.decideApproval(orgId, sessionId, requestId, decisionId);
@@ -822,6 +918,8 @@ export function useCloudConversation(input: {
 		send,
 		steer,
 		stop,
+		promoteQueuedTurn,
+		cancelQueuedTurn,
 		decide,
 		chooseSettings,
 		refresh,
