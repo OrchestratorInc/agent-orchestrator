@@ -180,6 +180,61 @@ cd backend && go test ./internal/httpd/...    # spec drift + route/spec parity t
 
 Commit `openapi.yaml` and `frontend/src/api/schema.ts` together with the Go changes. CI will regenerate both files and fail if the committed versions are out of date. The CLI hand-mirrored DTOs remain a deliberate manual boundary and are not generated.
 
+## Docs and orchestrator.inc pages
+
+Two places tell users what Orchestrator does, and both must match what this repo ships:
+
+- **Docs**, https://docs.orchestrator.inc: source in this repo under `frontend/src/docs/content/`. Update it in the same PR.
+- **Marketing site**, https://orchestrator.inc: a separate private repository, `OrchestratorInc/ao-landing`. Nothing updates it automatically.
+
+When a PR adds, changes or removes something a user can see or rely on (a feature, command, setting, supported agent, platform, install step, integration, limit or default), check every row below that it touches, on both sides. Removed and renamed features count: delete or reword the claim, don't leave it.
+
+### Docs pages (this repo, `frontend/src/docs/content/`)
+
+| If the change touches                                     | Update                                                                                                               |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Install, platforms, first run                             | `installation.mdx`, `platforms.mdx`, `quickstart.mdx`, and their `.ja` and `.zh-CN` versions                         |
+| `ao` CLI commands or flags                                | `cli.mdx`, plus the command page under `backend/internal/skillassets/using-ao/commands/`                             |
+| Config files, projects, lifecycle                         | `configuration/`                                                                                                     |
+| Mobile app, remote access, pairing, tunnel, Tailscale     | `configuration/remote-access.mdx`                                                                                    |
+| Cloud, plans, bring-your-own compute                      | `guides/cloud.mdx`, `guides/byo-compute.mdx`                                                                         |
+| Supported agents, per-role agents                         | `agent-setup.mdx`, `guides/agent-setup.mdx`, `guides/per-role-agents.mdx`, `plugins/agents/`                         |
+| Trackers, SCM, notifiers, runtimes, terminals, workspaces | the matching folder under `plugins/`                                                                                 |
+| Reactions, CI recovery, review loop                       | `guides/reactions.mdx`, `guides/ci-recovery.mdx`, `guides/review-loop.mdx`, `configuration/lifecycle-automation.mdx` |
+| Session import, migration from other tools                | `guides/import-sessions.mdx`, `guides/migrate-from-*.mdx`, `migration.mdx`                                           |
+| Desktop app screens, session forks, multi-project         | `dashboard.mdx`, `guides/session-forks.mdx`, `guides/multi-project.mdx`                                              |
+| Errors and known issues                                   | `troubleshooting.mdx`, `faq.mdx`                                                                                     |
+
+### orchestrator.inc pages (`OrchestratorInc/ao-landing`)
+
+| If the change touches                                                                   | Pages                                                                                        | Where the copy lives in ao-landing                                                                                                       |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| A headline or shipped feature, or one moving from nightly to stable                     | Home hero, features and fleet sections; `llms.txt`, `llms-full.txt`, `index.md`, `agents.md` | `src/lib/product.ts` (feeds all of these), `src/app/components/{HeroSection,FeaturesSection,FleetSection}/`                              |
+| Supported agents, platforms, app store links, taglines                                  | Header, hero, footer and metadata on every page                                              | `packages/shared/src/constants.ts`                                                                                                       |
+| Anything the home FAQ answers                                                           | Home FAQ                                                                                     | `src/app/components/FAQSection/constants.ts`                                                                                             |
+| Plans, prices, limits, devices, cloud agents, billing                                   | Home pricing, `/upgrade`, `/refunds`                                                         | `src/lib/pricing.ts`, `src/lib/pricing-messages.ts`, `src/app/components/PricingSection/constants.ts`, `src/app/[lang]/refunds/page.tsx` |
+| Mobile app, Connect Mobile, pairing, remote access (LAN, tunnel, Tailscale), keep-awake | `/mobile`                                                                                    | `src/lib/mobile.ts`                                                                                                                      |
+| Install, versions, release assets                                                       | `/download`, `/install.md`                                                                   | `src/lib/install.ts`, `src/lib/releases.ts`, `src/app/[lang]/download/page.tsx`                                                          |
+| Session or settings import from another tool                                            | `/migrate/*` and its `.md` twin                                                              | `src/lib/migrate-*.ts`, `src/app/[lang]/migrate/`                                                                                        |
+| Anything a comparison page states about Orchestrator                                    | `/compare` and every `/compare/<slug>`                                                       | `content/compare/*.mdx`                                                                                                                  |
+| Team, admin, SSO, policy or audit features                                              | `/enterprise`                                                                                | `src/app/[lang]/enterprise/page.tsx`                                                                                                     |
+| Data the apps collect or send, telemetry, accounts                                      | `/privacy`                                                                                   | `src/app/[lang]/privacy/page.tsx`                                                                                                        |
+| Share links, sign-in or billing return URLs, deep links                                 | `/s`, `/open/session`, `/app/auth/return`, `/billing/return`                                 | `src/lib/session-share.ts`, `src/lib/app-auth-return.ts`, `src/lib/billing-return.ts`                                                    |
+| Help and contact routes                                                                 | `/support`                                                                                   | `src/app/[lang]/support/page.tsx`                                                                                                        |
+
+`/changelog` is drafted weekly from merged PRs by ao-landing's own workflow, so it needs no manual change. Blog, hackathon, testimonial, waitlist and spawn pages hold no product facts.
+
+### New pages
+
+If a change is big enough that no existing page covers it (a new platform, a new integration, a new way to migrate), propose a new page: a docs page under `frontend/src/docs/content/` (add it to the folder's `meta.json`), or a site page, named like the existing ones (`/mobile`, `/migrate/<tool>`). Add docs pages in this PR. Describe a proposed site page in the tag comment below.
+
+### Rules
+
+- Describe what shipped, not what is planned. A change that reaches only nightly builds says "in nightly" on both sides, and the claim is updated again when it reaches a stable release.
+- With access to ao-landing, open a companion PR there. Its CI fails unless every changed string is translated into all locales (`npm run check:i18n`), and `npm run build` with `npm run test:static-facts` passes.
+- **Tag the maintainers once.** Whenever Site impact isn't `none`, post one PR comment that tags @somewherelostt and @illegalcall and lists everything in one place: each docs page updated in this PR, each site page that needs a change with the fact that changed and the suggested new wording, any new page you propose, and the companion ao-landing PR if you opened one. One comment for the whole PR, not one per page; edit it if the PR changes.
+- Fill in **Site impact** in the PR description with the same list, or `none` when no user-facing fact changes.
+
 ## PR hygiene
 
 - When creating or updating a PR, follow `.agents/skills/pr-description/SKILL.md` so the published description starts with verified category change counts and shows before-and-after evidence, with screenshots or recordings for UI changes.
