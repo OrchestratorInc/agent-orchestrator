@@ -73,6 +73,7 @@ import type { NotificationShowResult } from "./shared/notification-holdout";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
+import type { CloudSignInLinkResult, CloudSignInState } from "./shared/cloud-sign-in";
 import {
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	type CloudShareAccess,
@@ -283,6 +284,16 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
+
+// Synchronous so the renderer's first frame can be the onboarding rather than
+// the startup screen; main answers from a value it read at its own launch.
+const firstRunLaunch = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:firstRunLaunch") === true;
+	} catch {
+		return false;
+	}
+})();
 
 const api = {
 	triage: {
@@ -721,6 +732,7 @@ const api = {
 		takeResourceSummary: () => ipcRenderer.invoke("telemetry:takeResourceSummary") as Promise<ResourceSummary | null>,
 		launchSteps: () => ipcRenderer.invoke("telemetry:launchSteps") as Promise<LaunchSteps | null>,
 		claimFirstOpen: () => ipcRenderer.invoke("telemetry:claimFirstOpen") as Promise<"claimed" | "ineligible" | "unknown">,
+		claimWebDownload: () => ipcRenderer.invoke("telemetry:claimWebDownload") as Promise<{ websiteDistinctId: string; minutesSinceDownload: number } | null>,
 		// A finished exit feedback event, posted by main so it survives the quit.
 		sendExitFeedbackEvent: (event: Record<string, unknown>) => ipcRenderer.send(EXIT_FEEDBACK_EVENT_CHANNEL, event),
 		getPolicy: async () => {
@@ -1045,6 +1057,8 @@ const api = {
 		},
 	},
 	appState: {
+		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
+		firstRunLaunch: () => firstRunLaunch,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
@@ -1199,6 +1213,16 @@ const api = {
 				ipcRenderer.off("cloud:sessionChanged", wrapped);
 			};
 		},
+		onSignInState: (listener: (state: CloudSignInState) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, state: CloudSignInState) => listener(state);
+			ipcRenderer.on("cloud:signInState", wrapped);
+			return () => {
+				ipcRenderer.off("cloud:signInState", wrapped);
+			};
+		},
+		completeSignInLink: (text: string) =>
+			ipcRenderer.invoke("cloud:completeSignInLink", text) as Promise<CloudSignInLinkResult>,
+		setSignInLinkPromptOpen: (open: boolean) => ipcRenderer.send("cloud:signInLinkPromptOpen", open === true),
 		// A shared session's link opened while the app runs (ao-app://share/...).
 		onOpenShareLink: (listener: (url: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);
