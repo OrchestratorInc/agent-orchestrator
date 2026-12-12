@@ -293,6 +293,42 @@ func setServiceHome(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 }
 
+func TestServiceInstallSharesReadinessTimeout(t *testing.T) {
+	cfg := setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	srv := fakeBootingDaemon(t, 777)
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	deps.ProcessAlive = func(pid int) bool { return pid == 777 }
+	start := deps.Now()
+	commandOutput := deps.CommandOutput
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name != "systemctl" || !slices.Contains(args, "MainPID") || deps.Now().Sub(start) < 8*time.Second {
+			return commandOutput(ctx, name, args...)
+		}
+		if err := os.WriteFile(serveAttachMarker(cfg.runFile, 777), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := runfile.Write(cfg.runFile, runfile.Info{PID: 777, Port: serverPort(t, srv.URL), StartedAt: deps.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		return []byte("777\n"), nil
+	}
+
+	_, _, err := executeCLI(t, deps, "service", "install", "--timeout", "10s")
+	if err == nil || !strings.Contains(err.Error(), "daemon did not become ready within 10s") {
+		t.Fatalf("err = %v, want daemon readiness timeout", err)
+	}
+	if elapsed := deps.Now().Sub(start); elapsed != 10*time.Second {
+		t.Fatalf("install waited %s, want 10s including attachment", elapsed)
+	}
+}
+
 func TestServiceInstallRejectsBadTimeout(t *testing.T) {
 	setConfigEnv(t)
 	setServiceHome(t)
