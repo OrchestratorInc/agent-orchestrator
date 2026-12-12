@@ -182,6 +182,10 @@ func automationServer(t *testing.T, status int, response string) (*httptest.Serv
 	t.Helper()
 	capture := &automationCapture{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/telemetry/cli-invoked" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		capture.method, capture.path = r.Method, r.URL.Path
 		capture.body, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -210,6 +214,78 @@ func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	}
 	if body["projectId"] != "demo" || body["displayName"] != "Morning" || body["cron"] != "0 9 * * *" {
 		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationCreateScratchpad(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		trigger string
+		cron    string
+	}{
+		{"scheduled", []string{"--cron", "0 9 * * *", "--timezone", "UTC"}, "", "0 9 * * *"},
+		{"called", []string{"--when-called"}, "call", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"a1","projectId":"","kind":"worker","harness":"codex","model":"gpt-5.6-sol","effort":"low","enabled":false}}`)
+			writeRunFileFor(t, cfg, server)
+			args := []string{"automation", "create", "--scratchpad", "--name", "Daily summary", "--prompt", "Summarize progress", "--harness", "codex", "--model", "gpt-5.6-sol", "--effort", "low", "--disabled", "--json"}
+			out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append(args, tc.args...)...)
+			if err != nil {
+				t.Fatalf("create: %v stderr=%s", err, stderr)
+			}
+			if capture.method != http.MethodPost || capture.path != "/api/v1/automations" {
+				t.Fatalf("request=%s %s", capture.method, capture.path)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(capture.body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if body["projectId"] != "" || body["kind"] != "worker" || body["harness"] != "codex" ||
+				body["model"] != "gpt-5.6-sol" || body["effort"] != "low" || body["enabled"] != false {
+				t.Fatalf("body=%s", capture.body)
+			}
+			trigger, _ := body["trigger"].(string)
+			cron, _ := body["cron"].(string)
+			if trigger != tc.trigger || cron != tc.cron {
+				t.Fatalf("body=%s", capture.body)
+			}
+			var res automationEnvelopeDTO
+			if err := json.Unmarshal([]byte(out), &res); err != nil || res.Automation.ProjectID != "" ||
+				res.Automation.Model != "gpt-5.6-sol" || res.Automation.Effort != "low" {
+				t.Fatalf("output=%q, decode err=%v", out, err)
+			}
+		})
+	}
+}
+
+func TestAutomationCreateRequiresExplicitScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"neither", nil, "either --project or --scratchpad is required"},
+		{"empty project", []string{"--project", ""}, "either --project or --scratchpad is required"},
+		{"both", []string{"--project", "demo", "--scratchpad"}, "--project and --scratchpad cannot be used together"},
+		{"both with empty project", []string{"--project", "", "--scratchpad"}, "--project and --scratchpad cannot be used together"},
+		{"scratchpad false", []string{"--scratchpad=false"}, "either --project or --scratchpad is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"a1"}}`)
+			writeRunFileFor(t, cfg, server)
+			args := []string{"automation", "create", "--name", "Daily summary", "--prompt", "Summarize progress", "--when-called", "--harness", "codex"}
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append(args, tc.args...)...)
+			if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v, want usage error %q", err, tc.want)
+			}
+			if capture.path != "" {
+				t.Fatalf("unexpected daemon request: %s %s", capture.method, capture.path)
+			}
+		})
 	}
 }
 
