@@ -15000,6 +15000,22 @@ components:
           $ref: "#/components/schemas/SessionActivityState"
         status:
           $ref: "#/components/schemas/SessionStatus"
+        kanbanColumn:
+          type: string
+          enum: [building, validating, needs_review, ready, archive]
+          description: >-
+            Board lane the control plane derived for the session with the shared
+            Kanban reducer the local daemon runs, so a cloud session sits in the
+            lane a local one with the same facts would. Clients place the
+            session here instead of mapping `status`. Absent from older control
+            planes and from responses that do not read the session's pull
+            requests; a client then places the session by `status`.
+        displayStatus:
+          type: string
+          description: >-
+            Phrase shown on the session's card inside `kanbanColumn`, such as
+            "Fixing CI failures" or "Needs human review", ready to render as-is.
+            Sent together with `kanbanColumn`.
         capabilities:
           type: array
           items:

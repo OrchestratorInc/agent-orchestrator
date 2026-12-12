@@ -36,6 +36,7 @@ import {
 	withOptimisticCloudSessionTitle,
 	withOptimisticSessionTitle,
 } from "./optimistic-session-titles";
+import { isKanbanColumn } from "@aoagents/product-ui";
 import { appI18n } from "../i18n";
 import {
 	type PRState,
@@ -708,6 +709,12 @@ export function toCloudWorkspaceSession(
 		mode: session.interfaceMode ?? "tui",
 		branch: session.branch || undefined,
 		status: toSessionStatus(session.status, session.isTerminated),
+		// The lane and card phrase the control plane derived with the same
+		// reducer the local daemon runs. Without them (an older control plane,
+		// or a response that did not read the session's pull requests) the board
+		// places the session from its status, as before.
+		...(session.kanbanColumn && isKanbanColumn(session.kanbanColumn) ? { kanbanColumn: session.kanbanColumn } : {}),
+		...(session.displayStatus ? { displayStatus: session.displayStatus } : {}),
 		isTerminated: session.isTerminated,
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,

@@ -7238,6 +7238,13 @@ export interface components {
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
             status: components["schemas"]["SessionStatus"];
+            /**
+             * @description Board lane the control plane derived for the session with the shared Kanban reducer the local daemon runs, so a cloud session sits in the lane a local one with the same facts would. Clients place the session here instead of mapping `status`. Absent from older control planes and from responses that do not read the session's pull requests; a client then places the session by `status`.
+             * @enum {string}
+             */
+            kanbanColumn?: "building" | "validating" | "needs_review" | "ready" | "archive";
+            /** @description Phrase shown on the session's card inside `kanbanColumn`, such as "Fixing CI failures" or "Needs human review", ready to render as-is. Sent together with `kanbanColumn`. */
+            displayStatus?: string;
             capabilities?: components["schemas"]["AgentCapability"][];
             runtimeConnected: boolean;
             runtimeState?: string;
