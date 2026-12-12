@@ -414,7 +414,8 @@ describe("SessionsBoard", () => {
 			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		expect(screen.queryByText("Working")).not.toBeInTheDocument();
+		const card = screen.getByText("Unverified task").closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		expect(within(card).queryByText("Working")).not.toBeInTheDocument();
 		expect(screen.getByText("Unable to verify")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry status check" })).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -1002,9 +1003,10 @@ describe("SessionsBoard", () => {
 			"data-kanban-column",
 			"building",
 		);
+		// A silent agent is not working: it waits with the stopped ones.
 		expect(within(noSignalCard).getByText("No signal").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 		expect(within(draftCard).getByText("Draft PR").parentElement).toHaveAttribute(
 			"data-kanban-column",
@@ -1012,14 +1014,16 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal display status alongside idle even with a review column", () => {
+	// The daemon places a silent session: with no live PR it needs attention,
+	// but one whose PR an AO loop is still fixing stays in that loop's lane.
+	it("keeps a no-signal card in the column the daemon sent", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
-					id: "no-signal-review",
-					title: "silent reviewer",
-					status: "review_pending",
-					kanbanColumn: "needs_review",
+					id: "no-signal-ci",
+					title: "silent fixer",
+					status: "ci_failed",
+					kanbanColumn: "validating",
 					displayStatus: "No signal",
 				}),
 			])],
@@ -1027,14 +1031,13 @@ describe("SessionsBoard", () => {
 		});
 
 		renderBoard("p1");
-		const card = screen.getByText("silent reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
-		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "building");
-		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
-		expect(building).toBeDefined();
-		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+		const card = screen.getByText("silent fixer").closest('[data-testid="board-session-card"]') as HTMLElement;
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "validating");
+		const validating = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "validating");
+		expect(within(validating!).getByText("silent fixer")).toBeInTheDocument();
 	});
 
-	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {
+	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -1046,10 +1049,10 @@ describe("SessionsBoard", () => {
 						provider: "codex",
 						branch: "ao/exited",
 						status: "exited",
-						// What the daemon derives for a worker with no PR, whatever its
-						// runtime status. Set explicitly so this covers the daemon path,
-						// not the older-daemon fallback.
-						kanbanColumn: "building",
+						// What the daemon derives for a stopped worker with no PR. Set
+						// explicitly so this covers the daemon path, not the older-daemon
+						// fallback.
+						kanbanColumn: "needs_attention",
 						activity: { state: "exited", lastActivityAt: "2026-01-01T00:00:00Z" },
 						updatedAt: "2026-01-01T00:00:00Z",
 						prs: [],
@@ -1062,13 +1065,12 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		// Lanes follow the daemon's column: a worker with no PR is still building,
-		// whatever its runtime status. The card keeps its Exited badge.
-		const buildingColumn = screen.getByLabelText("Building sessions");
-		expect(within(buildingColumn).getByText("agent-exited-task")).toBeInTheDocument();
-		expect(within(buildingColumn).getByText("Exited").parentElement).toHaveAttribute(
+		// Lanes follow the daemon's column; the card keeps its Exited badge.
+		const attentionColumn = screen.getByLabelText("Needs attention sessions");
+		expect(within(attentionColumn).getByText("agent-exited-task")).toBeInTheDocument();
+		expect(within(attentionColumn).getByText("Exited").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 	});
 
@@ -1143,7 +1145,7 @@ describe("SessionsBoard", () => {
 		});
 		const view = renderBoardWithClient(queryClient, "p1");
 
-		const p1Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p1Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(p1Lane).toHaveTextContent("p1 idle");
 		expect(p1Lane).toHaveTextContent("p1 active");
 
@@ -1155,7 +1157,7 @@ describe("SessionsBoard", () => {
 			</QueryClientProvider>,
 		);
 
-		const p2Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p2Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(screen.queryByText("p1 idle")).not.toBeInTheDocument();
 		expect(p2Lane).toHaveTextContent("p2 idle");
 		expect(p2Lane).toHaveTextContent("p2 active");
@@ -1771,7 +1773,7 @@ describe("SessionsBoard", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps a live merged session in the ready lane and opens its card without restore", async () => {
+	it("keeps a live merged session in the finished lane and opens its card without restore", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
 			isError: false,
@@ -1780,9 +1782,9 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		const readyLane = screen.getByRole("region", { name: "Ready sessions" });
-		expect(within(readyLane).getByText("Ready")).toHaveClass("text-status-ready");
-		expect(within(readyLane).getByText("merged worker")).toBeInTheDocument();
+		const finishedLane = screen.getByRole("region", { name: "Finished sessions" });
+		expect(within(finishedLane).getByText("Finished")).toHaveClass("text-status-merged");
+		expect(within(finishedLane).getByText("merged worker")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /^Archived sessions, \d+$/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Restore merged worker" })).not.toBeInTheDocument();
 
@@ -1812,13 +1814,12 @@ describe("SessionsBoard", () => {
 						status: "working",
 						kanbanColumn: "building",
 					}),
-					// Mergeable on the card, but no AO loop is turning it, so the
-					// review-feedback loop is on a person's turn.
+					// Mergeable on the card, but the daemon says it needs attention.
 					boardSession({
-						id: "s-needs-review",
-						title: "in review worker",
+						id: "s-needs-attention",
+						title: "attention worker",
 						status: "mergeable",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "needs_attention",
 					}),
 				]),
 			],
@@ -1829,10 +1830,10 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("building worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("building worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("validating worker")).toBeInTheDocument();
-		expect(within(lane("In review sessions")).getByText("in review worker")).toBeInTheDocument();
-		expect(within(lane("Ready sessions")).queryByText("in review worker")).toBeNull();
+		expect(within(lane("Needs attention sessions")).getByText("attention worker")).toBeInTheDocument();
+		expect(within(lane("Ready to merge sessions")).queryByText("attention worker")).toBeNull();
 	});
 
 	it("renders the daemon's display status on the card", () => {
@@ -1902,8 +1903,7 @@ describe("SessionsBoard", () => {
 	});
 
 	// Mixed-version upgrade: an older daemon sends no kanbanColumn at all. Cards
-	// must stay in the lanes their status already put them in, not pile into the
-	// leftmost one.
+	// must land on the lanes their status implies, not pile into the leftmost one.
 	it("keeps an older daemon's sessions in their status-implied lanes", () => {
 		const legacy = (id: string, title: string, status: WorkspaceSession["status"]): WorkspaceSession => {
 			const session = boardSession({ id, title, status });
@@ -1926,13 +1926,13 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("legacy working worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("legacy working worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("legacy review worker")).toBeInTheDocument();
-		expect(within(lane("In review sessions")).getByText("legacy action worker")).toBeInTheDocument();
-		expect(within(lane("Ready sessions")).getByText("legacy ready worker")).toBeInTheDocument();
+		expect(within(lane("Needs attention sessions")).getByText("legacy action worker")).toBeInTheDocument();
+		expect(within(lane("Ready to merge sessions")).getByText("legacy ready worker")).toBeInTheDocument();
 	});
 
-	it("orders the lanes building, validating, in review, then ready", () => {
+	it("orders the lanes building, validating, needs attention, ready to merge, then finished", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "s-one", title: "worker one", status: "idle" })])],
 			isError: false,
@@ -1944,8 +1944,9 @@ describe("SessionsBoard", () => {
 		expect(screen.getAllByTestId("board-column").map((column) => column.dataset.column)).toEqual([
 			"building",
 			"validating",
-			"needs_review",
+			"needs_attention",
 			"ready",
+			"finished",
 		]);
 	});
 
@@ -1970,13 +1971,13 @@ describe("SessionsBoard", () => {
 		const laneScrollers = screen
 			.getAllByTestId("board-column")
 			.flatMap((column) => Array.from(column.querySelectorAll<HTMLElement>(".overflow-y-auto")));
-		expect(laneScrollers).toHaveLength(4);
+		expect(laneScrollers).toHaveLength(5);
 		for (const scroller of laneScrollers) {
 			expect(scroller).toHaveClass("scrollbar-none", "overflow-y-auto");
 		}
 	});
 
-	it("archives a terminated merged runtime without duplicating it in the ready lane", async () => {
+	it("archives a terminated merged runtime without duplicating it in the finished lane", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -1990,9 +1991,9 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		const readyLane = screen.getByRole("region", { name: "Ready sessions" });
-		expect(within(readyLane).getByText("live merged worker")).toBeInTheDocument();
-		expect(within(readyLane).queryByText("archived merged worker")).not.toBeInTheDocument();
+		const finishedLane = screen.getByRole("region", { name: "Finished sessions" });
+		expect(within(finishedLane).getByText("live merged worker")).toBeInTheDocument();
+		expect(within(finishedLane).queryByText("archived merged worker")).not.toBeInTheDocument();
 
 		const archive = await expandArchive();
 		const archivedMergedRow = within(archive)
@@ -2367,7 +2368,7 @@ describe("SessionsBoard search", () => {
 		const lane = screen.getByText("Fix login redirect").closest('[data-testid="board-column"]') as HTMLElement;
 		expect(lane).toHaveAttribute("data-column", toKanbanColumn(undefined, "working"));
 		// Lanes stay, with counts for what is shown; the archive stays reachable.
-		expect(screen.getAllByTestId("board-column")).toHaveLength(4);
+		expect(screen.getAllByTestId("board-column")).toHaveLength(5);
 		expect(screen.getByRole("button", { name: /^Archived sessions, 1$/ })).toBeInTheDocument();
 
 		const field = searchField();

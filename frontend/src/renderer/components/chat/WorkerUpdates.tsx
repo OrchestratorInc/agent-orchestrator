@@ -923,7 +923,7 @@ type SpawnGlyph = "loader" | "alert" | "review" | "ready" | "merged" | "exited" 
 type WaitingState = { label: string; glyph: SpawnGlyph };
 
 const PR_STATES = {
-	review: { label: "In review", glyph: "review" },
+	review: { label: "Needs approval", glyph: "review" },
 	ready: { label: "Ready to merge", glyph: "ready" },
 	merged: { label: "Merged", glyph: "merged" },
 } as const satisfies Record<string, WaitingState>;
@@ -935,6 +935,10 @@ function prState(session: WorkspaceSession): WaitingState | undefined {
 	if (marker === "attention") return { label: session.displayStatus ?? "Needs attention", glyph: "alert" };
 	// A session waiting on its person outranks its PR, as it does in the sidebar.
 	if (marker === "input") return { label: "Needs input", glyph: "alert" };
+	// AO's own review that failed or was cancelled keeps its name.
+	if (marker === "review" && (session.displayStatus === "Review failed" || session.displayStatus === "Review cancelled")) {
+		return { label: session.displayStatus, glyph: "review" };
+	}
 	return marker ? PR_STATES[marker] : undefined;
 }
 

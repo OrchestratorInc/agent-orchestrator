@@ -17,13 +17,13 @@ import { statusVisual, type Theme } from "./theme";
  * The board's sections: desktop's delivery lanes, plus one mobile-only section
  * above them.
  *
- * Four of these are the daemon's own Kanban columns, so the two apps place a
+ * The others are the daemon's own Kanban columns, so the two apps place a
  * session identically. `needs_you` is deliberately mobile's: a worker blocked
  * on a person has no PR yet, so desktop files it under Building alongside every
  * other agent that happens to be running. That is right for a pipeline view and
  * wrong for a phone, which is opened to find what is stuck.
  */
-export type BoardZone = "needs_you" | "needs_review" | "ready" | "building" | "validating";
+export type BoardZone = "needs_you" | Exclude<KanbanColumn, "archive">;
 
 /**
  * Statuses where the agent itself is waiting on a person.
@@ -52,18 +52,23 @@ export function agentBlocked(session: Pick<DashboardSession, "status" | "display
  * The fallback only covers a daemon too old to send the field.
  */
 export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
-	if (session.kanbanColumn) return session.kanbanColumn;
+	// needs_review is a lane an older daemon sent and the board no longer has:
+	// such a session is placed by its status, like one with no column.
+	// An older daemon left merged PRs in "ready"; they belong in Finished.
+	if (session.kanbanColumn === "ready" && session.status === "merged") return "finished";
+	if (session.kanbanColumn && session.kanbanColumn !== "needs_review") return session.kanbanColumn;
 	switch (attentionOf(session)) {
 		case "merge":
 			return "ready";
 		case "pending":
 			return "validating";
+		// Failing CI or feedback someone has to act on, as desktop's fallback.
+		case "review":
 		case "respond":
 		case "action":
-		case "review":
-			return "needs_review";
+			return "needs_attention";
 		case "done":
-			return "archive";
+			return session.status === "merged" ? "finished" : "archive";
 		default:
 			return "building";
 	}
