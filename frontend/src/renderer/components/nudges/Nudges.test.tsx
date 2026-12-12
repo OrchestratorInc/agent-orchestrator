@@ -140,8 +140,13 @@ describe("in-app nudges", () => {
 			expect(band).toHaveTextContent("About 30 minutes of cloud time left.");
 			// See usage is an underlined link, as on the 75% strip, never muted text that reads as plain text.
 			expect(screen.getByRole("button", { name: "See usage" })).toHaveClass("underline");
+			fireEvent.click(screen.getByRole("button", { name: "See usage" }));
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/usage", search: { scope: "cloud", view: "aoCloud" } });
 			fireEvent.click(screen.getByRole("button", { name: "Upgrade plan" }));
-			expect(events("ao.renderer.nudge_clicked")).toEqual([expect.objectContaining({ action: "upgrade", level: "urgent" })]);
+			expect(events("ao.renderer.nudge_clicked")).toEqual([
+				expect.objectContaining({ action: "see_usage", level: "urgent" }),
+				expect.objectContaining({ action: "upgrade", level: "urgent" }),
+			]);
 			expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		});
 
