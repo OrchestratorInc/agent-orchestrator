@@ -1,3 +1,4 @@
+import { annotationComposer } from "./annotations/AnnotationStyles";
 import {
 	memo,
 	useCallback,
@@ -785,7 +786,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	return (
 		<div className="p-2 font-sans">
 			<form
-				className="rounded-2xl border border-border bg-background px-2.5 py-2"
+				className={annotationComposer}
 				onSubmit={(event) => {
 					event.preventDefault();
 					submit();

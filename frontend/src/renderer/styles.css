@@ -7400,17 +7400,17 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
  * separate rule: keep one selector per rule.
  */
 [data-chat-find-surface] ::highlight(chat-annotation) {
-	background-color: #6b728040;
+	background-color: var(--color-annotation-active);
 	color: inherit;
 }
 
 [data-chat-find-surface] ::highlight(chat-annotations) {
-	background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+	background-color: var(--color-annotation-highlight);
 	color: inherit;
 }
 
 [data-chat-find-surface] ::highlight(chat-annotation-draft) {
-	background-color: var(--color-term-selection-light);
+	background-color: var(--color-annotation-draft);
 	color: inherit;
 }
 
@@ -7432,13 +7432,13 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 
 /* Text selected in an artifact preview while its ask bar has focus. */
 [data-artifact-selection-scope] ::highlight(artifact-selection) {
-	background-color: var(--color-term-selection-light);
+	background-color: var(--color-annotation-draft);
 	color: inherit;
 }
 
 /* Text an unsent artifact comment is on, until the comment goes to the agent. */
 [data-artifact-selection-scope] ::highlight(artifact-comment-pending) {
-	background-color: color-mix(in oklch, var(--color-brand-logo) 18%, transparent);
+	background-color: var(--color-annotation-highlight);
 	color: inherit;
 }
 
@@ -7505,9 +7505,34 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	top: 0;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	@keyframes annotation-in {
+		from { opacity: 0; scale: 0.97; }
+	}
+
+	@keyframes annotation-pin-in {
+		from { opacity: 0; scale: 0.75; }
+	}
+
+	.annotation-enter {
+		animation: annotation-in 150ms ease-out;
+	}
+
+	.annotation-pin {
+		animation: annotation-pin-in 140ms ease-out;
+	}
+
+	button.annotation-pin {
+		transition: scale 120ms ease-out;
+	}
+
+	button.annotation-pin:hover { scale: 1.08; }
+	button.annotation-pin:active { scale: 0.94; }
+}
+
 .chat-annotation-target {
-	background-color: #6b72801f;
-	outline: 2px solid #6b7280;
+	background-color: var(--color-annotation-active);
+	outline: 2px solid var(--color-annotation-accent);
 	outline-offset: 4px;
 	border-radius: var(--radius-lg);
 }
