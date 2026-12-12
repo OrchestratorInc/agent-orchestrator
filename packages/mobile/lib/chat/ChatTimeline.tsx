@@ -1918,7 +1918,7 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 			<Pressable
 				accessibilityRole="button"
 				accessibilityState={{ expanded: open }}
-				accessibilityLabel={`${changed.length} changed ${changed.length === 1 ? "file" : "files"}, ${additions} lines added, ${deletions} removed`}
+				accessibilityLabel={`${changed.length} changed ${changed.length === 1 ? "file" : "files"}, ${additions} ${additions === 1 ? "line" : "lines"} added, ${deletions} removed`}
 				onPress={() => setOpen((value) => !value)}
 				android_ripple={feedback.android_ripple}
 				style={({ pressed }) => [styles.planHeader, styles.changedToggle, pressed && feedback.pressed]}
