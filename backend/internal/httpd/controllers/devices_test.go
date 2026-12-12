@@ -360,10 +360,18 @@ func TestDevicesAPI_PacedInputReplaysTouchSpacing(t *testing.T) {
 	if !strings.Contains(msgs[0].data, "begin") || !strings.Contains(msgs[6].data, "end") || !strings.Contains(msgs[7].data, "home") {
 		t.Fatalf("order changed: %+v", msgs)
 	}
+	// The hub reads these, so a late wake on a loaded runner collapses one gap and stretches the
+	// next: a floor on every gap measures the reader's scheduling, not the pacing. Starving one
+	// CPU shows it, with gaps of 12 ms for a 20 ms pace while the frames left 20 ms apart. Seven
+	// frames paced at 20 ms cover 120 ms of wall time however few wakeups they land in, so the
+	// spread is what a burst cannot fake; the small floor per gap only rules out a single write.
 	for i := 1; i <= 6; i++ {
-		if gap := msgs[i].at.Sub(msgs[i-1].at); gap < 15*time.Millisecond {
-			t.Fatalf("message %d came %v after the last, want the phone's ~20 ms", i, gap)
+		if gap := msgs[i].at.Sub(msgs[i-1].at); gap < time.Millisecond {
+			t.Fatalf("message %d came %v after the last: the frames were not spread at all", i, gap)
 		}
+	}
+	if span := msgs[6].at.Sub(msgs[0].at); span < 60*time.Millisecond {
+		t.Fatalf("six touches arrived within %v, want them re-spaced at the phone's ~20 ms", span)
 	}
 }
 

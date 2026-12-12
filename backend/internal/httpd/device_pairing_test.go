@@ -427,3 +427,37 @@ func TestAFailedRegenerateKeepsEveryDevice(t *testing.T) {
 		}
 	}
 }
+
+// The scenario from the bug report: a phone fetches the shared account token,
+// is removed, and must lose that token along with its own credential.
+func TestRemovingTheDeviceThatFetchedTheAccountTokenRevokesTheToken(t *testing.T) {
+	h := newPairingHost(t)
+	_, phoneA := h.pair(h.code(), "Phone A")
+	phoneBID, phoneB := h.pair(h.code(), "Phone B")
+
+	status, issued := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", phoneB, nil)
+	account, _ := issued["token"].(string)
+	if status != http.StatusOK || account == "" {
+		t.Fatalf("phone B could not fetch the account token: %d %v", status, issued)
+	}
+	accountConn := h.openConnection(account)
+
+	if status, _ := h.local(http.MethodDelete, "/api/v1/mobile/devices/"+phoneBID, nil); status != http.StatusNoContent {
+		t.Fatalf("remove phone B: %d", status)
+	}
+	if got := h.sessions(account); got != http.StatusUnauthorized {
+		t.Fatalf("the account token phone B fetched still works after the revoke: %d", got)
+	}
+	if !closedByHost(accountConn) {
+		t.Fatal("a connection opened with the account token stayed open after the revoke")
+	}
+	if h.sessions(phoneA) != http.StatusOK {
+		t.Fatal("removing phone B cut off phone A's own credential")
+	}
+	// Phone A can claim a fresh account token with its own credential.
+	status, again := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", phoneA, nil)
+	fresh, _ := again["token"].(string)
+	if status != http.StatusOK || fresh == "" || fresh == account || h.sessions(fresh) != http.StatusOK {
+		t.Fatalf("phone A could not claim a new account token: %d %v", status, again)
+	}
+}

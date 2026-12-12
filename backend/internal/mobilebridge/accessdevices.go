@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,9 +24,15 @@ type AccessDevice struct {
 	Platform  string `json:"platform,omitempty"`
 	TokenHash string `json:"tokenHash"`
 	// InstallID links the device to its push registration.
-	InstallID  string    `json:"installId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
+	InstallID string `json:"installId,omitempty"`
+	// AccountTokenHashes lists the account tokens this device fetched from the
+	// host: the one that is current, plus at most one newer attempt.
+	AccountTokenHashes []string `json:"accountTokenHashes,omitempty"`
+	// TracksAccountClaims is false for a device paired before claims were
+	// recorded: it may hold an account token the host cannot name.
+	TracksAccountClaims bool      `json:"tracksAccountClaims,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
+	LastSeenAt          time.Time `json:"lastSeenAt"`
 }
 
 // Keys of the shared credentials' last-used times.
@@ -45,6 +52,9 @@ const touchInterval = 5 * time.Minute
 
 // ErrTooManyDevices is returned by Issue when the registry is full.
 var ErrTooManyDevices = errors.New("too many paired devices; revoke one first")
+
+// ErrDeviceNotFound is returned when an operation names a device that is not on record.
+var ErrDeviceNotFound = errors.New("device not found")
 
 type accessDevicesFile struct {
 	Devices        []AccessDevice       `json:"devices"`
@@ -123,6 +133,8 @@ func (r *AccessDevices) Issue(name, platform string, now time.Time) (AccessDevic
 		TokenHash:  HashPassword(token),
 		CreatedAt:  now.UTC(),
 		LastSeenAt: now.UTC(),
+
+		TracksAccountClaims: true,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -203,6 +215,37 @@ func (r *AccessDevices) LinkInstall(id, installID string) error {
 	r.devices[id] = device
 	if err := r.persistLocked(); err != nil {
 		device.InstallID = previous
+		r.devices[id] = device
+		return err
+	}
+	return nil
+}
+
+// RecordAccountClaim notes that the device fetched the account token with this
+// hash. current is the hash of the token that is current now. The device keeps
+// its claim on that token and drops claims on tokens that are not current, so
+// a failed replacement keeps the claim on the live token however often it
+// repeats, and the list never grows past two.
+func (r *AccessDevices) RecordAccountClaim(id, hash, current string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	device, ok := r.devices[id]
+	if !ok {
+		return ErrDeviceNotFound
+	}
+	next := make([]string, 0, 2)
+	if current != "" && current != hash && slices.Contains(device.AccountTokenHashes, current) {
+		next = append(next, current)
+	}
+	next = append(next, hash)
+	if slices.Equal(next, device.AccountTokenHashes) {
+		return nil
+	}
+	previous := device.AccountTokenHashes
+	device.AccountTokenHashes = next
+	r.devices[id] = device
+	if err := r.persistLocked(); err != nil {
+		device.AccountTokenHashes = previous
 		r.devices[id] = device
 		return err
 	}

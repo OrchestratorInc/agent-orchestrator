@@ -224,3 +224,50 @@ func TestPairingCodesAreSingleUseAndExpire(t *testing.T) {
 		t.Fatal("Clear left a code")
 	}
 }
+
+func TestRecordAccountClaimRefusesAMissingDevice(t *testing.T) {
+	devices, err := LoadAccessDevices(filepath.Join(t.TempDir(), "mobile", "access-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, err := devices.Issue("phone", "ios", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-1", ""); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-1", ""); err != nil {
+		t.Fatalf("the same claim again must stay a no-op: %v", err)
+	}
+	if _, _, err := devices.Revoke(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-2", "hash-1"); !errors.Is(err, ErrDeviceNotFound) {
+		t.Fatalf("claim for a removed device = %v, want ErrDeviceNotFound", err)
+	}
+}
+
+func TestRecordAccountClaimKeepsTheCurrentClaimAcrossManyFailedReplacements(t *testing.T) {
+	devices, err := LoadAccessDevices(filepath.Join(t.TempDir(), "mobile", "access-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, err := devices.Issue("phone", "ios", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "current", ""); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		// Each attempt claims a new token, but "current" stays the live one.
+		if err := devices.RecordAccountClaim(device.ID, "attempt-"+string(rune('a'+i)), "current"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := devices.List()[0].AccountTokenHashes
+	if len(got) != 2 || got[0] != "current" || got[1] != "attempt-j" {
+		t.Fatalf("claims = %v, want [current attempt-j]", got)
+	}
+}
