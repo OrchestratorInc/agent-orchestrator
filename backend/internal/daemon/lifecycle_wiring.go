@@ -299,6 +299,9 @@ type sessionLifecycle interface {
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
+	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
+	RefreshClaudeInChrome(ctx context.Context)
+	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
@@ -477,6 +480,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		Sessions:   store,
 		PRs:        store,
 		Projects:   store,
+		RuleFiles:  gitWS,
 		Launcher: reviewcore.NewLauncher(reviewers, runtime, cfg.DataDir,
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
@@ -816,6 +820,7 @@ var _ sessionmanager.ChatLauncher = chatLauncher{}
 // forward compiles but silently turns the feature off.
 var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
+var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
@@ -959,6 +964,10 @@ func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.Se
 
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChatForUpdate(ctx, id)
+}
+
+func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.RestartForLaunchChange(ctx, id)
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }

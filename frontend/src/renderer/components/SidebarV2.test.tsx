@@ -497,7 +497,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			(node) => node.getAttribute("aria-label"),
 		);
 
-	it("lists every session in one recency list with Group by None, and keeps projects in the top nav", async () => {
+	it("lists every session in one recency list with Group by None", async () => {
 		const user = userEvent.setup();
 		useSidebarViewStore.setState({ groupBy: "none" });
 		renderSidebar({ workspaces: [project, adhoc] });
@@ -510,9 +510,14 @@ describe("Sessions view menu (group by, density, folders)", () => {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
 
+	it("opens a project's board from the collapsed rail's Projects menu", async () => {
+		const user = userEvent.setup();
 		// With "Open orchestrator on project click" off, a project opens its board.
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
+
 		await user.click(screen.getByRole("button", { name: "Projects" }));
 		// The project's icon is part of the row, so match the name by its text.
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
@@ -522,10 +527,9 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 	it("follows the project-click preference in the Projects menu", async () => {
 		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
 		useUiStore.setState({ openOrchestratorOnProjectClick: true });
 		spawnMock.mockResolvedValue("orch-1");
-		renderSidebar({ workspaces: [project, adhoc] });
+		renderSidebar({ workspaces: [project, adhoc], initialOpen: false });
 
 		await user.click(screen.getByRole("button", { name: "Projects" }));
 		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
