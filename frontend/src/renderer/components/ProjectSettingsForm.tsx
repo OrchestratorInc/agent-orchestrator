@@ -17,6 +17,7 @@ import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
+import { useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
 import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
 import { applyOrchestratorSelection } from "../lib/apply-orchestrator-selection";
@@ -138,7 +139,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const { settings } = useSettings(hostId);
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
-	const otherIntake = useOtherIntakeHosts(intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
+	const developerMode = useUiStore((state) => state.developerMode);
+	const otherIntake = useOtherIntakeHosts(developerMode && intakeVisible ? workspace?.repoKey : undefined, { hostId, projectId });
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {

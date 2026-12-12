@@ -1802,6 +1802,7 @@ const ProjectItem = memo(function ProjectItem({
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [isSpawning, setIsSpawning] = useState(false);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
+	const developerMode = useUiStore((state) => state.developerMode);
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
@@ -2173,12 +2174,12 @@ const ProjectItem = memo(function ProjectItem({
 					accelerator: "p",
 				}]
 				: []),
-			{
-				kind: "custom",
+			...(developerMode ? [{
+				kind: "custom" as const,
 				id: "add-to-computer",
 				label: t("shell.addToComputer"),
 				render: () => <AddToComputerMenuItems workspace={workspace} />,
-			},
+			}] : []),
 			...(!isStandalone && !isAgent
 				? [
 					{
