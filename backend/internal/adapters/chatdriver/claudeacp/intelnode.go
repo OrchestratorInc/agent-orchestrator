@@ -72,10 +72,14 @@ var (
 	jitNodes   = map[string]string{}
 )
 
+func jitRepairPlatform() bool {
+	return jitRepairGOOS == "darwin" && jitRepairGOARCH == "amd64"
+}
+
 // jitCapableNode returns the Node executable the adapter should run in place
 // of node. Outside Intel macOS it is node itself.
 func jitCapableNode(ctx context.Context, node string) (string, error) {
-	if jitRepairGOOS != "darwin" || jitRepairGOARCH != "amd64" {
+	if !jitRepairPlatform() {
 		return node, nil
 	}
 	jitNodesMu.Lock()
