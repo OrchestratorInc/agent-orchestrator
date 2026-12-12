@@ -31,9 +31,11 @@ const SAMPLE = { name: "Juno", look: "red", repo: "web-app" } as const;
 /** The sidebar's orchestrators: the sample bot first, as the one open. */
 const OTHER_BOTS = [SAMPLE, { name: "Pico", look: "teal" }, { name: "docs-site", look: "blue" }] as const;
 
-// The chat plays in beats: empty, the ask, the bot's first message, then its
-// second with Copy, held before it starts over.
-const BEAT_MS = [400, 900, 1000, 3600] as const;
+// The chat plays in beats: the ask typed into the composer, the ask sent, the
+// bot's first message, then its second with Copy, held before it starts over.
+const BEAT_MS = [2000, 900, 1000, 3600] as const;
+/** How long the ask takes to type, whatever its length; the rest of the first beat holds it before Send. */
+const TYPE_MS = 1400;
 const LAST_BEAT = BEAT_MS.length - 1;
 
 function useBeat(reduce: boolean): number {
@@ -47,6 +49,18 @@ function useBeat(reduce: boolean): number {
 		return () => window.clearTimeout(timer);
 	}, [beat, reduce]);
 	return beat;
+}
+
+/** How much of the ask the composer holds: it fills in during the first beat and empties on Send. */
+function useTyped(ask: string, typing: boolean): string {
+	const [length, setLength] = useState(0);
+	useEffect(() => {
+		setLength(0);
+		if (!typing) return;
+		const timer = window.setInterval(() => setLength((current) => Math.min(ask.length, current + 1)), TYPE_MS / ask.length);
+		return () => window.clearInterval(timer);
+	}, [ask, typing]);
+	return typing ? ask.slice(0, length) : "";
 }
 
 function Appear({ show, reduce, className, children }: { show: boolean; reduce: boolean; className?: string; children: ReactNode }) {
@@ -81,6 +95,7 @@ function BotPagePreview() {
 	const { t } = useTranslation();
 	const reduce = useReducedMotion() ?? false;
 	const beat = useBeat(reduce);
+	const typed = useTyped(t("projectBots.intro.demo.ask"), beat === 0 && !reduce);
 	const head = "flex h-9 items-center gap-3 px-1.5 text-sm font-medium text-foreground";
 	const box = "rounded-lg border border-(--color-border-settings-dialog) bg-background";
 	return (
@@ -160,10 +175,10 @@ function BotPagePreview() {
 					</Appear>
 					{/* The composer, as the chat draws it: its box, the + and Send */}
 					<div className="cursor-chat-composer mt-auto mb-3 flex flex-col gap-3 px-3 py-3">
-						<span className="px-1 text-sm text-muted-foreground">{DEFAULT_CHAT_PLACEHOLDER}</span>
+						<span className={cn("px-1 text-sm", typed ? "text-foreground" : "text-muted-foreground")}>{typed || DEFAULT_CHAT_PLACEHOLDER}</span>
 						<span className="flex items-center">
 							<Plus className="size-icon-md text-muted-foreground" />
-							<span className="ml-auto inline-flex size-7 items-center justify-center rounded-lg bg-interactive-active text-muted-foreground">
+							<span className={cn("ml-auto inline-flex size-7 items-center justify-center rounded-lg", typed ? "bg-foreground text-background" : "bg-interactive-active text-muted-foreground")}>
 								<ArrowUp className="size-icon-sm" />
 							</span>
 						</span>
