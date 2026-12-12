@@ -75,7 +75,7 @@ func TestComputerUsesSessionBindingAndDriverArguments(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "ao-1")
 	t.Setenv("AO_COMPUTER_USE", "1")
-	t.Setenv("AO_COMPUTER_USE_TARGET", "h_mac")
+	t.Setenv("AO_COMPUTER_USE_TARGET", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/computer-use/agent-tools":
@@ -101,6 +101,10 @@ func TestComputerUsesSessionBindingAndDriverArguments(t *testing.T) {
 	if out, _, err := executeCLI(t, deps, "computer", "tools", "--json"); err != nil || !strings.Contains(out, "run_steps") {
 		t.Fatalf("tools %s: %v", out, err)
 	}
+	if _, _, err := executeCLI(t, deps, "computer", "list_windows"); err == nil {
+		t.Fatal("computer action without a startup target succeeded")
+	}
+	t.Setenv("AO_COMPUTER_USE_TARGET", "h_mac")
 	if out, _, err := executeCLI(t, deps, "computer", "run_steps", "--input", `{"steps":[]}`); err != nil || !strings.Contains(out, "screen.png") {
 		t.Fatalf("call %s: %v", out, err)
 	}

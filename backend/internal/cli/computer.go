@@ -37,6 +37,9 @@ func newComputerCommand(c *commandContext) *cobra.Command {
 					return err
 				}
 				request := mcpserver.ComputerCall(args[0], fields)
+				if request.Target == "" {
+					return errors.New("this chat has no computer selected. Enable computer use and start a new chat")
+				}
 				if err := c.postJSON(ctx, "computer-use/call", request, &out); err != nil {
 					return err
 				}
