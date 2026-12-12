@@ -9,12 +9,11 @@ import {
 	artifactCommentBodyProblem,
 	artifactCommentMarkers,
 	artifactCommentsEtag,
-	formatArtifactCommentMessage,
+	formatArtifactCommentThreadsMessages,
 	groupArtifactCommentThreads,
 	isArtifactCommentAnchor,
 	isArtifactCommentsConnectMessage,
 	MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH,
-	MAX_ARTIFACT_COMMENT_NOTE_LENGTH,
 	parseArtifactCommentsEtag,
 	parseBridgeToViewerMessage,
 	parseViewerToBridgeMessage,
@@ -234,7 +233,48 @@ describe("groupArtifactCommentThreads", () => {
 	});
 });
 
-describe("formatArtifactCommentMessage", () => {
+describe("formatArtifactCommentThreadsMessages", () => {
+	it("numbers each thread with its place and comments in one message", () => {
+		const [only, ...rest] = formatArtifactCommentThreadsMessages(
+			[thread("a", "body>h1:1", "2026-11-23T10:00:00Z", "open", [comment("1", "Shorter title", sam), comment("2", "Agreed", aditi)]), thread("b", "body>p:2", "2026-11-23T10:00:00Z")],
+			{ path: "a.html", version: 2 },
+		);
+		expect(rest).toEqual([]);
+		expect(only!.threadIds).toEqual(["a", "b"]);
+		expect(only!.message).toContain("File: a.html  (shared link version 2)");
+		expect(only!.message).toContain("1. Where: <h1>  [selector: body>h1:1]\n- Sam: Shorter title\n- Aditi: Agreed");
+		expect(only!.message).toContain("2. Where: <p>  [selector: body>p:2]\n- Sam: hi");
+	});
+
+	it("fits a terminal session's byte limit with wide characters, keeping every thread and the closing request", () => {
+		const wide = Array.from({ length: 3 }, (_, index) => thread(`w${index}`, `body>p:${index}`, "2026-11-23T10:00:00Z", "open", [comment(`${index}`, "标".repeat(900))]));
+		const bytes = (text: string) => new TextEncoder().encode(text).length;
+		expect(formatArtifactCommentThreadsMessages(wide, { path: "a.html", version: 1 })).toHaveLength(1);
+		const messages = formatArtifactCommentThreadsMessages(wide, { path: "a.html", version: 1 }, { maxBytes: 4096 });
+		expect(messages.flatMap((item) => item.threadIds)).toEqual(["w0", "w1", "w2"]);
+		for (const { message } of messages) {
+			expect(bytes(message)).toBeLessThanOrEqual(4096);
+			expect(message.endsWith("They will republish it.")).toBe(true);
+		}
+		const [long] = formatArtifactCommentThreadsMessages([thread("l", "body>p:1", "2026-11-23T10:00:00Z", "open", [comment("1", "标".repeat(1200)), comment("2", "字".repeat(1200), aditi)])], { path: "a.html", version: 1 }, { maxBytes: 4096 });
+		expect(bytes(long!.message)).toBeLessThanOrEqual(4096);
+		expect(long!.message).toContain("- Aditi: 字");
+		expect(long!.message.endsWith("They will republish it.")).toBe(true);
+	});
+
+	it("splits threads across messages that each fit the limit, keeping every thread", () => {
+		const threads = Array.from({ length: 6 }, (_, index) => thread(`t${index}`, `body>p:${index}`, "2026-11-23T10:00:00Z", "open", [comment(`${index}`, "word ".repeat(220))]));
+		const messages = formatArtifactCommentThreadsMessages(threads, { path: "a.html", version: 1 });
+		expect(messages.length).toBeGreaterThan(1);
+		expect(messages.flatMap((item) => item.threadIds)).toEqual(threads.map((item) => item.id));
+		for (const { message } of messages) {
+			expect(message.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
+			expect(message).not.toContain("[truncated]");
+		}
+	});
+});
+
+describe("formatArtifactCommentThreadsMessages: one thread", () => {
 	const designThread: ArtifactCommentThread = {
 		...thread("t", "body>main:1>h1:1", "2026-11-23T10:00:00Z", "open", [
 			comment("1", "Can we say \"staging only\" in the title? People will skim this and assume it's production.", sam),
@@ -242,117 +282,61 @@ describe("formatArtifactCommentMessage", () => {
 		]),
 		anchor: { path: "body>main:1>h1:1", tag: "h1", textHash: "9f2c00112233aabb", excerpt: "Cloudflare staging setup for shared video streaming" },
 	};
+	const one = (item: ArtifactCommentThread, artifact: { path: string; version: number }) => {
+		const messages = formatArtifactCommentThreadsMessages([item], artifact);
+		expect(messages).toHaveLength(1);
+		return messages[0]!.message;
+	};
 
 	it("matches the design's message", () => {
-		expect(
-			formatArtifactCommentMessage(
-				designThread,
-				{ path: "docs/cloudflare-staging-setup.html", version: 3 },
-				"Rename the title and add a one-line staging warning under it.",
-			),
-		).toMatchInlineSnapshot(`
-			"The owner forwarded a review comment on a shared artifact they published from this session.
-
-			File: docs/cloudflare-staging-setup.html  (shared link version 3)
-			Where: <h1> "Cloudflare staging setup for shared video streaming"  [selector: body>main:1>h1:1]
-
-			Thread:
-			- Sam: Can we say "staging only" in the title? People will skim this and assume it's production.
-			- Aditi: Yes, will add.
-
-			Owner's note: Rename the title and add a one-line staging warning under it.
-
-			Update the file to address this, then tell the owner what changed. They will republish it."
-		`);
+		expect(one(designThread, { path: "docs/cloudflare-staging-setup.html", version: 3 })).toBe([
+			"The owner forwarded review comments on a shared artifact they published from this session.",
+			"",
+			"File: docs/cloudflare-staging-setup.html  (shared link version 3)",
+			"",
+			"1. Where: <h1> \"Cloudflare staging setup for shared video streaming\"  [selector: body>main:1>h1:1]",
+			"- Sam: Can we say \"staging only\" in the title? People will skim this and assume it's production.",
+			"- Aditi: Yes, will add.",
+			"",
+			"Update the file to address each thread, then tell the owner what changed. They will republish it.",
+		].join("\n"));
 	});
 
-	it("leaves out an empty note and excerpt, and names deleted comments and authors", () => {
-		const message = formatArtifactCommentMessage(
+	it("leaves out an empty excerpt, and names deleted comments and authors", () => {
+		const message = one(
 			{
 				...designThread,
 				anchor: { ...designThread.anchor, tag: "img", excerpt: "" },
 				comments: [comment("1", "", sam, { deleted: true }), comment("2", "Still wrong", { id: null, name: "Former user" }), comment("3", "x", { id: sam.id, name: "Orchestrator user" })],
 			},
 			{ path: "a.md", version: 1 },
-			"   ",
 		);
-		expect(message).toContain('Where: <img>  [selector: body>main:1>h1:1]');
+		expect(message).toContain("Where: <img>  [selector: body>main:1>h1:1]");
 		expect(message).toContain("- Sam: (comment deleted)\n- Former user: Still wrong\n- Orchestrator user: x");
-		expect(message).not.toContain("Owner's note");
 	});
 
 	it("keeps the frame and the first and latest comments when the thread is too long", () => {
 		const comments = Array.from({ length: 40 }, (_, index) => comment(String(index), `comment ${index} ${"word ".repeat(60)}`));
-		const message = formatArtifactCommentMessage({ ...designThread, comments }, { path: "a.html", version: 2 }, "n".repeat(3000));
+		const message = one({ ...designThread, comments }, { path: "a.html", version: 2 });
 		expect(message.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
 		expect(message).toContain("- Sam: comment 0 ");
 		expect(message).toContain("- Sam: comment 39 ");
 		expect(message).toMatch(/- … \d+ more comments omitted …/);
-		expect(message).toContain("[truncated]");
 		expect(message.endsWith("They will republish it.")).toBe(true);
 	});
 
-	it("passes a note at the dialog's limit to the agent whole", () => {
-		const note = `${"word ".repeat(399)}last!`;
-		expect(note.length).toBe(MAX_ARTIFACT_COMMENT_NOTE_LENGTH);
-		const message = formatArtifactCommentMessage(designThread, { path: "a.html", version: 1 }, note);
-		expect(message).toContain(`Owner's note: ${note}\n`);
-		expect(message).not.toContain("[truncated]");
-	});
+	const bigFrame = {
+		...designThread,
+		anchor: { path: `body${">p:1".repeat(99)}`, tag: "p", textHash: "9f2c00112233aabb", excerpt: "e".repeat(120) },
+	};
+	const bigArtifact = { path: `docs/${"d".repeat(495)}`, version: 1 };
 
 	it("shortens the first comment, not the latest, when a large frame leaves little room", () => {
-		const bigFrame = {
-			...designThread,
-			anchor: { path: `body${">p:1".repeat(99)}`, tag: "p", textHash: "9f2c00112233aabb", excerpt: "e".repeat(120) },
-		};
-		const artifact = { path: `docs/${"d".repeat(495)}`, version: 1 };
-		const note = "n".repeat(MAX_ARTIFACT_COMMENT_NOTE_LENGTH);
-		const message = formatArtifactCommentMessage(
-			{ ...bigFrame, comments: [comment("1", "f".repeat(1200)), comment("2", "latest", aditi)] },
-			artifact,
-			note,
-		);
+		const message = one({ ...bigFrame, comments: [comment("1", "f".repeat(1200)), comment("2", "m".repeat(1200)), comment("3", "z".repeat(1200), aditi)] }, bigArtifact);
 		expect(message.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
-		expect(message).toContain("- Aditi: latest");
+		expect(message).toContain(`- Aditi: ${"z".repeat(1200)}`);
 		expect(message).toMatch(/- Sam: f+ \[truncated\]/);
 		expect(message).not.toContain("omitted");
-		expect(message).toContain(`Owner's note: ${note}`);
 		expect(message.endsWith("They will republish it.")).toBe(true);
-
-		// When even the latest doesn't fit whole, it's shortened rather than dropped.
-		const long = formatArtifactCommentMessage(
-			{ ...bigFrame, comments: [comment("1", "f".repeat(1200)), comment("2", "m".repeat(1200)), comment("3", "z".repeat(1200), aditi)] },
-			artifact,
-			note,
-		);
-		expect(long.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
-		expect(long).toMatch(/- Aditi: z+ \[truncated\]/);
-		expect(long).toContain("- … 1 more comment omitted …");
-		expect(long.endsWith("They will republish it.")).toBe(true);
-	});
-
-	it("holds back room for the omission marker only when a comment is omitted", () => {
-		const bigFrame = {
-			...designThread,
-			anchor: { path: `body${">p:1".repeat(99)}`, tag: "p", textHash: "9f2c00112233aabb", excerpt: "e".repeat(120) },
-		};
-		const artifact = { path: `docs/${"d".repeat(495)}`, version: 1 };
-		const note = "n".repeat(MAX_ARTIFACT_COMMENT_NOTE_LENGTH);
-		// The thread's room: the cap minus the frame, measured with a one-line thread.
-		const probe = formatArtifactCommentMessage({ ...bigFrame, comments: [comment("1", "x")] }, artifact, note);
-		const budget = MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - (probe.length - "- Sam: x".length);
-		// A latest comment that fits beside the first's 200-character floor, but
-		// not if the (unused) omission marker's room were held back too.
-		const prefix = "- Aditi: ";
-		const body = "w".repeat(budget - 201 - 10 - prefix.length - 1);
-		const message = formatArtifactCommentMessage(
-			{ ...bigFrame, comments: [comment("1", "f".repeat(1200)), comment("2", body, aditi)] },
-			artifact,
-			note,
-		);
-		expect(message.length).toBeLessThanOrEqual(MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
-		expect(message).toContain(`${prefix}${body}\n`);
-		expect(message).not.toContain("omitted");
-		expect(message).toMatch(/- Sam: f+ \[truncated\]/);
 	});
 });

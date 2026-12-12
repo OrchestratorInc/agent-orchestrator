@@ -13,7 +13,7 @@ import {
 	artifactCommentRegionFromDrag,
 	artifactCommentRegionPlace,
 	artifactCommentWhere,
-	formatArtifactCommentMessage,
+	formatArtifactCommentThreadsMessages,
 	formatArtifactCommentTime,
 	groupArtifactCommentThreads,
 	imageCommentAnchor,
@@ -168,8 +168,8 @@ describe("labels in plain words", () => {
 		expect(artifactCommentWhere(imageCommentAnchor({ x: 0.12, y: 0.3, w: 0, h: 0 }))).toBe(
 			"Where: point near top-left of the image (x 12%, y 30%)",
 		);
-		const message = formatArtifactCommentMessage(thread("t1", videoCommentAnchor(83), "2026-11-25T10:00:00Z"), { path: "demo.mp4", version: 2 });
-		expect(message).toContain("File: demo.mp4  (shared link version 2)\nWhere: at 01:23 in the video\n");
+		const [{ message }] = formatArtifactCommentThreadsMessages([thread("t1", videoCommentAnchor(83), "2026-11-25T10:00:00Z")], { path: "demo.mp4", version: 2 });
+		expect(message).toContain("File: demo.mp4  (shared link version 2)\n\n1. Where: at 01:23 in the video\n");
 	});
 });
 

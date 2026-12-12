@@ -1,9 +1,9 @@
 // The message the desktop app sends to the artifact's session when its owner
-// uses "Send to agent" on a comment thread (design §10). It is capped at the
-// file-annotation limit with the same truncation rules: each field is
-// whitespace-collapsed and cut with " [truncated]", and the whole message
-// with "\n[truncated]". The frame (file, element, note, closing request)
-// always fits; when the thread does not, its first comment and as many of the
+// uses "Send to agent" on one comment thread or several (design §10). Each
+// message is capped at the file-annotation limit with the same truncation
+// rules: each field is whitespace-collapsed and cut with " [truncated]", and
+// the whole message with "\n[truncated]". The frame (file, closing request)
+// always fits; when a thread does not, its first comment and as many of the
 // latest as fit are kept and the middle ones are counted instead.
 
 import { compactText, limitMessage, MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "../files/file-annotations";
@@ -22,8 +22,6 @@ import {
 } from "./types";
 
 export const MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH = MAX_FILE_ANNOTATION_MESSAGE_LENGTH;
-/** The Send to agent dialog's note limit; a note this long reaches the agent whole. */
-export const MAX_ARTIFACT_COMMENT_NOTE_LENGTH = 2000;
 
 const MAX_PATH_LENGTH = 500;
 const MAX_EXCERPT_LENGTH = 120;
@@ -131,29 +129,81 @@ export function artifactCommentWhere(anchor: ArtifactCommentAnchor): string {
 	return `Where: <${anchor.tag}>${quoted}  [selector: ${selector}]`;
 }
 
-export function formatArtifactCommentMessage(
-	thread: ArtifactCommentThread,
-	artifact: ArtifactCommentMessageArtifact,
-	note?: string,
-): string {
-	const path = compactText(artifact.path, MAX_PATH_LENGTH);
-	const where = artifactCommentWhere(thread.anchor);
-	const ownerNote = note === undefined ? "" : compactText(note, MAX_ARTIFACT_COMMENT_NOTE_LENGTH);
+/** One message of a multi-thread send, with the threads it carries. */
+export type ArtifactCommentThreadsMessage = { message: string; threadIds: string[] };
 
-	const before = [
-		"The owner forwarded a review comment on a shared artifact they published from this session.",
-		"",
-		`File: ${path}  (shared link version ${artifact.version})`,
-		where,
-		"",
-		"Thread:",
-	];
-	const after = [
-		...(ownerNote ? ["", `Owner's note: ${ownerNote}`] : []),
-		"",
-		"Update the file to address this, then tell the owner what changed. They will republish it.",
-	];
-	const frameLength = [...before, ...after].reduce((sum, line) => sum + line.length + 1, 0);
-	const threadBody = threadLines(thread.comments, MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength);
-	return limitMessage([...before, ...threadBody, ...after].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
+const BATCH_INTRO = "The owner forwarded review comments on a shared artifact they published from this session.";
+const BATCH_CLOSE = "Update the file to address each thread, then tell the owner what changed. They will republish it.";
+
+const encoder = new TextEncoder();
+const byteLength = (text: string) => encoder.encode(text).length;
+
+/** Past maxBytes in UTF-8, cut with a "\n[truncated]" suffix on a character boundary. */
+function limitMessageBytes(message: string, maxBytes: number): string {
+	if (byteLength(message) <= maxBytes) return message;
+	const suffix = "\n[truncated]";
+	let kept = "";
+	let used = byteLength(suffix);
+	for (const char of message) {
+		used += byteLength(char);
+		if (used > maxBytes) break;
+		kept += char;
+	}
+	return `${kept.trimEnd()}${suffix}`;
+}
+
+/**
+ * Several threads on one artifact, as few messages as fit the send limit
+ * (usually one). Each thread keeps its own "Where:" and comments, numbered
+ * across the whole send; a thread too long to share a message gets one alone.
+ * With `maxBytes` (a terminal session's limit), every message also fits it in
+ * UTF-8, a long thread's comments shortened by the same rules.
+ */
+export function formatArtifactCommentThreadsMessages(
+	threads: readonly ArtifactCommentThread[],
+	artifact: ArtifactCommentMessageArtifact,
+	{ maxBytes }: { maxBytes?: number } = {},
+): ArtifactCommentThreadsMessage[] {
+	if (threads.length === 0) return [];
+	const path = compactText(artifact.path, MAX_PATH_LENGTH);
+	const head = [BATCH_INTRO, "", `File: ${path}  (shared link version ${artifact.version})`];
+	const tail = ["", BATCH_CLOSE];
+	const frameLength = [...head, ...tail].reduce((sum, line) => sum + lineCost(line), 0);
+	const frameBytes = [...head, ...tail].reduce((sum, line) => sum + byteLength(line) + 1, 0);
+	const bytesOf = (lines: readonly string[]) => lines.reduce((sum, line) => sum + byteLength(line) + 1, 0);
+	const blocks = threads.map((thread, index) => {
+		const top = ["", `${index + 1}. ${artifactCommentWhere(thread.anchor)}`];
+		let budget = MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH - frameLength - top.reduce((sum, line) => sum + lineCost(line), 0);
+		let lines = [...top, ...threadLines(thread.comments, budget)];
+		// Wide characters take up to 4 bytes each: shorten the comments until the block fits alone.
+		for (let tries = 0; maxBytes !== undefined && tries < 12 && frameBytes + bytesOf(lines) > maxBytes && budget > MIN_LINE_LENGTH; tries += 1) {
+			budget = Math.max(MIN_LINE_LENGTH, Math.floor(budget * (maxBytes - frameBytes) / (frameBytes + bytesOf(lines)) * 0.95));
+			lines = [...top, ...threadLines(thread.comments, budget)];
+		}
+		return { id: thread.id, lines, length: lines.reduce((sum, line) => sum + lineCost(line), 0), bytes: bytesOf(lines) };
+	});
+	const messages: ArtifactCommentThreadsMessage[] = [];
+	let lines: string[] = [];
+	let ids: string[] = [];
+	let length = frameLength;
+	let bytes = frameBytes;
+	const flush = () => {
+		if (ids.length === 0) return;
+		const message = limitMessage([...head, ...lines, ...tail].join("\n"), MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH);
+		messages.push({ message: maxBytes === undefined ? message : limitMessageBytes(message, maxBytes), threadIds: ids });
+		lines = [];
+		ids = [];
+		length = frameLength;
+		bytes = frameBytes;
+	};
+	for (const block of blocks) {
+		const over = length + block.length > MAX_ARTIFACT_COMMENT_MESSAGE_LENGTH || (maxBytes !== undefined && bytes + block.bytes > maxBytes);
+		if (ids.length > 0 && over) flush();
+		lines.push(...block.lines);
+		ids.push(block.id);
+		length += block.length;
+		bytes += block.bytes;
+	}
+	flush();
+	return messages;
 }

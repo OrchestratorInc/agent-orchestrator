@@ -133,6 +133,7 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
+	Reply as LucideReply,
 	RotateCcw as LucideRotateCcw,
 	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
@@ -422,6 +423,7 @@ export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
+export const Reply = fromLucide(LucideReply, "reply");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
 export const Route = fromLucide(LucideRoute, "route");
