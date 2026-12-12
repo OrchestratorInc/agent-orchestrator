@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -17,6 +18,10 @@ import (
 )
 
 const browserCapabilityHeader = "X-AO-Browser-Capability"
+
+func fromAgent(r *http.Request) bool {
+	return caller.From(r.Context()) != "" || r.Header.Get(caller.Header) != "" || r.Header.Get(browserCapabilityHeader) != ""
+}
 
 var browserTelemetryActions = map[string]struct{}{
 	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
@@ -165,8 +170,6 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// executeRemote runs a raw agent-browser command on this host's self-hosted
-// agent browser, after the approval gate.
 func (c *BrowserController) executeRemote(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/browser/remote-commands")

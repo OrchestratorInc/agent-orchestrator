@@ -74,10 +74,10 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if hello.Type != "hello" || hello.Protocol != HostProtocol {
+	if hello.Type != "hello" || hello.Protocol < minHostProtocol || hello.Protocol > HostProtocol {
 		_ = writer.write(hostFrame{Type: "error", Code: "PROTOCOL_MISMATCH", Protocol: HostProtocol,
 			Message: "The Orchestrator extension and Orchestrator app versions do not match; update both"})
-		return fmt.Errorf("extension protocol %d, host protocol %d", hello.Protocol, HostProtocol)
+		return fmt.Errorf("extension protocol %d, host protocol %d-%d", hello.Protocol, minHostProtocol, HostProtocol)
 	}
 
 	endpoint, err := ReadEndpoint(opts.EndpointPath)
@@ -132,7 +132,7 @@ func RunHost(ctx context.Context, in io.Reader, out io.Writer, opts HostOptions)
 		_ = writer.write(hostFrame{Type: "error", Code: code, Message: message})
 		return fmt.Errorf("AO rejected the host: %s", code)
 	}
-	if err := writer.write(hostFrame{Type: "ready", Protocol: HostProtocol}); err != nil {
+	if err := writer.write(hostFrame{Type: "ready", Protocol: hello.Protocol}); err != nil {
 		return err
 	}
 

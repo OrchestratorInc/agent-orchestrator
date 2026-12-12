@@ -871,26 +871,6 @@ describe("NotificationCenter", () => {
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
 	});
 
-	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
-		const approval: NotificationDTO = {
-			...allNotifications[1],
-			id: "ntf_apr",
-			type: "browser_approval",
-			title: "Approval needed",
-			body: "Checkout flow wants to pay on shop.example",
-		};
-		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
-			...notificationQueryResult(status),
-			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
-		}));
-		renderNotificationCenter();
-		await clickOpen();
-
-		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
-		expect(icon).not.toBeNull();
-		expect(icon?.parentElement).toHaveClass("text-warning");
-	});
-
 	it("opens the session with the keyboard from a focused row", async () => {
 		renderNotificationCenter();
 		await clickOpen();

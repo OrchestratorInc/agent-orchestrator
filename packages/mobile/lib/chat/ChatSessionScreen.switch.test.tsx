@@ -85,7 +85,6 @@ vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warnin
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
 vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
-vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
 		config: { host: "dev.local" },
@@ -232,7 +231,6 @@ async function rerender() {
 const find = (type: string) => renderer!.root.findAllByType(type as never);
 const card = () => find("InterfaceSwitchCard")[0];
 const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
-const approvals = () => find("LocalSessionApprovals");
 const composer = () => find("ChatComposer")[0];
 
 describe("Chat while it switches to Terminal", () => {
@@ -261,16 +259,6 @@ describe("Chat while it switches to Terminal", () => {
 		expect(composer().props.disabled).toBe(true);
 		// The card covers the messages: a session opened now has not shown them yet.
 		expect(fixtures.contentShown).toHaveBeenLastCalledWith(false);
-	});
-
-	it("keeps a waiting browser approval on screen while the switch card is up", async () => {
-		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "tui" };
-		fixtures.conversation.snapshot.controller = { state: "stopped" };
-		await mount();
-		expect(card().props.title).toBe("Switching to Terminal");
-		expect(bannerTitles()).toEqual([]);
-		// It waits on the user either way, and times out unseen without a push.
-		expect(approvals()).toHaveLength(1);
 	});
 
 	it("holds the card through the gap before the route swaps to Terminal, then offers Retry", async () => {

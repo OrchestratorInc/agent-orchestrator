@@ -21,7 +21,7 @@ Orchestrator posts one JSON event: `id`, `type`, `title`, `body`, `sessionId`, `
 |---|---|
 | `test` | Reply "Orchestrator events reach this chat from <host>." |
 | `needs_input` | "A question or approval" |
-| `browser_approval` | Tell the user the session wants to use the browser, and that they answer it in Orchestrator |
+| `browser_approval` | Legacy event from an older host: tell the user the session wants to use the browser, and that they can answer it in Orchestrator or update that host |
 | `ready_to_merge` | One line with the PR link. Offer ao-proof, then the merge (ao-actions "Merge", needs the user's yes) |
 | `review_completed`, `review_changes_requested`, `pr_merged`, `pr_closed_unmerged` | One line each with the PR link |
 | `agent_finished` | Only when memory says the user is watching that whole session (ao-watch): read its last reply (`ao session history <sessionId> --host <host> --json --limit 1`) and relay it. A question at its end: handle it as "A question or approval". Otherwise send nothing: this fires at the end of every turn of every session, and the reply to one message the user waits for comes from that message's routine (ao-orchestrator "The reply"), which matches its ref |

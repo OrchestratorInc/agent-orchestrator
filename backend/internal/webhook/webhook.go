@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -243,29 +242,24 @@ func loopback(host string) bool {
 
 // Payload is one event's JSON body.
 type Payload struct {
-	ID         string    `json:"id"`
-	Type       string    `json:"type"`
-	Title      string    `json:"title"`
-	Body       string    `json:"body,omitempty"`
-	SessionID  string    `json:"sessionId,omitempty"`
-	ProjectID  string    `json:"projectId,omitempty"`
-	PRURL      string    `json:"prUrl,omitempty"`
-	ApprovalID string    `json:"approvalId,omitempty"`
-	HostID     string    `json:"hostId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	botOnly    bool
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body,omitempty"`
+	SessionID string    `json:"sessionId,omitempty"`
+	ProjectID string    `json:"projectId,omitempty"`
+	PRURL     string    `json:"prUrl,omitempty"`
+	HostID    string    `json:"hostId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	botOnly   bool
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
-	p := Payload{
+	return Payload{
 		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body,
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
 		CreatedAt: rec.CreatedAt.UTC(),
 	}
-	if rec.Type == domain.NotificationBrowserApproval {
-		p.ApprovalID = approvalnotify.ApprovalID(rec.SourceKey)
-	}
-	return p
 }
 
 const (

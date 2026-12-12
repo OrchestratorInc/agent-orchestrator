@@ -33,8 +33,9 @@ const (
 	Transport = "chrome-extension"
 	// Client is the hello client name the host reports for the extension.
 	Client = "ao-chrome-extension"
-	// HostProtocol versions the extension-to-host frames.
-	HostProtocol = 1
+	// HostProtocol versions the extension-to-host frames; v2 drops the approval describe action.
+	HostProtocol    = 2
+	minHostProtocol = 1
 	// ExtensionPublicKey is the "key" in the extension manifest. It pins the
 	// extension ID for unpacked installs; Chrome derives the ID from it.
 	ExtensionPublicKey = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsxXchrJiAI4KtL7ACga37qexOAN/fx5a+Txw3TTmdxj49EXbC3eu2s+oSWTNZ0gffYBAGt+Pxosx1nk8SachWxmluPZmqmhuo8DUWS6aBVMjTFrLmCS1El9LMlCO6clwm6v/xJIri1sn4ZGEFIoUuEYcWNG/xF6/7MMCqNUJ/apIqJjPGdfUl61CpuT0su0PS854383aZRzCpULZCI1v69FBvskcJrPkjj7VVgi428tPttCgai2qz5jwOVhXJg+WdnZRtjAkla1Xs+mj4qvBlzUd3i7/AQkDio2Z8ZGWgqyo89In+nvmT4au8lra0bKelS+uOjgkA/hbmzwRfmbR2QIDAQAB"

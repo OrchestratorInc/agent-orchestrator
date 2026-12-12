@@ -79,10 +79,20 @@ export function normalizeVaultOrigin(input: string): string {
   return url.origin;
 }
 
-/**
- * Whether a secret may go to this origin: HTTPS, or plain HTTP only to this
- * computer (localhost, *.localhost, 127.0.0.0/8, [::1]) for local development.
- */
+export function loopbackCredentialOrigin(origin: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "0.0.0.0" || /^127(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return host === "[::1]" || host === "[::]" || host === "[::ffff:0:0]" || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
+}
+
 export function secureCredentialOrigin(origin: string): boolean {
   let url: URL;
   try {
@@ -90,9 +100,7 @@ export function secureCredentialOrigin(origin: string): boolean {
   } catch {
     return false;
   }
-  if (url.protocol === "https:") return true;
-  const host = url.hostname;
-  return url.protocol === "http:" && (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host));
+  return url.protocol === "https:" && !loopbackCredentialOrigin(origin);
 }
 
 /**
