@@ -1181,12 +1181,12 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 		})) return;
 		reviews.set(cacheKey, request);
 		const owner = hostId ? [hostId, sessionId] : [sessionId];
-		for (const name of ["session-workspace-diffs", "files-review-end-of-file"]) {
+		for (const [name, fields] of [["session-workspace-diffs", 4], ["files-review-end-of-file", 3]] as const) {
 			const queryKey = [name, ...owner, target.scope, target.selectionKey ?? ""];
 			queryClient.removeQueries({
 				queryKey,
 				fetchStatus: "idle",
-				predicate: (query) => query.queryKey.length === queryKey.length + 4 && query.state.isInvalidated && query.getObserversCount() === 0,
+				predicate: (query) => query.queryKey.length === queryKey.length + fields && query.state.isInvalidated && query.getObserversCount() === 0,
 			});
 		}
 		// A speculative read takes one connection at a time. The renderer has

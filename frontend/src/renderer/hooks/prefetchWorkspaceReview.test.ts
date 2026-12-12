@@ -244,14 +244,17 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 	it("drops invalidated old batches while retaining an open review", async () => {
 		const queryClient = new QueryClient();
 		const sessionId = "review-open";
-		const files = Array.from({ length: 30 }, (_, index) => file(`src/file-${index}.ts`));
+		const files = [file("README.md"), ...Array.from({ length: 24 }, (_, index) => file(`src/file-${index}.ts`))];
 		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files));
 		const queryKey = ["session-workspace-diffs", sessionId];
 		const [open, unused] = queryClient.getQueryCache().findAll({ queryKey });
 		const observer = new QueryObserver(queryClient, { queryKey: open.queryKey, enabled: false });
 		const unsubscribe = observer.subscribe(() => {});
-		await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
-		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(files, { workspaceVersion: "workspace-2" }));
+		await queryClient.invalidateQueries({ refetchType: "none" });
+		const updated = [file("README.md", { fileFingerprint: "new" }), ...files.slice(1)];
+		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace(updated, { workspaceVersion: "workspace-2" }));
+		const revisions = queryClient.getQueryCache().findAll({ queryKey: ["files-review-end-of-file", sessionId] });
+		expect(revisions.map((query) => query.queryKey.at(-2))).toEqual(["new"]);
 		expect(queryClient.getQueryData(open.queryKey)).toBe(open.state.data);
 		expect(queryClient.getQueryState(unused.queryKey)).toBeUndefined();
 		unsubscribe();
