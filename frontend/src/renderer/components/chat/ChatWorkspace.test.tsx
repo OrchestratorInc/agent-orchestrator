@@ -104,6 +104,7 @@ function stubVirtualTimelineGeometry(rowHeight: (index: number) => number = () =
 vi.mock("../../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 
 const writeText = vi.fn(async (_text: string) => undefined);
+const openExternal = vi.fn(async (_url: string) => undefined);
 const menuAction = vi.fn(async (_action: string) => undefined);
 const previousTabListeners = new Set<() => void>();
 const nextTabListeners = new Set<() => void>();
@@ -123,6 +124,7 @@ const terminalPaneState = vi.hoisted(() => ({
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: {
+			openExternal: (url: string) => openExternal(url),
 			onPreviousTabShortcut: (listener: () => void) => {
 				previousTabListeners.add(listener);
 				return () => previousTabListeners.delete(listener);
@@ -3777,7 +3779,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("chat-timeline")).toHaveStyle({ contain: "layout paint" });
 	});
 
-	it("routes rendered message links through the session link handler", async () => {
+	it("opens rendered message web links in the system browser", async () => {
 		const user = userEvent.setup();
 		const snapshot = structuredClone(chatFixtureSettled);
 		const message = snapshot.items.find(
@@ -3790,7 +3792,8 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
 		await user.click(screen.getByRole("link", { name: "local preview" }));
 
-		expect(onLinkOpen).toHaveBeenCalledWith("http://localhost:5173");
+		expect(openExternal).toHaveBeenCalledWith("http://localhost:5173");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it.each([

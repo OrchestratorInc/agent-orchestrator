@@ -36,6 +36,7 @@ import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { isHostLocalWebLink } from "../lib/loopback";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
 import { terminalUrlRegex } from "../lib/terminal-web-link";
@@ -119,8 +120,14 @@ export type XtermTerminalProps = {
 	onError?: (error: unknown) => void;
 	/** Called once the visible xterm viewport has painted nonblank content. */
 	onVisibleContent?: () => void;
-	/** Called after a terminal hyperlink is opened in the OS browser. */
+	/** Open a hyperlink in the orchestrator Browser instead of the OS browser. */
 	onLinkOpen?: (uri: string) => void;
+	/**
+	 * The session runs on another host, so a link to its loopback address
+	 * (`localhost:5173`) only works there: it opens in that host's Browser
+	 * preview rather than this computer's localhost.
+	 */
+	remoteHost?: boolean;
 	/** Navigate a canonical ao:// session link inside the current AO window. */
 	onSessionLinkOpen?: (uri: string) => void;
 	/** Publish the positive grid after a retained terminal becomes visible. */
@@ -812,6 +819,15 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		return () => window.clearTimeout(timer);
 	}, [props.fontSize]);
 
+	// Where a web link goes: the system browser, so a site signed in there stays
+	// signed in. A remote session's loopback page is the exception, because only
+	// that host can serve it, so it opens in the host's Browser preview instead.
+	const openWebLink = useCallback((uri: string) => {
+		const { remoteHost, onLinkOpen } = callbacksRef.current;
+		if (remoteHost && onLinkOpen && isHostLocalWebLink(uri)) onLinkOpen(uri);
+		else void openLinkInSystemBrowser(uri);
+	}, []);
+
 	useEffect(() => {
 		const shell = shellRef.current;
 		const host = hostRef.current;
@@ -839,7 +855,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			if (!terminalHasFocus(host)) return;
 			callbacksRef.current.onChangeFontSize?.(delta);
 		});
-		const activateLink = (event: MouseEvent, uri: string) => {
+		const activateLink = (_event: MouseEvent, uri: string) => {
 			// The link is being followed: its preview has done its job.
 			linkPreviewControlsRef.current.hide(true);
 			// Open on a plain click even while the pane tracks the mouse, like web
@@ -849,17 +865,11 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				callbacksRef.current.onSessionLinkOpen?.(uri);
 				return;
 			}
-			// Left-click on a web link opens it inside the AO Browser panel (the
-			// parent decides how). Non-web schemes (mailto:, etc.) still go to the OS
-			// via the main process's window-open handler. Right-click to open a web
-			// link in the system browser instead — see the context menu below. Cmd-click
-			// follows the same escape hatch as links in the Chat surface.
+			// A web link follows `openWebLink`, so the hover card over it opens the
+			// same page. Non-web schemes (mailto:, etc.) go to the OS via the main
+			// process's window-open handler.
 			if (isWebLink(uri)) {
-				if (event.altKey || event.metaKey) {
-					void openLinkInSystemBrowser(uri);
-					return;
-				}
-				callbacksRef.current.onLinkOpen?.(uri);
+				openWebLink(uri);
 				return;
 			}
 			window.open(uri, "_blank", "noopener");
@@ -2519,7 +2529,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					<LinkPreviewHoverCard
 						url={linkPreview.url}
 						query={linkPreviewQuery}
-						onBrowserOpen={props.onLinkOpen}
+						onOpenLink={openWebLink}
 						portalContainer={contextMenuPortalContainer}
 						onPointerEnter={() => linkPreviewControlsRef.current.cancelHide()}
 						onPointerLeave={() => linkPreviewControlsRef.current.hide()}

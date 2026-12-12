@@ -30,11 +30,11 @@ afterEach(() => {
 });
 
 describe("AppLink link preview", () => {
-	it("opens the original URL from the preview title and domain using the chat browser context", async () => {
+	it("opens the original URL from the preview title and domain in the system browser", async () => {
 		const originalUrl = "https://click.example.com/original";
-		const open = vi.fn();
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		getMock.mockResolvedValue({ data: { url: "https://redirect.example.com/", title: "Clickable title" } });
-		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={originalUrl}>docs</AppLink></AppBrowserLinkContext.Provider>);
+		render(<AppBrowserLinkContext.Provider value={vi.fn()}><AppLink href={originalUrl}>docs</AppLink></AppBrowserLinkContext.Provider>);
 		const link = screen.getByRole("link", { name: "docs" });
 		fireEvent.pointerOver(link, { pointerType: "mouse" });
 		const title = await screen.findByRole("link", { name: "Clickable title" });
@@ -44,23 +44,31 @@ describe("AppLink link preview", () => {
 		await waitFor(() => expect(screen.queryByRole("link", { name: "Clickable title" })).not.toBeInTheDocument());
 		fireEvent.pointerOver(link, { pointerType: "mouse" });
 		fireEvent.click(await screen.findByRole("link", { name: "redirect.example.com" }));
-		expect(open.mock.calls).toEqual([[originalUrl], [originalUrl]]);
+		expect(external.mock.calls).toEqual([[originalUrl], [originalUrl]]);
 	});
 
-	it.each([{}, { ctrlKey: true }, { metaKey: true }, { altKey: true }])("opens externally when no browser is available or modifiers are used: %j", (modifiers) => {
-		const open = vi.fn();
+	it.each([{}, { ctrlKey: true }, { metaKey: true }, { altKey: true }])("opens the preview link in the system browser: %j", (modifiers) => {
 		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		render(<LinkPreviewCard url={url} preview={{ url, title: "Open page" }} onBrowserOpen={Object.keys(modifiers).length ? open : undefined} />);
+		render(<LinkPreviewCard url={url} preview={{ url, title: "Open page" }} />);
 		fireEvent.click(screen.getByRole("link", { name: "Open page" }), modifiers);
 		expect(external).toHaveBeenCalledExactlyOnceWith(url);
-		expect(open).not.toHaveBeenCalled();
+	});
+
+	it("opens the preview link through a caller's link policy when one is supplied", () => {
+		const open = vi.fn();
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		render(<LinkPreviewCard url={url} preview={{ url, title: "Open page" }} onOpenLink={open} />);
+		fireEvent.click(screen.getByRole("link", { name: "Open page" }));
+		expect(open).toHaveBeenCalledExactlyOnceWith(url);
+		expect(external).not.toHaveBeenCalled();
+		external.mockRestore();
 	});
 
 	it("keeps the domain clickable when the preview has no title", () => {
-		const open = vi.fn();
-		render(<LinkPreviewCard url={url} preview={{ url }} onBrowserOpen={open} />);
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		render(<LinkPreviewCard url={url} preview={{ url }} />);
 		fireEvent.click(screen.getByRole("link", { name: "example.com" }));
-		expect(open).toHaveBeenCalledExactlyOnceWith(url);
+		expect(external).toHaveBeenCalledExactlyOnceWith(url);
 	});
 
 	it("fetches and shows the preview card on hover", async () => {
@@ -107,9 +115,9 @@ describe("AppLink link preview", () => {
 
 	it("settles a failed preview into a compact fallback that still opens the link", async () => {
 		const brokenUrl = "https://broken.example.org/docs/page?tab=1";
-		const open = vi.fn();
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		getMock.mockResolvedValue({ data: undefined, error: { message: "upstream down" } });
-		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={brokenUrl}>docs</AppLink></AppBrowserLinkContext.Provider>);
+		render(<AppLink href={brokenUrl}>docs</AppLink>);
 
 		fireEvent.pointerOver(screen.getByRole("link"), { pointerType: "mouse" });
 
@@ -119,7 +127,8 @@ describe("AppLink link preview", () => {
 		expect(fallback).toHaveTextContent("/docs/page?tab=1");
 		expect(screen.getByRole("status")).toHaveTextContent("No preview available");
 		fireEvent.click(screen.getByRole("link", { name: "broken.example.org" }));
-		expect(open).toHaveBeenCalledExactlyOnceWith(brokenUrl);
+		expect(external).toHaveBeenCalledExactlyOnceWith(brokenUrl);
+		external.mockRestore();
 	});
 
 	it("shows the destination while loading rather than only a skeleton", async () => {

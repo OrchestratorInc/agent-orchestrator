@@ -717,7 +717,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && (() => onSessionLinkOpen(route!))} {...preview} />
 					: <ArtifactLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 				: pullRequest
-					? () => <PullRequestHoverCard url={href!} onBrowserOpen={onLinkOpen} />
+					? () => <PullRequestHoverCard url={href!} />
 					: markdownPreviewPath
 						? () => <MarkdownFrontmatterPreview path={markdownPreviewPath} source={markdownFileSource!} />
 					: undefined}
@@ -895,14 +895,14 @@ export const SessionLinkedText = memo(function SessionLinkedText({ text }: { tex
  * must stay module-level so react-markdown's memoization survives polling.
  */
 function MermaidFence({ code }: { code: string }) {
-	const { open: onLinkOpen, remoteHost } = useContext(OpenChatLink);
+	const { remoteHost } = useContext(OpenChatLink);
 	const blockHostLocalLink = (event: ReactMouseEvent<HTMLDivElement>) => {
 		const href = (event.target as Element).closest?.("a[href]")?.getAttribute("href");
 		if (!href || !isHostLocalWebLink(href)) return;
 		event.preventDefault();
 		event.stopPropagation();
 	};
-	const diagram = <MermaidBlock code={code} onLinkOpen={onLinkOpen} />;
+	const diagram = <MermaidBlock code={code} />;
 	return remoteHost
 		? <div onClickCapture={blockHostLocalLink} onAuxClickCapture={blockHostLocalLink} onContextMenuCapture={blockHostLocalLink}>{diagram}</div>
 		: diagram;

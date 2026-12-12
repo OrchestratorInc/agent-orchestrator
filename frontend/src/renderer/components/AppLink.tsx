@@ -70,7 +70,15 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 				}
 				if (!browserLink) return;
 				event.preventDefault();
-				if (openBrowser && (inAppOnly || !webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) openBrowser(href);
+				// A web page opens in the OS browser by default, so a site signed in
+				// there stays signed in. The Orchestrator Browser is an explicit
+				// choice from the context menu, and the only one for a page only a
+				// remote host can serve (inAppOnly).
+				if (webLink && !inAppOnly) {
+					void openLinkInSystemBrowser(href);
+					return;
+				}
+				if (openBrowser) openBrowser(href);
 				else if (!inAppOnly) void openLinkInSystemBrowser(href);
 			}}
 			onAuxClick={(event) => {
@@ -136,7 +144,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	return (
 		<HoverCard onOpenChange={setPreviewOpen}>
 			{menu}
-			{previewOpen && webLink && !hoverPreview && <LinkPreviewHoverCard url={href} query={previewQuery} onBrowserOpen={openBrowser} />}
+			{previewOpen && webLink && !hoverPreview && <LinkPreviewHoverCard url={href} query={previewQuery} />}
 			{previewOpen && hoverPreview?.(previewOpen)}
 		</HoverCard>
 	);

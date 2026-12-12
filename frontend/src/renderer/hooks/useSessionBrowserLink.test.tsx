@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown";
+import { aoBridge } from "../lib/bridge";
 import type { WorkspaceSession } from "../types/workspace";
 import { useSessionBrowserLink } from "./useSessionBrowserLink";
 
@@ -96,15 +97,18 @@ describe("useSessionBrowserLink", () => {
 		expect(resolveRequests()).toEqual([]);
 	});
 
-	it("opens a cloud session's web link in the Browser tab and never asks the local daemon about its files", async () => {
+	it("opens a cloud session's web link in the system browser and never asks the local daemon about its files", async () => {
 		const cloudSession = { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession;
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const { openInBrowser } = renderChat("See [the PR](https://github.com/o/r/pull/1) and [report](reports/index.html).", cloudSession);
 
 		await userEvent.click(screen.getByRole("link", { name: "the PR" }));
 		await userEvent.click(screen.getByRole("link", { name: "report" }));
 
-		await waitFor(() => expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/1"));
+		expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/1");
+		expect(openInBrowser).not.toHaveBeenCalled();
 		expect(getMock).not.toHaveBeenCalled();
 		expect(postMock).not.toHaveBeenCalled();
+		openExternal.mockRestore();
 	});
 });

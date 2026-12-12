@@ -90,20 +90,7 @@ describe("MermaidBlock", () => {
 		delete document.documentElement.dataset.theme;
 	});
 
-	it("routes a diagram link click to the chat handler instead of navigating", async () => {
-		const user = userEvent.setup();
-		const onLinkOpen = vi.fn();
-		renderDiagram.mockResolvedValue(
-			'<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/i/1"><text>docs</text></a></svg>',
-		);
-		render(<MermaidBlock code={CODE} onLinkOpen={onLinkOpen} />);
-
-		// Without interception jsdom would attempt a real navigation here.
-		await user.click(await screen.findByText("docs"));
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com/i/1");
-	});
-
-	it("opens diagram links in the system browser without a chat handler", async () => {
+	it("opens a diagram link click in the system browser instead of navigating", async () => {
 		const user = userEvent.setup();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderDiagram.mockResolvedValue(
@@ -111,32 +98,35 @@ describe("MermaidBlock", () => {
 		);
 		render(<MermaidBlock code={CODE} />);
 
+		// Without interception jsdom would attempt a real navigation here.
 		await user.click(await screen.findByText("docs"));
 		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
 		openExternal.mockRestore();
 	});
 
 	it("routes a middle-click on a diagram link through the same policy", async () => {
-		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderDiagram.mockResolvedValue(
 			'<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/i/1"><text>docs</text></a></svg>',
 		);
-		render(<MermaidBlock code={CODE} onLinkOpen={onLinkOpen} />);
+		render(<MermaidBlock code={CODE} />);
 
 		// Middle-click fires auxclick, not click: without interception it
 		// would skip the chat link policy for the window-open guard.
 		fireEvent(await screen.findByText("docs"), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com/i/1");
+		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
+		openExternal.mockRestore();
 	});
 
 	it("ignores non-middle aux clicks on diagram links", async () => {
-		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderDiagram.mockResolvedValue(
 			'<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/i/1"><text>docs</text></a></svg>',
 		);
-		render(<MermaidBlock code={CODE} onLinkOpen={onLinkOpen} />);
+		render(<MermaidBlock code={CODE} />);
 
 		fireEvent(await screen.findByText("docs"), new MouseEvent("auxclick", { bubbles: true, button: 2 }));
-		expect(onLinkOpen).not.toHaveBeenCalled();
+		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
 	});
 });
