@@ -1,0 +1,317 @@
+package lifecycle
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+var batchSeparator = regexp.MustCompile(`\n\n---\n\n|\n*## [^\n]*\n\n`)
+
+// batchItems splits sent messages back into the feedback items they carry: a
+// batch's items, or a single message as it is.
+func batchItems(msgs []string) []string {
+	var items []string
+	for _, m := range msgs {
+		m = strings.TrimPrefix(m, conflictFirst+"\n\n")
+		if head, rest, ok := strings.Cut(m, "\n\n"); ok && strings.Contains(head, " updates on ") && strings.HasSuffix(head, ":") {
+			m = rest
+		}
+		for _, item := range batchSeparator.Split(m, -1) {
+			if item != "" {
+				items = append(items, item)
+			}
+		}
+	}
+	return items
+}
+
+func awaitSent(t *testing.T, msg *fakeMessenger, n int) []string {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(msg.sent()) < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // and nothing more arrives
+	got := msg.sent()
+	if len(got) != n {
+		t.Fatalf("sends = %d, want %d: %q", len(got), n, got)
+	}
+	return got
+}
+
+func comment(id, body string) domain.PullRequestComment {
+	return domain.PullRequestComment{ID: id, ThreadID: "T" + id, Author: "alice", File: "a.go", Line: 1, Body: body, AutoInjectReview: true}
+}
+
+func TestFeedbackFromTwoPRsCheckedTogetherGoesInOnePaste(t *testing.T) {
+	m, st, msg := newManager()
+	m.SetBatchWindow(time.Hour) // the flush below runs it, not the timer
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "finding one")}
+	st.comments["pr2"] = []domain.PullRequestComment{comment("2", "finding two")}
+	for i, url := range []string{"pr1", "pr2"} {
+		o := ports.PRObservation{Fetched: true, URL: url, Number: 10 + i}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := msg.sent(); len(got) != 0 {
+		t.Fatalf("sent before the window closed: %q", got)
+	}
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 {
+		t.Fatalf("sends = %d, want 1: %q", len(got), got)
+	}
+	if !strings.HasPrefix(got[0], "2 updates on 2 PRs:") || !strings.Contains(got[0], "## PR #10") || !strings.Contains(got[0], "## PR #11") {
+		t.Fatalf("paste should group both PRs:\n%s", got[0])
+	}
+	if items := batchItems(got); len(items) != 2 || !strings.Contains(items[0], "finding one") || !strings.Contains(items[1], "finding two") {
+		t.Fatalf("items = %q", items)
+	}
+}
+
+func TestConflictCarriesTheOtherItemsToAWaitingAgent(t *testing.T) {
+	gate := WithUrgentNudgeGate(func(h domain.AgentHarness) bool { return h == "claude-code" })
+	observe := func(state domain.ActivityState) []string {
+		m, st, msg := newManager(gate)
+		rec := working("mer-1")
+		rec.Activity.State, rec.Harness = state, "claude-code"
+		st.sessions["mer-1"] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+		o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting, CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		return msg.sent()
+	}
+	got := observe(domain.ActivityWaitingInput)
+	if len(got) != 1 || !strings.HasPrefix(got[0], conflictFirst) {
+		t.Fatalf("waiting_input: want one paste opening with the conflict line, got %q", got)
+	}
+	items := batchItems(got)
+	if len(items) != 3 || !strings.Contains(items[0], "merge conflicts") {
+		t.Fatalf("waiting_input: want the conflict first, then CI and the comment: %q", items)
+	}
+	if got := observe(domain.ActivityBlocked); len(got) != 0 {
+		t.Fatalf("blocked: a permission dialog is on screen, nothing may be pasted: %q", got)
+	}
+}
+
+func TestHeldFeedbackGoesWhenTheAgentChangesState(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", "first"), comment("2", "second")}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := msg.sent(); len(got) != 0 {
+		t.Fatalf("an agent waiting on the user got %q", got)
+	}
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	_ = m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: time.Now()})
+	got := awaitSent(t, msg, 1)
+	if items := batchItems(got); len(items) != 2 {
+		t.Fatalf("both held comments should go in one paste: %q", got)
+	}
+}
+
+type fakeChatQueue struct {
+	mu       sync.Mutex
+	draft    bool
+	releases int
+}
+
+func (q *fakeChatQueue) ReleaseQueued(context.Context, domain.SessionID) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.releases++
+	return nil
+}
+
+func (q *fakeChatQueue) HasComposerDraft(domain.SessionID) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.draft
+}
+
+func (q *fakeChatQueue) released() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.releases
+}
+
+func TestChatFeedbackParksAndReleasesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		draft        bool
+		state        domain.ActivityState
+		wantReleases int
+	}{
+		{"idle agent", false, domain.ActivityIdle, 1},
+		{"user typing", true, domain.ActivityIdle, 0},
+		{"agent waiting on the user", false, domain.ActivityWaitingInput, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, msg := newManager()
+			queue := &fakeChatQueue{draft: tc.draft}
+			m.SetChatQueue(queue)
+			rec := working("mer-1")
+			rec.Mode, rec.Activity.State = domain.SessionModeChat, tc.state
+			st.sessions["mer-1"] = rec
+			st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+			o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing,
+				Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+				t.Fatal(err)
+			}
+			if got := msg.sent(); len(got) != 2 {
+				t.Fatalf("each item relays parked on its own, got %d relays: %q", len(got), got)
+			}
+			if got := queue.released(); got != tc.wantReleases {
+				t.Fatalf("releases = %d, want %d", got, tc.wantReleases)
+			}
+			if tc.wantReleases == 0 {
+				queue.mu.Lock()
+				queue.draft = false
+				queue.mu.Unlock()
+				rec.Activity.State = domain.ActivityIdle
+				st.sessions["mer-1"] = rec
+				m.KickFeedback("mer-1")
+				deadline := time.Now().Add(2 * time.Second)
+				for queue.released() == 0 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if queue.released() != 1 {
+					t.Fatal("parked feedback was never released once the hold ended")
+				}
+				if got := msg.sent(); len(got) != 2 {
+					t.Fatalf("the release must not relay again: %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestLongFeedbackGoesToAFile(t *testing.T) {
+	m, st, msg := newManager()
+	m.dataDir = t.TempDir()
+	workspace := t.TempDir()
+	rec := working("mer-1")
+	rec.Metadata.WorkspacePath = workspace
+	st.sessions["mer-1"] = rec
+	long := strings.Repeat("x", 2000)
+	st.comments["pr1"] = []domain.PullRequestComment{comment("1", long), comment("2", long), comment("3", long)}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+		t.Fatal(err)
+	}
+	got := msg.sent()
+	if len(got) != 1 || len(got[0]) > attachmentstore.AgentTextLimit || !strings.Contains(got[0], "Read .ao/attachments/attachment-pr-updates-") {
+		t.Fatalf("want one short paste pointing at the file, got %d sends, first %d chars", len(got), len(got[0]))
+	}
+	files, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-pr-updates-*.md"))
+	if len(files) != 1 {
+		t.Fatalf("overflow files = %v", files)
+	}
+	data, _ := os.ReadFile(files[0])
+	if strings.Count(string(data), long) != 3 {
+		t.Fatal("the file should hold all three comments in full")
+	}
+}
+
+func TestBatchBookkeeping(t *testing.T) {
+	observe := func(m *Manager, st *fakeStore) {
+		t.Helper()
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+		o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("no messenger sends nothing and does not panic", func(t *testing.T) {
+		st := newFakeStore()
+		m := New(st, nil)
+		st.sessions["mer-1"] = working("mer-1")
+		observe(m, st)
+	})
+
+	t.Run("an unconfirmed paste counts as delivered", func(t *testing.T) {
+		m, st, msg := newManager()
+		st.sessions["mer-1"] = working("mer-1")
+		msg.err = ports.ErrDeliveryUnconfirmed
+		observe(m, st)
+		msg.err = nil
+		observe(m, st)
+		if got := msg.sent(); len(got) != 0 {
+			t.Fatalf("the unconfirmed batch was pasted again: %q", got)
+		}
+	})
+
+	t.Run("every item of a PR is persisted, not just the first", func(t *testing.T) {
+		m, st, msg := newManager()
+		st.sessions["mer-1"] = working("mer-1")
+		observe(m, st)
+		if len(msg.sent()) != 1 {
+			t.Fatalf("sends = %q", msg.sent())
+		}
+		fresh := New(st, msg) // a restart reads the persisted record
+		observe(fresh, st)
+		if got := msg.sent(); len(got) != 1 {
+			t.Fatalf("a restart re-sent delivered feedback: %q", got[1:])
+		}
+	})
+
+	t.Run("a failed chat release is retried", func(t *testing.T) {
+		m, st, msg := newManager()
+		queue := &failingOnceChatQueue{}
+		m.SetChatQueue(queue)
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		st.comments["pr1"] = []domain.PullRequestComment{comment("1", "fix this")}
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err == nil {
+			t.Fatal("want the failed release surfaced")
+		}
+		m.KickFeedback("mer-1")
+		deadline := time.Now().Add(2 * time.Second)
+		for queue.released() == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if queue.released() != 1 || len(msg.sent()) != 1 {
+			t.Fatalf("releases = %d, relays = %d; want the release retried without relaying again", queue.released(), len(msg.sent()))
+		}
+	})
+}
+
+type failingOnceChatQueue struct{ fakeChatQueue }
+
+func (q *failingOnceChatQueue) ReleaseQueued(ctx context.Context, id domain.SessionID) error {
+	q.mu.Lock()
+	failed := q.draft // reused as "already failed once"
+	q.draft = true
+	q.mu.Unlock()
+	if !failed {
+		return context.DeadlineExceeded
+	}
+	return q.fakeChatQueue.ReleaseQueued(ctx, id)
+}
+
+func (q *failingOnceChatQueue) HasComposerDraft(domain.SessionID) bool { return false }

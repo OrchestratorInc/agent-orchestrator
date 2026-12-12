@@ -971,6 +971,11 @@ func Run(buildVersion string) (retErr error) {
 	})
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
+	// PR feedback goes to an agent per session: PRs checked within this window
+	// go together, and Chat feedback parks in the queue for the user's message.
+	lcStack.LCM.SetBatchWindow(2 * time.Second)
+	lcStack.LCM.SetChatQueue(chatSvc)
+	chatSvc.SetDraftClearedHook(lcStack.LCM.KickFeedback)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own
 	// pane writes. Holding it here deadlocked every reaction to a hibernated
@@ -2439,3 +2444,8 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
 }
+
+// The composer draft route reaches the Chat service through this wrapper.
+var _ interface {
+	SetComposerDraft(domain.SessionID, bool)
+} = sessionConversationService{}

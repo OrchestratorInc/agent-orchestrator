@@ -842,7 +842,8 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
-		if err := s.DrainQueued(ctx, id); err != nil {
+		// A woken session sends everything that waited as one turn.
+		if err := s.drainAll(ctx, id); err != nil {
 			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
 			captureChatFault(ctx, err, "", "chat_wake", "drain")
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))

@@ -543,6 +543,9 @@ type ChatUserMessage struct {
 	// Settings are the per-turn provider choices for this message. Zero means the
 	// conversation's own defaults.
 	Settings ChatTurnSettings
+	// Parked queues the message without starting a turn: it waits for the user's
+	// next message or Service.ReleaseQueued (see ports.WithParked).
+	Parked bool
 	// Continuation marks the user's one-click "continue" after stopping a turn,
 	// so the timeline can show a marker instead of a message bubble.
 	Continuation bool

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeStore struct {
@@ -657,6 +658,46 @@ func TestGuardTauPasteFraming(t *testing.T) {
 				}
 			} else if len(messenger.sent) != 0 {
 				t.Fatalf("suppressed task written: %#v", messenger.sent)
+			}
+		})
+	}
+}
+
+func TestGuard_ParkedNudgeQueuesOnAChatSessionWaitingOnTheUser(t *testing.T) {
+	chat := func(state domain.ActivityState) domain.SessionRecord {
+		rec := record(state, false)
+		rec.Mode = domain.SessionModeChat
+		return rec
+	}
+	tui := func(state domain.ActivityState) domain.SessionRecord {
+		rec := record(state, false)
+		rec.Mode = domain.SessionModeTUI
+		return rec
+	}
+	parked := ports.WithParked(context.Background())
+	cases := []struct {
+		name string
+		ctx  context.Context
+		rec  domain.SessionRecord
+		want Outcome
+	}{
+		// A parked Chat write only joins the queue, so a question or permission
+		// request on screen cannot be answered by it.
+		{"chat waiting_input parked", parked, chat(domain.ActivityWaitingInput), Sent},
+		{"chat blocked parked", parked, chat(domain.ActivityBlocked), Sent},
+		{"chat waiting_input unparked", context.Background(), chat(domain.ActivityWaitingInput), SuppressedAwaitingUser},
+		// A terminal pane has no queue: parking changes nothing there.
+		{"tui waiting_input parked", parked, tui(domain.ActivityWaitingInput), SuppressedAwaitingUser},
+		{"tui blocked parked", parked, tui(domain.ActivityBlocked), SuppressedAwaitingUser},
+		{"chat exited parked", parked, chat(domain.ActivityExited), SuppressedExited},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msgr := &fakeMessenger{}
+			g := New(&fakeStore{rec: tc.rec, ok: true}, msgr, nil)
+			got, err := g.Nudge(tc.ctx, "s1", "CI is failing")
+			if err != nil || got != tc.want {
+				t.Fatalf("Nudge = %v, %v; want %v", got, err, tc.want)
 			}
 		})
 	}

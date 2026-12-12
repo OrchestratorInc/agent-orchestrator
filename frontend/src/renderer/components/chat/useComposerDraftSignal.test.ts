@@ -1,0 +1,73 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPOSER_DRAFT_REPEAT_MS, useComposerDraftSignal } from "./useComposerDraftSignal";
+
+const { put } = vi.hoisted(() => ({ put: vi.fn() }));
+vi.mock("../../lib/api-client", () => ({ apiClient: { PUT: put } }));
+
+const reports = () => put.mock.calls.map(([, init]) => (init as { body: { hasDraft: boolean } }).body.hasDraft);
+
+describe("useComposerDraftSignal", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		put.mockReset().mockResolvedValue({});
+	});
+	afterEach(() => vi.useRealTimers());
+
+	const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+	it("reports a draft once, repeats it while the text stays, and clears it when the box empties", async () => {
+		const { rerender } = renderHook(({ hasDraft }) => useComposerDraftSignal("s1", hasDraft), { initialProps: { hasDraft: false } });
+		expect(put).not.toHaveBeenCalled();
+
+		rerender({ hasDraft: true });
+		rerender({ hasDraft: true }); // more typing does not report again
+		await settle();
+		expect(reports()).toEqual([true]);
+		expect(put.mock.calls[0][1]).toMatchObject({ params: { path: { sessionId: "s1" } } });
+
+		vi.advanceTimersByTime(COMPOSER_DRAFT_REPEAT_MS);
+		await settle();
+		expect(reports()).toEqual([true, true]);
+
+		rerender({ hasDraft: false }); // sent or cleared
+		await settle();
+		expect(reports()).toEqual([true, true, false]);
+		vi.advanceTimersByTime(COMPOSER_DRAFT_REPEAT_MS * 2);
+		await settle();
+		expect(reports()).toEqual([true, true, false]);
+	});
+
+	it("clears the report when the composer goes away, and says nothing without a session", async () => {
+		const { unmount } = renderHook(() => useComposerDraftSignal("s1", true));
+		unmount();
+		await settle();
+		expect(reports()).toEqual([true, false]);
+
+		put.mockClear();
+		renderHook(() => useComposerDraftSignal(undefined, true));
+		await settle();
+		expect(put).not.toHaveBeenCalled();
+	});
+
+	it("sends a session's reports in order, one after the other", async () => {
+		let finishFirst: () => void = () => undefined;
+		put.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve({}); }));
+		const { rerender } = renderHook(({ hasDraft }) => useComposerDraftSignal("s1", hasDraft), { initialProps: { hasDraft: true } });
+		rerender({ hasDraft: false });
+		rerender({ hasDraft: true });
+		await settle();
+		expect(reports()).toEqual([true]); // the clear waits for the first report
+		finishFirst();
+		await settle();
+		expect(reports()).toEqual([true, false, true]);
+	});
+
+	it("does not let a failed report hold up the next", async () => {
+		put.mockRejectedValueOnce(new Error("offline"));
+		const { rerender } = renderHook(({ hasDraft }) => useComposerDraftSignal("s1", hasDraft), { initialProps: { hasDraft: true } });
+		rerender({ hasDraft: false });
+		await settle();
+		expect(reports()).toEqual([true, false]);
+	});
+});

@@ -61,7 +61,7 @@ const (
 // attempt. Each retry after a failure uses a new id, because the old one
 // already names the failed message.
 func reviewNoticeClientID(run domain.ReviewRun, attempt int) string {
-	return fmt.Sprintf("review-done:%s:%d", run.ID, attempt)
+	return fmt.Sprintf(domain.ReviewDoneClientIDPrefix+"%s:%d", run.ID, attempt)
 }
 
 // chatNoticeDeliveryState checks every delivery attempt of run so far. A
@@ -278,7 +278,7 @@ func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Durati
 }
 
 func reviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
+	return fmt.Sprintf(domain.ReviewFeedbackClientIDPrefix+"%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
 }
 
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {

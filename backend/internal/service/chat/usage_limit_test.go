@@ -962,7 +962,8 @@ func TestUsageLimitAutoResumeMovesOnlyToABatchOfEvents(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if i == 0 {
+				// A message the user relayed leads the batch it is in.
+				if (i == 0 && !authoredByUser) || (i == 1 && authoredByUser) {
 					lead = queued
 				}
 			}

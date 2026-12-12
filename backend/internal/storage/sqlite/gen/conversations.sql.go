@@ -5214,7 +5214,8 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
-       conversation_turns.provider_switch_json
+       conversation_turns.provider_switch_json,
+       conversation_messages.authored_by_user
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -5235,6 +5236,7 @@ type SelectQueuedConversationBatchRow struct {
 	SenderProjectID     string
 	SenderDisplayName   string
 	ProviderSwitchJson  string
+	AuthoredByUser      int64
 }
 
 func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversationID string) ([]SelectQueuedConversationBatchRow, error) {
@@ -5256,6 +5258,7 @@ func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversatio
 			&i.SenderProjectID,
 			&i.SenderDisplayName,
 			&i.ProviderSwitchJson,
+			&i.AuthoredByUser,
 		); err != nil {
 			return nil, err
 		}
