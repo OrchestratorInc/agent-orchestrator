@@ -15,11 +15,16 @@ import (
 // permissionModeEnv is Devin's documented permission-mode environment variable; `devin acp` reads it at launch.
 const permissionModeEnv = "DEVIN_PERMISSION_MODE"
 
+// launch refuses text-only background calls (task naming): Devin has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("Devin ACP", configure)
+
 // New launches `devin acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessDevin,
-		Configure:            configure,
+		Configure:            launch,
 		SessionPreamble:      acpdriver.StandingPreamble,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Devin permission mode", permissionMode),

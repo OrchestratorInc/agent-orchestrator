@@ -14,11 +14,16 @@ import (
 
 const bindingName = "stakpak-acp"
 
+// launch refuses text-only background calls (task naming): Stakpak has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("Stakpak ACP", configure)
+
 // New launches `stakpak acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:   domain.HarnessStakpak,
-		Configure: configure,
+		Configure: launch,
 		// Stakpak 0.3.88 answers session/load by recording the id only.
 		LoadLosesContext: true,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),

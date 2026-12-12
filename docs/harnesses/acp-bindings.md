@@ -157,6 +157,11 @@ stored messages, so restoring a Stakpak Chat whose process has exited fails with
 `CHAT_RESUME_FAILED` (the binding sets `LoadLosesContext`) instead of continuing
 without the earlier turns in context. Reattaching to a running process is unaffected.
 
+None of these servers can switch off its native tools, so each binding refuses
+text-only background calls (`DisableTools`, used by task naming) with
+`ErrChatCapabilityUnavailable` before the provider starts; naming then falls
+back to the prompt slug.
+
 ## Headless bridge (`ao chat-bridge`)
 
 Harnesses whose CLI has a non-interactive mode but no ACP server run behind

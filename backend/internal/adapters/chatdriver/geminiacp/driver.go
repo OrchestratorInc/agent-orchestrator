@@ -12,11 +12,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// launch refuses text-only background calls (task naming): Gemini has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("Gemini ACP", configure)
+
 // New launches `gemini --acp` from the exact binary resolved by the existing Gemini agent plugin.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:         domain.HarnessGemini,
-		Configure:       configure,
+		Configure:       launch,
 		SessionPreamble: acpdriver.StandingPreamble,
 		// Gemini's modes are its approval modes, fixed at launch and chosen with AO's permission picker; offering
 		// them as provider modes too would let the live mode drift from the approval AO stores and relaunches with.

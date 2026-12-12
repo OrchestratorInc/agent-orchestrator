@@ -14,11 +14,16 @@ import (
 
 const bindingName = "minimax-code-acp"
 
+// launch refuses text-only background calls (task naming): MiniMax Code has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("MiniMax Code ACP", configure)
+
 // New launches `mcode acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessMiniMaxCode,
-		Configure:        configure,
+		Configure:        launch,
 		SessionOptions:   acpdriver.ModelOption,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)

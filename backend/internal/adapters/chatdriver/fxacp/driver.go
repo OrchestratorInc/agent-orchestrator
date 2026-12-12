@@ -12,11 +12,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// launch refuses text-only background calls (task naming): fx has no
+// verified way to switch off its native tools, so naming falls back at once
+// instead of running the provider with its tools on.
+var launch = nativeacp.RefuseDisabledTools("fx ACP", configure)
+
 // New launches `fx acp --permission-mode <mode>`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessFX,
-		Configure:            configure,
+		Configure:            launch,
 		SessionPreamble:      acpdriver.StandingPreamble,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("fx permission mode", permissionMode),
