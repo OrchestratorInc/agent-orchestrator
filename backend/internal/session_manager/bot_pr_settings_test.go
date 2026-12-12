@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // A bot's worker starts with its bot's PR settings, as a project worker
@@ -76,5 +77,12 @@ func TestBotScratchWorkerPromptHasNoPRSections(t *testing.T) {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("scratch worker prompt has %q", unwanted)
 		}
+	}
+}
+
+func TestBotHomeNeverTerminatesOnPRMerge(t *testing.T) {
+	on := true
+	if (&Manager{}).botTerminateOnPRMerge(ports.SpawnConfig{Kind: domain.KindBot, TerminateOnPRMerge: &on}, domain.BotSettings{TerminateOnPRMerge: &on}) {
+		t.Fatal("a bot's home session must not terminate on PR merge")
 	}
 }

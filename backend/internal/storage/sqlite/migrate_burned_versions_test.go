@@ -673,8 +673,8 @@ VALUES
 	if err := db.QueryRow(`SELECT config FROM projects WHERE id = 'p1'`).Scan(&p1Cfg); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(p1Cfg, "terminateOnPrMerge") {
-		t.Errorf("p1 legacy false terminateOnPrMerge was not cleared: %s", p1Cfg)
+	if !strings.Contains(p1Cfg, `"terminateOnPrMerge":false`) {
+		t.Errorf("p1 explicit false terminateOnPrMerge was removed: %s", p1Cfg)
 	}
 	if err := db.QueryRow(`SELECT config FROM projects WHERE id = 'p2'`).Scan(&p2Cfg); err != nil {
 		t.Fatal(err)

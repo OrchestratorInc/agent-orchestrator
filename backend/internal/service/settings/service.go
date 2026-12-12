@@ -136,6 +136,8 @@ type Service struct {
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
 	// claudeInChromeChanged is told after the Claude in Chrome choice is saved.
 	claudeInChromeChanged atomic.Pointer[func()]
+	// archiveOnMergeTurnedOn is told after Archive on merge is saved on.
+	archiveOnMergeTurnedOn atomic.Pointer[func()]
 	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
 	// for a read that fails. A save bumps claudeInChromeGen, so a read that
 	// began before it cannot put the old choice back.
@@ -277,10 +279,18 @@ func (s *Service) ArchiveOnMergeEnabled(ctx context.Context) bool {
 	return err == nil && snapshot.ArchiveOnMerge
 }
 
+// SetArchiveOnMergeObserver supplies what runs after Archive on merge is saved on.
+func (s *Service) SetArchiveOnMergeObserver(turnedOn func()) {
+	s.archiveOnMergeTurnedOn.Store(&turnedOn)
+}
+
 // SetArchiveOnMerge switches archive on merge for open and future worker sessions.
 func (s *Service) SetArchiveOnMerge(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetArchiveOnMerge(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
+	}
+	if turnedOn := s.archiveOnMergeTurnedOn.Load(); enabled && turnedOn != nil && *turnedOn != nil {
+		(*turnedOn)()
 	}
 	return s.Get(ctx)
 }
