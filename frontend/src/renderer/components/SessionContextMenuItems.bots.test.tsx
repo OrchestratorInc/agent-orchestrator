@@ -29,16 +29,21 @@ const worker = {
 	prs: [],
 } as unknown as WorkspaceSession;
 
-function entryIds(session: WorkspaceSession) {
+function moveDestinations(session: WorkspaceSession) {
 	const client = new QueryClient();
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	const { result } = renderHook(() => useSessionMenuEntries(session), { wrapper });
-	return result.current.map((entry) => entry.id);
+	const menu = result.current.find((entry) => entry.id === "session-move");
+	return menu?.kind === "submenu" ? menu.items.map((item) => item.id) : [];
 }
 
 describe("session menu Move to Orchestrator Cloud", () => {
 	it("is offered for a live worker on this computer", () => {
-		expect(entryIds(worker)).toContain("session-move-to-cloud");
+		expect(moveDestinations(worker)).toEqual(["session-move-to-cloud"]);
+	});
+
+	it("does not send a remote session through the local Cloud workflow", () => {
+		expect(moveDestinations({ ...worker, hostId: "other" })).toEqual([]);
 	});
 
 	// A bot's sessions run in the bot's folders here and cannot move to AO Cloud.
@@ -47,6 +52,6 @@ describe("session menu Move to Orchestrator Cloud", () => {
 		["a worker of a deleted bot", { botWorker: true }],
 		["a bot's home session", { botHome: true }],
 	])("is not offered for %s", (_name, fields) => {
-		expect(entryIds({ ...worker, workspaceId: "", ...fields } as WorkspaceSession)).not.toContain("session-move-to-cloud");
+		expect(moveDestinations({ ...worker, workspaceId: "", ...fields } as WorkspaceSession)).not.toContain("session-move-to-cloud");
 	});
 });

@@ -70,7 +70,7 @@ export function usePendingMove(session: WorkspaceSession | undefined) {
 	const queryClient = useQueryClient();
 	const pending = useTransferState(session)?.pending;
 	// Only an unfinished move needs the other computers' projects.
-	const { targets } = useMoveTargets(session, Boolean(pending));
+	const { targets } = useMoveTargets(pending ? session : undefined);
 	const machineId = useMachineId(Boolean(pending));
 	const move = useMoveSession(session);
 	const [keeping, setKeeping] = useState(false);
