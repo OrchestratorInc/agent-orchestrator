@@ -160,6 +160,7 @@ type orchestratorIdentity struct {
 	Color     string `json:"color,omitempty"`
 	Objective string `json:"objective,omitempty"`
 	SetUp     bool   `json:"setUp,omitempty"`
+	V2Marked  bool   `json:"v2Marked,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for
