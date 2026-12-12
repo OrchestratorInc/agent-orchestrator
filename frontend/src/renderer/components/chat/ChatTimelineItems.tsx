@@ -2864,11 +2864,10 @@ function expandedSearchQuery(activity: ConversationActivity): string | undefined
 	return step.site || fullQuery !== step.target || fullQuery.length > 48 ? fullQuery : undefined;
 }
 
-/**
- * Whether a command or file-edit step has anything to open onto. A single edit
- * with no patch has nothing: the header already named the file. Multi-file edits
- * open onto a list, and a lone patch onto the diff itself.
- */
+function hasActivityOutput(activity: ConversationActivity): boolean {
+	return Boolean(activity.detail?.output) && (activity.activityKind !== "file_change" || activity.status === "failed");
+}
+
 function genericActivityHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
@@ -2881,7 +2880,8 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
 		ranCommand(detail) ||
 		summaryCommand(activity) ||
 		expandedSearchQuery(activity) ||
-		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
+		hasActivityOutput(activity) ||
+		(!isFileChange && (detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
 	);
 }
 
@@ -2927,12 +2927,15 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 			</div>
 		);
 	}
+	const output = hasActivityOutput(activity) ? <CommandOutput activity={activity} /> : null;
 	// Several edited files: their own list, hung on the row's thread by the caller.
-	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} cwd={detail?.cwd} />;
+	if (filesThreaded && isFileChange && files.length > 1) {
+		return <>{output}<FileChangeList files={files} cwd={detail?.cwd} /></>;
+	}
 	// One edited file: open straight onto its card, which names the file. Listing the
 	// same name again under "Edited name" is noise.
 	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
-		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+		return <>{output}<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} /></>;
 	}
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
@@ -2966,7 +2969,7 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 					/>
 				</div>
 			) : null}
-			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
+			{output}
 		</div>
 	);
 }
