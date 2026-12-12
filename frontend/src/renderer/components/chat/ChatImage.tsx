@@ -160,6 +160,9 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
+					onMouseDown={(event) => {
+						if (event.button === 0) event.preventDefault();
+					}}
 					onClick={() => setOpen(true)}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
