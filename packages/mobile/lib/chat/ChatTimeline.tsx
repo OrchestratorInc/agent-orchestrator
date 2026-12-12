@@ -148,6 +148,7 @@ import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { elicitationContent } from "../../../shared/chat/elicitation";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
@@ -2069,7 +2070,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 			setActiveQuestion((current) => current + 1);
 			return;
 		}
-		void resolve("accept", values);
+		void resolve("accept", elicitationContent(schema, values));
 	};
 	return <View style={pending ? styles.inputRequest : [styles.requestCard, styles.requestCardResolved]}>
 		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: pending ? t.amber : t.textFaint }]} /><Text style={styles.inputRequestStatusText}>{pending ? step.status : "Input resolved"}</Text></View>
