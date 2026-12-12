@@ -11,7 +11,8 @@ import { BotMascot } from "./BotMascot";
  * name, face and chat style, between its "Switched to" and "Switched back" lines.
  */
 export function OrchestratorBotEra({ session, children }: { session: WorkspaceSession; children: ReactNode }) {
-	const { data: workspaces = [] } = useWorkspaceQuery();
+	// A remote host's chat never reads this machine's projects.
+	const { data: workspaces = [] } = useWorkspaceQuery({ enabled: !session.hostId });
 	const bot = isOrchestratorSession(session) ? workspaces.find((workspace) => workspace.id === session.workspaceId)?.identity : undefined;
 	const style = useBotChatStyle(session.workspaceId);
 	const name = bot?.name;
