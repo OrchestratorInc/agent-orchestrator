@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
@@ -34,11 +34,11 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home, isLoading: state.homeLoading }) }));
 vi.mock("../chat/SessionChatSurface", async () => {
 	const { useContext } = await import("react");
-	const { HideLiveStartup } = await import("../chat/ChatTimelineItems");
+	const { BubbleReplies, HideLiveStartup } = await import("../chat/ChatTimelineItems");
 	return {
 		SessionChatSurface: (props: { session: { id: string }; timelineStart?: React.ReactNode }) => {
 			// The startup row's hiding comes through context; record it with the props.
-			surface({ ...props, hideStartup: useContext(HideLiveStartup) });
+			surface({ ...props, hideStartup: useContext(HideLiveStartup), bubbles: useContext(BubbleReplies) });
 			return <div data-testid="chat">{props.session.id}{props.timelineStart}</div>;
 		},
 	};
@@ -68,11 +68,13 @@ vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
 import { isBotChatItemVisible } from "../../lib/bot-chat";
 import { resetBotSetupCache } from "../../lib/bot-setup";
 import { BotChatView } from "./BotChatView";
+import { useUiStore } from "../../stores/ui-store";
 
 const bot: Bot = {
 	id: "b1",
 	name: "Release bot",
 	color: "teal",
+	objective: "Ship it",
 	runtime: "local",
 	homeSessionId: "home-1",
 	settings: { version: 1 },
@@ -93,6 +95,7 @@ type SurfaceProps = {
 	openDocked?: boolean;
 	hideComposer?: boolean;
 	hideStartup?: boolean;
+	bubbles?: boolean;
 };
 const lastSurface = () => surface.mock.lastCall?.[0] as SurfaceProps;
 
@@ -112,6 +115,7 @@ describe("BotChatView", () => {
 		state.sessions = [];
 		window.localStorage.clear();
 		resetBotSetupCache();
+		useUiStore.setState({ botChatStyles: {} });
 	});
 
 
@@ -122,6 +126,19 @@ describe("BotChatView", () => {
 		expect(screen.getByTestId("chat")).toHaveTextContent("home-1");
 		expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ itemFilter: isBotChatItemVisible }));
 		expect(screen.queryByTestId("panel")).not.toBeInTheDocument();
+	});
+
+	it("draws the chat in this bot's style, keeping the same chat and panel when it changes", () => {
+		useUiStore.getState().setBotChatStyle("other-bot", "full");
+		render(<BotChatView botId="b1" panelOpen onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().bubbles).toBe(true);
+		const chat = screen.getByTestId("chat");
+		const panel = screen.getByTestId("panel");
+		act(() => useUiStore.getState().setBotChatStyle("b1", "full"));
+		expect(lastSurface().bubbles).toBe(false);
+		// Same nodes: a style only changes what the chat shows, it never mounts a new one.
+		expect(screen.getByTestId("chat")).toBe(chat);
+		expect(screen.getByTestId("panel")).toBe(panel);
 	});
 
 	it("asks a new bot's setup inside its chat, with no composer until it is answered, even with older messages unread", () => {
@@ -195,11 +212,11 @@ describe("BotChatView", () => {
 		expect(lastSurface()).toMatchObject({ openDocked: true, hideComposer: false, timelineStartWithOlder: false });
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("greeting"));
 		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("records"));
-		// No repos yet, so the bot does not say it is ready.
-		expect(screen.queryByTestId("ready")).not.toBeInTheDocument();
+		// No repos (Add later), and the bot still says it is ready.
+		expect(screen.getByTestId("chat")).toContainElement(screen.getByTestId("ready"));
 	});
 
-	it("says let's get started under the answers once the bot has repos", async () => {
+	it("says let's get started under the answers once the bot has repos too", async () => {
 		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);

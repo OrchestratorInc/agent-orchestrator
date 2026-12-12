@@ -71,8 +71,11 @@ func newServer(daemon Daemon, version string) *server {
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
-	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
+		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+		s.mcp.AddTool(mediaPostTool, s.callMediaPost)
+	}
 	s.addCatalogTools()
 	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
@@ -108,7 +111,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:

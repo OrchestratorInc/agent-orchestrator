@@ -74,14 +74,15 @@ Gets a machine ready: a coding agent, a project and the first orchestrator. Each
 One message, at most 6 lines: per host, its projects and how many sessions are live, plus the one next step for any host that isn't ready. Then: "Reply **yes** and I'll save these as your AO hosts." On yes, save the **AO hosts** note (ao-rules "AO hosts").
 
 ## 6. Event webhook (optional)
-Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule.
+Orchestrator can message this bot the moment something happens, instead of the bot checking on a schedule. Ask: "Want Orchestrator to tell me the moment a session needs you, finishes or fails?" On yes, do all of it yourself:
 
-1. Ask the user to create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` Its URL and key let anyone run that routine: tell the user not to paste them in chat.
-2. Ask the user to run `ao call webhook.set --input -` in a terminal on each machine, then paste `{"url":"<routine URL>","key":"<routine key>"}` with the routine's URL and key, press Enter, then Ctrl-D. Read from the paste, the key stays out of the shell's history. `INVALID_WEBHOOK` means the URL must be https. `unknown action "webhook.set"` means that machine's Orchestrator is too old for live events: skip this step there and say so. When they say it's done, check it from here:
+1. Create a routine named **AO events to chat** with a webhook trigger and this prompt: `AO events to chat. Follow ao-event.` If it exists, reuse it and set its prompt to that.
+2. `ao call webhook.get --host '<NAME>'` for each machine. If it fails, skip that machine and say so. A machine sends its events to one place: on `"set":true`, name the `host` that gets them now and ask before replacing it, because the old one can't be restored. Then connect the routine. Its key is on the box in `ROUTINE_WEBHOOK_SECRET_<ID>`, where `<ID>` is the first 12 characters of the routine's id in capitals. The URL and key let anyone run the routine: never print the key or post either in chat.
 ```sh
-f(){ export PATH="/workspace/ao-bot/bin:$PATH"; ao call webhook.get --host '<NAME>' && ao call webhook.test --host '<NAME>'; }; f
+f(){ export PATH="/workspace/ao-bot/bin:$PATH" U='<routine URL>' K="$ROUTINE_WEBHOOK_SECRET_<ID>"; [ -n "$K" ] || { echo NO_KEY; return 1; }
+  python3 -c 'import json,os; print(json.dumps({"url":os.environ["U"],"key":os.environ["K"]}))' | ao call webhook.set --host '<NAME>' --input - && ao call webhook.test --host '<NAME>'; }; f
 ```
-`webhook.get` gives `set`, `host` and `hasKey`, never the key. `{"ok":true,"status":200}` means the routine ran. Turn it off: `ao call webhook.delete --host <NAME>`.
+`{"ok":true,"status":200}` means the routine ran. `"ok":false`: say its status and error, and ask whether to keep it or turn it off. `NO_KEY`: check the routine's id; still missing, skip live events and say so. `unknown action "webhook.set"` means that machine's Orchestrator is too old for live events: skip it there and say so. Turn it off: `ao call webhook.delete --host <NAME>`.
 3. Save "Live events: on for <the hosts whose webhook.test passed>" in memory. The waiting check routine (step 7) is optional only when every host is on that list: offer it for the others.
 
 ## 7. Mode and routines

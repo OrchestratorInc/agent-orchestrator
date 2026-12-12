@@ -3,9 +3,9 @@
 package persistenthost
 
 import (
-	"errors"
-
 	"golang.org/x/sys/windows"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func isDescriptorSharingViolation(err error) bool {

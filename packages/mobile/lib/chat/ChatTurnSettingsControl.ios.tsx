@@ -37,7 +37,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	const effortRow = select("effort");
 	const approvalRow = select("permissions");
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? []);
+	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 	// A SwiftUI menu keeps showing the choice it was given when the save fails

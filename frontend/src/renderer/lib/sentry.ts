@@ -1,7 +1,7 @@
 // Renderer Sentry intake is deliberately transport-free. Trusted preload adds
 // the latest main-owned generation before forwarding to Electron main.
 import { classifyError, type ClassifyInput, type Triage } from "../../shared/observability";
-import { SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
+import { SAFE_APP_ASSET, SAFE_FUNCTION, safeRequestIdTag, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
 import { isExpectedSentryError, sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error";
 import { rendererErrorClass } from "../../shared/renderer-error-class";
 import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
@@ -25,7 +25,7 @@ function domainOf(operation?: string): string | undefined {
 	const index = parts.indexOf("v1"); return index >= 0 ? parts[index + 1] : parts[0];
 }
 function tagsFor(meta: CaptureMeta, triage: Triage): Record<string, string> {
-	return Object.fromEntries(Object.entries({ platform: context.platform ?? "desktop", surface: meta.surface, domain: meta.domain, operation: meta.operation, category: meta.category, code: meta.code, http_status: meta.httpStatus?.toString(), apierr_kind: meta.kind, severity: triage.severity, owner: triage.owner, flow: onboardingSentryFlow() }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+	return Object.fromEntries(Object.entries({ platform: context.platform ?? "desktop", surface: meta.surface, domain: meta.domain, operation: meta.operation, category: meta.category, code: meta.code, http_status: meta.httpStatus?.toString(), apierr_kind: meta.kind, severity: triage.severity, owner: triage.owner, flow: onboardingSentryFlow(), request_id: safeRequestIdTag(meta.requestId) }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
 type RendererFrame = { function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string };

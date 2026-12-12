@@ -13,7 +13,7 @@ import {
 import { fillMaxWidth, height, padding, semantics, testID, width } from "@expo/ui/jetpack-compose/modifiers";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { ComposerControlsRow, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, useCloseMenuOnBack } from "./composeMenu.android";
+import { ComposerControlsRow, KEEP_KEYBOARD, MenuRow, ModelCapsuleMenu, useCloseMenuOnBack, useMenuTriggers } from "./composeMenu.android";
 import { effortGaugeToggles } from "./effort-gauge";
 import { EffortSliderGauge, EffortSliderHost } from "./effort-slider-host";
 import { haptics } from "./haptics";
@@ -88,6 +88,9 @@ export function SpawnComposerControls({
 	const effortSlider = pickers.effortSlider;
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	useCloseMenuOnBack(Boolean(openMenu), close);
+	// Each menu's trigger opens it and closes it again.
+	const triggers = useMenuTriggers();
+	const toggle = (name: OpenMenu) => triggers.onTrigger(name, openMenu === name, () => setOpenMenu(name), close);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
@@ -102,7 +105,7 @@ export function SpawnComposerControls({
 		haptics.select();
 		apply(id);
 	};
-	const menu = (name: OpenMenu) => ({ expanded: openMenu === name, onExpand: () => setOpenMenu(name), onDismiss: close });
+	const menu = (name: OpenMenu) => ({ expanded: openMenu === name, onExpand: toggle(name), onDismiss: triggers.onDismiss(name, close) });
 
 	return (
 		<View style={styles.stack}>

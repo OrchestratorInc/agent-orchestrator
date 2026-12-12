@@ -71,6 +71,8 @@ type Service struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	prCreated              func(domain.SessionID, []string)
+	turnsDispatched        func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
@@ -79,6 +81,7 @@ type Service struct {
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	renders          RenderFiles
+	media            MediaFiles
 	dataDir          string
 	skillSharing     func(context.Context) bool
 	reconcileOutput  func(context.Context, domain.SessionID) error
@@ -131,6 +134,8 @@ type Service struct {
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
 	promptSuggestionSlots chan struct{}
+	// promptSuggestions holds each session's last promptSuggestionMemo.
+	promptSuggestions sync.Map
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
@@ -143,6 +148,7 @@ type Service struct {
 	gateMu             sync.Mutex
 	gates              map[domain.ConversationOwner]controllerGate
 	probeMu            sync.Mutex
+	probeLocks         map[domain.AgentHarness]*sync.Mutex
 	probed             map[domain.AgentHarness]ports.ChatCapabilities
 	prewarming         sync.Map // domain.AgentHarness -> struct{}
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
@@ -248,6 +254,9 @@ type Options struct {
 	StopProviderHost func(context.Context, domain.SessionID) error
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
 	Renders RenderFiles
+	// Media stores agent inline photos and videos. Defaults to Renders when it
+	// also satisfies MediaFiles. Nil refuses PublishMedia.
+	Media MediaFiles
 	// DataDir locates a session's artifact directory when its record names
 	// none, for a render kept as an artifact.
 	DataDir string
@@ -260,6 +269,15 @@ type Options struct {
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
 	PRChanged func(domain.SessionID)
+	// PRCreated is told the pull requests a finished agent command opened
+	// (`gh pr create`, `glab mr create`), so they are attached to the session
+	// without the agent claiming them. It must not block. Nil leaves them to
+	// branch attribution and the agent's own claim.
+	PRCreated func(domain.SessionID, []string)
+	// TurnsDispatched is told the client message ids of the messages a session
+	// just handed to its agent, for delivery latency telemetry. It must not
+	// block. Nil skips it.
+	TurnsDispatched func(domain.SessionID, []string)
 	// ReconcileOutputType updates a session's output type at once after a
 	// render is kept as an artifact. Nil leaves it to the artifact observer.
 	ReconcileOutputType func(context.Context, domain.SessionID) error
@@ -281,6 +299,10 @@ func New(opts Options) *Service {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	media := opts.Media
+	if media == nil {
+		media, _ = opts.Renders.(MediaFiles)
+	}
 	svc := &Service{
 		store:                  opts.Store,
 		reader:                 opts.Reader,
@@ -294,11 +316,14 @@ func New(opts Options) *Service {
 		onAccountChanged:       opts.OnAccountChanged,
 		recheckAccount:         opts.RecheckAccount,
 		prChanged:              opts.PRChanged,
+		prCreated:              opts.PRCreated,
+		turnsDispatched:        opts.TurnsDispatched,
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
 		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
+		media:                  media,
 		dataDir:                opts.DataDir,
 		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,
@@ -310,6 +335,7 @@ func New(opts Options) *Service {
 		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
 		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
 		gates:                  make(map[domain.ConversationOwner]controllerGate),
+		probeLocks:             make(map[domain.AgentHarness]*sync.Mutex),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
@@ -1064,6 +1090,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	var conv ports.ChatConversation
 	hostID := providerHostID(cfg)
 	freshIfMissing := cfg.FreshIfProviderConversationMissing
+	nativeSuggestions := s.providerWritesSuggestions(ctx, cfg)
 	if cfg.ProviderConversationID != "" {
 		// A target that has not answered yet still needs its standing context, though
 		// the source's turns come before it.
@@ -1087,6 +1114,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ProviderIDsScoped:      providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			AdditionalDirectories:  cfg.AdditionalDirectories,
 			MCPServers:             cfg.MCPServers,
+			PromptSuggestions:      nativeSuggestions,
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
@@ -1104,6 +1132,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ProviderScopeID:       providerScopeID,
 			AdditionalDirectories: cfg.AdditionalDirectories,
 			MCPServers:            cfg.MCPServers,
+			PromptSuggestions:     nativeSuggestions,
 		})
 	}
 	if err != nil {
@@ -1298,7 +1327,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// A fresh generation per launch, so events from the controller this one
 	// replaced can be told apart from the current one's.
 	controller := newController(
-		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	controller.turnsDispatched = s.turnsDispatched
+	// A live host kept the options it was launched with.
+	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
@@ -2947,15 +2979,27 @@ func (s *Service) driverCapabilities(
 	driver ports.ChatDriver,
 ) (ports.ChatCapabilities, error) {
 	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	if caps, ok := s.probed[harness]; ok {
+	lock := s.probeLocks[harness]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		s.probeLocks[harness] = lock
+	}
+	s.probeMu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
+	s.probeMu.Lock()
+	caps, ok := s.probed[harness]
+	s.probeMu.Unlock()
+	if ok {
 		return caps, nil
 	}
 	caps, err := driver.Probe(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.probeMu.Lock()
 	s.probed[harness] = caps
+	s.probeMu.Unlock()
 	return caps, nil
 }
 

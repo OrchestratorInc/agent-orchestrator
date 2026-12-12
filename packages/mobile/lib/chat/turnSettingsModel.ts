@@ -2,8 +2,9 @@ import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, Conve
 import { can } from "./types";
 import { effortLabel } from "../modelEffort";
 import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
-import { displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
+import { AGY_MODEL_EFFORT, displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
 import { agentModelDisplayLabel, isDefaultPlaceholderLabel } from "../../../shared/models/agent-model-choices";
+import { collapseModelVariants, findModelVariant, groupModelsByVendor, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
 
 export type TurnSettingChoice = {
 	value: string;
@@ -207,8 +208,12 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	// AO's own model menu, where the agent offers none of its own.
-	if (!grouped.model.length && nativeModels.length) {
+	// AO's own model menu, where the agent offers none of its own. A Cloud AGY
+	// chat's catalog lists a model once per effort: one choice per model, and
+	// its levels as an Effort row (foldModelList).
+	const variants = !grouped.model.length && harness === "agy" ? foldModelList(models, models.find((model) => model.id === selectedModel?.id), snapshot.settings.model) : undefined;
+	if (variants) rows.push(...variants);
+	else if (!grouped.model.length && nativeModels.length) {
 		rows.push({
 			id: "model",
 			label: "Model",
@@ -284,7 +289,8 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const [model, ...otherModels] = grouped.model;
 	const [effort, ...otherEfforts] = grouped.effort;
 	if (model) rows.push(providerRow(model, "model", followsAgentModel));
-	if (effort) rows.push(providerEffortRow(effort));
+	// Antigravity's levels are its model's variants: a level is saved as the model, as desktop does.
+	if (effort) rows.push(providerEffortRow(effort, effort.id === AGY_MODEL_EFFORT ? model?.id ?? "model" : effort.id));
 	for (const toggle of grouped.toggles) rows.push(providerToggleRow(toggle));
 	// The permission modes as the agent names them (the picker reads its own
 	// copy); a mode option offering only execution modes (OpenCode's build and
@@ -295,6 +301,41 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// What is left: a second model or effort, and anything else the agent offers.
 	for (const option of [...otherModels, ...otherEfforts, ...grouped.extra]) rows.push(providerRow(option, "other", false));
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+// A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
+	const families = groupModelsByVendor(collapseModelVariants(models.map((model) => ({ id: model.id, label: model.displayName }))));
+	if (families.length === models.length) return undefined;
+	const running = selected ? findModelVariant(families, selected.id) : undefined;
+	const effort = running?.variant.effort;
+	const rows: TurnSettingRow[] = [{
+		id: "model",
+		label: "Model",
+		value: running?.family.label ?? nativeModelLabel(selected, savedModel),
+		kind: "select",
+		choices: families.map((family) => {
+			const variant = family === running?.family ? running.variant
+				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+				: family.defaultVariant;
+			return { value: variant.id, label: family.label, selected: family === running?.family };
+		}),
+		target: { kind: "settings", key: "model" },
+	}];
+	if (!running || running.family.efforts.length < 2) return rows;
+	rows.push({
+		id: "variant-effort",
+		label: "Effort",
+		value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+		kind: "select",
+		choices: running.family.efforts.map((level) => {
+			const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+			return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === running.variant.id };
+		}),
+		target: { kind: "settings", key: "model" },
+		providerKind: "effort",
+	});
+	return rows;
 }
 
 /**
@@ -335,12 +376,12 @@ function isDefaultValue(value: string): boolean {
 }
 
 function isModelRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "model";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "model";
 	return row.providerKind === "model";
 }
 
 function isEffortRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "reasoningEffort";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "reasoningEffort";
 	return row.providerKind === "effort";
 }
 
@@ -410,7 +451,8 @@ function aliasesOf(choice: ChatConfigChoice): string[] {
  * on desktop; a level the agent leaves unnamed, or names only by its id
  * capitalized (Claude Code's "Xhigh"), is named as AO names it ("Extra high").
  */
-function providerEffortRow(option: ChatConfigOption): TurnSettingRow {
+/** `sendAs`: the option a pick is saved to, when it is not this one (AGY_MODEL_EFFORT). */
+function providerEffortRow(option: ChatConfigOption, sendAs = option.id): TurnSettingRow {
 	const current = sentValue(option.currentValue);
 	const choices = option.choices.filter((choice) => !isDefaultValue(choice.value));
 	const levelName = (choice: ChatConfigChoice | undefined, value: string) =>
@@ -427,7 +469,7 @@ function providerEffortRow(option: ChatConfigOption): TurnSettingRow {
 			description: choice.description,
 			selected: choice.value === current,
 		})),
-		target: { kind: "option", optionId: option.id },
+		target: { kind: "option", optionId: sendAs },
 		providerKind: "effort",
 	};
 }
@@ -458,7 +500,7 @@ function providerToggleRow(option: ChatConfigOption): TurnSettingRow {
 }
 
 function controlPriority(row: TurnSettingRow): number {
-	if (row.target.kind === "option") {
+	if (row.target.kind === "option" || row.providerKind) {
 		return { fast: 0, model: 1, effort: 2, permissions: 3, other: 10 }[row.providerKind ?? "other"];
 	}
 	const key = row.id;
@@ -537,8 +579,8 @@ const SPLIT_MODEL_MENU_OVER = 6;
  * only those still shows it; a list that shows both keeps every model where
  * it is, and nothing moves as the pick changes.
  */
-export function splitModelChoices(choices: readonly TurnSettingChoice[], liftSelected = true): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
-	if (choices.length <= SPLIT_MODEL_MENU_OVER) return { latest: [...choices], older: [] };
+export function splitModelChoices(choices: readonly TurnSettingChoice[], harness?: string, liftSelected = true): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
+	if (choices.length <= SPLIT_MODEL_MENU_OVER || listsModelVariants(harness)) return { latest: [...choices], older: [] };
 	const families = new Set<string>();
 	const latest: TurnSettingChoice[] = [];
 	const older: TurnSettingChoice[] = [];

@@ -109,6 +109,11 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 			if (value === undefined) return;
 			// The level already on its way: its save and hold stand.
 			if (row && held.current !== undefined && value === held.current) return;
+			// A level from a row the model has since replaced would switch the model back.
+			if (row && !row.choices.some((choice) => choice.value === value)) {
+				slider.setPick(held.current);
+				return;
+			}
 			stopConfirmTimer();
 			const save = ++saves.current;
 			// Back on the level already saved, with none on its way: nothing to

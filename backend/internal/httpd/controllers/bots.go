@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -27,6 +28,7 @@ type BotService interface {
 	Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo, error)
 	Create(ctx context.Context, in botsvc.CreateInput) (domain.Bot, error)
 	Update(ctx context.Context, id domain.BotID, in botsvc.UpdateInput) (domain.Bot, error)
+	SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error)
 	ReplaceRepos(ctx context.Context, id domain.BotID, in []botsvc.RepoInput) ([]domain.BotRepo, error)
 	Delete(ctx context.Context, id domain.BotID) error
 }
@@ -45,6 +47,7 @@ func (c *BotsController) Register(r chi.Router) {
 	r.Patch("/bots/{botId}", c.update)
 	r.Delete("/bots/{botId}", c.delete)
 	r.Put("/bots/{botId}/repos", c.replaceRepos)
+	r.Put("/bots/{botId}/objective", c.setObjective)
 	// TODO(bots): a route that calls the bot service's Invoke belongs here
 	// with the external and @-tag invocation work. Until then the bot's own
 	// chat is its only caller.
@@ -123,12 +126,50 @@ func (c *BotsController) update(w http.ResponseWriter, r *http.Request) {
 	if !decodeBotBody(w, r, &req) {
 		return
 	}
-	bot, err := c.Svc.Update(r.Context(), id, botsvc.UpdateInput{Name: req.Name, Color: req.Color, Settings: req.Settings})
+	bot, err := c.Svc.Update(r.Context(), id, botsvc.UpdateInput{Name: req.Name, Color: req.Color, Settings: req.Settings, ByAgent: byAgent(r)})
 	if err != nil {
 		writeBotError(w, r, err)
 		return
 	}
 	c.writeBot(w, r, http.StatusOK, bot)
+}
+
+func (c *BotsController) setObjective(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/bots/{botId}/objective")
+		return
+	}
+	id, ok := botIDParam(w, r)
+	if !ok {
+		return
+	}
+	var req SetBotObjectiveRequest
+	if !decodeBotBody(w, r, &req) {
+		return
+	}
+	if req.Objective == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "BOT_OBJECTIVE_REQUIRED", `objective is required; send "" to go back to the default objective`, nil)
+		return
+	}
+	bot, err := c.Svc.SetObjective(r.Context(), id, *req.Objective, byAgent(r))
+	if err != nil {
+		writeBotError(w, r, err)
+		return
+	}
+	c.writeBot(w, r, http.StatusOK, bot)
+}
+
+// byAgent reports a request an agent made, from its session or with an agent
+// token, rather than the user. The bot service refuses agents some objective
+// changes. Agent tokens cannot reach any bot route today (none is in the
+// access catalog, so the gate refuses them first); counting them here keeps
+// the rule in place if bot routes are ever cataloged for tokens.
+func byAgent(r *http.Request) bool {
+	switch access.CallerFrom(r.Context()).Kind {
+	case access.CallerSession, access.CallerToken:
+		return true
+	}
+	return false
 }
 
 func (c *BotsController) replaceRepos(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +261,7 @@ func botRepoInputs(in []BotRepoRequest) []botsvc.RepoInput {
 func botResponse(bot domain.Bot, repos []domain.BotRepo) BotResponse {
 	out := BotResponse{
 		ID: string(bot.ID), Name: bot.Name, Color: bot.Color,
-		Settings: bot.Settings, Runtime: string(bot.Runtime), HomeSessionID: string(bot.HomeSessionID),
+		Settings: bot.Settings, Objective: bot.Settings.EffectiveObjective(), Runtime: string(bot.Runtime), HomeSessionID: string(bot.HomeSessionID),
 		Repos: make([]BotRepoResponse, 0, len(repos)), CreatedAt: bot.CreatedAt, UpdatedAt: bot.UpdatedAt,
 	}
 	for _, repo := range repos {
@@ -268,6 +309,8 @@ func botAPIError(err error) error {
 		errors.Is(err, domain.ErrInvalidBotSettings),
 		errors.Is(err, domain.ErrInvalidBotRepo):
 		return apierr.Invalid("BOT_INVALID", err.Error(), nil)
+	case errors.Is(err, domain.ErrBotObjectiveLocked):
+		return apierr.Forbidden("BOT_OBJECTIVE_LOCKED", err.Error())
 	case errors.Is(err, domain.ErrBotSessionNotOwned):
 		return apierr.Conflict("BOT_SESSION_NOT_OWNED", err.Error(), nil)
 	case errors.Is(err, domain.ErrBotRepoNotOwned):

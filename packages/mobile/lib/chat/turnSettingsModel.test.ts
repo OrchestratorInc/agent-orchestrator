@@ -660,7 +660,7 @@ describe("splitModelChoices", () => {
 	// must not move it up the list, or the rows jump under the finger.
 	it("keeps every model in place for a list, whatever is picked", () => {
 		const names = ["Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5", "Haiku 4.5", "Sonnet 5", "Opus 4.8"];
-		const order = (picked?: string) => { const { latest, older } = splitModelChoices(list(names, picked), false); return labels([...latest, ...older]); };
+		const order = (picked?: string) => { const { latest, older } = splitModelChoices(list(names, picked), undefined, false); return labels([...latest, ...older]); };
 		expect(order("Opus 4.8")).toEqual(order("Opus 5.5"));
 		expect(order("Sonnet 5")).toEqual(order());
 	});
@@ -816,5 +816,72 @@ describe("the permission picker's modes", () => {
 	it("keeps an agent's own modes when it maps none, less the execution modes", () => {
 		const qwen: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [{ value: "default", name: "Default" }, { value: "plan", name: "Plan" }, { value: "yolo", name: "YOLO" }] }];
 		expect(modes(qwen, "qwen")).toEqual(["default", "yolo"]);
+	});
+});
+
+describe("AGY model variants", () => {
+	const variants = (base: string, name: string, levels: string[]) => levels.map((level) => ({ value: `${base}-${level}`, name: `${name} (${level[0].toUpperCase()}${level.slice(1)})` }));
+	const modelOption = (currentValue: string): ChatConfigOption => ({
+		id: "model",
+		name: "Model",
+		category: "model",
+		type: "select",
+		currentValue,
+		choices: [
+			...variants("claude-opus-5-5", "Claude Opus 5.5", ["high", "low", "medium"]),
+			...variants("gemini-4-carbon", "Gemini 4 Carbon", ["high", "low", "medium"]),
+			...variants("gemini-4-neon", "Gemini 4 Neon", ["high", "low", "medium", "xhigh"]),
+			{ value: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+			{ value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+		],
+	});
+	const agy = snapshot({ harness: "agy", settings: { model: "claude-opus-5-5-medium" } });
+	const rowsFor = (current: string) => turnSettingsRows({ ...agy, settings: { model: current } }, [], [modelOption(current)]);
+
+	it("lists each model once, at the running model's level where it has it", () => {
+		const model = rowsFor("claude-opus-5-5-medium").find((row) => turnSettingTopic(row) === "model")!;
+		expect(model.choices.map((choice) => [choice.label, choice.value, choice.selected])).toEqual([
+			["Claude Opus 5.5", "claude-opus-5-5-medium", true],
+			["Gemini 4 Carbon", "gemini-4-carbon-medium", false],
+			["Gemini 4 Neon", "gemini-4-neon-medium", false],
+			["Orchestrator (Argon)", "gemini-pro-orchestrator-argon", false],
+			["Orchestrator (Carbon)", "gemini-pro-orchestrator", false],
+		]);
+		// Gemini 4 Carbon and Neon are two models, not two versions of one.
+		expect(splitModelChoices([...model.choices, ...model.choices.map((choice) => ({ ...choice, value: `${choice.value}-copy` }))], "agy").older).toEqual([]);
+	});
+
+	it("offers the running model's levels as Effort, each picking its variant", () => {
+		const rows = rowsFor("gemini-4-neon-xhigh");
+		const effort = rows.find((row) => turnSettingTopic(row) === "effort")!;
+		expect(effort.choices.map((choice) => [choice.label, choice.value, choice.selected])).toEqual([
+			["Low", "gemini-4-neon-low", false],
+			["Medium", "gemini-4-neon-medium", false],
+			["High", "gemini-4-neon-high", false],
+			["Xhigh", "gemini-4-neon-xhigh", true],
+		]);
+		expect(turnSettingWrite({ model: "gemini-4-neon-xhigh" }, effort, "gemini-4-neon-low")).toEqual({ kind: "option", id: "model", value: { value: "gemini-4-neon-low" } });
+		expect(turnSettingsParts({ ...agy, settings: { model: "gemini-4-neon-xhigh" } }, [], [modelOption("gemini-4-neon-xhigh")])).toMatchObject({ model: "Gemini 4 Neon", effort: "Xhigh" });
+		// Opus has no XHigh: its own default level.
+		expect(rows.find((row) => turnSettingTopic(row) === "model")!.choices[0].value).toBe("claude-opus-5-5-high");
+	});
+
+	it("folds a Cloud chat's catalog the same way, Effort picking the model", () => {
+		const catalog = modelOption("").choices.map((choice) => ({ id: choice.value, displayName: choice.name, default: false }));
+		const cloud = { ...agy, capabilities: [], settings: { model: "gemini-4-carbon-high" } };
+		const rows = turnSettingsRows(cloud, catalog, []);
+		const model = rows.find((row) => turnSettingTopic(row) === "model")!;
+		expect(model.choices.map((choice) => [choice.label, choice.value, choice.selected])).toEqual([
+			["Claude Opus 5.5", "claude-opus-5-5-high", false],
+			["Gemini 4 Carbon", "gemini-4-carbon-high", true],
+			["Gemini 4 Neon", "gemini-4-neon-high", false],
+			["Orchestrator (Argon)", "gemini-pro-orchestrator-argon", false],
+			["Orchestrator (Carbon)", "gemini-pro-orchestrator", false],
+		]);
+		const effort = rows.find((row) => turnSettingTopic(row) === "effort")!;
+		expect(rows.indexOf(effort)).toBe(rows.indexOf(model) + 1);
+		expect(turnSettingWrite(cloud.settings, effort, "gemini-4-carbon-low")).toEqual({ kind: "settings", settings: { model: "gemini-4-carbon-low", reasoningEffort: undefined } });
+		expect(turnSettingsParts(cloud, catalog, [])).toMatchObject({ model: "Gemini 4 Carbon", effort: "High" });
+		expect(turnSettingsParts({ ...cloud, settings: { model: "retired-agy-model" } }, catalog, []).model).toBe("retired-agy-model");
 	});
 });

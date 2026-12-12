@@ -336,6 +336,7 @@ export function dedupeChoicesByName<T extends { value: string; name: string; gro
 
 /** The option Antigravity's synthesized effort control is sent as: its model option. */
 export const AGY_MODEL_EFFORT = "ao-agy-model-effort";
+const AGY_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 
 /**
  * Antigravity encodes reasoning levels in model IDs. Present the same model /
@@ -385,7 +386,8 @@ export function agyComposerOptions<O extends ConfigOption>(options: O[], approva
 			category: "thought_level",
 			type: "select",
 			currentValue: model.currentValue,
-			choices: variants.filter(({ base }) => base === selected.base).map(({ choice, effort }) => ({
+			// Lowest first, as a slider reads them, whatever order the agent lists them in.
+			choices: variants.filter(({ base }) => base === selected.base).sort((x, y) => AGY_EFFORTS.indexOf(x.effort ?? "") - AGY_EFFORTS.indexOf(y.effort ?? "")).map(({ choice, effort }) => ({
 				value: choice.value,
 				name: effort ? effort[0].toUpperCase() + effort.slice(1) : choice.name,
 			})),

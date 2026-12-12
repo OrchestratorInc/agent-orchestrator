@@ -11,8 +11,9 @@ vi.mock("./hosts", () => ({
 	touchHost: vi.fn(),
 }));
 
-import { ENDPOINT_REFRESH_TIMEOUT_MS, probeEndpoint, probeIdentity, rejectedEndpointNeedsRace, runtimeConnectDeps } from "./connectRuntime";
+import { ENDPOINT_REFRESH_TIMEOUT_MS, PROBE_TIMEOUT_MS, probeEndpoint, probeIdentity, rejectedEndpointNeedsRace, runtimeConnectDeps } from "./connectRuntime";
 import { IncompatibleHostVersionError } from "./race";
+import { PULL_HOLD_MS } from "./useRefreshActions";
 
 const config = { host: "192.168.1.5", httpPort: "3011", password: "stale", secure: false } as Parameters<ReturnType<typeof runtimeConnectDeps>["refreshEndpoints"]>[0];
 
@@ -106,4 +107,9 @@ describe("identity API compatibility", () => {
 			.rejects.toBeInstanceOf(IncompatibleHostVersionError);
 		expect(fetch.mock.calls.every(([, init]) => !init?.headers?.Authorization)).toBe(true);
 	});
+});
+
+// A machine that is back must still connect inside a pull over it.
+it("holds a pull past the quick endpoint race", () => {
+	expect(PULL_HOLD_MS).toBeGreaterThan(PROBE_TIMEOUT_MS);
 });

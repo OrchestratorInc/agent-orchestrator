@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
+import { cloudCatalogAsAgentCatalog, REFRESHED_CATALOG_READS_AFTER_OPEN_MS, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { cn } from "../../../lib/utils";
@@ -23,7 +23,10 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	const { t } = useTranslation();
 	// Always asked once logged in: Cloud's answer, not a fixed list, says whether
 	// it keeps a list for this harness, so a harness it starts listing shows up.
-	const { catalog, gap, loading } = useCloudModelCatalog({ orgId, agent: agentId, enabled: connected });
+	const { catalog, gap, loading } = useCloudModelCatalog({
+		orgId, agent: agentId, enabled: connected,
+		readAgainAfterMs: agentId === "agy" ? REFRESHED_CATALOG_READS_AFTER_OPEN_MS : undefined,
+	});
 	const [page, setPage] = useState(0);
 	const [modelSearch, setModelSearch] = useState("");
 	useEffect(() => { setPage(0); setModelSearch(""); }, [agentId]);
@@ -57,7 +60,7 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 			{multiAccount && catalog ? <p className="text-xs leading-4 text-settings-muted">{t("settings.harness.cloud.modelsDefaultAccount")}</p> : null}
 		</div>
 		{allModels.length > MODELS_PAGE_SIZE ? <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
-			<Search aria-hidden="true" className="size-3.5 shrink-0 text-settings-muted" />
+			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
 			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }} />
@@ -65,7 +68,7 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 		{/* A 404/501 with no error envelope ("legacy") may not be an older control
 		    plane at all, so it reads as a failure here. */}
 		{gap ? <p role="alert" className="text-xs text-error">{t("settings.harness.models.loadFailed")}</p> : null}
-		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-settings-muted"><LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
+		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-settings-muted"><LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
 			: gap ? null
 			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : "settings.harness.models.empty", { agent })}</p>
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={t("settings.harness.models.title")}>

@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // These ID types are distinct string types so they can't be swapped at a call
@@ -431,6 +432,16 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// PreviewSession carries only the fields used by the frequent preview scan.
+type PreviewSession struct {
+	ID              SessionID
+	Kind            SessionKind
+	IsTerminated    bool
+	WorkspacePath   string
+	PreviewURL      string
+	PreviewRevision int64
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -452,6 +463,8 @@ type SessionRecord struct {
 	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
+	OwnerID         string    `json:"-"`
+	OwnerName       string    `json:"ownerName,omitempty"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`

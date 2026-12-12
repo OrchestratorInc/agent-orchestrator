@@ -38,7 +38,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 
 const DISMISSED_STORAGE_KEY = "ao.cloudPlanUsage.dismissed";
 const CHART_RANGES = [7, 30] as const;
@@ -187,22 +187,16 @@ function PlanUsage({ summary, orgId, canManage, now, className }: {
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
 			) : null}
-			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
-						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>
-					</DialogHeader>
-					{actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
-					<DialogFooter>
-						<Button variant="ghost" size="sm" disabled={pending === "reset"} onClick={() => setConfirmReset(false)}>{t("settings.billing.cancel")}</Button>
-						<Button size="sm" disabled={pending === "reset"} onClick={() => void reset()}>
-							{pending === "reset" ? spinner : null}
-							{t("settings.billing.resetConfirm")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<ConfirmDialog
+				open={confirmReset}
+				onOpenChange={setConfirmReset}
+				title={t("settings.billing.resetConfirmTitle")}
+				description={t("settings.billing.resetConfirmBody")}
+				confirmLabel={t("settings.billing.resetConfirm")}
+				busy={pending === "reset"}
+				error={actionError}
+				onConfirm={() => void reset()}
+			/>
 		</section>
 	);
 }
@@ -354,7 +348,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 								return (
 									<div key={day.date} data-testid="plan-day" data-over={over ? "true" : undefined} className="relative flex h-full min-w-0 flex-1 justify-center">
 										{!dense && day.sessionHours > 0 ? (
-											<span className="absolute text-[10px] tabular-nums text-muted-foreground" style={{ bottom: `calc(${height}% + 2px)` }}>{formatHours(day.sessionHours * 60)}</span>
+											<span className="absolute text-caption tabular-nums text-muted-foreground" style={{ bottom: `calc(${height}% + 2px)` }}>{formatHours(day.sessionHours * 60)}</span>
 										) : null}
 										<div
 											className={cn("absolute bottom-0 w-full max-w-8 rounded-t-sm", over ? "bg-caution" : "bg-[var(--chart-1)]", today && "opacity-55")}
@@ -370,7 +364,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 							const today = index === days.length - 1;
 							const shown = !dense || today || (days.length - 1 - index) % 7 === 0;
 							return (
-								<span key={day.date} className="min-w-0 flex-1 truncate text-center text-[10px] text-muted-foreground">
+								<span key={day.date} className="min-w-0 flex-1 truncate text-center text-caption text-muted-foreground">
 									{shown ? (today ? t("usage.plan.today") : dayLabel(day.date, dense, locale)) : null}
 								</span>
 							);

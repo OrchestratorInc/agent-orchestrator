@@ -59,7 +59,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 	const agents = useMemo<WheelAgent[]>(() => {
 		// A fixed order: the model in force stays where it is in the list, so the
 		// rows never move as it changes (a pick showed at once, and jumped).
-		const split = splitModelChoices(modelRow?.choices ?? [], false);
+		const split = splitModelChoices(modelRow?.choices ?? [], current, false);
 		const own: WheelAgent = {
 			id: current,
 			label: agentName(current),
