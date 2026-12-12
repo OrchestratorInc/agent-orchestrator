@@ -853,7 +853,7 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
 
-		// Real @orchestratorinc/browser-engine@0.4.0 REPL E2E: dialog guard (#al/#cf),
+		// Real @orchestratorinc/browser-engine@0.4.2 REPL E2E: dialog guard (#al/#cf),
 		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
 		if (isBrowserEngineAvailable()) {
 			const replRuntime = new PanelBrowserRuntime();
@@ -954,7 +954,7 @@ async function run(): Promise<void> {
 				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
-				process.stdout.write("REPL 0.4.0 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+				process.stdout.write("REPL 0.4.2 dialog guard (#al/#cf) + handleDialog recovery passed\n");
 
 				// 2. page.on("dialog") auto-handling with zero host workarounds.
 				const onDialogRes = (await replHost.execute(replSessionId, "run", {
@@ -982,7 +982,7 @@ async function run(): Promise<void> {
 				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
 				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
 				assert.deepEqual(nativeDialogs, [], "agent-tab dialogs must not open a native Electron box");
-				process.stdout.write("REPL 0.4.0 page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
+				process.stdout.write("REPL 0.4.2 page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
 
 				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
 				const bgRes = (await replHost.execute(replSessionId, "run", {
@@ -999,7 +999,7 @@ async function run(): Promise<void> {
 				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
 				assert.equal(bgOut.text, "Third changed");
 				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
-				process.stdout.write("REPL 0.4.0 background tab cross-origin goto + click passed\n");
+				process.stdout.write("REPL 0.4.2 background tab cross-origin goto + click passed\n");
 
 				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
 				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
@@ -1084,7 +1084,7 @@ async function run(): Promise<void> {
 					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
 					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
 				);
-				process.stdout.write("REPL 0.4.0 agent-tab desktop-fit zoom integration passed\n");
+				process.stdout.write("REPL 0.4.2 agent-tab desktop-fit zoom integration passed\n");
 
 				// 5. display() downscaling through the host nativeImage resizer, and
 				//    engine-confined artifact writes via the per-run artifactDir.
@@ -1129,7 +1129,7 @@ async function run(): Promise<void> {
 						Math.abs((image.height ?? 0) - Math.round(vh * scale)) <= 1,
 					`display() image must be normalized to CSS viewport ${vw}x${vh}, got ${image.width}x${image.height}`,
 				);
-				process.stdout.write("REPL 0.4.0 display() scaling + artifactDir confinement passed\n");
+				process.stdout.write("REPL 0.4.2 display() scaling + artifactDir confinement passed\n");
 
 				await replHost.execute(replSessionId, "__destroy-session");
 			} finally {
@@ -1203,7 +1203,7 @@ async function run(): Promise<void> {
 				assert.equal(deniedRes.ok, false, "denied risky click must fail the run");
 				const afterDeny = await run(count("__shop", "payClicks"), requester([]));
 				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
-				process.stdout.write("REPL 0.4.0 benign click 0 prompts, risky click 1 prompt with crop, denial passed\n");
+				process.stdout.write("REPL 0.4.2 benign click 0 prompts, risky click 1 prompt with crop, denial passed\n");
 
 				const canvas: Prompt[] = [];
 				const canvasRes = await run(
@@ -1216,7 +1216,7 @@ async function run(): Promise<void> {
 				assert.equal(canvasRes.output.trim(), "1");
 				assert.equal(canvas.length, 1, `canvas click must ask once: ${JSON.stringify(canvas)}`);
 				assert.ok(["unidentified", "script"].includes(canvas[0]!.category), `canvas category ${canvas[0]!.category}`);
-				process.stdout.write("REPL 0.4.0 canvas mouse.click unidentified approval passed\n");
+				process.stdout.write("REPL 0.4.2 canvas mouse.click unidentified approval passed\n");
 
 				// A risky run waits on its prompt; a queued run in "off" mode must not
 				// inherit the first run's mode or reach its approval handler.
@@ -1260,7 +1260,7 @@ async function run(): Promise<void> {
 				const offPrompts: Prompt[] = [];
 				await run(`await globalThis.__shop.click("#pay");`, requester(offPrompts), "off");
 				assert.equal(offPrompts.length, 0, "an off-mode run never prompts (mode is per run)");
-				process.stdout.write("REPL 0.4.0 queued runs keep their own approval mode and context passed\n");
+				process.stdout.write("REPL 0.4.2 queued runs keep their own approval mode and context passed\n");
 
 				await approvalHost.execute(approvalSessionId, "__destroy-session");
 			} finally {
