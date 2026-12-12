@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -155,7 +156,7 @@ type ReviewerChatController interface {
 	StopReviewChat(context.Context, string) error
 }
 
-const reviewerChatHandlePrefix = "review-chat:"
+const reviewerChatHandlePrefix = domain.ReviewerChatHandlePrefix
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
 // inject a message into a running pane, and probe liveness. The tmux runtime
@@ -1327,27 +1328,7 @@ func (l *agentLauncher) Alive(ctx context.Context, handleID, launchID string) (b
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.ReviewChatAlive(reviewID), nil
 	}
-	if strings.TrimSpace(launchID) != "" {
-		handle := ports.RuntimeHandle{ID: handleID}
-		ref := ports.SupervisedProcessRef{
-			SessionID: domain.SessionID(handleID),
-			LaunchID:  launchID,
-		}
-		tracked, err := l.runtime.HasSupervisedProcessRecord(ctx, handle)
-		if err != nil {
-			return false, err
-		}
-		if !tracked {
-			if probe, ok := l.runtime.(interface {
-				IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-			}); ok {
-				return probe.IsUnsupervisedReviewerAlive(ctx, handle)
-			}
-			return l.runtime.IsChildAlive(ctx, handle)
-		}
-		return l.runtime.IsExactSupervisedProcessAlive(ctx, handle, ref)
-	}
-	return l.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: handleID})
+	return terminal.Alive(ctx, l.runtime, handleID, launchID)
 }
 
 func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {

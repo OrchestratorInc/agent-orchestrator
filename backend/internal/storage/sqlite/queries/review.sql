@@ -37,7 +37,7 @@ FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id D
 -- identity is this table's reviewer_handle_id), and a reviewer outlives the
 -- worker that spawned it, so this is the only way to find one that survived
 -- its worker's death.
-SELECT id, session_id, harness, reviewer_handle_id
+SELECT id, session_id, harness, reviewer_handle_id, reviewer_launch_id
 FROM review WHERE reviewer_handle_id != '';
 
 -- name: SetReviewInterfaceMode :execrows

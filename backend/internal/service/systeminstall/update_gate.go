@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 )
 
 // UpdateWhileRunning is how safely an update can replace a harness binary that
@@ -154,9 +156,29 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 		if err != nil {
 			return nil, nil, errors.Errorf("systeminstall: list reviewers before harness operation: %w", err)
 		}
-		for _, handle := range handles {
-			if string(handle.Harness) == string(target) {
-				reviewers = append(reviewers, handle.SessionID)
+		// Runtime probes may perform IPC. Bound fan-out when years of
+		// reviewer handles have accumulated, then collect in input order.
+		blocking := make([]bool, len(handles))
+		var probes sync.WaitGroup
+		slots := make(chan struct{}, 8)
+		for i, h := range handles {
+			if string(h.Harness) != string(target) {
+				continue
+			}
+			if s.reviewerRuntime == nil || strings.HasPrefix(h.HandleID, domain.ReviewerChatHandlePrefix) {
+				blocking[i] = true
+				continue
+			}
+			slots <- struct{}{}
+			probes.Go(func() {
+				defer func() { <-slots }()
+				blocking[i] = terminal.BlocksMaintenance(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
+			})
+		}
+		probes.Wait()
+		for i, block := range blocking {
+			if block {
+				reviewers = append(reviewers, handles[i].SessionID)
 			}
 		}
 		chats, err := s.reviewers.ListRecoverableChatReviews(ctx)

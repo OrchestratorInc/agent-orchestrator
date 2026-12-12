@@ -141,7 +141,7 @@ func (s *Store) ListLiveReviewerHandles(ctx context.Context) ([]domain.ReviewerH
 	out := make([]domain.ReviewerHandle, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, domain.ReviewerHandle{
-			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID,
+			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID, LaunchID: row.ReviewerLaunchID,
 		})
 	}
 	return out, nil

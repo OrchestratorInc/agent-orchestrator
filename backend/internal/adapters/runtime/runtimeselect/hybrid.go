@@ -103,6 +103,9 @@ func (r *hybridRuntime) IsUnsupervisedReviewerAlive(ctx context.Context, handle 
 
 func (r *hybridRuntime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
 	backend, raw := r.route(ref.Handle)
+	if ref.SessionID == domain.SessionID(ref.Handle.ID) {
+		ref.SessionID = domain.SessionID(raw.ID)
+	}
 	ref.Handle = raw
 	return backend.ProbeFencedRuntime(ctx, ref)
 }

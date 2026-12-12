@@ -18,6 +18,7 @@ type fakeBackend struct {
 	calls        []string
 	handles      []ports.RuntimeHandle
 	processRefs  []ports.SupervisedProcessRef
+	fencedRefs   []ports.FencedRuntimeRef
 	childAlive   bool
 	childErr     error
 }
@@ -84,7 +85,8 @@ func TestHybridRuntimeRoutesChildLiveness(t *testing.T) {
 	}
 }
 
-func (f *fakeBackend) ProbeFencedRuntime(_ context.Context, _ ports.FencedRuntimeRef) ports.FencedProbeResult {
+func (f *fakeBackend) ProbeFencedRuntime(_ context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
+	f.fencedRefs = append(f.fencedRefs, ref)
 	return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonProbeFailed}
 }
 
@@ -326,6 +328,25 @@ func TestHybridRuntimeRestartCanFallBackToTmux(t *testing.T) {
 	}
 	if !reflect.DeepEqual(legacy.calls, []string{"create:session-1"}) {
 		t.Fatalf("legacy calls = %v", legacy.calls)
+	}
+}
+
+func TestHybridRuntimeFencedProbeNormalizesOnlyMatchingReviewerAlias(t *testing.T) {
+	legacy, direct := &restartableFakeBackend{}, &fakeBackend{}
+	rt := newHybridRuntime(legacy, direct, nil, "Linux")
+	handle := ports.RuntimeHandle{ID: directHandlePrefix + "review-mer-1"}
+	for _, session := range []domain.SessionID{domain.SessionID(handle.ID), "review-mer-1", "other"} {
+		ref := ports.FencedRuntimeRef{Handle: handle, SessionID: session, Generation: "generation", NativeIdentity: "native"}
+		rt.ProbeFencedRuntime(t.Context(), ref)
+		got := direct.fencedRefs[len(direct.fencedRefs)-1]
+		wantSession := session
+		if session == domain.SessionID(handle.ID) {
+			wantSession = "review-mer-1"
+		}
+		want := ports.FencedRuntimeRef{Handle: ports.RuntimeHandle{ID: "review-mer-1"}, SessionID: wantSession, Generation: "generation", NativeIdentity: "native"}
+		if got != want || len(legacy.fencedRefs) != 0 {
+			t.Fatalf("fenced ref=%+v want %+v; legacy probes=%v", got, want, legacy.fencedRefs)
+		}
 	}
 }
 

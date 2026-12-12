@@ -794,7 +794,7 @@ func (q *Queries) ListCurrentHeadReviewRunsBySessions(ctx context.Context, jsonE
 }
 
 const listLiveReviewerHandles = `-- name: ListLiveReviewerHandles :many
-SELECT id, session_id, harness, reviewer_handle_id
+SELECT id, session_id, harness, reviewer_handle_id, reviewer_launch_id
 FROM review WHERE reviewer_handle_id != ''
 `
 
@@ -803,6 +803,7 @@ type ListLiveReviewerHandlesRow struct {
 	SessionID        domain.SessionID
 	Harness          domain.ReviewerHarness
 	ReviewerHandleID string
+	ReviewerLaunchID string
 }
 
 // Every review row that currently owns a live TUI reviewer pane, across the
@@ -824,6 +825,7 @@ func (q *Queries) ListLiveReviewerHandles(ctx context.Context) ([]ListLiveReview
 			&i.SessionID,
 			&i.Harness,
 			&i.ReviewerHandleID,
+			&i.ReviewerLaunchID,
 		); err != nil {
 			return nil, err
 		}
