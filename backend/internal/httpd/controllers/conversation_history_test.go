@@ -547,6 +547,7 @@ func TestConversationHistoryRefusalsAreTypedNeverInternalErrors(t *testing.T) {
 		{"unsupported", chatsvc.ErrRollbackUnsupported, http.StatusConflict, "CHAT_ROLLBACK_UNSUPPORTED"},
 		{"files not restorable", fmt.Errorf("%w: no snapshot", chatsvc.ErrFilesNotRestorable), http.StatusConflict, "CHAT_ROLLBACK_FILES_UNAVAILABLE"},
 		{"files changed since the preview", chatsvc.ErrFilesChanged, http.StatusConflict, "CHAT_ROLLBACK_FILES_CHANGED"},
+		{"rollback across a reordered queue", fmt.Errorf("roll back: %w", chatsvc.ErrRollbackOutOfOrder), http.StatusConflict, "CHAT_ROLLBACK_OUT_OF_ORDER"},
 		{"provider refused", fmt.Errorf("%w: no", chatsvc.ErrProviderRefused), http.StatusConflict, "CHAT_PROVIDER_REFUSED"},
 		// A steer into a lost session is a refusal too, but the client needs the
 		// resume guidance rather than "the conversation is fine".

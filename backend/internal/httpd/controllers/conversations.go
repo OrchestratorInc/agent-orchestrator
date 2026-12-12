@@ -1547,6 +1547,13 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_UNSUPPORTED", "this agent cannot discard conversation history", nil)
 
+	case errors.Is(err, chatsvc.ErrRollbackOutOfOrder):
+		// Nothing changed. The agent took queued messages in a different order than
+		// the timeline shows them, so it would forget other turns than AO hides.
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_OUT_OF_ORDER",
+			"this agent received messages here in a different order than they were sent, so it cannot roll back to this one", nil)
+
 	case errors.Is(err, chatsvc.ErrFilesNotRestorable):
 		// Nothing changed, files or conversation. The reason names what is missing,
 		// and a rollback without restoreFiles still works.

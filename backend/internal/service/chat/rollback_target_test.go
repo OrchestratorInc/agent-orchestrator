@@ -626,3 +626,85 @@ func TestMessageAnchoredRollbackNamesADrainedBatchAsOneInput(t *testing.T) {
 		t.Fatalf("user messages = %q, want the one prompt the batch was sent as %q", targets[0].UserMessages, want)
 	}
 }
+
+// A reordered queue reaches the provider in its new order, while AO's rollback
+// cuts at the order the messages were written in. The provider is named the
+// turns in the order it took them, and a rollback whose two cuts differ is
+// refused before the provider changes anything.
+func TestMessageAnchoredRollbackFollowsAReorderedQueue(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "active", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	var queued []string
+	for _, text := range []string{"alpha", "beta"} {
+		h.advance(time.Second)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: text, Origin: domain.MessageOriginHuman, ClientMessageID: "client-" + text,
+		})
+		if err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("queue %q: turn=%+v err=%v", text, turn, err)
+		}
+		queued = append(queued, turn.ID)
+	}
+	alpha, beta := queued[0], queued[1]
+	if err := h.svc.ReorderQueuedTurns(ctx, testSession, []string{beta, alpha}); err != nil {
+		t.Fatalf("ReorderQueuedTurns: %v", err)
+	}
+	for i, providerTurn := range []string{"provider-turn-1", "provider-turn-2", "provider-turn-3"} {
+		h.advance(time.Second)
+		if i > 0 {
+			h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == i+1 })
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn})
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted})
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		completed := 0
+		for _, turn := range s.Turns {
+			if turn.State == domain.TurnStateCompleted {
+				completed++
+			}
+		}
+		return completed == 3
+	})
+	if got, want := h.conv.sentTexts(), []string{"active", "beta", "alpha"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %q, want %q", got, want)
+	}
+
+	for _, turnID := range []string{beta, alpha} {
+		if _, err := h.svc.Rollback(ctx, testSession, turnID, ""); !errors.Is(err, chatsvc.ErrRollbackOutOfOrder) {
+			t.Fatalf("Rollback across the reorder: err = %v, want ErrRollbackOutOfOrder", err)
+		}
+	}
+	if targets := recorder.rollbackTargets(); len(targets) != 0 {
+		t.Fatalf("provider asked to roll back %+v, want nothing", targets)
+	}
+
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	first := ""
+	for _, turn := range snapshot.Turns {
+		if turn.ProviderTurnID == "provider-turn-1" {
+			first = turn.ID
+		}
+	}
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback before the reorder: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"active", "beta", "alpha"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want the order the provider took them %q", targets[0].UserMessages, want)
+	}
+}

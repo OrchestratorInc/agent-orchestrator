@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -118,10 +119,32 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 			firstOf[input.turnID] = input.sequence
 		}
 	}
+	// Only turns the provider took are named to it. Those go in the order it
+	// took them, which a queue reorder can make differ from the order AO wrote them.
+	received := inputs[:0]
+	for _, input := range inputs {
+		inputOwner, err := owner(input.turnID)
+		if err != nil {
+			return target, err
+		}
+		if inputOwner.ProviderTurnID != "" || input.turnID == turn.ID {
+			received = append(received, input)
+		}
+	}
+	inputs = received
+	delivered, err := deliveryTimes(turn, firstOf, owners)
+	if err != nil {
+		return target, err
+	}
 	sort.SliceStable(inputs, func(i, j int) bool {
 		a, b := inputs[i], inputs[j]
-		if a.turnID != b.turnID && firstOf[a.turnID] != firstOf[b.turnID] {
-			return firstOf[a.turnID] < firstOf[b.turnID]
+		if a.turnID != b.turnID {
+			if at, bt := delivered[a.turnID], delivered[b.turnID]; delivered != nil && !at.Equal(bt) {
+				return at.Before(bt)
+			}
+			if firstOf[a.turnID] != firstOf[b.turnID] {
+				return firstOf[a.turnID] < firstOf[b.turnID]
+			}
 		}
 		return a.sequence < b.sequence
 	})
@@ -164,6 +187,41 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 		target.MaybeUndelivered = nil
 	}
 	return target, nil
+}
+
+// deliveryTimes is when the provider took each of the turns in firstOf it took,
+// or nil when one of them has no time recorded and the order AO wrote them in
+// is all there is.
+//
+// AO records a rollback as its turn and every turn written after it; the
+// provider discards its turn and every turn it took after it. A queue reorder
+// can make those differ, and then no target names what both sides discard: the
+// rollback is refused before the provider changes anything.
+func deliveryTimes(turn domain.ConversationTurn, firstOf map[string]int64, owners map[string]domain.ConversationTurn) (map[string]time.Time, error) {
+	delivered := map[string]time.Time{}
+	for turnID := range firstOf {
+		owner := owners[turnID]
+		if owner.ProviderTurnID == "" && turnID != turn.ID {
+			continue
+		}
+		if owner.StartedAt == nil {
+			return nil, nil
+		}
+		delivered[turnID] = *owner.StartedAt
+	}
+	anchor, ok := delivered[turn.ID]
+	if !ok {
+		return nil, nil
+	}
+	for turnID, at := range delivered {
+		if turnID == turn.ID || at.Equal(anchor) {
+			continue
+		}
+		if at.After(anchor) != (firstOf[turnID] > firstOf[turn.ID]) {
+			return nil, errors.Errorf("%w: turn %s", ErrRollbackOutOfOrder, turnID)
+		}
+	}
+	return delivered, nil
 }
 
 // steeredInput is what a steer activity delivered to the provider.

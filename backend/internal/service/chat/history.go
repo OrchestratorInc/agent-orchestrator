@@ -35,6 +35,10 @@ const nativeEditHandoffLimit = 45 * time.Second
 var (
 	// ErrRollbackUnsupported reports a provider that cannot discard history.
 	ErrRollbackUnsupported = errors.New("chat driver cannot roll back history")
+	// ErrRollbackOutOfOrder refuses a rollback of a turn the provider did not
+	// take in the order AO wrote it, because the queue was reordered: the agent
+	// would discard different turns than the timeline hides. Nothing was changed.
+	ErrRollbackOutOfOrder = errors.New("chat rollback crosses messages the agent received out of order")
 	// ErrForkUnsupported reports a provider that cannot branch a conversation.
 	ErrForkUnsupported = errors.New("chat driver cannot fork a conversation")
 	// ErrRenameUnsupported reports a provider whose thread carries no title.
