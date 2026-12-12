@@ -35,7 +35,9 @@ func (c *Controller) rollbackProvider(ctx context.Context, turn domain.Conversat
 //
 // The messages are the active branch's, without rolled-back turns, so they are
 // what the provider still holds. A message whose turn never reached the
-// provider, such as a queued one, is left out. The first one on turn is its
+// provider, such as a queued one, is left out. One whose turn failed is sent but
+// marked maybe-undelivered: the provider may have lost the prompt or recorded
+// it before failing, and only it can tell which. The first one on turn is its
 // opening message: a steer delivered into a running turn is recorded on the
 // same turn after it.
 func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.ConversationTurn) (ports.ChatRollbackTarget, error) {
@@ -47,6 +49,10 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 
 	delivered := map[string]bool{turn.ID: turn.ProviderTurnID != ""}
+	// A failed turn keeps its provider turn id even when its prompt never
+	// reached the provider, so its messages are only possibly delivered.
+	failed := map[string]bool{turn.ID: turn.State == domain.TurnStateFailed}
+	uncertain := false
 	started := false
 	for _, message := range messages {
 		if message.Role != domain.MessageRoleUser || message.TurnID == "" {
@@ -67,10 +73,16 @@ func (c *Controller) messageRollbackTarget(ctx context.Context, turn domain.Conv
 			}
 			reached = owner.ProviderTurnID != ""
 			delivered[message.TurnID] = reached
+			failed[message.TurnID] = owner.State == domain.TurnStateFailed
 		}
 		if reached {
 			target.UserMessages = append(target.UserMessages, message.Text)
+			target.MaybeUndelivered = append(target.MaybeUndelivered, failed[message.TurnID])
+			uncertain = uncertain || failed[message.TurnID]
 		}
+	}
+	if !uncertain {
+		target.MaybeUndelivered = nil
 	}
 	return target, nil
 }

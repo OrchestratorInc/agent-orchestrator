@@ -26,7 +26,9 @@ package agyacp
 //     messages from the turn on are lined up with the last user-input steps,
 //     and every one of them must contain the text AO sent. Position tells
 //     repeated identical messages apart; the text check refuses a history that
-//     does not line up rather than guessing.
+//     does not line up rather than guessing. A failed turn's prompt may never
+//     have reached agy, so its messages may be absent, and the rollback goes
+//     ahead only when one alignment fits.
 //   - After the revert `agy acp` never answers the next session/prompt until the
 //     session is closed and resumed, which the ACP driver does next.
 //
@@ -155,9 +157,14 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 	if err != nil {
 		return acpdriver.RollbackResult{}, err
 	}
-	target, ok := turnStep(steps, req.Target.UserMessages)
+	target, ok := turnStep(steps, req.Target.UserMessages, req.Target.MaybeUndelivered)
 	if !ok {
 		return acpdriver.RollbackResult{}, refuse("agy's history does not line up with this chat, so the turn cannot be found to roll back")
+	}
+	if target == len(steps) {
+		// Every message from the turn on failed before agy recorded it, so agy
+		// holds nothing to drop.
+		return acpdriver.RollbackResult{}, nil
 	}
 	var reverted json.RawMessage
 	if err := r.call(ctx, base, "RevertToCascadeStep", map[string]any{
@@ -219,31 +226,62 @@ func (r *rewinder) steps(ctx context.Context, base, cascadeID string) ([]traject
 	return resp.Trajectory.Steps, nil
 }
 
-// turnStep is the index of the user-input step that opened the turn whose user
-// messages, from its opening one on, are sent: those messages must be the last
-// len(sent) user inputs agy holds, in order, each containing the text AO sent.
-// A message with no text (an image alone) matches any step in its position.
-func turnStep(steps []trajectoryStep, sent []string) (int, bool) {
+// turnStep is the index of the first step to drop: the user-input step that
+// opened the turn whose user messages, from its opening one on, are sent. Those
+// messages must be the last user inputs agy holds, in order, each containing the
+// text AO sent; a message with no text (an image alone) matches any step in its
+// position. A message maybeMissing marks may or may not be in agy's history, so
+// every count of them agy could hold is tried, and the turn is found only when
+// exactly one fits: two that fit would drop different turns, and a wrong one
+// would take a turn AO keeps. len(steps) means agy holds none of the messages.
+func turnStep(steps []trajectoryStep, sent []string, maybeMissing []bool) (int, bool) {
 	var inputs []int
 	for i, step := range steps {
 		if step.Type == userInputStepType {
 			inputs = append(inputs, i)
 		}
 	}
-	if len(sent) == 0 || len(inputs) < len(sent) {
+	if len(sent) == 0 {
 		return 0, false
 	}
-	inputs = inputs[len(inputs)-len(sent):]
-	for i, text := range sent {
-		want := normalizeText(text)
-		if want == "" {
+	found, fits := 0, 0
+	for held := 0; held <= len(sent) && held <= len(inputs); held++ {
+		if !linesUp(steps, inputs[len(inputs)-held:], sent, maybeMissing) {
 			continue
 		}
-		if !strings.Contains(normalizeText(steps[inputs[i]].text()), want) {
-			return 0, false
+		fits++
+		found = len(steps)
+		if held > 0 {
+			found = inputs[len(inputs)-held]
 		}
 	}
-	return inputs[0], true
+	return found, fits == 1
+}
+
+// linesUp reports whether the sent messages, leaving out only ones that may be
+// missing, are exactly the user-input steps at tail, in order.
+func linesUp(steps []trajectoryStep, tail []int, sent []string, maybeMissing []bool) bool {
+	// reached[j]: the messages so far can account for the first j tail steps.
+	reached := make([]bool, len(tail)+1)
+	reached[0] = true
+	for i, text := range sent {
+		want := normalizeText(text)
+		optional := i < len(maybeMissing) && maybeMissing[i]
+		next := make([]bool, len(tail)+1)
+		for j, ok := range reached {
+			if !ok {
+				continue
+			}
+			if optional {
+				next[j] = true
+			}
+			if j < len(tail) && (want == "" || strings.Contains(normalizeText(steps[tail[j]].text()), want)) {
+				next[j+1] = true
+			}
+		}
+		reached = next
+	}
+	return reached[len(tail)]
 }
 
 // normalizeText collapses whitespace, which AO and agy need not keep alike.
