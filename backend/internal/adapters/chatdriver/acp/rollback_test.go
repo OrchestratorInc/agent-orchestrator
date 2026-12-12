@@ -304,3 +304,30 @@ func TestUnsettledRollbackRefusesPrompts(t *testing.T) {
 		t.Fatalf("SendTurn after settling: %v", err)
 	}
 }
+
+func TestRollbackRecordedReachesTheBinding(t *testing.T) {
+	agent := &fakeAgent{}
+	opened, _ := rollbackTestDriver(t, agent, func(context.Context, RollbackRequest) (RollbackResult, error) {
+		return RollbackResult{}, nil
+	})
+	conv := opened.(*conversation)
+	var gotSession string
+	var gotTarget ports.ChatRollbackTarget
+	conv.rollback.Recorded = func(_ LaunchConfig, sessionID string, target ports.ChatRollbackTarget) {
+		gotSession, gotTarget = sessionID, target
+	}
+	target := ports.ChatRollbackTarget{UserMessages: []string{"second"}}
+	conv.RollbackRecorded(context.Background(), target)
+	if gotSession == "" || len(gotTarget.UserMessages) != 1 {
+		t.Fatalf("binding told session %q target %+v", gotSession, gotTarget)
+	}
+
+	// A history left apart is refused as diverged, not as unconfirmed.
+	conv.rollback.Unsettled = func(LaunchConfig, string) error {
+		return fmt.Errorf("%w: roll back further", ports.ErrChatRollbackDiverged)
+	}
+	_, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next"})
+	if !errors.Is(err, ports.ErrChatRollbackDiverged) || errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("SendTurn err = %v, want diverged", err)
+	}
+}

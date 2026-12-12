@@ -9,7 +9,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var _ ports.ChatMessageRollbacker = (*conversation)(nil)
+var (
+	_ ports.ChatMessageRollbacker = (*conversation)(nil)
+	_ ports.ChatRollbackRecorder  = (*conversation)(nil)
+)
 
 // Rollback lets a binding discard history for an agent whose ACP server has no
 // method for it. ACP itself has none, so the binding reaches the agent some
@@ -29,6 +32,9 @@ type Rollback struct {
 	// unconfirmed is still unsettled for the launch, so no prompt is sent into
 	// a history of unknown length. It must hold across processes.
 	Unsettled func(launch LaunchConfig, sessionID string) error
+	// Recorded, when set, is told that AO recorded a rollback Run made, so the
+	// binding can drop what it kept to finish that rollback on a retry.
+	Recorded func(launch LaunchConfig, sessionID string, target ports.ChatRollbackTarget)
 }
 
 // RollbackResult is what a rollback left behind.
@@ -77,9 +83,23 @@ func (c *conversation) unsettledRollback() error {
 	sessionID := c.sessionID
 	c.mu.Unlock()
 	if err := c.rollback.Unsettled(c.rollbackLaunch, sessionID); err != nil {
-		return &providerRefusal{err: errors.Errorf("%w: %w", ports.ErrChatRollbackUnconfirmed, err)}
+		if !errors.Is(err, ports.ErrChatRollbackDiverged) && !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+			err = errors.Errorf("%w: %w", ports.ErrChatRollbackUnconfirmed, err)
+		}
+		return &providerRefusal{err: err}
 	}
 	return nil
+}
+
+// RollbackRecorded passes AO's record of a rollback on to the binding.
+func (c *conversation) RollbackRecorded(_ context.Context, target ports.ChatRollbackTarget) {
+	if c.rollback == nil || c.rollback.Recorded == nil {
+		return
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	c.rollback.Recorded(c.rollbackLaunch, sessionID, target)
 }
 
 // RollbackToMessage hands the rollback to the binding, then reopens the

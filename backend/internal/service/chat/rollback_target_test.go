@@ -22,8 +22,21 @@ import (
 type messageRollbackRecorder struct {
 	*fakeConversation
 
-	mu      sync.Mutex
-	targets []ports.ChatRollbackTarget
+	mu       sync.Mutex
+	targets  []ports.ChatRollbackTarget
+	recorded []ports.ChatRollbackTarget
+}
+
+func (m *messageRollbackRecorder) RollbackRecorded(_ context.Context, target ports.ChatRollbackTarget) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recorded = append(m.recorded, target)
+}
+
+func (m *messageRollbackRecorder) recordedTargets() []ports.ChatRollbackTarget {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]ports.ChatRollbackTarget(nil), m.recorded...)
 }
 
 func newMessageRollbackRecorder(caps ports.ChatCapabilities) *messageRollbackRecorder {
@@ -368,6 +381,53 @@ func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
 			t.Cleanup(func() { _ = svc.Stop(ctx, created.ID) })
 			if resumed.HasPriorTurns != tc.wantPrior {
 				t.Fatalf("HasPriorTurns = %v, want %v", resumed.HasPriorTurns, tc.wantPrior)
+			}
+		})
+	}
+}
+
+// failingRollbackStore fails AO's write of a rollback.
+type failingRollbackStore struct{ chatsvc.Store }
+
+func (failingRollbackStore) RollbackTurns(context.Context, string, string, time.Time) (int, error) {
+	return 0, errors.New("disk full")
+}
+
+// The provider keeps what it needs to finish a rollback until AO records it,
+// so it is told only once AO has.
+func TestMessageAnchoredRollbackTellsTheProviderOnlyOnceAORecordedIt(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		failWrite    bool
+		wantRecorded int
+	}{
+		{"recorded", false, 1},
+		{"AO write failed", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := newMessageRollbackRecorder(rollbackCaps())
+			h := newHarnessWithConversationAndStore(t, recorder, func(st *store.Store) chatsvc.Store {
+				if tc.failWrite {
+					return failingRollbackStore{st}
+				}
+				return st
+			})
+			turn := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+			_, err := h.svc.Rollback(context.Background(), testSession, turn, "")
+			if tc.failWrite != (err != nil) {
+				t.Fatalf("Rollback err = %v", err)
+			}
+			if len(recorder.rollbackTargets()) != 1 {
+				t.Fatalf("provider rollbacks = %+v, want one", recorder.rollbackTargets())
+			}
+			recorded := recorder.recordedTargets()
+			if len(recorded) != tc.wantRecorded {
+				t.Fatalf("recorded = %+v, want %d", recorded, tc.wantRecorded)
+			}
+			if tc.wantRecorded == 1 && !reflect.DeepEqual(recorded[0], recorder.rollbackTargets()[0]) {
+				t.Fatalf("recorded %+v, want the rolled-back target %+v", recorded[0], recorder.rollbackTargets()[0])
 			}
 		})
 	}

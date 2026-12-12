@@ -72,6 +72,10 @@ var (
 	// it: rolling back anything else, or sending, against a history of unknown
 	// length could drop or keep the wrong turns.
 	ErrChatRollbackUnconfirmed = errors.New("the agent may have discarded this turn, but that could not be confirmed")
+	// ErrChatRollbackDiverged means a rollback left the provider holding a
+	// history that matches neither the timeline before it nor the one after it.
+	// The driver refuses prompts until a rollback brings the two back in line.
+	ErrChatRollbackDiverged = errors.New("the agent's history no longer matches this chat")
 	// ErrChatNoActiveTurn means an interrupt found nothing to cancel — either AO
 	// has no turn in flight, or the provider no longer considers the named turn
 	// active. A driver must translate its provider's refusal into this rather than
@@ -892,6 +896,13 @@ type (
 	// provider never saw.
 	ChatMessageRollbacker interface {
 		RollbackToMessage(ctx context.Context, target ChatRollbackTarget) error
+	}
+	// ChatRollbackRecorder is told when AO has recorded a rollback the provider
+	// made. Until then a provider that keeps its own record of the rollback must
+	// keep it, so a retry after AO's write failed finishes the same rollback
+	// instead of lining its target up with a history that already lost it.
+	ChatRollbackRecorder interface {
+		RollbackRecorded(ctx context.Context, target ChatRollbackTarget)
 	}
 	// ChatForker branches a conversation, so an alternative approach can be tried
 	// without destroying the original. A nil anchor copies the whole thread; a

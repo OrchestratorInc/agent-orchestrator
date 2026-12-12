@@ -34,10 +34,12 @@ package agyacp
 //
 // The trajectory is read again afterwards, so a revert that kept the turn or
 // took more is reported rather than hidden. A revert is journalled before it is
-// sent; one whose outcome cannot be read back is reported unconfirmed, blocks
-// prompts, and is settled by rolling the same turn back again. This is agy's internal API, not a
-// published one: every failure before the revert is a refusal the user sees,
-// with the conversation untouched.
+// sent and the record kept until AO's rows follow, and prompts are refused
+// while it is kept: a revert whose outcome cannot be read back, or that AO
+// could not record, is finished by rolling the same turn back again, and one
+// that left agy's history apart from AO's by rolling back to a turn both still
+// hold. This is agy's internal API, not a published one: every failure before
+// the revert is a refusal the user sees, with the conversation untouched.
 
 import (
 	"bufio"
@@ -148,14 +150,14 @@ func newRewinder() *rewinder {
 }
 
 func (r *rewinder) rollback() *acpdriver.Rollback {
-	return &acpdriver.Rollback{Supported: rollbackSupported, Run: r.run, Unsettled: unsettledRewind}
+	return &acpdriver.Rollback{Supported: rollbackSupported, Run: r.run, Unsettled: unsettledRewind, Recorded: recorded}
 }
 
-// pendingRewind is a revert AO sent and has not yet seen land or not land. It
-// is written before the revert, so a revert whose outcome could not be read
-// back, even by a process that has since restarted, is settled by reading agy's
-// history again instead of being repeated: a repeat would line AO's messages up
-// with a history that already lost them and drop an earlier turn.
+// pendingRewind is a revert AO sent and AO has not yet recorded. It is written
+// before the revert and kept until AO's rows follow it, even across processes,
+// because agy's history is the only other place the outcome lives: a retry that
+// lined its target up with a history that already lost the turn would drop an
+// earlier one. A retry of the same turn finishes a revert that landed instead.
 type pendingRewind struct {
 	CascadeID string `json:"cascadeId"`
 	// Before and Keep are agy's step counts before the revert and after it.
@@ -164,6 +166,14 @@ type pendingRewind struct {
 	// Messages and MaybeUndelivered are the target the revert was for.
 	Messages         []string `json:"messages"`
 	MaybeUndelivered []bool   `json:"maybeUndelivered,omitempty"`
+	// Inputs is the text of every user input agy held before the revert, so a
+	// history the revert left diverged can be lined up with AO's again.
+	Inputs []string `json:"inputs,omitempty"`
+	// InputSteps is the step index of each of Inputs.
+	InputSteps []int `json:"inputSteps,omitempty"`
+	// Diverged records a revert that left agy holding neither Before nor Keep
+	// steps, nor its user inputs up to the turn.
+	Diverged bool `json:"diverged,omitempty"`
 }
 
 func (p pendingRewind) sameTarget(target ports.ChatRollbackTarget) bool {
@@ -171,8 +181,9 @@ func (p pendingRewind) sameTarget(target ports.ChatRollbackTarget) bool {
 		slices.Equal(p.MaybeUndelivered, target.MaybeUndelivered)
 }
 
-// pendingRewindPath is the journal of an unconfirmed revert, beside agy's log.
-// Unlike the log it outlives the agy process: agy keeps its history on disk.
+// pendingRewindPath is the journal of a revert AO has not recorded, beside
+// agy's log. Unlike the log it outlives the agy process: agy keeps its history
+// on disk.
 func pendingRewindPath(cfg acpdriver.LaunchConfig) string {
 	if cfg.DataDir == "" || cfg.SessionID == "" {
 		return ""
@@ -190,7 +201,7 @@ func readPendingRewind(path string) (*pendingRewind, error) {
 	}
 	var pending pendingRewind
 	if err := json.Unmarshal(raw, &pending); err != nil {
-		return nil, errors.Errorf("decode unconfirmed agy rollback: %w", err)
+		return nil, errors.Errorf("decode unrecorded agy rollback: %w", err)
 	}
 	return &pending, nil
 }
@@ -217,7 +228,8 @@ func clearPendingRewind(path string) error {
 	return nil
 }
 
-// unsettledRewind refuses prompts while a revert's outcome is unknown.
+// unsettledRewind refuses prompts while agy's history may differ from AO's: a
+// revert AO has not recorded, or one that left the two apart.
 func unsettledRewind(cfg acpdriver.LaunchConfig, sessionID string) error {
 	path := pendingRewindPath(cfg)
 	if path == "" {
@@ -227,10 +239,26 @@ func unsettledRewind(cfg acpdriver.LaunchConfig, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	if pending != nil && pending.CascadeID == sessionID {
-		return errors.New("roll back the same turn again to finish the earlier rollback before sending")
+	if pending == nil || pending.CascadeID != sessionID {
+		return nil
 	}
-	return nil
+	if pending.Diverged {
+		return errors.Errorf("%w: roll back to an earlier turn to bring them back in line before sending", ports.ErrChatRollbackDiverged)
+	}
+	return errors.Errorf("%w: roll back the same turn again to finish the earlier rollback before sending", ports.ErrChatRollbackUnconfirmed)
+}
+
+// recorded drops the journal once AO has recorded the rollback it was for.
+func recorded(cfg acpdriver.LaunchConfig, sessionID string, target ports.ChatRollbackTarget) {
+	path := pendingRewindPath(cfg)
+	if path == "" {
+		return
+	}
+	pending, err := readPendingRewind(path)
+	if err != nil || pending == nil || pending.CascadeID != sessionID || pending.Diverged || !pending.sameTarget(target) {
+		return
+	}
+	_ = clearPendingRewind(path)
 }
 
 func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
@@ -256,8 +284,20 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 		return acpdriver.RollbackResult{}, err
 	}
 	if pending != nil && pending.CascadeID == req.SessionID {
-		if done, result, err := settlePending(*pending, len(steps), req.Target, journal); done {
-			return result, err
+		switch {
+		case !pending.Diverged && len(steps) == pending.Before:
+			// The revert never landed; this rollback starts afresh.
+			if err := clearPendingRewind(journal); err != nil {
+				return acpdriver.RollbackResult{}, errors.Errorf("clear the unconfirmed rollback record: %w", err)
+			}
+		case !pending.Diverged && len(steps) == pending.Keep && pending.sameTarget(req.Target):
+			// It landed, and AO has not recorded it: finish it without
+			// reverting again. The record stays until AO's rows follow.
+			return acpdriver.RollbackResult{Emptied: countInputs(steps) == 0}, nil
+		case !pending.Diverged && len(steps) == pending.Keep:
+			return acpdriver.RollbackResult{}, refuse("an earlier rollback went through in agy but not in this chat; roll that turn back again to finish it first")
+		default:
+			return r.reconcile(ctx, base, journal, *pending, steps, req)
 		}
 	}
 	// A record for another provider conversation, or none, is overwritten below.
@@ -271,10 +311,18 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 		// holds nothing to drop.
 		return acpdriver.RollbackResult{}, nil
 	}
-	if err := writePendingRewind(journal, pendingRewind{
+	return r.revert(ctx, base, journal, steps, target, req)
+}
+
+// revert drops agy's steps from target on, and decides the outcome from what
+// agy holds afterwards: even a failed call may have reverted.
+func (r *rewinder) revert(ctx context.Context, base, journal string, steps []trajectoryStep, target int, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
+	record := pendingRewind{
 		CascadeID: req.SessionID, Before: len(steps), Keep: target,
 		Messages: req.Target.UserMessages, MaybeUndelivered: req.Target.MaybeUndelivered,
-	}); err != nil {
+		Inputs: inputTexts(steps), InputSteps: inputIndexes(steps),
+	}
+	if err := writePendingRewind(journal, record); err != nil {
 		return acpdriver.RollbackResult{}, refuse("AO could not record the rollback before asking agy: %v", err)
 	}
 	var reverted json.RawMessage
@@ -284,84 +332,152 @@ func (r *rewinder) run(ctx context.Context, req acpdriver.RollbackRequest) (acpd
 		"conversationOnly": true,
 	}, &reverted)
 
-	// Even a failed call may have reverted, so what agy holds now decides.
 	after, readErr := r.confirm(ctx, base, req.SessionID)
 	if readErr != nil {
 		return acpdriver.RollbackResult{}, errors.Errorf("%w: agy's conversation could not be read back: %w", ports.ErrChatRollbackUnconfirmed, readErr)
 	}
-	if err := clearPendingRewind(journal); err != nil {
-		return acpdriver.RollbackResult{}, errors.Errorf("%w: clear the rollback record: %w", ports.ErrChatRollbackUnconfirmed, err)
-	}
 	switch {
-	case after == target:
-		// The first turn's prompt carried AO's standing instructions.
+	case len(after) == target:
+		// The record stays until AO's rows follow. The first turn's prompt
+		// carried AO's standing instructions.
 		return acpdriver.RollbackResult{Emptied: target == 0}, nil
-	case after == len(steps) && revertErr != nil:
-		return acpdriver.RollbackResult{}, revertErr
+	case len(after) == len(steps):
+		// Nothing changed, so agy's history still matches AO's.
+		if err := clearPendingRewind(journal); err != nil {
+			return acpdriver.RollbackResult{}, errors.Errorf("%w: clear the rollback record: %w", ports.ErrChatRollbackUnconfirmed, err)
+		}
+		if revertErr != nil {
+			return acpdriver.RollbackResult{}, revertErr
+		}
+		return acpdriver.RollbackResult{}, refuse("agy kept every step after reverting to step %d; the timeline was left unchanged", target-1)
 	default:
-		return acpdriver.RollbackResult{}, errors.Errorf("agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
-			"the timeline was left unchanged", after, len(steps), target-1, target)
+		record.Diverged = true
+		if err := writePendingRewind(journal, record); err != nil {
+			return acpdriver.RollbackResult{}, errors.Errorf("%w: record the diverged rollback: %w", ports.ErrChatRollbackDiverged, err)
+		}
+		return acpdriver.RollbackResult{}, errors.Errorf("%w: agy kept %d of its %d steps after reverting to step %d, not the %d before this turn; "+
+			"the timeline was left unchanged. Roll back to an earlier turn to bring them back in line", ports.ErrChatRollbackDiverged,
+			len(after), len(steps), target-1, target)
 	}
 }
 
-// settlePending settles a revert whose outcome was not read back, from the step
-// count agy holds now. done is false when the revert never landed, so the
-// rollback asked for now proceeds as usual.
-func settlePending(pending pendingRewind, held int, target ports.ChatRollbackTarget, journal string) (done bool, result acpdriver.RollbackResult, err error) {
+// reconcile handles a rollback asked for while an earlier revert left agy's
+// history apart from AO's, or in a state its record does not describe. The
+// turn is placed among the user inputs agy held before that revert; agy now
+// holds some prefix of them. When it holds exactly the steps before the turn,
+// AO's rollback finishes with no revert; when it holds the turn's input too,
+// agy is reverted to it; when it holds less, such as part of the previous
+// turn's reply, the user must roll back further.
+func (r *rewinder) reconcile(ctx context.Context, base, journal string, pending pendingRewind, steps []trajectoryStep, req acpdriver.RollbackRequest) (acpdriver.RollbackResult, error) {
+	diverged := func(format string, args ...any) (acpdriver.RollbackResult, error) {
+		if !pending.Diverged {
+			pending.Diverged = true
+			_ = writePendingRewind(journal, pending)
+		}
+		return acpdriver.RollbackResult{}, errors.Errorf("%w: "+format, append([]any{ports.ErrChatRollbackDiverged}, args...)...)
+	}
+	original := make([]trajectoryStep, 0, len(pending.Inputs))
+	for _, text := range pending.Inputs {
+		original = append(original, inputStep(text))
+	}
+	at, ok := turnStep(original, req.Target.UserMessages, req.Target.MaybeUndelivered)
+	if !ok {
+		return diverged("this turn cannot be found among the messages agy held before the earlier rollback")
+	}
+	held := inputTexts(steps)
+	if !isPrefix(held, pending.Inputs) {
+		return diverged("agy holds messages it did not hold before the earlier rollback")
+	}
+	// boundary is where the turn began in agy's history before that revert.
+	boundary := pending.Before
+	if at < len(pending.InputSteps) {
+		boundary = pending.InputSteps[at]
+	}
 	switch {
-	case held == pending.Before:
-		// The revert never landed.
-		if err := clearPendingRewind(journal); err != nil {
-			return true, result, errors.Errorf("clear the unconfirmed rollback record: %w", err)
+	case len(held) < at || len(held) == at && len(steps) != boundary:
+		return diverged("agy has lost part of the conversation before this turn; roll back to an earlier turn")
+	case len(held) == at:
+		// agy already holds exactly the turns before this one.
+		pending.Diverged = false
+		pending.Before, pending.Keep = -1, len(steps)
+		pending.Messages, pending.MaybeUndelivered = req.Target.UserMessages, req.Target.MaybeUndelivered
+		pending.Inputs, pending.InputSteps = held, inputIndexes(steps)
+		if err := writePendingRewind(journal, pending); err != nil {
+			return acpdriver.RollbackResult{}, errors.Errorf("%w: update the rollback record: %w", ports.ErrChatRollbackDiverged, err)
 		}
-		return false, result, nil
-	case held == pending.Keep && pending.sameTarget(target):
-		// It landed: finish it without reverting again.
-		if err := clearPendingRewind(journal); err != nil {
-			return true, result, errors.Errorf("%w: clear the rollback record: %w", ports.ErrChatRollbackUnconfirmed, err)
-		}
-		return true, acpdriver.RollbackResult{Emptied: pending.Keep == 0}, nil
-	case held == pending.Keep:
-		return true, result, refuse("an earlier rollback went through in agy but not in this chat; roll that turn back again to finish it first")
+		return acpdriver.RollbackResult{Emptied: at == 0}, nil
 	default:
-		// agy holds neither count, so neither AO's rows nor the record describe
-		// it; another revert would be a guess. The record is dropped so the
-		// session is not blocked for good.
-		_ = clearPendingRewind(journal)
-		return true, result, errors.Errorf("agy holds %d steps, neither the %d before an earlier unconfirmed rollback nor the %d after it; "+
-			"the timeline was left unchanged", held, pending.Before, pending.Keep)
+		return r.revert(ctx, base, journal, steps, inputIndexes(steps)[at], req)
 	}
 }
 
-// confirm reads agy's step count after a revert, retrying a failed read.
-func (r *rewinder) confirm(ctx context.Context, base, cascadeID string) (int, error) {
+// confirm reads agy's steps after a revert, retrying a failed read.
+func (r *rewinder) confirm(ctx context.Context, base, cascadeID string) ([]trajectoryStep, error) {
 	var lastErr error
 	for try := 0; try < max(r.confirmTries, 1); try++ {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return 0, errors.Join(lastErr, ctx.Err())
+				return nil, errors.Join(lastErr, ctx.Err())
 			case <-time.After(r.confirmWait):
 			}
 		}
 		steps, err := r.steps(context.WithoutCancel(ctx), base, cascadeID)
 		if err == nil {
-			return len(steps), nil
+			return steps, nil
 		}
 		lastErr = err
 	}
-	return 0, lastErr
+	return nil, lastErr
+}
+
+// inputIndexes is the index of each user-input step.
+func inputIndexes(steps []trajectoryStep) []int {
+	var indexes []int
+	for i, step := range steps {
+		if step.Type == userInputStepType {
+			indexes = append(indexes, i)
+		}
+	}
+	return indexes
+}
+
+func countInputs(steps []trajectoryStep) int { return len(inputIndexes(steps)) }
+
+// inputTexts is the normalized text of each user-input step, in order.
+func inputTexts(steps []trajectoryStep) []string {
+	indexes := inputIndexes(steps)
+	texts := make([]string, 0, len(indexes))
+	for _, i := range indexes {
+		texts = append(texts, normalizeText(steps[i].text()))
+	}
+	return texts
+}
+
+// isPrefix reports whether held is the start of all.
+func isPrefix(held, all []string) bool {
+	return len(held) <= len(all) && slices.Equal(held, all[:len(held)])
+}
+
+// inputStep is a user-input step holding text.
+func inputStep(text string) trajectoryStep {
+	return trajectoryStep{Type: userInputStepType, UserInput: &userInput{UserResponse: text}}
 }
 
 // trajectoryStep is the part of one agy step rollback reads.
 type trajectoryStep struct {
-	Type      string `json:"type"`
-	UserInput *struct {
-		Items []struct {
-			Text string `json:"text"`
-		} `json:"items"`
-		UserResponse string `json:"userResponse"`
-	} `json:"userInput"`
+	Type      string     `json:"type"`
+	UserInput *userInput `json:"userInput"`
+}
+
+// userInput is what agy recorded of a prompt.
+type userInput struct {
+	Items        []userInputItem `json:"items"`
+	UserResponse string          `json:"userResponse"`
+}
+
+type userInputItem struct {
+	Text string `json:"text"`
 }
 
 // text is what the user sent in the step: userResponse, which joins the
@@ -401,12 +517,7 @@ func (r *rewinder) steps(ctx context.Context, base, cascadeID string) ([]traject
 // exactly one fits: two that fit would drop different turns, and a wrong one
 // would take a turn AO keeps. len(steps) means agy holds none of the messages.
 func turnStep(steps []trajectoryStep, sent []string, maybeMissing []bool) (int, bool) {
-	var inputs []int
-	for i, step := range steps {
-		if step.Type == userInputStepType {
-			inputs = append(inputs, i)
-		}
-	}
+	inputs := inputIndexes(steps)
 	if len(sent) == 0 {
 		return 0, false
 	}

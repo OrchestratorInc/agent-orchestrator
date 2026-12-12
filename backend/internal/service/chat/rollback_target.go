@@ -16,19 +16,28 @@ import (
 // names them by the user message that opened them gets what AO sent from that
 // message on: the provider turn id is a handle AO made up for one process, which
 // such a provider never saw.
-func (c *Controller) rollbackProvider(ctx context.Context, turn domain.ConversationTurn) error {
+//
+// The returned recorded is called once AO has recorded the rollback.
+func (c *Controller) rollbackProvider(ctx context.Context, turn domain.ConversationTurn) (recorded func(), err error) {
+	recorded = func() {}
 	if rollbacker, ok := c.conv.(ports.ChatRollbacker); ok {
-		return rollbacker.Rollback(ctx, turn.ProviderTurnID)
+		return recorded, rollbacker.Rollback(ctx, turn.ProviderTurnID)
 	}
 	rollbacker, ok := c.conv.(ports.ChatMessageRollbacker)
 	if !ok {
-		return ErrRollbackUnsupported
+		return recorded, ErrRollbackUnsupported
 	}
 	target, err := c.messageRollbackTarget(ctx, turn)
 	if err != nil {
-		return err
+		return recorded, err
 	}
-	return rollbacker.RollbackToMessage(ctx, target)
+	if err := rollbacker.RollbackToMessage(ctx, target); err != nil {
+		return recorded, err
+	}
+	if recorder, ok := c.conv.(ports.ChatRollbackRecorder); ok {
+		recorded = func() { recorder.RollbackRecorded(context.WithoutCancel(ctx), target) }
+	}
+	return recorded, nil
 }
 
 // rollbackInput is one thing the provider was sent as the user: a turn's

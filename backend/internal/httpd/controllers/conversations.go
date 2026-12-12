@@ -1604,6 +1604,11 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 
 	// Checked before ErrProviderRefused: a prompt refused while a rollback is
 	// unsettled is a refusal too, but the way out is to roll back again.
+	case errors.Is(err, ports.ErrChatRollbackDiverged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_ROLLBACK_DIVERGED",
+			"the agent's history no longer matches this chat; roll back to an earlier turn to bring them back in line", nil)
+
 	case errors.Is(err, ports.ErrChatRollbackUnconfirmed):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_ROLLBACK_UNCONFIRMED",

@@ -32,6 +32,9 @@ type fakeLanguageServer struct {
 	// dropReverted drops the reverted step too, as a server with the other
 	// semantics would.
 	dropReverted bool
+	// skew makes the next revert keep that many steps fewer, or more when
+	// negative, than it was asked to.
+	skew int
 	// failReads fails that many trajectory reads after a revert.
 	failReads int
 	// revertFails answers a revert with an error; revertApplies says whether
@@ -42,17 +45,9 @@ type fakeLanguageServer struct {
 // userStep is a user-input step as agy records it: the prompt's text blocks
 // as items, and userResponse joining them with no separator.
 func userStep(blocks ...string) trajectoryStep {
-	step := trajectoryStep{Type: userInputStepType}
-	step.UserInput = &struct {
-		Items []struct {
-			Text string `json:"text"`
-		} `json:"items"`
-		UserResponse string `json:"userResponse"`
-	}{UserResponse: strings.Join(blocks, "")}
+	step := trajectoryStep{Type: userInputStepType, UserInput: &userInput{UserResponse: strings.Join(blocks, "")}}
 	for _, block := range blocks {
-		step.UserInput.Items = append(step.UserInput.Items, struct {
-			Text string `json:"text"`
-		}{Text: block})
+		step.UserInput.Items = append(step.UserInput.Items, userInputItem{Text: block})
 	}
 	return step
 }
@@ -91,6 +86,8 @@ func (f *fakeLanguageServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.dropReverted {
 			keep--
 		}
+		keep -= f.skew
+		f.skew = 0
 		f.steps = f.steps[:max(keep, 0)]
 		if f.revertFails {
 			w.WriteHeader(http.StatusBadGateway)
@@ -482,8 +479,19 @@ func TestUnconfirmedRollbackIsFinishedNotRepeated(t *testing.T) {
 	if result.Emptied || len(server.reverts) != 1 || len(server.steps) != 2 {
 		t.Fatalf("retry reverted again (%v), leaving %d steps; want the first turn kept", server.reverts, len(server.steps))
 	}
+	requireRecordedReleases(t, req)
+}
+
+// requireRecordedReleases checks that prompts stay blocked after agy's revert
+// until AO records the rollback, and are released once it has.
+func requireRecordedReleases(t *testing.T, req acpdriver.RollbackRequest) {
+	t.Helper()
+	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("before AO recorded the rollback: unsettled = %v, want prompts blocked", err)
+	}
+	recorded(req.Launch, req.SessionID, req.Target)
 	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
-		t.Fatalf("prompts still blocked after the rollback settled: %v", err)
+		t.Fatalf("prompts still blocked after AO recorded the rollback: %v", err)
 	}
 }
 
@@ -526,9 +534,7 @@ func TestRevertWhoseAnswerWasLostStillCounts(t *testing.T) {
 	if err := rollbackErr(context.Background(), req); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
-	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
-		t.Fatalf("settled rollback still blocks prompts: %v", err)
-	}
+	requireRecordedReleases(t, req)
 }
 
 func TestRefusedRevertLeavesNothingPending(t *testing.T) {
@@ -572,5 +578,86 @@ func TestRollbackFindsATurnWhetherAgyRecordsItsSteerOrNot(t *testing.T) {
 				t.Fatalf("revert = %v leaving %d steps, want the first turn kept", server.reverts[0], len(server.steps))
 			}
 		})
+	}
+}
+
+func TestRollbackAORecordFailedIsFinishedNotRepeated(t *testing.T) {
+	// agy drops the second "same", but AO's write fails, so AO still shows
+	// both. The retry sends ["same"] again; matched afresh, it would take the
+	// surviving first turn too.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: twoSameTurns()}
+	req := startRollback(t, server, "same")
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if result.Emptied || len(server.reverts) != 1 || len(server.steps) != 2 {
+		t.Fatalf("retry reverted again (%v), leaving %d steps; want the first turn kept", server.reverts, len(server.steps))
+	}
+	requireRecordedReleases(t, req)
+}
+
+func TestDivergedRollbackBlocksPromptsUntilAnEarlierTurnIsRolledBack(t *testing.T) {
+	// agy also drops BANANA's reply, which AO still shows.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), skew: 1}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+
+	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("err = %v, want diverged", err)
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("unsettled = %v, want prompts blocked as diverged", err)
+	}
+	recorded(req.Launch, req.SessionID, req.Target)
+	if err := unsettledRewind(req.Launch, req.SessionID); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("a diverged history was released by AO's record: %v", err)
+	}
+
+	// The same turn again cannot fix it: agy has lost part of the turn before.
+	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("retry err = %v, want still diverged", err)
+	}
+	if len(server.reverts) != 1 {
+		t.Fatalf("retry reverted again: %v", server.reverts)
+	}
+
+	// Rolling BANANA back too brings the two in line.
+	req.Target.UserMessages = []string{"Remember the word BANANA. Reply with just OK.", "Remember the word CHERRY. Reply with just OK."}
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback of the earlier turn: %v", err)
+	}
+	if len(server.steps) != 2 || server.reverts[len(server.reverts)-1]["stepIndex"] != float64(1) {
+		t.Fatalf("reverts = %v leaving %d steps, want APPLE's 2", server.reverts, len(server.steps))
+	}
+	requireRecordedReleases(t, req)
+}
+
+func TestDivergedRollbackThatKeptTheTurnIsRevertedFurther(t *testing.T) {
+	// agy keeps CHERRY's input, so it still remembers the turn.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), skew: -1}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	if err := rollbackErr(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackDiverged) {
+		t.Fatalf("err = %v, want diverged", err)
+	}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(server.steps) != 4 || len(server.reverts) != 2 {
+		t.Fatalf("reverts = %v leaving %d steps, want CHERRY dropped leaving 4", server.reverts, len(server.steps))
+	}
+	requireRecordedReleases(t, req)
+}
+
+func TestRevertThatChangedNothingReleasesPrompts(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), skew: -2}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
+		t.Fatalf("an unchanged history blocks prompts: %v", err)
 	}
 }
