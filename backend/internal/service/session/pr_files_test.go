@@ -296,6 +296,35 @@ func TestPRFileRevisionReadsPRSidesInsteadOfWorkspace(t *testing.T) {
 	}
 }
 
+func TestPRFileBeforeSideIsTheMergeBaseNotTheMovedBaseTip(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/acme/repo.git")
+	branchPoint := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "switch", "-c", "feature")
+	writeWorkspaceFile(t, repo, "README.md", "pull request\n")
+	runGit(t, repo, "commit", "-am", "pr change")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "switch", "-")
+	writeWorkspaceFile(t, repo, "README.md", "base moved on\n")
+	runGit(t, repo, "commit", "-am", "advance base")
+	baseTip := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://github.com/acme/repo/pull/42", Provider: "github", Host: "github.com", Repo: "acme/repo", TargetBranch: "main", BaseSHA: baseTip, HeadSHA: head}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+
+	before, err := svc.GetPRFileRevision(ctx, "ao-1", 42, "", "README.md", WorkspaceBlobBefore)
+	if err != nil || before.Content != "hello\n" {
+		t.Fatalf("before = %#v, %v; want the merge base's content", before, err)
+	}
+	previousPath := ""
+	detail, err := svc.GetPRFile(ctx, "ao-1", 42, "", "README.md", &previousPath)
+	if err != nil || detail.CompareBaseSHA != branchPoint || !strings.Contains(detail.Diff, "-hello") {
+		t.Fatalf("detail = %#v, %v; want compare base %s", detail, err, branchPoint)
+	}
+}
+
 func TestPRFileRevisionRepresentsDeletedAfterSideAsMissing(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "remote", "add", "origin", "https://example.test/acme/repo.git")
