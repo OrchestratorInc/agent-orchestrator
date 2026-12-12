@@ -1297,6 +1297,11 @@ func (m *Manager) admitDeferredMergeTeardown(ctx context.Context, id domain.Sess
 	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
 		return false, false
 	}
+	// Admission drops active signals until teardown ends, so never admit a
+	// teardown the setting will skip.
+	if m.archiveOnMerge != nil && !m.archiveOnMerge(ctx) {
+		return false, false
+	}
 	if m.sessionMutationInProgress(id) {
 		return false, true
 	}

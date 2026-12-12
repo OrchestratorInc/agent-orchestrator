@@ -3769,6 +3769,23 @@ func TestPRObservation_ArchiveOnMergeSettingOffKeepsWorkerOpen(t *testing.T) {
 	}
 }
 
+func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
+	m, st, _ := newManager()
+	m.SetCompletionTerminator(&fakeCompletionTerminator{})
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return false })
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+	admitted, retry := m.admitDeferredMergeTeardown(ctx, "mer-1")
+	if admitted || retry || m.teardownAdmitted["mer-1"] {
+		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
+	}
+}
+
 func TestPRObservation_OrchestratorNeverAutoArchivesOnMerge(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
