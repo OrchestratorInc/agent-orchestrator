@@ -13,7 +13,7 @@ import {
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 
 /** A local chat whose history can be read before its view renders (the sidebar's hover prefetch, on a switch). */
-function readsChatHistory(queryClient: QueryClient, sessionId: string): boolean {
+export function readsChatHistory(queryClient: QueryClient, sessionId: string): boolean {
 	if (!hasTrustedApiBaseUrl()) return false;
 	const session = queryClient
 		.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)

@@ -1372,6 +1372,35 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 }
 
 /**
+ * One local session read by its id, for a session the workspace list does not
+ * hold (yet). Its project's name comes from the list when that is read.
+ */
+export function directSessionQueryOptions(queryClient: QueryClient, sessionId: string) {
+	return {
+		queryKey: ["session", sessionId] as const,
+		retry: (attempt: number, error: Error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
+		retryDelay: 250,
+		queryFn: async () => {
+			const readStartedAt = renameReadStarted();
+			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
+				params: { path: { sessionId } },
+			});
+			if (error) throw error;
+			const session = data?.session;
+			if (!session) return undefined;
+			const project = session.projectId
+				? (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === session.projectId) ??
+					({ id: session.projectId, name: "" } satisfies Pick<WorkspaceSummary, "id" | "name">))
+				: ({
+						id: STANDALONE_WORKSPACE_ID,
+						name: standaloneWorkspaceName(),
+					} satisfies Pick<WorkspaceSummary, "id" | "name">);
+			return withOptimisticSessionTitle(toWorkspaceSession(session, project), readStartedAt);
+		},
+	};
+}
+
+/**
  * Subscribe a detail surface to one session instead of the complete workspace
  * tree. TanStack Query applies structural sharing to the selected value, so an
  * activity update elsewhere no longer redraws the open session workspace.
@@ -1404,27 +1433,8 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalSession, enabled: localLookupEnabled && !hostId });
 	const localWorkspaces = useQuery({ ...workspaceQueryOptions, subscribed: false, enabled: localLookupEnabled && Boolean(sessionId) && !hostId });
 	const direct = useQuery({
-		queryKey: ["session", sessionId],
+		...directSessionQueryOptions(queryClient, sessionId),
 		enabled: localLookupEnabled && Boolean(sessionId) && !hostId && local.data === undefined,
-		retry: (attempt, error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
-		retryDelay: 250,
-		queryFn: async () => {
-			const readStartedAt = renameReadStarted();
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
-				params: { path: { sessionId } },
-			});
-			if (error) throw error;
-			const session = data?.session;
-			if (!session) return undefined;
-			const project = session.projectId
-				? (localWorkspaces.data?.find((workspace) => workspace.id === session.projectId) ??
-					({ id: session.projectId, name: "" } satisfies Pick<WorkspaceSummary, "id" | "name">))
-				: ({
-						id: STANDALONE_WORKSPACE_ID,
-						name: standaloneWorkspaceName(),
-					} satisfies Pick<WorkspaceSummary, "id" | "name">);
-			return withOptimisticSessionTitle(toWorkspaceSession(session, project), readStartedAt);
-		},
 	});
 	// Only subscribe to cloud queries when this session is not already resolved locally,
 	// so 5s cloud session polls never re-render an open local SessionView.
