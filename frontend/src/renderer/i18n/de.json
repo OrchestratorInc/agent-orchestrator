@@ -5265,6 +5265,7 @@
 	"settings.agentAccounts.makeDefault": "Als Standard festlegen",
 	"settings.agentAccounts.refresh": "Limits aktualisieren",
 	"settings.agentAccounts.signedOut": "Abgemeldet",
+	"settings.agentAccounts.signedIn": "Angemeldet",
 	"settings.agentAccounts.problem.slow": "{{provider}} hat zu lange gebraucht, um seine Limits zu melden. Neuer Versuch in Kürze.",
 	"settings.agentAccounts.problem.refreshSlow": "{{provider}} hat zu lange gebraucht, um seine Limits zu melden. Bitte erneut aktualisieren.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} begrenzt, wie oft seine Limits geprüft werden können. Neuer Versuch später.",

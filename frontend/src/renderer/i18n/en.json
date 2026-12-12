@@ -5248,6 +5248,7 @@
 	"settings.agentAccounts.makeDefault": "Make default",
 	"settings.agentAccounts.refresh": "Refresh limits",
 	"settings.agentAccounts.signedOut": "Signed out",
+	"settings.agentAccounts.signedIn": "Signed in",
 	"settings.agentAccounts.problem.slow": "{{provider}} took too long to report its limits. Trying again shortly.",
 	"settings.agentAccounts.problem.refreshSlow": "{{provider}} took too long to report its limits. Try refreshing again.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} is limiting how often its limits can be checked. Trying again later.",

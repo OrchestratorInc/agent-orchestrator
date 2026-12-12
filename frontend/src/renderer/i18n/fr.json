@@ -5414,6 +5414,7 @@
 	"settings.agentAccounts.makeDefault": "Définir par défaut",
 	"settings.agentAccounts.refresh": "Actualiser les limites",
 	"settings.agentAccounts.signedOut": "Déconnecté",
+	"settings.agentAccounts.signedIn": "Connecté",
 	"settings.agentAccounts.problem.slow": "{{provider}} a mis trop de temps à indiquer ses limites. Nouvel essai sous peu.",
 	"settings.agentAccounts.problem.refreshSlow": "{{provider}} a mis trop de temps à indiquer ses limites. Réessayez d'actualiser.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} limite la fréquence de vérification de ses limites. Nouvel essai plus tard.",

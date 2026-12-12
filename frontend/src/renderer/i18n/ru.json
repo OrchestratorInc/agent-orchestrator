@@ -5483,6 +5483,7 @@
 	"settings.agentAccounts.makeDefault": "Сделать основным",
 	"settings.agentAccounts.refresh": "Обновить лимиты",
 	"settings.agentAccounts.signedOut": "Вход не выполнен",
+	"settings.agentAccounts.signedIn": "Вход выполнен",
 	"settings.agentAccounts.problem.slow": "{{provider}} слишком долго сообщал свои лимиты. Скоро попробуем снова.",
 	"settings.agentAccounts.problem.refreshSlow": "{{provider}} слишком долго сообщал свои лимиты. Попробуйте обновить ещё раз.",
 	"settings.agentAccounts.problem.rateLimited": "{{provider}} ограничивает частоту проверки лимитов. Попробуем позже.",
