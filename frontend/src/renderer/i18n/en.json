@@ -314,6 +314,8 @@
 	"scriptRun.announce.timedOut": "{{phase}} step {{step}} timed out",
 	"chat.usageLimit.title": "Usage limit reached",
 	"chat.usageLimit.scheduled": "Auto-resume is scheduled.",
+	"chat.usageLimit.scheduledAt": "Auto-resume at {{time}}.",
+	"chat.usageLimit.resetsAt": "Resets at {{time}}.",
 	"chat.usageLimit.waiting": "Auto-resume is waiting to retry.",
 	"chat.usageLimit.resume": "Resume",
 	"chat.usageLimit.cancelAutoResume": "Cancel auto-resume",

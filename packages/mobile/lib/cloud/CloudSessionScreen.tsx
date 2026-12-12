@@ -13,6 +13,8 @@ import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
+import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useFlag } from "../chat/flag";
 import { useComposerPadding } from "../chat/useComposerPadding";
@@ -293,6 +295,20 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		await Promise.all([refreshConversation(), refreshSessions()]);
 	}, [refreshConversation, refreshSessions]);
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
+	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
+	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
+		limitedTurnId: usageLimitedTurn(snapshot)?.id,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -926,6 +942,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
+							<TurnRecoveryContext.Provider value={turnRecovery}>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
 								loadingOlder={conversation.loadingOlder}
@@ -948,6 +965,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
+							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
 					</ChatLinkProvider>

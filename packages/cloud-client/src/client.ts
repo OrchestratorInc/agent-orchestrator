@@ -24,6 +24,7 @@ import type {
   DeleteProjectResponse,
   DeleteSessionResponse,
   SessionPinResponse,
+  SessionAgentUsageLimitResponse,
   UpdateSessionInput,
   ErrorEnvelope,
   EventReplayOptions,
@@ -741,6 +742,42 @@ export class CloudClient {
     return this.request(
       this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/pin`),
       { method: pinned ? "POST" : "DELETE", signal: options.signal },
+    );
+  }
+
+  /**
+   * Turns on or off whether the turn the session's coding agent stopped on at
+   * its own usage limit runs again on its own at the reset.
+   */
+  setSessionAgentUsageLimitAutoResume(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    enabled: boolean,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/auto-resume`,
+      ),
+      { method: "PUT", body: { turnId, enabled }, signal: options.signal },
+    );
+  }
+
+  /** Runs the turn the session's coding agent stopped on at its usage limit again now. */
+  resumeSessionAgentUsageLimit(
+    orgId: string,
+    sessionId: string,
+    turnId: string,
+    options: RequestOptions = {},
+  ): Promise<SessionAgentUsageLimitResponse> {
+    return this.request(
+      this.orgPath(
+        orgId,
+        `/sessions/${encodeURIComponent(sessionId)}/agent-usage-limit/resume`,
+      ),
+      { method: "POST", body: { turnId }, signal: options.signal },
     );
   }
 

@@ -1,5 +1,5 @@
-// The quota refusals the daemon's ParseConversationUsageLimit recognises
-// (backend/internal/domain/usage_limit.go). Keep the two lists in step.
+// The quota refusals the daemon and AO Cloud recognise
+// (backend/pkg/usagelimit/usagelimit.go). Keep the two lists in step.
 const USAGE_LIMIT_PREFIXES = [
 	"You've hit your",
 	"You've reached your",
@@ -13,6 +13,8 @@ const USAGE_LIMIT_PREFIXES = [
 	"Fable 5 requires usage credits",
 	"You're out of extra usage",
 	"Your seat type doesn't include extra usage",
+	"You have exhausted your quota",
+	"Your organization's prepaid balance is insufficient",
 ];
 const USAGE_LIMIT_MESSAGE = /^(?:usage limit (?:reached|exceeded)\b|(?:session|weekly|daily) usage limit (?:reached|exceeded)\b|the Claude account has no available quota\b)/i;
 

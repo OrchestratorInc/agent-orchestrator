@@ -314,6 +314,8 @@
 	"scriptRun.announce.timedOut": "{{phase}} 단계 {{step}} 시간 초과",
 	"chat.usageLimit.title": "사용 한도에 도달했습니다",
 	"chat.usageLimit.scheduled": "자동 재개가 예약되었습니다.",
+	"chat.usageLimit.scheduledAt": "{{time}}에 자동으로 재개됩니다.",
+	"chat.usageLimit.resetsAt": "{{time}}에 초기화됩니다.",
 	"chat.usageLimit.waiting": "자동 재개가 재시도를 기다리고 있습니다.",
 	"chat.usageLimit.resume": "재개",
 	"chat.usageLimit.cancelAutoResume": "자동 재개 취소",

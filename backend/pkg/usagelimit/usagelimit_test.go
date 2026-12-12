@@ -1,11 +1,11 @@
-package domain
+package usagelimit
 
 import (
 	"testing"
 	"time"
 )
 
-func TestParseConversationUsageLimit(t *testing.T) {
+func TestParse(t *testing.T) {
 	failedAt := time.Date(2026, 10, 14, 16, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, message, reset string
@@ -40,8 +40,8 @@ func TestParseConversationUsageLimit(t *testing.T) {
 		{"quoted Claude quota", "The tool says The Claude account has no available quota.", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := ParseConversationUsageLimit(tc.message, &failedAt)
-			if (limit != nil) != tc.limited {
+			limit, limited := Parse(tc.message, &failedAt)
+			if limited != tc.limited {
 				t.Fatalf("limit = %+v, want limited %v", limit, tc.limited)
 			}
 			if !tc.limited {
@@ -51,24 +51,24 @@ func TestParseConversationUsageLimit(t *testing.T) {
 			if limit.ResetsAt != nil {
 				reset = limit.ResetsAt.Format(time.RFC3339)
 			}
-			if reset != tc.reset || limit.AutoResume {
-				t.Fatalf("limit = %+v (reset %q), want %q and no automatic consent", limit, reset, tc.reset)
+			if reset != tc.reset {
+				t.Fatalf("limit = %+v (reset %q), want %q", limit, reset, tc.reset)
 			}
 		})
 	}
 }
 
 func TestUsageLimitWithoutFailureTimeCannotInferDate(t *testing.T) {
-	limit := ParseConversationUsageLimit("You've hit your session limit · resets 10:20pm (Asia/Calcutta)", nil)
-	if limit == nil || limit.ResetsAt != nil {
+	limit, limited := Parse("You've hit your session limit · resets 10:20pm (Asia/Calcutta)", nil)
+	if !limited || limit.ResetsAt != nil {
 		t.Fatalf("limit = %+v, want unknown reset", limit)
 	}
 }
 
 func TestUsageLimitNonexistentDSTClockRemainsUnknown(t *testing.T) {
 	failedAt := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
-	limit := ParseConversationUsageLimit("You've hit your session limit · resets 2:30am (America/New_York)", &failedAt)
-	if limit == nil || limit.ResetsAt != nil {
+	limit, limited := Parse("You've hit your session limit · resets 2:30am (America/New_York)", &failedAt)
+	if !limited || limit.ResetsAt != nil {
 		t.Fatalf("limit = %+v, want unknown reset", limit)
 	}
 }
@@ -93,8 +93,8 @@ func TestUsageLimitRepeatedDSTClockRemainsUnknown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			limit := ParseConversationUsageLimit("You've hit your session limit · resets "+tc.reset, &failedAt)
-			if limit == nil || limit.ResetsAt != nil {
+			limit, limited := Parse("You've hit your session limit · resets "+tc.reset, &failedAt)
+			if !limited || limit.ResetsAt != nil {
 				t.Fatalf("limit = %+v, want unknown reset for a repeated wall clock", limit)
 			}
 		})
@@ -117,10 +117,52 @@ func TestUsageLimitUnambiguousResetClocks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			limit := ParseConversationUsageLimit("You've hit your session limit · resets "+tc.clock, &failedAt)
-			if limit == nil || limit.ResetsAt == nil || limit.ResetsAt.Format(time.RFC3339) != tc.reset {
+			limit, limited := Parse("You've hit your session limit · resets "+tc.clock, &failedAt)
+			if !limited || limit.ResetsAt == nil || limit.ResetsAt.Format(time.RFC3339) != tc.reset {
 				t.Fatalf("limit = %+v, want reset %s", limit, tc.reset)
 			}
 		})
+	}
+}
+
+func TestSentenceReadsTheRefusalOutOfAWorkerFailure(t *testing.T) {
+	failedAt := time.Date(2026, 10, 14, 16, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, failure, sentence, reset string
+	}{
+		{"Claude over ACP", `ACP prompt: {"code":-32603,"message":"Internal error: You've hit your session limit · resets 10:20pm (Asia/Calcutta)"}: adapter exited`,
+			"You've hit your session limit · resets 10:20pm (Asia/Calcutta)", "2026-10-14T16:50:00Z"},
+		{"Claude in details", `ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"You’ve hit your weekly limit · resets 9pm (Asia/Kolkata)"}}`,
+			"You’ve hit your weekly limit · resets 9pm (Asia/Kolkata)", "2026-10-15T15:30:00Z"},
+		{"Codex", "You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
+			"You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", ""},
+		{"Codex without words", "Usage limit exceeded", "Usage limit exceeded", ""},
+		{"Cursor or opencode", "usage limit reached", "usage limit reached", ""},
+		{"agy", `ACP prompt: {"message":"You have exhausted your quota on this model."}`, "You have exhausted your quota on this model.", ""},
+		{"absolute reset", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "Usage limit reached. Resets at 2026-10-15T12:00:00Z", "2026-10-15T12:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sentence, limit, ok := Sentence(tc.failure, &failedAt)
+			if !ok || sentence != tc.sentence {
+				t.Fatalf("Sentence = %q, %v; want %q", sentence, ok, tc.sentence)
+			}
+			reset := ""
+			if limit.ResetsAt != nil {
+				reset = limit.ResetsAt.Format(time.RFC3339)
+			}
+			if reset != tc.reset {
+				t.Fatalf("reset = %q, want %q", reset, tc.reset)
+			}
+		})
+	}
+	for _, failure := range []string{
+		`ACP prompt: {"code":-32603,"message":"Internal error: connection reset"}: stderr`,
+		`ACP prompt: {"message":"The tool says You've hit your limit"}`,
+		"Too many requests. Retry after 30 seconds.",
+		"",
+	} {
+		if sentence, _, ok := Sentence(failure, &failedAt); ok {
+			t.Errorf("Sentence(%q) = %q, want no refusal", failure, sentence)
+		}
 	}
 }

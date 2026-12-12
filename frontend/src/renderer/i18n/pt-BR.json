@@ -321,6 +321,8 @@
 	"scriptRun.announce.timedOut": "Etapa {{step}} de {{phase}}: tempo esgotado",
 	"chat.usageLimit.title": "Limite de uso atingido",
 	"chat.usageLimit.scheduled": "A retomada automática está agendada.",
+	"chat.usageLimit.scheduledAt": "Retomada automática às {{time}}.",
+	"chat.usageLimit.resetsAt": "Redefine às {{time}}.",
 	"chat.usageLimit.waiting": "A retomada automática está aguardando uma nova tentativa.",
 	"chat.usageLimit.resume": "Retomar",
 	"chat.usageLimit.cancelAutoResume": "Cancelar retomada automática",
