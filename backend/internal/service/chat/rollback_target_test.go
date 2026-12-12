@@ -48,6 +48,11 @@ func (m *messageRollbackRecorder) RollbackRecorded(_ context.Context, target por
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.recorded = append(m.recorded, target)
+	// Like agy, the provider drops its record of the rollback it was told of.
+	var pending *ports.ChatRollbackPending
+	if errors.As(m.blocked, &pending) && reflect.DeepEqual(pending.Target, target) {
+		m.blocked = nil
+	}
 }
 
 func (m *messageRollbackRecorder) recordedTargets() []ports.ChatRollbackTarget {
@@ -879,5 +884,47 @@ func TestRollbackTheProviderConfirmedIsRecordedAfterTheClientLeaves(t *testing.T
 	}
 	if got := recorder.recordedTargets(); len(got) != 1 {
 		t.Fatalf("provider told of %d recorded rollbacks, want 1", len(got))
+	}
+}
+
+// A rollback AO recorded while the provider was never told of it, because the
+// daemon stopped in between, would block every send: AO tells it again rather
+// than asking for the turn, which it no longer shows, to be rolled back again.
+func TestSendFinishesARollbackAORecordedButTheProviderWasNotToldOf(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	target := recorder.rollbackTargets()[0]
+	unconfirmed := fmt.Errorf("%w: roll back the same turn again", ports.ErrChatRollbackUnconfirmed)
+
+	// The record the provider kept, as if it had not been told.
+	recorder.block(&ports.ChatRollbackPending{Target: target, Err: unconfirmed})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "third", Origin: domain.MessageOriginHuman, ClientMessageID: "client-3",
+	}); err != nil {
+		t.Fatalf("Send after a recorded rollback: %v", err)
+	}
+	if got := recorder.recordedTargets(); len(got) != 2 || !reflect.DeepEqual(got[1], target) {
+		t.Fatalf("provider told of %+v, want the recorded rollback again", got)
+	}
+
+	// One AO has not recorded keeps blocking.
+	recorder.block(&ports.ChatRollbackPending{
+		Target: ports.ChatRollbackTarget{ProviderTurnID: "provider-turn-1", ClientMessageID: "client-1", UserMessages: []string{"first"}},
+		Err:    unconfirmed,
+	})
+	_, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "fourth", Origin: domain.MessageOriginHuman, ClientMessageID: "client-4",
+	})
+	var pending *chatsvc.RollbackPendingError
+	if !errors.As(err, &pending) || pending.TurnID != first {
+		t.Fatalf("Send err = %v, want the unrecorded rollback of %s blocking", err, first)
 	}
 }

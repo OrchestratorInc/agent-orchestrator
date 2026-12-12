@@ -1928,10 +1928,39 @@ func (c *Controller) sendBlocked(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	if err := gate.SendBlocked(); err != nil {
+	err := gate.SendBlocked()
+	if err != nil && c.finishRecordedRollback(ctx, err) {
+		err = gate.SendBlocked()
+	}
+	if err != nil {
 		return c.withPendingRollback(ctx, classify(err))
 	}
 	return nil
+}
+
+// finishRecordedRollback tells the provider again of a rollback AO already
+// recorded, which it still holds as unconfirmed because it was never told: the
+// daemon stopped between AO's write and the telling, or the provider could not
+// drop its record then. AO records a rollback only once the provider reported it
+// done, so a pending rollback whose turn AO holds as rolled back is settled and
+// needs no second revert. One whose turn AO still holds is left to block.
+func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool {
+	var pending *ports.ChatRollbackPending
+	if !errors.As(err, &pending) || !errors.Is(err, ports.ErrChatRollbackUnconfirmed) || errors.Is(err, ports.ErrChatRollbackDiverged) {
+		return false
+	}
+	recorder, ok := c.conv.(ports.ChatRollbackRecorder)
+	if !ok {
+		return false
+	}
+	turn, _, found := c.pendingRollbackTurn(ctx, pending.Target)
+	if !found || turn.RolledBackAt == nil {
+		return false
+	}
+	c.log.Info("chat rollback: finishing a rollback AO recorded but the provider was not told of",
+		"session", c.sessionID, "turn", turn.ID)
+	recorder.RollbackRecorded(context.WithoutCancel(ctx), pending.Target)
+	return true
 }
 
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
@@ -3554,6 +3583,14 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		// Hiding AO's rows anyway would leave the agent remembering more than the
 		// timeline shows, which is the failure this whole operation exists to avoid.
 		return 0, errors.Errorf("%w: %s", ErrTurnNotRollbackable, turnID)
+	}
+
+	// A rollback AO recorded but the provider was not told of would otherwise
+	// read as unfinished and refuse this one.
+	if gate, ok := c.conv.(ports.ChatSendGate); ok {
+		if blocked := gate.SendBlocked(); blocked != nil {
+			c.finishRecordedRollback(ctx, blocked)
+		}
 	}
 
 	var restore filesnapshot.Restore

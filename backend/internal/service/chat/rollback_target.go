@@ -274,21 +274,31 @@ func (c *Controller) withPendingRollback(ctx context.Context, err error) error {
 	if !errors.As(err, &pending) {
 		return err
 	}
-	target := pending.Target
+	if turn, text, found := c.pendingRollbackTurn(ctx, pending.Target); found {
+		return &RollbackPendingError{TurnID: turn.ID, Text: text, Err: err}
+	}
+	return err
+}
+
+// pendingRollbackTurn is AO's turn a provider's rollback target names, rolled
+// back or not, with its opening message's text to name it to a person.
+func (c *Controller) pendingRollbackTurn(ctx context.Context, target ports.ChatRollbackTarget) (domain.ConversationTurn, string, bool) {
 	if target.ClientMessageID != "" {
-		message, found, lookupErr := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, target.ClientMessageID)
-		if lookupErr == nil && found && message.TurnID != "" {
-			return &RollbackPendingError{TurnID: message.TurnID, Text: message.Text, Err: err}
+		message, found, err := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, target.ClientMessageID)
+		if err == nil && found && message.TurnID != "" {
+			if turn, err := c.store.TurnByID(ctx, message.TurnID); err == nil {
+				return turn, message.Text, true
+			}
 		}
 	}
 	if target.ProviderTurnID != "" {
-		if turn, lookupErr := c.store.TurnByProviderID(ctx, c.conversation.ID, target.ProviderTurnID); lookupErr == nil {
+		if turn, err := c.store.TurnByProviderID(ctx, c.conversation.ID, target.ProviderTurnID); err == nil {
 			text := ""
 			if len(target.UserMessages) > 0 {
 				text = target.UserMessages[0]
 			}
-			return &RollbackPendingError{TurnID: turn.ID, Text: text, Err: err}
+			return turn, text, true
 		}
 	}
-	return err
+	return domain.ConversationTurn{}, "", false
 }
