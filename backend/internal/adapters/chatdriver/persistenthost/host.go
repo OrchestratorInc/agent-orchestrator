@@ -44,7 +44,7 @@ const (
 	// closed on a descendant that still holds them.
 	providerPipeDrainDelay = 2 * time.Second
 	// detachedLimit is how long a host runs with no controller attached.
-	detachedLimit = 24 * time.Hour
+	detachedLimit = 30 * time.Minute
 )
 
 var detachedCheckInterval = 5 * time.Second

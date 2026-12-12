@@ -954,7 +954,7 @@ func TestDetachedLimitCountsOnlyDetachedTime(t *testing.T) {
 				}
 			}
 		}
-		wait(detachedLimit-time.Hour, false)
+		wait(detachedLimit-time.Minute, false)
 		conn, _ := net.Pipe()
 		setClient(conn)
 		path, _ := descriptorPath(dataDir, "s")
@@ -967,8 +967,8 @@ func TestDetachedLimitCountsOnlyDetachedTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		setClient(nil)
-		wait(detachedLimit-time.Hour, false)
-		wait(2*time.Hour, true)
+		wait(detachedLimit-time.Minute, false)
+		wait(2*time.Minute, true)
 	})
 }
 
