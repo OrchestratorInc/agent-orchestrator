@@ -11,7 +11,6 @@ import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget 
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { isBotSession } from "../lib/bots";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
@@ -88,7 +87,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const canRenameAndPin = !session.cloud?.shared;
 	// A live worker on this computer can move to Orchestrator Cloud when Cloud is on.
 	// A bot's sessions run in the bot's folders on this computer and cannot move to Orchestrator Cloud.
-	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
+	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && sessionIsActive(session);
 	const resume = () => {
 		void resumeAgentOnOpen(session.id)
 			.catch((error: unknown) => {

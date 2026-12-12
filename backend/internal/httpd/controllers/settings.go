@@ -46,7 +46,6 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
 	r.Patch("/settings/canvas", c.setCanvas)
-	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
@@ -155,42 +154,6 @@ func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot, err := c.Svc.SetCanvas(r.Context(), *req.Enabled)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
-}
-
-// BotsExperienceSettings switches the Bots Experience setting. It is separate
-// from SettingsService so services that predate bots need not implement it.
-type BotsExperienceSettings interface {
-	SetBotsExperience(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
-}
-
-// setBotsExperience switches whether the app shows the bot UI. Nothing in the
-// daemon is gated on it: the bot routes and the CLI work either way.
-func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(BotsExperienceSettings)
-	if c.Svc == nil || !ok {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
-		return
-	}
-	var req UpdateBotsExperienceRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if req.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
-		return
-	}
-	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
-	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
-		// The service has the setter but its store cannot save it.
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
-		return
-	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -342,7 +305,6 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
-		BotsExperience:         snapshot.BotsExperience,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),

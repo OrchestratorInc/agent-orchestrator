@@ -78,7 +78,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	if rec.IsTerminated {
 		return ClaimPRResult{}, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated")
 	}
-	if rec.Kind == domain.KindOrchestrator || rec.Kind == domain.KindBot {
+	if rec.Kind == domain.KindOrchestrator {
 		return ClaimPRResult{}, ErrSessionNotClaimable
 	}
 	if strings.TrimSpace(rec.Metadata.WorkspacePath) == "" {
@@ -86,42 +86,23 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	}
 	var claimOrigin string
 	var requireRepository func(prURL string) error
-	if isBotWorker(rec) {
-		// A bot's worker has no project: it claims PRs on the bot repos it
-		// works in.
-		origins, err := s.botWorkerOrigins(ctx, rec)
-		if err != nil {
-			return ClaimPRResult{}, err
-		}
-		if len(origins) == 0 {
-			return ClaimPRResult{}, ErrSessionNotClaimable
-		}
-		if len(origins) == 1 {
-			claimOrigin = origins[0]
-		}
-		requireRepository = func(prURL string) error { return s.requireBotPRRepository(ctx, origins, prURL) }
-	} else {
-		project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
-		if err != nil {
-			return ClaimPRResult{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
-		}
-		if !ok {
-			return ClaimPRResult{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
-		}
-		if project.Kind.WithDefault() == domain.ProjectKindScratch {
-			return ClaimPRResult{}, ErrSessionNotClaimable
-		}
-		if err := project.Config.ValidateCanonicalRepository(project.RepoOriginURL); err != nil {
-			return ClaimPRResult{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
-		}
-		claimOrigin = firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL)
-		requireRepository = func(prURL string) error { return s.requireProjectPRRepository(ctx, project, prURL) }
+	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
+		return ClaimPRResult{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
 	}
+	if !ok {
+		return ClaimPRResult{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
+	}
+	if project.Kind.WithDefault() == domain.ProjectKindScratch {
+		return ClaimPRResult{}, ErrSessionNotClaimable
+	}
+	if err := project.Config.ValidateCanonicalRepository(project.RepoOriginURL); err != nil {
+		return ClaimPRResult{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+	}
+	claimOrigin = firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL)
+	requireRepository = func(prURL string) error { return s.requireProjectPRRepository(ctx, project, prURL) }
 	prURL, number, err := normalizePRRef(ref, claimOrigin)
 	if err != nil {
-		if _, numErr := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(ref), "#")); numErr == nil && claimOrigin == "" && isBotWorker(rec) {
-			return ClaimPRResult{}, apierr.Invalid("PR_REF_NEEDS_URL", "This worker works in several repos; pass the full PR URL", nil)
-		}
 		return ClaimPRResult{}, err
 	}
 	if err := requireRepository(prURL); err != nil {
@@ -745,23 +726,15 @@ func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (Branc
 		return BranchPRs{}, nil
 	}
 	var repos []ports.SCMRepo
-	if isBotWorker(rec) {
-		origins, err := s.botWorkerOrigins(ctx, rec)
-		if err != nil {
-			return BranchPRs{}, err
-		}
-		repos = s.parseSCMRepos(origins)
-	} else {
-		project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
-		if err != nil {
-			return BranchPRs{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
-		}
-		if !ok {
-			return BranchPRs{}, nil
-		}
-		if repos, err = s.branchPRRepos(ctx, project); err != nil {
-			return BranchPRs{}, err
-		}
+	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
+		return BranchPRs{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
+	}
+	if !ok {
+		return BranchPRs{}, nil
+	}
+	if repos, err = s.branchPRRepos(ctx, project); err != nil {
+		return BranchPRs{}, err
 	}
 	var found BranchPRs
 	seen := map[string]bool{}

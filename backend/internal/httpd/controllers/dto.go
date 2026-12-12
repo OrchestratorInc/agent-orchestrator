@@ -404,7 +404,6 @@ type ListSessionsQuery struct {
 	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 	PRState          string `query:"prState,omitempty" enum:"open,draft,merged,closed" description:"Keep sessions owning a pull request in this state. The list is then ordered by when each session's newest such PR reached the state, and the response echoes prState and carries total."`
-	BotID            string `query:"botId,omitempty" description:"Keep the sessions of this bot, its home session included."`
 	ParentSessionID  string `query:"parentSessionId,omitempty" description:"Keep the sessions this session started."`
 }
 
@@ -5015,8 +5014,6 @@ type SettingsResponse struct {
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
 	// Canvas is the design canvas (Developer mode).
 	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
-	// BotsExperience shows the bot UI in the app.
-	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
 	// OrchestratorMode is which interface the app shows over the same projects.
 	OrchestratorMode domain.OrchestratorMode `json:"orchestratorMode" enum:"v1,v2" description:"Which interface the app shows over the same projects: v1 (projects) or v2 (bots). The daemon behaves the same in both. A host whose settings have no orchestratorMode predates V2."`
 	// SessionRetentionDays is how long an archived session is kept.
@@ -5083,11 +5080,6 @@ type UpdateChatHibernationRequest struct {
 // UpdateOrchestratorModeRequest switches the Orchestrator mode.
 type UpdateOrchestratorModeRequest struct {
 	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
-}
-
-// UpdateBotsExperienceRequest switches the Bots Experience setting.
-type UpdateBotsExperienceRequest struct {
-	Enabled *bool `json:"enabled"`
 }
 
 // UpdateSkillSharingRequest switches skill sharing.
@@ -6124,85 +6116,6 @@ type ExportedCanvasFrame struct {
 // ExportCanvasFramesResponse lists the artifact files the frames were kept as.
 type ExportCanvasFramesResponse struct {
 	Files []ExportedCanvasFrame `json:"files"`
-}
-
-// BotIDParam is the {botId} path parameter of the /bots/{botId} routes.
-type BotIDParam struct {
-	BotID string `path:"botId" description:"Bot identifier."`
-}
-
-// BotRepoRequest adds one existing local repo to a bot.
-type BotRepoRequest struct {
-	// Name is the repo's folder in each bot session. Empty derives it from the
-	// folder name.
-	Name  string              `json:"name,omitempty" maxLength:"64" description:"The repo's folder name in each of the bot's sessions, and how REPOS.md names it. Empty derives it from the folder name."`
-	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
-	Setup domain.BotRepoSetup `json:"setup,omitempty"`
-}
-
-// CreateBotRequest is the body of POST /api/v1/bots.
-type CreateBotRequest struct {
-	Name     string              `json:"name" maxLength:"64"`
-	Color    string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
-	Settings *domain.BotSettings `json:"settings,omitempty"`
-	Repos    []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
-}
-
-// UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
-// are left as they are; settings replace the bot's settings as a whole.
-type UpdateBotRequest struct {
-	Name     *string             `json:"name,omitempty" maxLength:"64"`
-	Color    *string             `json:"color,omitempty" maxLength:"32"`
-	Settings *domain.BotSettings `json:"settings,omitempty"`
-}
-
-// SetBotObjectiveRequest is the body of PUT /api/v1/bots/{botId}/objective.
-type SetBotObjectiveRequest struct {
-	// Objective is a pointer so an omitted or null objective is refused
-	// rather than read as a reset; "" resets on purpose.
-	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
-}
-
-// ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
-type ReplaceBotReposRequest struct {
-	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
-}
-
-// BotRepoResponse is one repo of a bot.
-type BotRepoResponse struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Path          string              `json:"path"`
-	OriginURL     string              `json:"originUrl,omitempty"`
-	DefaultBranch string              `json:"defaultBranch,omitempty"`
-	Setup         domain.BotRepoSetup `json:"setup"`
-	AddedAt       time.Time           `json:"addedAt"`
-}
-
-// BotResponse is a bot with its repos.
-type BotResponse struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Color    string             `json:"color"`
-	Settings domain.BotSettings `json:"settings"`
-	// Objective is the objective the bot works toward: settings.objective,
-	// or the default objective when that is empty.
-	Objective     string            `json:"objective" description:"The objective the bot works toward: settings.objective, or the default objective when that is empty."`
-	Runtime       string            `json:"runtime"`
-	HomeSessionID string            `json:"homeSessionId,omitempty"`
-	Repos         []BotRepoResponse `json:"repos"`
-	CreatedAt     time.Time         `json:"createdAt"`
-	UpdatedAt     time.Time         `json:"updatedAt"`
-}
-
-// BotEnvelope wraps one bot.
-type BotEnvelope struct {
-	Bot BotResponse `json:"bot"`
-}
-
-// ListBotsResponse is the body of GET /api/v1/bots.
-type ListBotsResponse struct {
-	Bots []BotResponse `json:"bots"`
 }
 
 // PutWebhookRequest saves the webhook that receives every new notification.

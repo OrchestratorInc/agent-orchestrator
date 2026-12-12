@@ -2,21 +2,11 @@ import { render as renderRaw, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "../../hooks/useBots";
+import type { WorkspaceSession } from "../../types/workspace";
 
 const { update, replace, checkRepo, sessionsState } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn(), sessionsState: { list: [] as object[], isError: false, retrying: false } }));
 
-vi.mock("../../hooks/useBots", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../../hooks/useBots")>()),
-	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
-	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
-	useBotSessions: () => ({
-		data: sessionsState.isError || sessionsState.retrying ? undefined : sessionsState.list,
-		isError: sessionsState.isError,
-		errorUpdateCount: sessionsState.isError || sessionsState.retrying ? 1 : 0,
-	}),
-	useBots: () => ({ data: [] }),
-}));
+
 vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
@@ -28,12 +18,23 @@ vi.mock("./BotRepoAdder", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
-import { StandaloneBotOpsProvider } from "./bot-ops";
+import type { BotView } from "./bot-ops";
+import { TestBotOps } from "./bot-ops.test-utils";
 
-// A standalone bot's panel, changing it through the bots API (mocked above).
-const render = (ui: ReactElement<{ bot: Bot }>) => renderRaw(<TooltipProvider><StandaloneBotOpsProvider bot={ui.props.bot}>{ui}</StandaloneBotOpsProvider></TooltipProvider>);
+// The panel changes the bot through its operations.
+function withOps(ui: ReactElement<{ bot: BotView }>) {
+	const unread = sessionsState.isError || sessionsState.retrying;
+	return (
+		<TooltipProvider>
+			<TestBotOps bot={ui.props.bot} saveRepos={replace} update={update} sessions={unread ? undefined : sessionsState.list as WorkspaceSession[]} failed={unread}>
+				{ui}
+			</TestBotOps>
+		</TooltipProvider>
+	);
+}
+const render = (ui: ReactElement<{ bot: BotView }>) => renderRaw(withOps(ui));
 
-const bot: Bot = {
+const bot: BotView & Record<string, unknown> = {
 	id: "b1",
 	name: "Bot 3",
 	color: "teal",
@@ -41,7 +42,7 @@ const bot: Bot = {
 	runtime: "local",
 	homeSessionId: "home-1",
 	settings: { version: 1 },
-	repos: [{ id: "r1", name: "web", path: "/src/web", addedAt: "2026-11-01T00:00:00Z", setup: {} }],
+	repos: [{ id: "r1", name: "web", path: "/src/web", addedAt: "2026-11-01T00:00:00Z" }],
 	createdAt: "2026-11-01T00:00:00Z",
 	updatedAt: "2026-11-01T00:00:00Z",
 };
@@ -104,13 +105,13 @@ describe("BotPanel", () => {
 	it("adds and removes repos as a whole list", async () => {
 		render(<BotPanel bot={bot} />);
 		await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
-		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [{ name: "web", path: "/src/web", setup: {} }, { path: "/src/new" }] });
+		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [{ name: "web", path: "/src/web" }, { path: "/src/new" }] });
 		await userEvent.click(screen.getByRole("button", { name: "Remove web" }));
 		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [] });
 	});
 
 	it("has no role to choose or edit: every bot is an orchestrator", () => {
-		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "orchestrator" } } as Bot} />);
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "orchestrator" } } as BotView} />);
 		expect(screen.queryByRole("region", { name: "Role" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Choose a role|Edit/ })).not.toBeInTheDocument();
 		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
@@ -145,7 +146,7 @@ describe("BotPanel", () => {
 		// The retry puts the query back to pending: no error and still no list.
 		sessionsState.isError = false;
 		sessionsState.retrying = true;
-		rerender(<TooltipProvider><StandaloneBotOpsProvider bot={bot}><BotPanel bot={bot} /></StandaloneBotOpsProvider></TooltipProvider>);
+		rerender(withOps(<BotPanel bot={bot} />));
 		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
 		sessionsState.retrying = false;
 	});

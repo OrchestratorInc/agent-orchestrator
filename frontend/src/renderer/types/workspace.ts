@@ -155,16 +155,6 @@ export type WorkspaceSession = {
 	terminalGeneration?: string;
 	workspaceId: string;
 	workspaceName: string;
-	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
-	botId?: string;
-	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
-	botHome?: boolean;
-	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
-	botWorker?: boolean;
-	/** The outside bot that drives this session through its Cloud key. */
-	ownerName?: string;
-	/** The session that started this one, if any. */
-	parentSessionId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
@@ -266,6 +256,8 @@ export type WorkspaceSession = {
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
 	moveStarted?: string;
+	/** The outside bot that drives this session through its Cloud key. */
+	ownerName?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */

@@ -43,8 +43,6 @@ export interface Settings {
 	skillSharing?: boolean;
 	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
 	canvas?: boolean;
-	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
-	botsExperience?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
 	orchestratorMode?: "v1" | "v2";
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
@@ -96,8 +94,6 @@ export function settingsQueryOptions(hostId?: string) {
 				skillSharing: data?.skillSharing,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
-				// A daemon that predates bots has none to show.
-				botsExperience: data?.botsExperience ?? false,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
 				orchestratorMode: data?.orchestratorMode,
 				// Absent on a daemon that predates retention, which keeps every session.

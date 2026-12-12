@@ -391,6 +391,9 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	}
 	scratchWS, err := scratchworkspace.New(scratchworkspace.Options{
 		ManagedRoot: filepath.Join(cfg.DataDir, "worktrees"),
+		// Retired bot sessions became Scratchpad workers and keep their
+		// folders under <data>/bots, so they can still restore.
+		RetiredRoots: []string{filepath.Join(cfg.DataDir, "bots")},
 	})
 	if err != nil {
 		return nil, nil, nil, errors.Errorf("scratch session workspace: %w", err)

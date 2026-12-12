@@ -1,17 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "../../hooks/useBots";
 
 const { replace, checkRepo } = vi.hoisted(() => ({ replace: vi.fn(), checkRepo: vi.fn() }));
 
-vi.mock("../../hooks/useBots", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../../hooks/useBots")>()),
-	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false }),
-	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-	useBotSessions: () => ({ data: [] }),
-	useBots: () => ({ data: [] }),
-}));
+
 vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
@@ -23,9 +16,10 @@ vi.mock("./BotRepoAdder", () => ({
 }));
 
 import { BotRepoTray } from "./BotRepoTray";
-import { StandaloneBotOpsProvider } from "./bot-ops";
+import type { BotView } from "./bot-ops";
+import { TestBotOps } from "./bot-ops.test-utils";
 
-const bot: Bot = {
+const bot: BotView & Record<string, unknown> = {
 	id: "b1",
 	name: "Bot",
 	color: "teal",
@@ -33,7 +27,7 @@ const bot: Bot = {
 	runtime: "local",
 	homeSessionId: "home-1",
 	settings: { version: 1 },
-	repos: [{ id: "r1", name: "gritgirl", path: "/src/gritgirl", addedAt: "2026-11-01T00:00:00Z", setup: {} }],
+	repos: [{ id: "r1", name: "gritgirl", path: "/src/gritgirl", addedAt: "2026-11-01T00:00:00Z" }],
 	createdAt: "2026-11-01T00:00:00Z",
 	updatedAt: "2026-11-01T00:00:00Z",
 };
@@ -46,14 +40,14 @@ describe("BotRepoTray", () => {
 
 	it("adds a ready folder at once", async () => {
 		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: true });
-		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
+		render(<TestBotOps bot={bot} saveRepos={replace}><BotRepoTray bot={bot} /></TestBotOps>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
-		expect(replace).toHaveBeenCalledWith({ botId: "b1", repos: [{ name: "gritgirl", path: "/src/gritgirl", setup: {} }, { path: "/src/test" }] });
+		expect(replace).toHaveBeenCalledWith({ botId: "b1", repos: [{ name: "gritgirl", path: "/src/gritgirl" }, { path: "/src/test" }] });
 	});
 
 	it("shows the setup card under the tray for a folder that isn't a Git repo, adding nothing", async () => {
 		checkRepo.mockResolvedValue({ path: "/src/test", name: "test", ready: false, gaps: [{ id: "not_git", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] });
-		render(<StandaloneBotOpsProvider bot={bot}><BotRepoTray bot={bot} /></StandaloneBotOpsProvider>);
+		render(<TestBotOps bot={bot} saveRepos={replace}><BotRepoTray bot={bot} /></TestBotOps>);
 		await userEvent.click(screen.getByRole("button", { name: "Repo" }));
 		const card = await screen.findByRole("group", { name: "test isn't a Git repo yet, and it isn't on GitHub." });
 		expect(replace).not.toHaveBeenCalled();

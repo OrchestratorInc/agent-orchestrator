@@ -24,12 +24,10 @@ function isAbort(error: unknown) {
  * never create or read projects. `elements` holds the clone dialog and the
  * folder error, to render wherever the actions are offered.
  */
-export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = false }: {
+export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string) => Promise<unknown> | unknown;
 	existingPaths?: readonly string[];
-	/** Adding to a project's orchestrator rather than a standalone bot. */
-	orchestrator?: boolean;
 }) {
 	const { t } = useTranslation();
 	const clone = usePreparedClone();
@@ -46,7 +44,7 @@ export function useBotRepoAdding({ onAdd, existingPaths = [], orchestrator = fal
 
 	const openFolder = async () => {
 		setFolderError(null);
-		const path = await aoBridge.app.chooseDirectory({ title: orchestrator ? t("orchestratorView.chooseRepoFolder") : t("bots.repos.chooseFolder") });
+		const path = await aoBridge.app.chooseDirectory({ title: t("orchestratorView.chooseRepoFolder") });
 		if (!path) return;
 		try {
 			await add(path);
@@ -122,7 +120,6 @@ export function BotRepoAdder({
 	disabled,
 	existingPaths = [],
 	trigger,
-	orchestrator,
 }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string) => Promise<unknown> | unknown;
@@ -130,11 +127,9 @@ export function BotRepoAdder({
 	existingPaths?: readonly string[];
 	/** Replaces the default "Add repo" button. */
 	trigger?: ReactNode;
-	/** Adding to a project's orchestrator rather than a standalone bot. */
-	orchestrator?: boolean;
 }) {
 	const { t } = useTranslation();
-	const adding = useBotRepoAdding({ onAdd, existingPaths, orchestrator });
+	const adding = useBotRepoAdding({ onAdd, existingPaths });
 	return (
 		<>
 			<DropdownMenu>

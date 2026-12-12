@@ -58,10 +58,6 @@ type Snapshot struct {
 	// chat sessions get the canvas tools and the app shows the Canvas tab. Off
 	// by default.
 	Canvas bool
-	// BotsExperience shows the bot UI in the app (Settings, Advanced, in
-	// Developer mode). Off by default. It gates nothing in the daemon: bots,
-	// their API and the CLI work either way, and their data is kept.
-	BotsExperience bool
 	// OrchestratorMode is which interface the app shows over the same
 	// projects. It gates nothing in the daemon.
 	OrchestratorMode domain.OrchestratorMode
@@ -281,28 +277,6 @@ func (s *Service) CanvasEnabled(ctx context.Context) bool {
 // tools they started with.
 func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetCanvas(ctx, enabled, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Get(ctx)
-}
-
-// BotsExperienceStore persists the Bots Experience switch. It is separate
-// from Store so stores that predate bots need not implement it.
-type BotsExperienceStore interface {
-	SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error
-}
-
-// ErrBotsExperienceUnsupported reports a store that cannot save the switch.
-var ErrBotsExperienceUnsupported = errors.New("bots experience setting is not supported by this store")
-
-// SetBotsExperience switches whether the app shows the bot UI. It gates
-// nothing in the daemon.
-func (s *Service) SetBotsExperience(ctx context.Context, enabled bool) (Snapshot, error) {
-	store, ok := s.store.(BotsExperienceStore)
-	if !ok {
-		return Snapshot{}, ErrBotsExperienceUnsupported
-	}
-	if err := store.SetBotsExperience(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -34,7 +34,6 @@ export function BotRepoTray({ bot }: { bot: BotView }) {
 				</span>
 			))}
 			<BotRepoAdder
-				orchestrator={bot.orchestrator}
 				disabled={ops.savingRepos || adding.settingUp}
 				existingPaths={bot.repos.map((repo) => repo.path)}
 				onAdd={adding.add}
