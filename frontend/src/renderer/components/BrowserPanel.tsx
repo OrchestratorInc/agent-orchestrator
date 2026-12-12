@@ -1,6 +1,7 @@
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
 import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserImportStart } from "./BrowserImportStart";
 import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
@@ -592,6 +593,20 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		(profileId: string | null, confirmed = false) => {
 			if (!viewId || !window.ao?.browser) return;
 			void window.ao.browser.selectProfile({ viewId, profileId, confirmed }).catch(() => undefined);
+		},
+		[viewId],
+	);
+
+	const switchToImportedProfile = useCallback(
+		async (profileId: string) => {
+			const browser = window.ao?.browser;
+			if (!viewId || !browser) return false;
+			try {
+				await browser.selectProfile({ viewId, profileId, confirmed: false });
+				return (await browser.getProfile(viewId)).profileId === profileId;
+			} catch {
+				return false;
+			}
 		},
 		[viewId],
 	);
@@ -1912,11 +1927,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						/>
 					</div>
 					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
-					{navState.url === "" ? (
-						<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
-							<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
-						</div>
-					) : null}
+					<BrowserImportStart
+						blank={navState.url === ""}
+						fallback={
+							<div className="pointer-events-none absolute inset-0 grid place-items-center p-5 text-center text-xs text-muted-foreground">
+								<p>{browserUnavailable ? t("browser.sessionEnded") : t("browser.emptyUrl")}</p>
+							</div>
+						}
+						onUseProfile={switchToImportedProfile}
+						profileId={hasNativeBrowser && !browserUnavailable ? profileState.profileId : null}
+					/>
 					{navState.error ? (
 						<p
 							className={cn(
