@@ -1,0 +1,155 @@
+name: Session 435 production spinner comparison
+on:
+  push:
+    branches: ['orchestrator/agent-orchestrator-435/scroll-twelve']
+    paths: ['.github/workflows/visible435.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd ../packages/product-ui && npm ci
+      - run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci && npx playwright install chromium
+      - name: Measure production sidebar
+        run: |
+          cat >e2e/visible435.spec.ts <<'PROBE'
+          import {test} from "@playwright/test";
+          import {installFakeAgent} from "./support/fake-bridge";
+          test("sidebar workload",async({browser,baseURL})=>{
+           test.setTimeout(900000);
+           const run=async(side,round,capture)=>{
+           const url=baseURL.replace("5497",side==="base"?"5497":"5498");
+           const context=await browser.newContext({baseURL:url,viewport:{width:1440,height:900},...(capture?{recordVideo:{dir:"/tmp/recordings",size:{width:1440,height:900}}}: {})});
+           const page=await context.newPage();
+           await page.setViewportSize({width:1440,height:900});
+           await page.emulateMedia({reducedMotion:"no-preference"});
+           const count=Number(process.env.ROWS);
+           const busy=Number(process.env.BUSY);
+           const workers=Array.from({length:count},(_,i)=>({id:"bench-"+i,createdAt:new Date(1700000000000+i*10000).toISOString(),title:"Inspect request "+i+" for active project",mode:"chat" as const,provider:"codex",status:(count===32?i>=count-busy:count===80?i%2===0:i<busy)?"working":"idle",activity:(count===32?i>=count-busy:count===80?i%2===0:i<busy)?"active" as const:"idle" as const}));
+           await installFakeAgent(page,{workers,expandProject:true});
+           await page.goto("/#/projects/fake-proj");
+           await page.locator("[data-session-row]").first().waitFor({timeout:15000});
+           for(let i=0;i<6;i++){
+            const b=page.getByRole("button",{name:/show .*more (agents|sessions)/i}).first();
+            if(!await b.isVisible()) break;
+            await b.click();
+           }
+           await page.mouse.move(1100,800);
+           await page.waitForTimeout(2200);
+           const c=await page.context().newCDPSession(page);
+           await c.send("Performance.enable");
+           let layers=[];
+           c.on("LayerTree.layerTreeDidChange",e=>{if(e.layers)layers=e.layers});
+           await c.send("LayerTree.enable");
+           const report=await page.evaluate(()=>{
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            let el=rows[0].parentElement;
+            while(el&&!(el.scrollHeight>el.clientHeight+5&&/(auto|scroll)/.test(getComputedStyle(el).overflowY)))el=el.parentElement;
+            window.sc=el;
+            return {rows:rows.length,shimmer:document.querySelectorAll(".sidebar-working-shimmer").length,scroll:el?.scrollHeight,first:rows[0].clientHeight,buttons:[...document.querySelectorAll("button")].map(x=>x.innerText).filter(x=>x.includes("more")).slice(0,2),post:typeof scheduler.postTask,cv:CSS.supports("content-visibility","auto")};
+           });
+           console.log("SETUP",JSON.stringify(report));
+           if(report.rows<count||!report.scroll||report.shimmer!==busy)throw Error("not expanded");
+           const metrics=async()=>Object.fromEntries((await c.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+           const probe=()=>page.evaluate(()=>{
+            const spin=document.querySelector(".session-spinner");
+            const rows=[...document.querySelectorAll("[data-session-row]")];
+            const hit=[];
+            for(const row of rows.slice(0,8)){
+             const rect=row.getBoundingClientRect();
+             for(const x of [-24,-16,-8,-2,2,8,40,rect.width/2,rect.width-4]){
+              for(const y of [-3,-2,-1,0,1,15,rect.height-1,rect.height,rect.height+1,rect.height+2]){
+               const el=document.elementFromPoint(rect.left+x,rect.top+y);
+               hit.push([rows.indexOf(el?.closest("[data-session-row]")),el?.closest("button")?.getAttribute("aria-label")||""].join("/"));
+              }
+             }
+            }
+            return {hit,count:spin.getAnimations({subtree:true}).length};
+           });
+           const check=await probe(); if(check.count!==8)throw Error("wrong animation count "+check.count);
+           const verify=()=>page.evaluate(()=>{
+             let away=0,visible=0,wrong=0;
+             const sc=window.sc.getBoundingClientRect();
+             for(const e of document.querySelectorAll("[data-session-spinner]")){
+              const r=e.getBoundingClientRect(),row=e.closest("[data-session-row]");
+              const off=row.hasAttribute("data-working-offscreen");
+              if(off)away++;
+              if(r.bottom>sc.top && r.top<sc.bottom){visible++;if(off)wrong++}
+              if(!e.getAnimations({subtree:true}).every(a=>a.playState===(off?"paused":"running")))wrong++;
+             }
+             return {away,visible,wrong};
+           });
+           const start=await verify();
+           if(start.wrong||(side==="after"&&count>=80&&!start.away))throw Error("bad start "+JSON.stringify(start));
+           const alt=await page.addStyleTag({content:"[data-working-offscreen] :is(.session-spinner>span,.sidebar-working-shimmer,.sidebar-working-shimmer>span){animation-play-state:running!important}"});
+           const compare=await probe();
+           if(JSON.stringify(check.hit)!==JSON.stringify(compare.hit))throw Error("hit target");
+           await alt.evaluate(e=>e.remove());
+           console.log("RESULT",JSON.stringify({side,count,...start}));
+            if(capture){
+            await page.waitForTimeout(2200);
+            await page.screenshot({path:"/tmp/evidence/"+side+".png"});
+            await page.evaluate(()=>document.documentElement.dataset.windowInactive="true");
+            const paused=await page.evaluate(()=>document.querySelector(".session-spinner").getAnimations({subtree:true}).every(a=>a.playState==="paused"));
+            if(!paused)throw Error("inactive");
+            await page.emulateMedia({reducedMotion:"reduce"});
+            await page.waitForTimeout(300);
+            const remaining=await page.evaluate(()=>document.querySelector(".session-spinner").getAnimations({subtree:true}).length);
+            if(remaining!==0)throw Error("reduced motion");
+            const video=page.video();await context.close();await video.saveAs("/tmp/evidence/"+side+".webm");
+            return;
+           }
+            await page.waitForTimeout(750);
+            await c.send("HeapProfiler.collectGarbage");
+            await page.waitForTimeout(500);const a=await metrics(),l=layers.length;
+            await page.waitForTimeout(3000);
+            const b=await metrics();
+            const stats=await page.evaluate(async()=>{
+             const sc=window.sc;const height=sc.scrollHeight;
+             const gaps=[];let prior=performance.now(),start=prior;
+             while(prior-start<3000){
+              const t=await new Promise(requestAnimationFrame);
+              gaps.push(t-prior);prior=t;sc.scrollTop=(height-sc.clientHeight)*(1-Math.cos(Math.PI*2*(t-start)/3000))/2;
+             }
+             return {height,end:sc.scrollHeight,frames:gaps.length,p95:gaps.sort((a,b)=>a-b)[Math.floor(.95*gaps.length)],worst:gaps.at(-1),anim:document.getAnimations().length};
+            });
+            const d=await metrics();
+            console.log("TRIAL",JSON.stringify({count,busy,round,side,...start,layers:l,heap:b.JSHeapUsedSize,idle:1000*(b.TaskDuration-a.TaskDuration),scroll:1000*(d.TaskDuration-b.TaskDuration),layout:1000*(d.LayoutDuration-b.LayoutDuration),...stats}));
+           await page.evaluate(()=>window.sc.scrollTop=window.sc.scrollHeight);
+           await page.waitForTimeout(400);
+           const bottom=await verify();
+           if(bottom.wrong||(count===200&&!bottom.visible))throw Error("bad resume "+JSON.stringify(bottom));
+           await context.close();
+           };
+           let points;
+           for(let round=0;round<8;round++)for(const side of round%2?["after","base"]:["base","after"])await run(side,round,false);
+           if(process.env.ROWS==="32")for(const side of ["base","after"])await run(side,0,true);
+          });
+          PROBE
+          mkdir -p /tmp/evidence
+          sed -i '' '/const makeWorker =/,/previewUrl: w.previewUrl/s/new Date().toISOString()/w.createdAt ?? nowIso/g' e2e/support/fake-bridge.ts
+          export AO_PERF_APP=1 AO_PERF_PRODUCTION=1 AO_E2E_PORT=5497
+          git restore --source=09ab20e989 -- src/renderer/styles.css src/renderer/components/SessionMarkerGlyph.tsx
+          AO_PERF_BUILD_DIR="$RUNNER_TEMP/original" node scripts/performance-web.mjs > /tmp/build1 2>&1 &
+          first=$!
+          trap 'kill "$first" "${second:-}" 2>/dev/null || true' EXIT
+          for attempt in {1..120}; do curl -fs http://127.0.0.1:5497/ >/dev/null && break; kill -0 "$first" || { tail /tmp/build1; exit 1; }; sleep 2; done
+          git restore -- src/renderer/styles.css src/renderer/components/SessionMarkerGlyph.tsx
+          AO_PERF_BUILD_DIR="$RUNNER_TEMP/after" AO_E2E_PORT=5498 node scripts/performance-web.mjs > /tmp/build2 2>&1 &
+          second=$!
+          for attempt in {1..120}; do curl -fs http://127.0.0.1:5498/ >/dev/null && break; kill -0 "$second" || { tail /tmp/build2; exit 1; }; sleep 2; done
+          sed -i '' 's/reuseExistingServer: !process.env.CI/reuseExistingServer: true/' playwright.config.ts
+          for pair in 200-12; do
+            ROWS=${pair%-*} BUSY=${pair#*-} npx playwright test visible435 --workers=1 --retries=0 --reporter=list
+          done
