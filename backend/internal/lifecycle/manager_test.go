@@ -3786,9 +3786,23 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	}
 }
 
+// admissionRecordingTerminator records whether each killed session was
+// admitted for teardown when Kill ran.
+type admissionRecordingTerminator struct {
+	m        *Manager
+	admitted []bool
+}
+
+func (a *admissionRecordingTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+	a.m.mu.Lock()
+	a.admitted = append(a.admitted, a.m.teardownAdmitted[id])
+	a.m.mu.Unlock()
+	return true, nil
+}
+
 func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testing.T) {
 	m, st, _ := newManager()
-	terminator := &fakeCompletionTerminator{}
+	terminator := &admissionRecordingTerminator{m: m}
 	m.SetCompletionTerminator(terminator)
 
 	merged := domain.PullRequest{URL: "pr1", Merged: true}
@@ -3809,8 +3823,39 @@ func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testin
 	}
 
 	m.ArchiveMergedWorkers(ctx, sessions)
-	if terminator.calls != 1 {
-		t.Fatalf("terminator calls = %d, want 1 (merged-idle only)", terminator.calls)
+	// Admitted while Kill runs, so a prompt arriving then cannot start a turn
+	// that the kill would cut off.
+	if len(terminator.admitted) != 1 || !terminator.admitted[0] {
+		t.Fatalf("kills = %v, want one admitted kill (merged-idle only)", terminator.admitted)
+	}
+}
+
+func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+
+	rec := exited("mer-1")
+	rec.Kind = domain.KindWorker
+	rec.TerminateOnPRMerge = true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	listed := []domain.SessionRecord{rec}
+
+	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "user-prompt-submit"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions["mer-1"].Activity.State != domain.ActivityActive {
+		t.Fatalf("activity after prompt = %s, want active", st.sessions["mer-1"].Activity.State)
+	}
+
+	m.ArchiveMergedWorkers(ctx, listed)
+	if terminator.calls != 0 {
+		t.Fatalf("terminator calls = %d, want 0 for a worker that resumed", terminator.calls)
+	}
+	if m.teardownAdmitted["mer-1"] {
+		t.Fatal("a refused teardown must not stay admitted")
 	}
 }
 
