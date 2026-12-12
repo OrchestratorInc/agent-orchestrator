@@ -237,18 +237,22 @@ func commandInDir(ctx context.Context, dir, name string, args ...string) *exec.C
 	cmd := aoprocess.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	if name == "git" {
-		cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
-			key, _, _ := strings.Cut(entry, "=")
-			switch sessionenv.NormalizeKey(key) {
-			case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX",
-				"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-				"GIT_SHALLOW_FILE", "GIT_GRAFT_FILE":
-				return true
-			}
-			return false
-		})
+		cmd.Env = withoutGitRepoEnv(cmd.Environ())
 	}
 	return cmd
+}
+
+func withoutGitRepoEnv(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		switch sessionenv.NormalizeKey(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX",
+			"GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_SHALLOW_FILE", "GIT_GRAFT_FILE":
+			return true
+		}
+		return false
+	})
 }
 
 func (d Deps) withDefaults() Deps {

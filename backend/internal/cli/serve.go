@@ -714,7 +714,7 @@ func serveEnv(base []string, port int, optedOut bool, version string) []string {
 	// (session_manager.desktopOwnedDaemon), which would send macOS permission
 	// prompts to the wrong app.
 	env := map[string]string{}
-	for k, v := range envMap(sessionenv.ScrubForDaemon(base)) {
+	for k, v := range envMap(withoutGitRepoEnv(sessionenv.ScrubForDaemon(base))) {
 		// On Windows Do_Not_Track is DO_NOT_TRACK: compare names as the OS
 		// does, so an opt-out spelled in any case is honoured.
 		env[sessionenv.NormalizeKey(k)] = v
