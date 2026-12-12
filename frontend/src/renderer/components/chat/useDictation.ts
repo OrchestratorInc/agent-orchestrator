@@ -1,44 +1,101 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { aoBridge } from "../../lib/bridge";
-import {
-	createDictationController,
-	type DictationController,
-	type DictationPhase,
-} from "../../../shared/dictation-controller";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { dictationClient } from "../../lib/dictation-client";
+import { playDictationSound } from "../../lib/dictation-sound";
+import type { DictationEvent } from "../../../shared/dictation";
+
+import type { DictationPhase } from "../../../shared/dictation-controller";
 
 export type { DictationPhase };
 
+/** How long a recording that is finishing may hold up the next composer's start. */
+const HANDOFF_TIMEOUT_MS = 8000;
+
+type Owner = { end(keep: boolean): void; finish(): Promise<boolean> | null };
+
 /** The composer whose dictation is running. Starting another one finishes it first. */
-let owner: DictationController | null = null;
+let owner: Owner | null = null;
 
 type DictationTarget = {
-	/** Shows the transcript so far in place of the previous one. */
+	ownerKey?: string;
+	onSubmit?(event: KeyboardEvent): boolean;
+	/** Inserts the final transcript or the last available words after an interruption. */
 	onText(text: string): void;
 	/** Ends the dictated run: kept as typed text, or removed. */
 	onEnd(keep: boolean): void;
 };
 
 /**
- * Native macOS dictation for one composer. The transcript streams into the
- * composer while the user speaks; microphone levels go straight to the meter
- * (see DictationMeter) so they never re-render the composer.
+ * Local dictation for one composer. The transcript lands in the composer once,
+ * when the user finishes; microphone levels go straight to the meter (see
+ * DictationMeter) so they never re-render the composer. A short click marks
+ * dictation opening and closing (see dictation-sound).
  */
 export function useDictation(target: DictationTarget) {
 	const [phase, setPhase] = useState<DictationPhase>("idle");
 	const [error, setError] = useState<string>();
 	const targetRef = useRef(target);
 	targetRef.current = target;
-	const controller = useRef<DictationController>(null!);
-	controller.current ??= createDictationController(aoBridge.dictation, {
-		onPhase: setPhase,
-		onText: (text) => targetRef.current.onText(text),
-		onEnd: (keep) => {
-			if (owner === controller.current) owner = null;
-			targetRef.current.onEnd(keep);
+	const self = useRef<Owner>(null!);
+	/** The handoff this composer is waiting on, while it waits for another one's recording to deliver its words. */
+	const handoff = useRef<{ timer?: number } | null>(null);
+	const owns = () => owner === self.current;
+	// Listening only while this composer owns a dictation.
+	const unsubscribe = useRef<(() => void) | null>(null);
+	const waiting = useRef(new Set<(completed: boolean) => void>());
+	const stopRequested = useRef(false);
+	const generation = useRef(0);
+	const interim = useRef("");
+	const awaitingSend = useRef(false);
+
+	const end = useCallback((keep: boolean, completed = false, failure?: string) => {
+		generation.current += 1;
+		if (owner === self.current) owner = null;
+		unsubscribe.current?.();
+		unsubscribe.current = null;
+		setPhase("idle");
+		if (awaitingSend.current && keep && !completed) {
+			setError(`${failure ?? "Dictation stopped before it finished."} Your message wasn’t sent. Your draft is still here.`);
+		} else if (failure) {
+			setError(failure);
+		}
+		awaitingSend.current = false;
+		if (keep && !completed && interim.current) targetRef.current.onText(interim.current);
+		interim.current = "";
+		targetRef.current.onEnd(keep);
+		for (const resolve of waiting.current) resolve(completed);
+		waiting.current.clear();
+	}, []);
+	self.current ??= { end, finish: () => null };
+
+	const onEvent = useCallback(
+		(event: DictationEvent) => {
+			switch (event.type) {
+				case "listening":
+					setPhase("listening");
+					break;
+				case "finishing":
+					setPhase("finishing");
+					break;
+				case "text":
+					interim.current = event.text;
+					break;
+				case "end":
+					targetRef.current.onText(event.text);
+					end(true, true);
+					break;
+				case "error":
+					end(true, false, event.message);
+					break;
+				case "superseded":
+					end(true);
+					break;
+				case "exit":
+					end(true, false, "Dictation stopped unexpectedly.");
+					break;
+			}
 		},
-		onError: setError,
-	});
-	const owns = () => owner === controller.current;
+		[end],
+	);
 
 	useEffect(() => {
 		if (!error) return;
@@ -46,50 +103,150 @@ export function useDictation(target: DictationTarget) {
 		return () => window.clearTimeout(timer);
 	}, [error]);
 
-	const halt = useCallback((keep: boolean) => {
-		if (owns()) controller.current.halt(keep);
+	/** Cancels a start that is still waiting for another composer's recording to finish. */
+	const cancelPendingStart = useCallback(() => {
+		if (!handoff.current) return false;
+		window.clearTimeout(handoff.current.timer);
+		handoff.current = null;
+		setPhase("idle");
+		return true;
 	}, []);
 
-	useEffect(() => () => {
-		if (!owns()) return;
-		owner = null;
-		controller.current.dispose();
-	}, []);
+	/** Stops listening at once, keeping or dropping the dictated text. */
+	const halt = useCallback(
+		(keep: boolean) => {
+			if (cancelPendingStart()) return;
+			if (!owns()) return;
+			end(keep);
+			void dictationClient.cancel();
+			playDictationSound("off");
+		},
+		[end, cancelPendingStart],
+	);
+
+	useLayoutEffect(() => {
+		setPhase("idle");
+		const onEnd = targetRef.current.onEnd;
+		return () => {
+			window.clearTimeout(handoff.current?.timer);
+			handoff.current = null;
+			if (!owns()) return;
+			generation.current += 1;
+			for (const resolve of waiting.current) resolve(false);
+			waiting.current.clear();
+			owner = null;
+			unsubscribe.current?.();
+			onEnd(true);
+			void dictationClient.cancel();
+		};
+	}, [target.ownerKey]);
+
+	const begin = useCallback(() => {
+		owner = self.current;
+		interim.current = "";
+		awaitingSend.current = false;
+		stopRequested.current = false;
+		const started = ++generation.current;
+		unsubscribe.current = dictationClient.onEvent((event) => {
+			if (generation.current === started && owns()) onEvent(event);
+		});
+		setError(undefined);
+		setPhase("starting");
+		// Played before the microphone opens, so it can never reach the recording.
+		playDictationSound("on");
+		void dictationClient.start().catch((error: unknown) => {
+			if (generation.current !== started) return;
+			end(true, false, error instanceof Error ? error.message : "Could not start dictation.");
+		});
+	}, [onEvent, end]);
 
 	const start = useCallback(() => {
-		// The main process replaces the running helper; the composer it belonged to keeps its words.
-		owner?.end(true);
-		owner = controller.current;
-		setError(undefined);
-		controller.current.start();
-	}, []);
+		if (handoff.current) return;
+		const previous = owner;
+		if (previous && previous !== self.current) {
+			// Another composer is still recording or finishing. Let it deliver its words first, so
+			// they are not lost, then take over.
+			const done = previous.finish();
+			if (done) {
+				// Each handoff has its own identity, so a callback from one that was cancelled can never act
+				// on a newer one.
+				const mine: { timer?: number } = {};
+				handoff.current = mine;
+				setPhase("starting");
+				const proceed = () => {
+					if (handoff.current !== mine) return;
+					window.clearTimeout(mine.timer);
+					handoff.current = null;
+					if (owner === previous) previous.end(true);
+					begin();
+				};
+				mine.timer = window.setTimeout(proceed, HANDOFF_TIMEOUT_MS);
+				void done.then(proceed);
+				return;
+			}
+			previous.end(true);
+		}
+		begin();
+	}, [begin]);
 
+	/** Ends the audio and waits for the recognizer's final wording. */
 	const stop = useCallback(() => {
-		if (owns()) controller.current.stop();
-	}, []);
+		if (!owns() || stopRequested.current) return;
+		stopRequested.current = true;
+		const stopped = generation.current;
+		setPhase("finishing");
+		void dictationClient.stop().then(
+			// Resolves once the microphone is released, so the click is never recorded.
+			() => {
+				if (generation.current === stopped) playDictationSound("off");
+			},
+			() => {
+				if (generation.current !== stopped) return;
+				end(true, false, "Could not finish dictation.");
+				void dictationClient.cancel();
+			},
+		);
+	}, [end]);
+
+	const finish = useCallback((purpose?: "send"): Promise<boolean> | null => {
+		if (!owns()) return null;
+		if (purpose === "send") awaitingSend.current = true;
+		const completion = new Promise<boolean>((resolve) => waiting.current.add(resolve));
+		stop();
+		return completion;
+	}, [stop]);
+
+	self.current.finish = finish;
 
 	useEffect(() => {
 		if (phase === "idle") return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Enter" && !event.isComposing && targetRef.current.onSubmit?.(event)) {
+				event.preventDefault();
+				event.stopPropagation();
+				return;
+			}
 			if (event.key !== "Escape") return;
 			// Escape belongs to dictation while it runs, not to menus or the page behind.
 			event.preventDefault();
 			event.stopPropagation();
-			stop();
+			halt(false);
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [phase, stop]);
+	}, [phase, halt]);
 
 	const toggle = useCallback(() => {
+		if (cancelPendingStart()) return;
 		if (!owns()) start();
 		else if (phase !== "finishing") stop();
-	}, [phase, start, stop]);
+	}, [phase, start, stop, cancelPendingStart]);
 
 	return {
 		phase,
 		error,
 		toggle,
+		finish,
 		detach: useCallback(() => halt(true), [halt]),
 	};
 }

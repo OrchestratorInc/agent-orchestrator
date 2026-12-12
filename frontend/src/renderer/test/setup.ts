@@ -207,6 +207,7 @@ if (typeof window !== "undefined") {
 			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
+			authorize: async () => ({ granted: true }),
 			onEvent: () => () => undefined,
 		},
 		app: {

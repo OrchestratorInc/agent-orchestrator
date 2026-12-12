@@ -24,6 +24,7 @@ export const aoBridge: AoBridge =
 			start: async () => false,
 			stop: async () => undefined,
 			cancel: async () => undefined,
+			authorize: async () => ({ granted: true }),
 			onEvent: () => () => undefined,
 		},
 		app: {

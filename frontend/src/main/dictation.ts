@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { app, ipcMain, type WebContents } from "electron";
-import type { DictationEvent, DictationMessage } from "../shared/dictation";
+import type { DictationAuthorization, DictationEvent, DictationMessage } from "../shared/dictation";
 
 // One dictation at a time, run by the native helper and streamed to the surface
 // that started it: the shell renderer, or a browser page's annotation composer
@@ -25,6 +25,54 @@ export function registerDictationIpc(
 		owner = null;
 	};
 	app.on("will-quit", () => helper?.kill());
+
+	// Asking macOS for access shows its system prompts, which take focus from the
+	// app window, and losing focus stops dictation (see main.ts). So the asking is
+	// done by a helper of its own that nothing else can stop, one process for both
+	// prompts, before any dictation starts. Granted access is remembered for the
+	// session; macOS itself never asks again once the user has answered.
+	let authorized = false;
+	let authorizing: Promise<DictationAuthorization> | null = null;
+	const authorize = (): Promise<DictationAuthorization> =>
+		authorized
+			? Promise.resolve({ granted: true })
+			: (authorizing ??= new Promise<DictationAuthorization>((resolve) => {
+					const child = spawn(helperPath, ["--authorize"], { stdio: ["ignore", "pipe", "ignore"] });
+					let answer: DictationAuthorization | undefined;
+					createInterface({ input: child.stdout! }).on("line", (line) => {
+						try {
+							const message = JSON.parse(line) as { type?: string; granted?: boolean; message?: string };
+							if (message.type === "authorization")
+								answer = { granted: message.granted === true, message: message.message };
+						} catch {
+							// Not a protocol line.
+						}
+					});
+					app.once("will-quit", () => child.kill());
+					// Nobody is left to answer the prompts after this long.
+					const timeout = setTimeout(() => child.kill(), 180_000);
+					child.on("error", () => {
+						clearTimeout(timeout);
+						resolve({ granted: false, message: "Dictation is not available." });
+					});
+					child.on("close", () => {
+						clearTimeout(timeout);
+						const result = answer ?? {
+							granted: false,
+							message: "Could not check microphone and speech recognition access.",
+						};
+						if (result.granted) authorized = true;
+						resolve(result);
+					});
+				}).finally(() => {
+					authorizing = null;
+				}));
+
+	ipcMain.handle("dictation:authorize", (event): Promise<DictationAuthorization> | DictationAuthorization => {
+		if (!isAllowedSender(event.sender)) return { granted: false };
+		if (process.platform !== "darwin") return { granted: true };
+		return authorize();
+	});
 
 	// A surface that closes, crashes or leaves its page mid-dictation cannot
 	// cancel; stop listening for it.
@@ -65,7 +113,9 @@ export function registerDictationIpc(
 		child.stdin?.on("error", () => undefined);
 		createInterface({ input: child.stdout! }).on("line", (line) => {
 			try {
-				send(JSON.parse(line) as DictationEvent);
+				const event = JSON.parse(line) as DictationEvent;
+				if (helper === child && event.type === "error") authorized = false;
+				send(event);
 			} catch {
 				// Not a protocol line.
 			}
