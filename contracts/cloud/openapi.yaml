@@ -11534,8 +11534,9 @@ components:
       description: >-
         Where the orchestrator of a project whose sessions run on Coder runs.
         freestyle, the default and the same as absent, runs it on the Cloud
-        VM (an instant VM on boat); coder runs it on the organization's Coder exactly as the project's
-        workers run (the project's template and the organization's own Coder
+        VM (an instant VM on boat, or on Freestyle on a deployment that has
+        not moved to boat); coder runs it on the organization's Coder exactly
+        as the project's workers run (the project's template and the organization's own Coder
         deployment and workspace rules). The project's workers run on Coder
         either way. Setting coder needs a project whose sessions run on Coder
         and an organization whose offering lists orchestrator-on-coder;
