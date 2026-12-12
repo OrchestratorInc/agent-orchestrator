@@ -520,6 +520,11 @@ UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AN
 -- name: SetSessionTerminateOnPRMerge :execrows
 UPDATE sessions SET terminate_on_pr_merge = ?, updated_at = ? WHERE id = ?;
 
+-- name: SetSessionParent :execrows
+-- Which session started this one, for a row created before spawns recorded
+-- it. NULL clears the link.
+UPDATE sessions SET parent_session_id = sqlc.narg(parent_session_id), updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
 -- name: SetSessionAutoInjectReview :execrows
 UPDATE sessions SET auto_inject_review = ?, updated_at = ? WHERE id = ?;
 

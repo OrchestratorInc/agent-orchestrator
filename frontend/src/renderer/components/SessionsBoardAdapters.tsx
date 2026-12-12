@@ -32,7 +32,7 @@ import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
-import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
+import { isOrchestratorSession, sessionDeliverables, trackerIssueLink } from "../types/workspace";
 import { formatCPU, formatMemory, type SessionMemoryReading } from "../hooks/useSessionMemory";
 import type { ChipTone } from "@aoagents/product-ui";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -506,7 +506,8 @@ function DesktopSessionCard({
 							clearTerminateSessionState(queryClient, session.id, session.hostId);
 							setConfirmOpen(true);
 						} : undefined}
-						onRename={() => setRenameOpen(true)}
+						// The daemon does not rename an orchestrator (the Graph and Gantt views show its card).
+						onRename={isOrchestratorSession(session) ? undefined : () => setRenameOpen(true)}
 						session={session}
 					/>
 				</ContextMenuContent>

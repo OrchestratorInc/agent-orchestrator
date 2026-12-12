@@ -125,6 +125,7 @@ import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
@@ -805,7 +806,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [workspaceShown]);
 	// Session shortcuts walk the sidebar's own order (pinned, projects in the
 	// user's drag order, scratchpad), not the daemon's raw list, so "next" always
-	// means the row below the current one on screen.
+	// means the live session below the current one on screen. The archived
+	// parent rows the tree view shows for context are skipped.
 	const sidebarSessionOrder = useCallback((includeHidden = false) => {
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
@@ -815,6 +817,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			pinnedProjectIds,
 			sessionOrders,
 			includeHidden,
+			tree: useViewPreferencesStore.getState().sessionTree,
 		});
 	}, []);
 	const openNavSession = useCallback(
@@ -828,12 +831,16 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(direction: -1 | 1, onlyNeedingAttention = false) => {
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
+			// The rows the open session's group shows, so an archived parent row the
+			// tree shows for context still steps to the session below or above it.
+			const shown = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => routeParams.sessionId !== undefined && order.includes(routeParams.sessionId));
 			const target = stepSessionNav(
 				// An attention jump also reaches sessions inside a collapsed folder.
 				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
+				shown,
 			);
 			if (target) {
 				openNavSession(target);
