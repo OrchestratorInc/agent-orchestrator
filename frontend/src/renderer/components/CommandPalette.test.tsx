@@ -1533,11 +1533,27 @@ describe("CommandPalette back navigation", () => {
 		return screen.findByPlaceholderText(/search actions/i);
 	}
 
-	it("pops to root on Backspace at an empty query", async () => {
+	it("allows repeated Backspace to edit but only pops on a fresh press at an empty query", async () => {
 		ctx.params = {};
 		const actionsInput = await drillIntoTest();
+		fireEvent.change(actionsInput, { target: { value: "r" } });
+		expect(fireEvent.keyDown(actionsInput, { key: "Backspace", repeat: true })).toBe(true);
+		fireEvent.change(actionsInput, { target: { value: "" } });
+		fireEvent.keyDown(actionsInput, { key: "Backspace", repeat: true });
+		expect(screen.getByPlaceholderText(/search actions/i)).toBe(actionsInput);
 		fireEvent.keyDown(actionsInput, { key: "Backspace" });
 		expect(await screen.findByPlaceholderText(/search sessions/i)).toBeInTheDocument();
+	});
+
+	it("keeps the root open when Escape repeats after popping a submenu", async () => {
+		ctx.params = {};
+		await drillIntoTest();
+		pressEscape();
+		expect(await screen.findByPlaceholderText(/search sessions/i)).toBeInTheDocument();
+		pressEscape({ repeat: true });
+		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
+		pressEscape();
+		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
 	});
 
 	it("blocks a duplicate resume while one is in flight", async () => {

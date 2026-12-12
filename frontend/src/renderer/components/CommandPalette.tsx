@@ -1481,7 +1481,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						onAnimationEnd: handlePaletteAnimationEnd,
 					onEscapeKeyDown: (event) => {
 						event.preventDefault();
-						if (event.isComposing) return;
+						if (event.isComposing || event.repeat) return;
 						requestDismiss(viewRef.current.mode === "root" ? "close" : "pop");
 					},
 				}}
@@ -1564,7 +1564,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 								}
 								if (event.key === "Backspace" && query === "" && viewRef.current.mode !== "root") {
 									event.preventDefault();
-									requestDismiss("pop");
+									if (!event.repeat) requestDismiss("pop");
 								}
 								// ← at the start of the field goes back out of a nested list, as → went in.
 								if (event.key === "ArrowLeft" && !event.shiftKey && !event.metaKey && !event.altKey && !event.ctrlKey
