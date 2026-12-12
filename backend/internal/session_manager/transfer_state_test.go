@@ -557,11 +557,66 @@ func TestTransferReplayKeepsConfirmedReceipt(t *testing.T) {
 	}
 	rec := domain.SessionRecord{ID: "web-1", Harness: domain.HarnessCodex}
 	rec.Metadata.AgentSessionID = "abc"
-	for _, first := range []bool{true, false} {
-		resumed, fresh, err := m.ConfirmReceive(ctx, move, rec)
-		if err != nil || !resumed || fresh != first {
-			t.Fatalf("resumed %v first %v err %v", resumed, fresh, err)
+	attempt, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var calls []string
+	effects := []ReceiveEffect{
+		{Key: "chat", Apply: func(bool) string {
+			calls = append(calls, "chat")
+			return "terminal"
+		}},
+		{Key: "pr:1", Apply: func(first bool) string {
+			if first {
+				cancel()
+				return "interrupted"
+			}
+			calls = append(calls, "claim without takeover")
+			return ""
+		}},
+	}
+	if _, _, err := m.ConfirmReceive(attempt, move, rec, effects); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted claim: %v", err)
+	}
+	rec.Metadata.AgentSessionID = ""
+	for range 2 {
+		resumed, warnings, err := m.ConfirmReceive(ctx, move, rec, effects)
+		if err != nil || !resumed || !slices.Equal(warnings, []string{"terminal"}) {
+			t.Fatalf("resumed %v warnings %v err %v", resumed, warnings, err)
 		}
-		rec.Metadata.AgentSessionID = ""
+	}
+	if !slices.Equal(calls, []string{"chat", "claim without takeover"}) {
+		t.Fatalf("effects: %v", calls)
+	}
+}
+
+type receivedChatLauncher struct {
+	recordingLauncher
+	stopErr error
+}
+
+func (c *receivedChatLauncher) StopChat(context.Context, domain.SessionID) error { return c.stopErr }
+
+func TestCancelReceiveRequiresChatShutdown(t *testing.T) {
+	m, store, _, _ := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.Mode, rec.ClientRequestID, rec.ClientRequestCommitted = domain.SessionModeChat, "transfer-trfirst00", true
+	rec.Metadata.RuntimeHandleID = ""
+	chat := &receivedChatLauncher{stopErr: errors.New("provider still running")}
+	m.chat = chat
+	if err := m.stopSessionController(ctx, rec); !errors.Is(err, chat.stopErr) {
+		t.Fatalf("kill lost provider error: %v", err)
+	}
+	rec.IsTerminated = true
+	store.sessions[rec.ID] = rec
+	if err := m.CancelReceive(ctx, "trfirst00"); !errors.Is(err, ErrTransferUnconfirmed) {
+		t.Fatalf("cancel after failed stop: %v", err)
+	}
+	chat.stopErr, chat.live = nil, true
+	if err := m.CancelReceive(ctx, "trfirst00"); !errors.Is(err, ErrTransferUnconfirmed) {
+		t.Fatalf("cancel with live provider: %v", err)
+	}
+	chat.live = false
+	if err := m.CancelReceive(ctx, "trfirst00"); err != nil {
+		t.Fatal(err)
 	}
 }

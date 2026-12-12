@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 func TestTransferResumeNoteNamesTheOrchestrator(t *testing.T) {
@@ -120,6 +121,12 @@ func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
 
 func (*receivingCommander) CancelReceive(context.Context, string) error { return nil }
 
-func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (bool, bool, error) {
-	return t.Native != nil && t.Native.NativeID == rec.Metadata.AgentSessionID, true, nil
+func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []sessionmanager.ReceiveEffect) (bool, []string, error) {
+	var warnings []string
+	for _, effect := range effects {
+		if warning := effect.Apply(true); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	return t.Native != nil && t.Native.NativeID == rec.Metadata.AgentSessionID, warnings, nil
 }

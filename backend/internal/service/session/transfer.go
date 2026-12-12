@@ -18,7 +18,7 @@ import (
 // transferCommander moves sessions between machines. Production delegates to
 // Session Manager; focused fakes need not implement it.
 type transferCommander interface {
-	ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (resumed, first bool, err error)
+	ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []sessionmanager.ReceiveEffect) (bool, []string, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
@@ -167,22 +167,26 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(err)
 	}
-	resumed, first, err := tc.ConfirmReceive(ctx, t, rec)
+	var effects []sessionmanager.ReceiveEffect
+	if t.Mode == domain.SessionModeChat && t.Native != nil {
+		effects = append(effects, sessionmanager.ReceiveEffect{Key: "chat", Apply: func(bool) string {
+			if rec.Mode != domain.SessionModeChat && s.switchMovedSessionToChat(ctx, rec.ID) != nil {
+				return movedChatInTerminal
+			}
+			return ""
+		}})
+	}
+	for _, pr := range t.PullRequests {
+		effects = append(effects, sessionmanager.ReceiveEffect{Key: "pr:" + pr, Apply: func(first bool) string {
+			if _, err := s.ClaimPR(ctx, rec.ID, pr, ClaimPROptions{AllowTakeover: first}); err != nil {
+				return fmt.Sprintf("Could not claim %s here: %v", pr, err)
+			}
+			return ""
+		}})
+	}
+	resumed, warnings, err = tc.ConfirmReceive(ctx, t, rec, effects)
 	if err != nil {
 		return domain.Session{}, false, nil, transferError(errors.Join(sessionmanager.ErrTransferUnconfirmed, err))
-	}
-	// A carried conversation resumes in the terminal; a session that was in Chat goes back to Chat.
-	if first && t.Mode == domain.SessionModeChat && t.Native != nil {
-		if err := s.switchMovedSessionToChat(ctx, rec.ID); err != nil {
-			warnings = append(warnings, movedChatInTerminal)
-		}
-	}
-	if first {
-		for _, pr := range t.PullRequests {
-			if _, err := s.ClaimPR(ctx, rec.ID, pr, ClaimPROptions{AllowTakeover: true}); err != nil {
-				warnings = append(warnings, fmt.Sprintf("Could not claim %s here: %v", pr, err))
-			}
-		}
 	}
 	sess, err = s.Get(ctx, rec.ID)
 	if err != nil {

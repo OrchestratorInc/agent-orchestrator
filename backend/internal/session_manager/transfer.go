@@ -473,45 +473,76 @@ type receiveReceipt struct {
 	Prompt    string
 	SessionID domain.SessionID
 	Resumed   bool
+	Completed map[string]string
+}
+
+// ReceiveEffect records a warning or success so a retry skips completed work.
+type ReceiveEffect struct {
+	Key   string
+	Apply func(allowTakeover bool) string
 }
 
 func (m *Manager) receiptPath(transferID string) string {
 	return filepath.Join(m.dataDir, "transfer-receipts", transferID+".json")
 }
 
-// ConfirmReceive settles a launch once so a retry cannot take PRs back from later owners.
-func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord) (resumed, first bool, err error) {
-	if t.Native == nil && len(t.PullRequests) == 0 {
-		return false, true, nil
+// ConfirmReceive records launch and each follow-up separately under the receive lock.
+func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []ReceiveEffect) (bool, []string, error) {
+	if t.Native == nil && len(effects) == 0 {
+		return false, nil, nil
 	}
 	unlock, err := m.lockTransfer(ctx, "receive "+t.TransferID)
 	if err != nil {
-		return false, false, err
+		return false, nil, err
 	}
 	defer unlock()
 	path := m.receiptPath(t.TransferID)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, false, err
+		return false, nil, err
 	}
 	var receipt receiveReceipt
 	if err := json.Unmarshal(data, &receipt); err != nil {
-		return false, false, err
+		return false, nil, err
 	}
-	if receipt.SessionID != "" {
-		if receipt.SessionID != rec.ID {
-			return false, false, ErrTransferUnconfirmed
+	first := receipt.SessionID == ""
+	if first {
+		resumed := t.Native != nil && t.Native.NativeID != "" && rec.Metadata.AgentSessionID == t.Native.NativeID
+		if resumed && rec.Harness == domain.HarnessClaudeCode && (receipt.Prompt == "" || !m.confirmClaudeResume(ctx, rec, receipt.Prompt)) {
+			return false, nil, ErrTransferUnconfirmed
 		}
-		return receipt.Resumed, false, nil
+		receipt = receiveReceipt{SessionID: rec.ID, Resumed: resumed, Completed: make(map[string]string)}
+		if err := writeFileAtomic(path, receipt); err != nil {
+			return false, nil, err
+		}
+	} else if receipt.SessionID != rec.ID {
+		return false, nil, ErrTransferUnconfirmed
 	}
-	resumed = t.Native != nil && t.Native.NativeID != "" && rec.Metadata.AgentSessionID == t.Native.NativeID
-	if resumed && rec.Harness == domain.HarnessClaudeCode && (receipt.Prompt == "" || !m.confirmClaudeResume(ctx, rec, receipt.Prompt)) {
-		return false, false, ErrTransferUnconfirmed
+	if receipt.Completed == nil {
+		receipt.Completed = make(map[string]string)
 	}
-	if err := writeFileAtomic(path, receiveReceipt{SessionID: rec.ID, Resumed: resumed}); err != nil {
-		return false, false, err
+	var warnings []string
+	for _, effect := range effects {
+		warning, done := receipt.Completed[effect.Key]
+		if !done {
+			if err := ctx.Err(); err != nil {
+				return false, nil, err
+			}
+			// A previous attempt may have claimed the PR before its receipt was saved.
+			warning = effect.Apply(first)
+			if warning != "" && ctx.Err() != nil {
+				return false, nil, ctx.Err()
+			}
+			receipt.Completed[effect.Key] = warning
+			if err := writeFileAtomic(path, receipt); err != nil {
+				return false, nil, err
+			}
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
 	}
-	return resumed, true, nil
+	return receipt.Resumed, warnings, nil
 }
 
 func (m *Manager) confirmClaudeResume(ctx context.Context, rec domain.SessionRecord, prompt string) bool {
@@ -669,6 +700,19 @@ func (m *Manager) openTransferArchive(transferID string, archive domain.SessionT
 	return unpackTransfer(f, dir)
 }
 
+func (m *Manager) stopReceivedChat(ctx context.Context, id domain.SessionID) error {
+	if m.chat == nil {
+		return ErrTransferUnconfirmed
+	}
+	if err := m.chat.StopChat(ctx, id); err != nil {
+		return errors.Join(ErrTransferUnconfirmed, err)
+	}
+	if m.chat.HasLiveChatController(id) {
+		return ErrTransferUnconfirmed
+	}
+	return nil
+}
+
 // CancelReceive serializes the refusal with receive, including retries after a restart.
 func (m *Manager) CancelReceive(ctx context.Context, transferID string) error {
 	if _, err := m.transferDir(transferID); err != nil {
@@ -690,6 +734,11 @@ func (m *Manager) CancelReceive(ctx context.Context, transferID string) error {
 		}
 		if !rec.IsTerminated {
 			return ErrTransferUnconfirmed
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			if err := m.stopReceivedChat(ctx, rec.ID); err != nil {
+				return err
+			}
 		}
 		if rec.ClientRequestCommitted && rec.Metadata.RuntimeHandleID != "" {
 			alive, err := m.runtime.IsAlive(ctx, runtimeHandle(rec.Metadata))
