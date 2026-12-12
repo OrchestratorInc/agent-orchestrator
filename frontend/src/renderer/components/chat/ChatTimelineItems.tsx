@@ -1395,6 +1395,12 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/**
+ * A response sent as several messages (new_message), as one text: what Copy under
+ * its last message copies, so the reader gets the whole reply and not its last part.
+ */
+export const SplitReplyText = createContext<{ lastId: string; text: string } | undefined>(undefined);
+
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
@@ -1925,6 +1931,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const face = useContext(LiveWorkingMarkOverride);
 	const leadReply = useContext(BubbleLeadReply);
 	const faceSlot = bubble && face !== undefined;
+	const splitReply = useContext(SplitReplyText);
+	const copyText = splitReply?.lastId === message.id ? splitReply.text : message.text;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
@@ -1939,6 +1947,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	return (
 		<div
 			className="group/message relative"
+			// Bubbles in a row draw as one group (styles.css, `[data-reply-bubble]`).
+			data-reply-bubble={bubble ? "" : undefined}
 			data-chat-streaming-output={renderingStreaming ? "" : undefined}
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
@@ -1965,7 +1975,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 				// Its time comes with it, as the row below shows it under an answer that is not a bubble.
 				<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
 					<div className="size-7 shrink-0">
-						<CopyButton text={message.text} label="Copy message as markdown" compact />
+						<CopyButton text={copyText} label="Copy message as markdown" compact />
 					</div>
 					<MessageTimestamp createdAt={message.createdAt} />
 				</div>
@@ -1980,7 +1990,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 					// Under a bubble the row keeps the gap the user's own row has under theirs.
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
-					copyText={rowCopy ? message.text : undefined}
+					copyText={rowCopy ? copyText : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					// A bubble's time is beside its Copy, so the row does not repeat it.
@@ -2155,6 +2165,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const labelId = useId();
 	const markOverride = useContext(LiveWorkingMarkOverride);
 	const hideStartup = useContext(HideLiveStartup);
+	const bubbleReplies = useContext(BubbleReplies);
+	const leadReply = useContext(BubbleLeadReply);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
 	// Per step: the row stays one line, even while the step prints, until the reader
@@ -2280,6 +2292,68 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 			) : null}
 		</>
 	);
+	// A bubbles chat shows the work as the bot typing: its face beside a bubble that
+	// names what it is doing now ("Thinking", "Running …"), with no timer or step
+	// details to open, or holds three dots while there is nothing to name. Setup,
+	// a provider retry and a failure keep the row, since the user needs to read
+	// them. The face shows once per response: here only until the turn's first
+	// reply bubble takes it.
+	if (bubbleReplies && !failed && !startupLabel && !reconnect) {
+		return (
+			<div className="flex min-w-0 items-start gap-2" data-bubble-typing="" data-reply-bubble="">
+				<span aria-hidden="true" className="flex w-5 shrink-0 justify-center pt-2.5">
+					{leadReply ? null : markOverride ?? <LiveWorkingMark />}
+				</span>
+				<div className={cn(REPLY_BUBBLE_CLASS, "flex min-w-0 items-center gap-2")}>
+					{label && labelKind ? null : (
+						<span aria-hidden="true" className="flex h-5 shrink-0 items-center gap-1">
+							<span className="chat-typing-dot" />
+							<span className="chat-typing-dot" />
+							<span className="chat-typing-dot" />
+						</span>
+					)}
+					<span id={labelId} role="status" data-testid="live-working-label" className="flex min-w-0 items-center text-muted-foreground">
+						{label && labelKind ? (
+							<span
+								key={labelKind}
+								className={cn(labelEntrance && "chat-live-label", hasStructuredTarget ? "flex min-w-0 items-center" : cn("min-w-0 truncate", sweeping && "chat-working-sweep-host"))}
+								data-testid="live-working-task"
+							>
+								{hasStructuredTarget && structuredStep ? (
+									<span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+										<span className={cn("shrink-0 truncate", sweeping && "chat-working-sweep-host")}>
+											<span className={cn(stepSettled ? "text-muted-foreground" : cn("chat-working-shimmer", sweeping && "chat-working-shimmer--swept"))}>
+												{structuredStep.verb}
+											</span>
+											{sweeping ? <WorkingSweep text={structuredStep.verb} /> : null}
+										</span>
+										{" "}
+										<StepTarget
+											text={structuredStep.target}
+											title={structuredStep.targetTitle}
+											site={structuredStep.site}
+											extraCount={structuredStep.extraCount}
+											icon={structuredStep.icon}
+											parts={structuredStep.fileChips ?? stepTargetParts(structuredStep.icon, structuredStep.target, structuredStep.targetTitle)}
+											tooltip={false}
+										/>
+									</span>
+								) : (
+									<>
+										<span className={cn(stepSettled ? "text-muted-foreground" : cn("chat-working-shimmer", sweeping && "chat-working-shimmer--swept"))}>
+											{label}
+										</span>
+										{sweeping ? <WorkingSweep text={label as string} /> : null}
+									</>
+								)}
+							</span>
+						) : null}
+						<span className="sr-only" data-testid="live-working-timer">{formatDuration(elapsedMs)}</span>
+					</span>
+				</div>
+			</div>
+		);
+	}
 	return (
 		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,

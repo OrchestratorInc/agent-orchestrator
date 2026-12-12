@@ -127,6 +127,11 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 	if (tool === "html_render") return pageShowView(state, texts, error);
 	if (tool === "media_post") return mediaPostView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
+	// new_message only ends the agent's message, so the next arrives as a message of
+	// its own. The chat reads it as that split and never draws it.
+	if (tool === NEW_MESSAGE_TOOL) {
+		return { label: labelFor({ running: "Starting a new message", done: "Started a new message", failed: "Couldn't start a new message" }, state), state, hidden: true };
+	}
 
 	const copy = computerUseCopy(tool, args);
 	if (!copy) return undefined;
@@ -284,6 +289,31 @@ function pageShowView(state: AOToolState, texts: string[], error: string | undef
 		hidden: state === "completed",
 		error: state === "failed" ? error : undefined,
 	};
+}
+
+/** AO's tool for sending one reply as several messages. */
+const NEW_MESSAGE_TOOL = "new_message";
+
+/**
+ * Whether a call is the agent ending its message to start a new one (new_message).
+ * The message before it and the one after are parts of one reply.
+ */
+export function isMessageBreak(activity: ConversationActivity): boolean {
+	if (activity.activityKind !== "mcp_tool") return false;
+	const { tool, server } = mcpToolName(activity);
+	return server === "ao" && tool === NEW_MESSAGE_TOOL;
+}
+
+/**
+ * The message a new_message call ends, as the agent passed it. The chat draws it
+ * when no reply text came before the call: Claude often writes that text as
+ * thinking, which the chat never shows.
+ */
+export function messageBreakText(activity: ConversationActivity): string {
+	const args = mcpToolArguments(activity);
+	if (!args || typeof args !== "object") return "";
+	const message = (args as { message?: unknown }).message;
+	return typeof message === "string" ? message.trim() : "";
 }
 
 /**

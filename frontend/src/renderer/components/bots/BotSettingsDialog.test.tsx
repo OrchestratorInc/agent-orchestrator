@@ -64,6 +64,18 @@ describe("BotSettingsDialog", () => {
 		expect(menu).toHaveTextContent("Full chat");
 	});
 
+	it("sets this bot's chat style on General, Bubbles until Full chat is chosen", async () => {
+		window.localStorage.clear();
+		useUiStore.setState({ botChatStyles: {} });
+		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		const menu = screen.getByRole("button", { name: "Chat style" });
+		expect(menu).toHaveTextContent("Bubbles");
+		await userEvent.click(menu);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Full chat" }));
+		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		expect(menu).toHaveTextContent("Full chat");
+	});
+
 	it("renames the bot when the name field is left", async () => {
 		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
 		const field = screen.getByRole("textbox", { name: "Name" });

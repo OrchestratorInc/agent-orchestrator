@@ -78,6 +78,7 @@ func newServer(daemon Daemon, version string) *server {
 	}
 	s.addCatalogTools()
 	s.addCanvasTools()
+	s.addMessageTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
 	// tools/list, or call of a tool that is not one of the HTML tools, tries
 	// again until the daemon can list them. HTML calls never wait on it.
@@ -111,7 +112,7 @@ func (s *server) reportedToolName(name string) string {
 
 // IsFixedTool reports whether name is one of the MCP server's built-in tools.
 func IsFixedTool(name string) bool {
-	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
+	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || name == newMessageTool.Name || name == mediaPostTool.Name || isCatalogTool(name) || isCanvasTool(name)
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
