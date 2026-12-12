@@ -164,6 +164,146 @@
       : scrollable ? showScrollbar : "";
     wrap.textContent = wrapContent ? wrapCSS : "";
   }
+  // A page written for a browser's white canvas (the daemon marks it with
+  // #ao-recolor) fixes dark text and light panels of its own, which cannot be
+  // read on the dark theme. In dark theme every color it fixes is mirrored in
+  // lightness, keeping its hue: dark text turns light and light panels turn
+  // dark, on the theme background. Light theme puts the page's colors back.
+  var recolor = document.getElementById("ao-recolor"), recolorOn = false, recolored = [];
+  // What was written into each style, so a value the page changes since is
+  // seen as new, and is not overwritten when the page's colors are put back.
+  var recolorWritten = typeof WeakMap === "function" ? new WeakMap() : null, recolorProbe, recolorCanvas;
+  var recolorSkip = /^(?:inherit|initial|unset|revert|revert-layer|currentcolor|transparent|none|auto|canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i;
+  function colorChannels(value) {
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?\s*\)$/.exec(value);
+    if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+    // A color in another space (oklch, lab, color()) computes to itself, so it
+    // is painted to read its sRGB value.
+    try {
+      if (!recolorCanvas) {
+        recolorCanvas = document.createElement("canvas");
+        recolorCanvas.width = recolorCanvas.height = 1;
+      }
+      var context = recolorCanvas.getContext("2d", { willReadFrequently: true });
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = value;
+      context.fillRect(0, 0, 1, 1);
+      var pixel = context.getImageData(0, 0, 1, 1).data;
+      return pixel[3] ? [pixel[0], pixel[1], pixel[2], Math.round(pixel[3] / 2.55) / 100] : null;
+    } catch (e) { return null; }
+  }
+  function mirrorColor(value) {
+    var channels = colorChannels(value);
+    if (!channels) return null;
+    var r = channels[0] / 255, g = channels[1] / 255, b = channels[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, h = 0, s = 0;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    }
+    // White lands near the theme background and black near its text color.
+    l = 0.1 + (1 - l) * 0.84;
+    var c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h % 2) + 2) % 2 - 1)), base = l - c / 2;
+    var sector = Math.floor(((h % 6) + 6) % 6);
+    var rgb = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][sector].map(function (v) {
+      return Math.round((v + base) * 255);
+    });
+    return "rgba(" + rgb.join(", ") + ", " + channels[3] + ")";
+  }
+  // Any color the browser accepts, as its mirrored value.
+  function mirrorToken(token) {
+    if (recolorSkip.test(token)) return null;
+    recolorProbe.style.color = "";
+    recolorProbe.style.color = token;
+    return recolorProbe.style.color ? mirrorColor(getComputedStyle(recolorProbe).color) : null;
+  }
+  // Every color stop of a gradient, in whatever form it is written. A url or
+  // a string is kept whole, so a file named after a color is not renamed.
+  var gradientToken = /url\([^)]*\)|"[^"]*"|'[^']*'|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}(?![\w-])|(?<![\w.#%-])[a-z][a-z-]*(?![\w(-])/gi;
+  function mirrorGradient(value) {
+    return value.replace(gradientToken, function (token) {
+      if (/^(?:url\(|["'])/i.test(token)) return token;
+      return mirrorToken(token) || token;
+    });
+  }
+  function mirrorValue(prop, value) {
+    value = value.trim();
+    if (!value || value.indexOf("var(") >= 0) return null;
+    var custom = prop.slice(0, 2) === "--";
+    // The page's own custom properties count when they hold a gradient or a color.
+    if ((custom || prop === "background-image") && value.indexOf("gradient(") >= 0) {
+      var next = mirrorGradient(value);
+      return next === value ? null : next;
+    }
+    return custom || /color$|^fill$|^stroke$/.test(prop) ? mirrorToken(value) : null;
+  }
+  function mirrorStyle(style) {
+    if (!style || !recolorWritten) return;
+    var written = recolorWritten.get(style), changes = [];
+    for (var i = 0; i < style.length; i++) {
+      var prop = style[i], value = style.getPropertyValue(prop);
+      // Still what was written here: already mirrored.
+      if (written && written[prop] && written[prop][2] === value) continue;
+      var next = mirrorValue(prop, value);
+      if (next) changes.push([prop, value, style.getPropertyPriority(prop), next]);
+    }
+    if (!changes.length) return;
+    if (!written) {
+      written = {};
+      recolorWritten.set(style, written);
+      recolored.push(style);
+    }
+    changes.forEach(function (change) {
+      style.setProperty(change[0], change[3], change[2]);
+      // Read back, since the browser stores its own spelling of the value.
+      written[change[0]] = [change[1], change[2], style.getPropertyValue(change[0])];
+    });
+  }
+  function mirrorRules(rules) {
+    for (var i = 0; i < rules.length; i++) {
+      mirrorStyle(rules[i].style);
+      if (rules[i].cssRules) mirrorRules(rules[i].cssRules);
+      // An @import holds its rules in a sheet of its own, unreadable when it is another origin's.
+      try { if (rules[i].styleSheet) mirrorRules(rules[i].styleSheet.cssRules); } catch (e) {}
+    }
+  }
+  function syncRecolor() {
+    if (!recolor || !recolorWritten || !document.body) return;
+    var dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+    if (!dark) {
+      if (!recolorOn) return;
+      recolorOn = false;
+      recolored.forEach(function (style) {
+        var written = recolorWritten.get(style);
+        Object.keys(written).forEach(function (prop) {
+          // A value the page set since then is the page's, and stays.
+          if (style.getPropertyValue(prop) === written[prop][2]) style.setProperty(prop, written[prop][0], written[prop][1]);
+        });
+        recolorWritten.delete(style);
+      });
+      recolored = [];
+      return;
+    }
+    // Runs again as the page loads, for styles that arrived or changed since.
+    recolorOn = true;
+    recolorProbe = document.createElement("span");
+    recolorProbe.style.display = "none";
+    document.documentElement.appendChild(recolorProbe);
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      var sheet = document.styleSheets[i], owner = sheet.ownerNode;
+      // AO's own sheets hold the theme, not the page's colors.
+      if (owner && (/^ao-/.test(owner.id || "") || owner.compareDocumentPosition(recolor) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      try { mirrorRules(sheet.cssRules); } catch (e) {}
+    }
+    var inline = document.querySelectorAll("[style]");
+    for (var j = 0; j < inline.length; j++) if (inline[j] !== recolorProbe) mirrorStyle(inline[j].style);
+    recolorProbe.remove();
+  }
+  if (recolor) {
+    document.addEventListener("DOMContentLoaded", syncRecolor);
+    window.addEventListener("load", syncRecolor);
+    try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncRecolor); } catch (e) {}
+  }
   function applyTheme(context) {
     if (!theme || !context || typeof context.variables !== "object" || !context.variables) return;
     theme.textContent = ":root{}";
@@ -173,6 +313,7 @@
     Object.keys(context.variables).forEach(function (name) {
       if (/^--[a-z0-9-]+$/.test(name)) declarations.setProperty(name, String(context.variables[name]));
     });
+    syncRecolor();
   }
   try {
     var fragment = new URLSearchParams(location.hash.slice(1));
