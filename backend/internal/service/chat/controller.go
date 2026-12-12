@@ -79,6 +79,7 @@ type Store interface {
 	AppendReviewUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID string, now time.Time) (bool, error)
 	ConversationMessageByClientID(ctx context.Context, conversationID, clientMessageID string) (domain.ConversationMessage, bool, error)
 	ConversationMessages(ctx context.Context, conversationID string) ([]domain.ConversationMessage, error)
+	ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error)
 	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
@@ -3475,8 +3476,7 @@ func (c *Controller) awaitTurnAcknowledged(ctx context.Context, turn string) boo
 // cannot start between the check and the provider call. That is the difference
 // between refusing a rollback and racing one.
 func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (int, error) {
-	rollbacker, ok := c.conv.(ports.ChatRollbacker)
-	if !ok {
+	if !ports.SupportsRollback(c.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 
@@ -3529,7 +3529,7 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 		}
 	}
 
-	if err := rollbacker.Rollback(ctx, turn.ProviderTurnID); err != nil {
+	if err := c.rollbackProvider(ctx, turn); err != nil {
 		return 0, c.undoFileRestore(ctx, restore, classify(errors.Errorf("roll back turn %s: %w", turnID, err)))
 	}
 

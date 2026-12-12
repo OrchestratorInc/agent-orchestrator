@@ -114,6 +114,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		return nil, normalizeACPError("ACP session/fork", err)
 	}
 	childID := string(resp.SessionId)
+	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})
 	if childID == "" || childID == sourceID {
 		conv.discard()
 		return nil, errors.Errorf("ACP session/fork returned no independent session id")

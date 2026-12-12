@@ -1,0 +1,576 @@
+package agyacp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// fakeLanguageServer is agy's language server as far as rollback uses it: a
+// Connect JSON endpoint over one cascade's steps, reverting the way agy 1.5.29
+// does (stepIndex itself is kept; -1 empties the conversation).
+type fakeLanguageServer struct {
+	mu      sync.Mutex
+	cascade string
+	steps   []trajectoryStep
+	reverts []map[string]any
+	// dropReverted drops the reverted step too, as a server with the other
+	// semantics would.
+	dropReverted bool
+	// failReads fails that many trajectory reads after a revert.
+	failReads int
+	// revertFails answers a revert with an error; revertApplies says whether
+	// the revert happened anyway, as when the answer is lost.
+	revertFails, revertApplies bool
+}
+
+// userStep is a user-input step as agy records it: the prompt's text blocks
+// as items, and userResponse joining them with no separator.
+func userStep(blocks ...string) trajectoryStep {
+	step := trajectoryStep{Type: userInputStepType}
+	step.UserInput = &struct {
+		Items []struct {
+			Text string `json:"text"`
+		} `json:"items"`
+		UserResponse string `json:"userResponse"`
+	}{UserResponse: strings.Join(blocks, "")}
+	for _, block := range blocks {
+		step.UserInput.Items = append(step.UserInput.Items, struct {
+			Text string `json:"text"`
+		}{Text: block})
+	}
+	return step
+}
+
+func agentStep() trajectoryStep { return trajectoryStep{Type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE"} }
+
+func (f *fakeLanguageServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if body["cascadeId"] != f.cascade {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"code":"not_found","message":"trajectory not found"}`)
+		return
+	}
+	switch strings.TrimPrefix(r.URL.Path, "/"+languageServerService+"/") {
+	case "GetCascadeTrajectory":
+		if len(f.reverts) > 0 && f.failReads > 0 {
+			f.failReads--
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"trajectory": map[string]any{"steps": f.steps}})
+	case "RevertToCascadeStep":
+		f.reverts = append(f.reverts, body)
+		if f.revertFails && !f.revertApplies {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"code":"internal","message":"revert failed"}`)
+			return
+		}
+		keep := int(body["stepIndex"].(float64)) + 1
+		if f.dropReverted {
+			keep--
+		}
+		f.steps = f.steps[:max(keep, 0)]
+		if f.revertFails {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprint(w, `{"metadata":{}}`)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// startRollback serves server and returns a request whose launch points at an
+// agy log naming its port.
+func startRollback(t *testing.T, server *fakeLanguageServer, sent ...string) acpdriver.RollbackRequest {
+	t.Helper()
+	httpServer := httptest.NewServer(server)
+	t.Cleanup(httpServer.Close)
+	parsed, err := url.Parse(httpServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "session-1"}
+	path := rollbackLogPath(launch)
+	if err := prepareRollbackLog(path); err != nil {
+		t.Fatal(err)
+	}
+	log := "I1207 16:52:12.492135 66 server.go:1407] Language server listening on random port at 1 for HTTP\n" +
+		"I1207 16:52:12.492135 66 server.go:1407] Language server listening on random port at 41117 for HTTPS (gRPC)\n" +
+		"I1207 16:52:12.492323 66 server.go:1415] Language server listening on random port at " + parsed.Port() + " for HTTP\n"
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return acpdriver.RollbackRequest{
+		Launch: launch, SessionID: server.cascade,
+		Target: ports.ChatRollbackTarget{ProviderTurnID: "provider-turn", UserMessages: sent},
+	}
+}
+
+// fruitConversation is the probe's APPLE, BANANA, CHERRY conversation.
+func fruitConversation() []trajectoryStep {
+	return []trajectoryStep{
+		userStep("Remember the word APPLE. Reply with just OK."), agentStep(),
+		userStep("Remember the word BANANA. Reply with just OK."), agentStep(),
+		userStep("Remember the word CHERRY. Reply with just OK."), agentStep(),
+	}
+}
+
+// rollbackErr runs a rollback for its error alone.
+func rollbackErr(ctx context.Context, req acpdriver.RollbackRequest) error {
+	_, err := testRewinder().run(ctx, req)
+	return err
+}
+
+func requireRefusal(t *testing.T, err error) {
+	t.Helper()
+	var refusal interface{ ChatRefusal() bool }
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+}
+
+func TestRollbackRevertsToTheStepBeforeTheTurn(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server,
+		"Remember the word BANANA. Reply with just OK.", "Remember the word CHERRY. Reply with just OK.")
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if result.Emptied {
+		t.Fatal("a middle-turn rollback reported an emptied conversation")
+	}
+	if len(server.reverts) != 1 {
+		t.Fatalf("reverts = %v, want one", server.reverts)
+	}
+	revert := server.reverts[0]
+	if revert["stepIndex"] != float64(1) || revert["conversationOnly"] != true || revert["cascadeId"] != "cascade-1" {
+		t.Fatalf("revert = %v, want step 1 of cascade-1, conversation only", revert)
+	}
+	if len(server.steps) != 2 {
+		t.Fatalf("steps left = %d, want the APPLE turn's 2", len(server.steps))
+	}
+}
+
+func TestRollbackOfTheFirstTurnEmptiesTheConversation(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server,
+		"Remember the word APPLE. Reply with just OK.",
+		"Remember the word BANANA. Reply with just OK.",
+		"Remember the word CHERRY. Reply with just OK.")
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if !result.Emptied {
+		t.Fatal("rolling back the first turn did not report an emptied conversation")
+	}
+	if server.reverts[0]["stepIndex"] != float64(-1) || len(server.steps) != 0 {
+		t.Fatalf("revert = %v leaving %d steps, want step -1 leaving none", server.reverts[0], len(server.steps))
+	}
+}
+
+func TestRollbackTellsRepeatedMessagesApartByPosition(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("Remember APPLE"), agentStep(),
+		userStep("Remember APPLE"), agentStep(),
+		userStep("Remember BANANA"), agentStep(),
+	}}
+	req := startRollback(t, server, "Remember APPLE", "Remember BANANA")
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(1) {
+		t.Fatalf("revert = %v, want the second APPLE's step 2 minus one", server.reverts[0])
+	}
+}
+
+func TestRollbackFindsTextAfterStandingInstructions(t *testing.T) {
+	// The first prompt carries AO's standing instructions as an extra block.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("STANDING INSTRUCTIONS: be brief.", "Remember the word APPLE.\n Reply with just OK."), agentStep(),
+		userStep("Remember the word BANANA."), agentStep(),
+	}}
+	req := startRollback(t, server, "Remember the word APPLE. Reply with just OK.", "Remember the word BANANA.")
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(-1) {
+		t.Fatalf("revert = %v, want the whole conversation", server.reverts[0])
+	}
+}
+
+func TestRollbackRefusesAHistoryThatDoesNotLineUp(t *testing.T) {
+	for name, sent := range map[string][]string{
+		"different text":        {"Remember the word KIWI. Reply with just OK."},
+		"later message missing": {"Remember the word BANANA. Reply with just OK.", "something agy never got"},
+		"more than agy holds":   {"a", "b", "c", "d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+			err := rollbackErr(context.Background(), startRollback(t, server, sent...))
+			requireRefusal(t, err)
+			if len(server.reverts) != 0 {
+				t.Fatalf("agy was asked to revert: %v", server.reverts)
+			}
+		})
+	}
+}
+
+func TestRollbackRefusesATurnWithoutAMessage(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	requireRefusal(t, rollbackErr(context.Background(), startRollback(t, server)))
+	if len(server.reverts) != 0 {
+		t.Fatalf("agy was asked to revert: %v", server.reverts)
+	}
+}
+
+func TestRollbackReportsARevertThatTookTheWrongSteps(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", dropReverted: true, steps: fruitConversation()}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+
+	err := rollbackErr(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "the timeline was left unchanged") {
+		t.Fatalf("err = %v, want the unexpected revert reported", err)
+	}
+}
+
+func TestRollbackRefusesAnotherProcessesConversation(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	req.SessionID = "cascade-of-another-process"
+
+	err := rollbackErr(context.Background(), req)
+	requireRefusal(t, err)
+	if !strings.Contains(err.Error(), "trajectory not found") {
+		t.Fatalf("err = %v, want agy's not-found message", err)
+	}
+}
+
+func TestRollbackRefusesWithoutALoggedPort(t *testing.T) {
+	launch := acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "session-1"}
+	requireRefusal(t, rollbackErr(context.Background(), acpdriver.RollbackRequest{
+		Launch: launch, SessionID: "cascade-1",
+		Target: ports.ChatRollbackTarget{UserMessages: []string{"hello"}},
+	}))
+}
+
+func TestPrepareRollbackLogClearsThePreviousProcesssLog(t *testing.T) {
+	path := rollbackLogPath(acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "session-1"})
+	if err := prepareRollbackLog(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("listening on random port at 4242 for HTTP\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareRollbackLog(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := languageServerPort(path); err == nil {
+		t.Fatal("a cleared log still named a port")
+	}
+	if filepath.Base(filepath.Dir(path)) != "session-1" {
+		t.Fatalf("log path %s is not under the session's host directory", path)
+	}
+}
+
+func TestRollbackLogPathNeedsAnAODataDir(t *testing.T) {
+	if path := rollbackLogPath(acpdriver.LaunchConfig{SessionID: "session-1"}); path != "" {
+		t.Fatalf("path = %q without a data dir", path)
+	}
+}
+
+func TestCLILaunchArgsMoveTheLogOnlyWhenAsked(t *testing.T) {
+	none := func(string) string { return "" }
+	if args := cliLaunchArgs(nil, none, ""); slices.Contains(args, "--log-file") {
+		t.Fatalf("args = %v, want no --log-file", args)
+	}
+	args := cliLaunchArgs(nil, none, "/data/agy-acp.log")
+	if i := slices.Index(args, "--log-file"); i < 0 || i+1 >= len(args) || args[i+1] != "/data/agy-acp.log" {
+		t.Fatalf("args = %v, want --log-file /data/agy-acp.log", args)
+	}
+}
+
+func TestRollbackIsSupportedFromTheVerifiedRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		want          bool
+	}{
+		{cliServerAgentName, "1.5.23", false},
+		{cliServerAgentName, "1.5.28", false},
+		{cliServerAgentName, "1.5.29", true},
+		{cliServerAgentName, "1.6.0", true},
+		{cliServerAgentName, "garbage", false},
+		{serverAgentName, "1.9.0", false},
+	} {
+		init := acpsdk.InitializeResponse{AgentInfo: &acpsdk.Implementation{Name: tc.name, Version: tc.version}}
+		if got := rollbackSupported(init); got != tc.want {
+			t.Errorf("%s %s: supported = %v, want %v", tc.name, tc.version, got, tc.want)
+		}
+	}
+	if rollbackSupported(acpsdk.InitializeResponse{}) {
+		t.Error("a server with no agent info supports rollback")
+	}
+}
+
+func TestRollbackNeverTakesAnEarlierTurnForAFailedPrompt(t *testing.T) {
+	// "a continue", "continue", then a "continue" that failed when agy had lost
+	// the session. Lining all three up with agy's last inputs would take the
+	// first turn too; "a continue" contains "continue", so it is refused.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("a continue"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 0 || len(server.steps) != 4 {
+		t.Fatalf("rollback reverted %v", server.reverts)
+	}
+}
+
+func TestRollbackLeavesOutAFailedPromptAgyNeverRecorded(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("start"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(1) || len(server.steps) != 2 {
+		t.Fatalf("revert = %v leaving %d steps, want step 1 leaving the first turn", server.reverts[0], len(server.steps))
+	}
+}
+
+func TestRollbackKeepsAFailedPromptAgyDidRecord(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation()}
+	req := startRollback(t, server,
+		"Remember the word BANANA. Reply with just OK.", "Remember the word CHERRY. Reply with just OK.")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if server.reverts[0]["stepIndex"] != float64(1) {
+		t.Fatalf("revert = %v, want step 1", server.reverts[0])
+	}
+}
+
+func TestRollbackRefusesWhenAFailedPromptLeavesTwoPlacesToStart(t *testing.T) {
+	// Whether the failed "continue" reached agy decides which turn goes.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{
+		userStep("continue"), agentStep(),
+		userStep("continue"), agentStep(),
+	}}
+	req := startRollback(t, server, "continue", "continue")
+	req.Target.MaybeUndelivered = []bool{false, true}
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 0 || len(server.steps) != 4 {
+		t.Fatalf("an ambiguous rollback reverted %v", server.reverts)
+	}
+}
+
+func TestRollbackOfFailedPromptsAgyNeverRecordedRevertsNothing(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: []trajectoryStep{userStep("first"), agentStep()}}
+	req := startRollback(t, server, "second")
+	req.Target.MaybeUndelivered = []bool{true}
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if result.Emptied || len(server.reverts) != 0 || len(server.steps) != 2 {
+		t.Fatalf("result = %#v, reverts = %v; want agy left untouched", result, server.reverts)
+	}
+}
+
+func TestLanguageServerPortSurvivesALongLog(t *testing.T) {
+	filler := strings.Repeat("I1207 16:52:13.000000 66 planner.go:1] working on the turn\n", maxLogScan/40)
+	listening := func(port string) string {
+		return "I1207 16:52:12.492323 66 server.go:1415] Language server listening on random port at " + port + " for HTTP\n"
+	}
+	for _, tc := range []struct {
+		name, log string
+		want      int
+	}{
+		{"startup line far from the end", listening("46649") + filler, 46649},
+		{"restarted server logged near the end", listening("46649") + filler + listening("51234") + "tail\n", 51234},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), rollbackLogName)
+			if err := os.WriteFile(path, []byte(tc.log), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.log) <= maxLogScan {
+				t.Fatalf("log of %d bytes does not exceed the %d-byte scan bound", len(tc.log), maxLogScan)
+			}
+			port, err := languageServerPort(path)
+			if err != nil || port != tc.want {
+				t.Fatalf("port = %d, %v; want %d", port, err, tc.want)
+			}
+		})
+	}
+}
+
+// testRewinder confirms without waiting between reads.
+func testRewinder() *rewinder {
+	r := newRewinder()
+	r.confirmTries, r.confirmWait = 2, 0
+	return r
+}
+
+func twoSameTurns() []trajectoryStep {
+	return []trajectoryStep{
+		userStep("same"), agentStep(),
+		userStep("same"), agentStep(),
+	}
+}
+
+func TestUnconfirmedRollbackIsFinishedNotRepeated(t *testing.T) {
+	// The revert lands, but agy cannot be read back. Repeating it would line
+	// ["same"] up with the surviving first "same" and drop that turn too.
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: twoSameTurns(), failReads: 2}
+	req := startRollback(t, server, "same")
+
+	_, err := testRewinder().run(context.Background(), req)
+	if !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("err = %v, want unconfirmed", err)
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); err == nil {
+		t.Fatal("prompts are not blocked while the rollback is unconfirmed")
+	}
+	if err := unsettledRewind(req.Launch, "another-cascade"); err != nil {
+		t.Fatalf("another provider conversation is blocked: %v", err)
+	}
+
+	result, err := testRewinder().run(context.Background(), req)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if result.Emptied || len(server.reverts) != 1 || len(server.steps) != 2 {
+		t.Fatalf("retry reverted again (%v), leaving %d steps; want the first turn kept", server.reverts, len(server.steps))
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
+		t.Fatalf("prompts still blocked after the rollback settled: %v", err)
+	}
+}
+
+func TestUnconfirmedRollbackOfAnotherTurnIsRefused(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), failReads: 2}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+	if _, err := testRewinder().run(context.Background(), req); !errors.Is(err, ports.ErrChatRollbackUnconfirmed) {
+		t.Fatalf("err = %v, want unconfirmed", err)
+	}
+
+	req.Target.UserMessages = []string{"Remember the word BANANA. Reply with just OK."}
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.reverts) != 1 || len(server.steps) != 4 {
+		t.Fatalf("reverts = %v leaving %d steps; want the first revert alone", server.reverts, len(server.steps))
+	}
+}
+
+func TestUnconfirmedRollbackThatNeverLandedRunsAgain(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: twoSameTurns()}
+	req := startRollback(t, server, "same")
+	// A record from a revert agy never applied.
+	if err := writePendingRewind(pendingRewindPath(req.Launch), pendingRewind{
+		CascadeID: "cascade-1", Before: 4, Keep: 2, Messages: []string{"same"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if len(server.reverts) != 1 || len(server.steps) != 2 {
+		t.Fatalf("reverts = %v leaving %d steps, want one revert to 2", server.reverts, len(server.steps))
+	}
+}
+
+func TestRevertWhoseAnswerWasLostStillCounts(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), revertFails: true, revertApplies: true}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+
+	if err := rollbackErr(context.Background(), req); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
+		t.Fatalf("settled rollback still blocks prompts: %v", err)
+	}
+}
+
+func TestRefusedRevertLeavesNothingPending(t *testing.T) {
+	server := &fakeLanguageServer{cascade: "cascade-1", steps: fruitConversation(), revertFails: true}
+	req := startRollback(t, server, "Remember the word CHERRY. Reply with just OK.")
+
+	requireRefusal(t, rollbackErr(context.Background(), req))
+	if len(server.steps) != 6 {
+		t.Fatalf("steps = %d, want all 6 kept", len(server.steps))
+	}
+	if err := unsettledRewind(req.Launch, req.SessionID); err != nil {
+		t.Fatalf("a refused revert blocks prompts: %v", err)
+	}
+}
+
+func TestRollbackFindsATurnWhetherAgyRecordsItsSteerOrNot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		steps []trajectoryStep
+	}{
+		{"steer as its own input", []trajectoryStep{
+			userStep("first"), agentStep(),
+			userStep("second"), agentStep(), userStep("use the other file"), agentStep(),
+			userStep("third"), agentStep(),
+		}},
+		{"steer folded into the turn", []trajectoryStep{
+			userStep("first"), agentStep(),
+			userStep("second"), agentStep(),
+			userStep("third"), agentStep(),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &fakeLanguageServer{cascade: "cascade-1", steps: tc.steps}
+			req := startRollback(t, server, "second", "use the other file", "third")
+			req.Target.MaybeUndelivered = []bool{false, true, false}
+
+			if err := rollbackErr(context.Background(), req); err != nil {
+				t.Fatalf("rollback: %v", err)
+			}
+			if server.reverts[0]["stepIndex"] != float64(1) || len(server.steps) != 2 {
+				t.Fatalf("revert = %v leaving %d steps, want the first turn kept", server.reverts[0], len(server.steps))
+			}
+		})
+	}
+}

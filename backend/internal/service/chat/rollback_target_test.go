@@ -1,0 +1,374 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+// messageRollbackRecorder is a provider that names turns by the user message
+// that opened them, like `agy acp`.
+type messageRollbackRecorder struct {
+	*fakeConversation
+
+	mu      sync.Mutex
+	targets []ports.ChatRollbackTarget
+}
+
+func newMessageRollbackRecorder(caps ports.ChatCapabilities) *messageRollbackRecorder {
+	conv := newFakeConversation()
+	conv.caps = caps
+	return &messageRollbackRecorder{fakeConversation: conv}
+}
+
+func (m *messageRollbackRecorder) RollbackToMessage(_ context.Context, target ports.ChatRollbackTarget) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.targets = append(m.targets, target)
+	return nil
+}
+
+// Steer lands guidance on the running turn; only a recorder that advertises
+// steering is asked to.
+func (m *messageRollbackRecorder) Steer(_ context.Context, providerTurnID string, _ ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+}
+
+func (m *messageRollbackRecorder) rollbackTargets() []ports.ChatRollbackTarget {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]ports.ChatRollbackTarget(nil), m.targets...)
+}
+
+func sendWithClientID(t *testing.T, h *harness, text, clientMessageID, providerTurn string) string {
+	t.Helper()
+	turn, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: text, Origin: domain.MessageOriginHuman, ClientMessageID: clientMessageID,
+	})
+	if err != nil {
+		t.Fatalf("Send %q: %v", text, err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn},
+		ports.ChatEvent{
+			Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn,
+			ProviderItemID: "msg-" + providerTurn, Text: "reply to " + text,
+		},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
+	)
+	return turn.ID
+}
+
+func rollbackCaps() ports.ChatCapabilities {
+	caps := productionCaps()
+	caps[ports.ChatCapabilityRollback] = true
+	return caps
+}
+
+func TestMessageAnchoredRollbackNamesTheTurnByItsClientMessageID(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+
+	discarded, err := h.svc.Rollback(ctx, testSession, second, "")
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if discarded != 1 {
+		t.Errorf("discarded = %d, want 1", discarded)
+	}
+	want := ports.ChatRollbackTarget{
+		ProviderTurnID: "provider-turn-2", ClientMessageID: "client-2", UserMessages: []string{"second"},
+	}
+	if targets := recorder.rollbackTargets(); len(targets) != 1 || !reflect.DeepEqual(targets[0], want) {
+		t.Fatalf("rollback targets = %+v, want [%+v]", targets, want)
+	}
+}
+
+func TestMessageAnchoredRollbackSendsEveryLaterMessageInOrder(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	// The same text twice: only the position tells the two turns apart.
+	first := sendWithClientID(t, h, "same", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	sendWithClientID(t, h, "same", "client-2", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 6 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"same", "same", "third"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	if targets[0].ProviderTurnID != "provider-turn-1" || targets[0].ClientMessageID != "client-1" {
+		t.Fatalf("target = %+v, want the first turn", targets[0])
+	}
+}
+
+func TestMessageAnchoredRollbackIsRefusedWhenNotAdvertised(t *testing.T) {
+	// A shared transport implements the interface for every agent it carries;
+	// only the capability says this agent can use it.
+	recorder := newMessageRollbackRecorder(productionCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	turn := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, turn, ""); !errors.Is(err, chatsvc.ErrRollbackUnsupported) {
+		t.Fatalf("Rollback err = %v, want ErrRollbackUnsupported", err)
+	}
+	if targets := recorder.rollbackTargets(); len(targets) != 0 {
+		t.Fatalf("provider was asked to roll back: %+v", targets)
+	}
+}
+
+// replyWithItem sends text and has the provider answer it with reply under
+// itemID, the way agy names a reply after its step number.
+func replyWithItem(t *testing.T, h *harness, text, clientMessageID, providerTurn, itemID, reply string) string {
+	t.Helper()
+	turn, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: text, Origin: domain.MessageOriginHuman, ClientMessageID: clientMessageID,
+	})
+	if err != nil {
+		t.Fatalf("Send %q: %v", text, err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: providerTurn, ProviderItemID: itemID, Text: reply},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn, TurnState: domain.TurnStateCompleted},
+	)
+	return turn.ID
+}
+
+// A provider that names items by position reuses a rolled-back reply's id for
+// its next reply. That reply must show, not fold into the hidden row.
+func TestReplyReusingARolledBackItemIDShowsInTheTimeline(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	replyWithItem(t, h, "APPLE", "client-1", "provider-turn-1", "step-1", "OK apple")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	banana := replyWithItem(t, h, "BANANA", "client-2", "provider-turn-2", "step-3", "OK banana")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+
+	if _, err := h.svc.Rollback(ctx, testSession, banana, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	replyWithItem(t, h, "which words?", "client-3", "provider-turn-3", "step-3", "APPLE")
+
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, message := range s.Messages {
+			if message.Text == "APPLE" && message.Role == domain.MessageRoleAssistant {
+				return true
+			}
+		}
+		return false
+	})
+	requireMessageTexts(t, snapshot.Messages, []string{"APPLE", "OK apple", "which words?", "APPLE"})
+}
+
+func TestMessageAnchoredRollbackMarksAFailedTurnsMessageAsMaybeUndelivered(t *testing.T) {
+	recorder := newMessageRollbackRecorder(rollbackCaps())
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	// The second prompt fails because agy had lost the session: it keeps its
+	// provider turn id though agy never recorded it.
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "continue", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"},
+		ports.ChatEvent{
+			Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateFailed,
+			Err: ports.ErrChatProviderSessionLost,
+		},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-2" && turn.State == domain.TurnStateFailed {
+				return true
+			}
+		}
+		return false
+	})
+
+	if _, err := h.svc.Rollback(ctx, testSession, first, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"first", "continue"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	if want := []bool{false, true}; !reflect.DeepEqual(targets[0].MaybeUndelivered, want) {
+		t.Fatalf("maybe undelivered = %v, want %v", targets[0].MaybeUndelivered, want)
+	}
+}
+
+func TestMessageAnchoredRollbackIncludesSteersInTheirTurn(t *testing.T) {
+	caps := rollbackCaps()
+	caps[ports.ChatCapabilitySteer] = true
+	recorder := newMessageRollbackRecorder(caps)
+	h := newHarnessWithConversation(t, recorder)
+	ctx := context.Background()
+
+	sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "second", Origin: domain.MessageOriginHuman, ClientMessageID: "client-2",
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"})
+	if _, err := h.svc.Steer(ctx, testSession, ports.ChatUserMessage{
+		Text: "use the other file", Origin: domain.MessageOriginHuman, ClientMessageID: "steer-1",
+	}); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	h.conv.emit(
+		ports.ChatEvent{
+			Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "provider-turn-2",
+			ProviderItemID: "msg-provider-turn-2", Text: "done",
+		},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	second := ""
+	sendWithClientID(t, h, "third", "client-3", "provider-turn-3")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ProviderTurnID == "provider-turn-2" {
+				second = turn.ID
+			}
+		}
+		return len(s.Messages) == 6
+	})
+
+	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	targets := recorder.rollbackTargets()
+	if len(targets) != 1 {
+		t.Fatalf("rollback targets = %+v, want one", targets)
+	}
+	if want := []string{"second", "use the other file", "third"}; !reflect.DeepEqual(targets[0].UserMessages, want) {
+		t.Fatalf("user messages = %q, want %q", targets[0].UserMessages, want)
+	}
+	// The agent may record the steer as an input of its own or fold it in.
+	if want := []bool{false, true, false}; !reflect.DeepEqual(targets[0].MaybeUndelivered, want) {
+		t.Fatalf("maybe undelivered = %v, want %v", targets[0].MaybeUndelivered, want)
+	}
+	if targets[0].ClientMessageID != "client-2" {
+		t.Fatalf("target = %+v, want the second turn's opening message", targets[0])
+	}
+}
+
+// A resume after every turn was rolled back is the agent's first prompt again,
+// so the standing instructions must lead it; one that kept a turn is not.
+func TestResumeAfterEveryTurnRolledBackHasNoPriorTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		rollBack  string
+		wantPrior bool
+	}{
+		{"every turn rolled back", "turn-1", false},
+		{"first turn kept", "turn-2", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			created, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessAgy,
+				Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newService := func(resumed *ports.ChatResumeConfig) *chatsvc.Service {
+				conv := newFakeConversation()
+				conv.providerConversationID = "agy-cascade"
+				return chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st,
+					Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: resumed}},
+					Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+				})
+			}
+			cfg := chatsvc.StartConfig{
+				SessionID: created.ID, ProjectID: testProject, Harness: domain.HarnessAgy,
+				WorkspacePath: t.TempDir(),
+			}
+			svc := newService(nil)
+			if _, err := svc.Start(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Stop(ctx, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := st.ConversationForSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, _, err := st.GetSession(ctx, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"1", "2"} {
+				if _, err := st.AppendUserMessage(ctx, conversation.ID, created.ID, session.Metadata.ControllerGeneration,
+					domain.ConversationMessage{ID: "message-" + n, Origin: domain.MessageOriginHuman, Text: "prompt " + n},
+					"turn-"+n, time.Now()); err != nil {
+					t.Fatalf("AppendUserMessage %s: %v", n, err)
+				}
+				if err := st.BindTurnToProvider(ctx, "turn-"+n, "provider-turn-"+n, time.Now()); err != nil {
+					t.Fatalf("BindTurnToProvider %s: %v", n, err)
+				}
+			}
+			if _, err := st.RollbackTurns(ctx, conversation.ID, tc.rollBack, time.Now()); err != nil {
+				t.Fatalf("RollbackTurns: %v", err)
+			}
+
+			var resumed ports.ChatResumeConfig
+			svc = newService(&resumed)
+			cfg.ProviderConversationID = "agy-cascade"
+			if _, err := svc.Start(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.Stop(ctx, created.ID) })
+			if resumed.HasPriorTurns != tc.wantPrior {
+				t.Fatalf("HasPriorTurns = %v, want %v", resumed.HasPriorTurns, tc.wantPrior)
+			}
+		})
+	}
+}

@@ -147,7 +147,7 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 // from an older turn, gets one; other turns never wait for it. A failure never
 // holds the turn: it only means that turn's files can't be restored or forked.
 func (c *Controller) snapshotFiles(ctx context.Context, turnIDs []string) {
-	_, rollsBack := c.conv.(ports.ChatRollbacker)
+	rollsBack := ports.SupportsRollback(c.conv)
 	forForks := forkSnapshots.Load() && forksOlderTurns(c.harness) && c.reviewID == ""
 	// The session's artifacts are kept alongside the files, not after them, so
 	// the turn waits for the slower of the two rather than both.

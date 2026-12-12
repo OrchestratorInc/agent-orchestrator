@@ -2640,6 +2640,64 @@ func (q *Queries) ResolveConversationApproval(ctx context.Context, arg ResolveCo
 	return err
 }
 
+const retireRolledBackActivityProviderItems = `-- name: RetireRolledBackActivityProviderItems :exec
+UPDATE conversation_activities
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_activities.turn_id,
+    revision = revision + 1,
+    updated_at = ?1
+WHERE conversation_activities.conversation_id = ?2
+  AND conversation_activities.provider_item_id <> ''
+  -- An AO action's key names a durable AO operation, such as a child session
+  -- spawned in the turn, which outlives the rollback and is looked up by it.
+  AND conversation_activities.kind <> 'ao_action'
+  AND instr(conversation_activities.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_activities.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = ?2 AND turns.rolled_back_at IS NOT NULL
+  )
+`
+
+type RetireRolledBackActivityProviderItemsParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+}
+
+func (q *Queries) RetireRolledBackActivityProviderItems(ctx context.Context, arg RetireRolledBackActivityProviderItemsParams) error {
+	_, err := q.db.ExecContext(ctx, retireRolledBackActivityProviderItems, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
+const retireRolledBackMessageProviderItems = `-- name: RetireRolledBackMessageProviderItems :exec
+UPDATE conversation_messages
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_messages.turn_id,
+    revision = revision + 1,
+    updated_at = ?1
+WHERE conversation_messages.conversation_id = ?2
+  AND conversation_messages.provider_item_id <> ''
+  AND instr(conversation_messages.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_messages.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = ?2 AND turns.rolled_back_at IS NOT NULL
+  )
+`
+
+type RetireRolledBackMessageProviderItemsParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+}
+
+// A rolled-back turn's rows give up their provider item ids. The provider has
+// forgotten those items, and one that names items by position (agy names a
+// reply after its step number) hands the same ids to the next replies. Left in
+// place, the unique (conversation_id, provider_item_id) lookups would fold those
+// replies into the hidden rows and the visible reply would stay blank. The id
+// is kept, suffixed with the row's own turn id, so each stays unique and the
+// archive still shows what it was. Rows already retired are left alone.
+func (q *Queries) RetireRolledBackMessageProviderItems(ctx context.Context, arg RetireRolledBackMessageProviderItemsParams) error {
+	_, err := q.db.ExecContext(ctx, retireRolledBackMessageProviderItems, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
 const selectAssistantMessageTextsForTurn = `-- name: SelectAssistantMessageTextsForTurn :many
 SELECT text FROM conversation_messages
 WHERE turn_id = ?1

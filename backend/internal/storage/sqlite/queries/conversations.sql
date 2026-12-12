@@ -1264,6 +1264,42 @@ WHERE conversation_turns.conversation_id = ?
       )
   );
 
+-- A rolled-back turn's rows give up their provider item ids. The provider has
+-- forgotten those items, and one that names items by position (agy names a
+-- reply after its step number) hands the same ids to the next replies. Left in
+-- place, the unique (conversation_id, provider_item_id) lookups would fold those
+-- replies into the hidden rows and the visible reply would stay blank. The id
+-- is kept, suffixed with the row's own turn id, so each stays unique and the
+-- archive still shows what it was. Rows already retired are left alone.
+-- name: RetireRolledBackMessageProviderItems :exec
+UPDATE conversation_messages
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_messages.turn_id,
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_messages.provider_item_id <> ''
+  AND instr(conversation_messages.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_messages.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = sqlc.arg(conversation_id) AND turns.rolled_back_at IS NOT NULL
+  );
+
+-- name: RetireRolledBackActivityProviderItems :exec
+UPDATE conversation_activities
+SET provider_item_id = provider_item_id || char(0) || 'rolled-back:' || conversation_activities.turn_id,
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_activities.provider_item_id <> ''
+  -- An AO action's key names a durable AO operation, such as a child session
+  -- spawned in the turn, which outlives the rollback and is looked up by it.
+  AND conversation_activities.kind <> 'ao_action'
+  AND instr(conversation_activities.provider_item_id, char(0) || 'rolled-back:') = 0
+  AND conversation_activities.turn_id IN (
+      SELECT turns.id FROM conversation_turns AS turns
+      WHERE turns.conversation_id = sqlc.arg(conversation_id) AND turns.rolled_back_at IS NOT NULL
+  );
+
 -- A discarded turn that never reached the provider settles as interrupted rather
 -- than staying queued forever. Nothing went wrong and nothing failed: the user
 -- undid the conversation out from under a message that was still waiting, and

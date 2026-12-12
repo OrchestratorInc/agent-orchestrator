@@ -66,6 +66,12 @@ var (
 	// the session then reads as exited and resuming reloads the provider's
 	// saved transcript in a fresh process.
 	ErrChatProviderSessionLost = errors.New("chat provider no longer holds the conversation's session")
+	// ErrChatRollbackUnconfirmed means the provider was asked to discard history
+	// and may have, but whether it did could not be read back. AO keeps its rows,
+	// and the driver refuses new prompts until a rollback of the same turn settles
+	// it: rolling back anything else, or sending, against a history of unknown
+	// length could drop or keep the wrong turns.
+	ErrChatRollbackUnconfirmed = errors.New("the agent may have discarded this turn, but that could not be confirmed")
 	// ErrChatNoActiveTurn means an interrupt found nothing to cancel — either AO
 	// has no turn in flight, or the provider no longer considers the named turn
 	// active. A driver must translate its provider's refusal into this rather than
@@ -815,6 +821,47 @@ type ChatSkill struct {
 	Source string
 }
 
+// ChatRollbackTarget names the turn a rollback discards, together with
+// everything after it.
+type ChatRollbackTarget struct {
+	ProviderTurnID string
+	// ClientMessageID is the id AO sent with the turn's user message. Empty when
+	// the turn has no user message of its own, which a message-anchored provider
+	// must refuse rather than guess at.
+	ClientMessageID string
+	// UserMessages is the text of every user message the provider was sent from
+	// the turn's opening message on, in delivery order: the turn's own first,
+	// then its steers and every later turn's. Steers are marked MaybeUndelivered:
+	// an agent may record one as its own user input or fold it into the turn. A provider that records neither
+	// AO's ids nor its own per turn finds the turn by lining this up with the
+	// end of its history. Empty when the turn has no user message.
+	UserMessages []string
+	// MaybeUndelivered marks, index for index with UserMessages, a message whose
+	// turn failed: the provider may never have recorded it (a prompt sent to a
+	// session the provider had lost) or may have (a reply that failed partway).
+	// A provider lining messages up must allow for either and refuse when that
+	// leaves more than one place the turn could start. Nil when every message
+	// was delivered.
+	MaybeUndelivered []bool
+}
+
+// SupportsRollback reports whether conv can discard history. A ChatRollbacker
+// can. A ChatMessageRollbacker can only while it advertises the capability: a
+// shared transport implements that interface for every agent it carries, and
+// only some of them can actually roll back.
+func SupportsRollback(conv ChatConversation) bool {
+	if conv == nil {
+		return false
+	}
+	if _, ok := conv.(ChatRollbacker); ok {
+		return true
+	}
+	if _, ok := conv.(ChatMessageRollbacker); !ok {
+		return false
+	}
+	return conv.Capabilities().Has(ChatCapabilityRollback)
+}
+
 // ChatCompactionResult reports what a compaction did.
 type ChatCompactionResult struct {
 	// TokensBefore and TokensAfter bracket the reclaim, so the UI can say what was
@@ -837,6 +884,14 @@ type (
 	// not a UI filter.
 	ChatRollbacker interface {
 		Rollback(ctx context.Context, providerTurnID string) error
+	}
+	// ChatMessageRollbacker is ChatRollbacker for a provider that names turns by
+	// the user message that opened them rather than by AO's provider turn id. AO
+	// sends its durable client message id with every prompt, so the target
+	// carries it; the provider turn id alone is a per-process handle such a
+	// provider never saw.
+	ChatMessageRollbacker interface {
+		RollbackToMessage(ctx context.Context, target ChatRollbackTarget) error
 	}
 	// ChatForker branches a conversation, so an alternative approach can be tried
 	// without destroying the original. A nil anchor copies the whole thread; a
